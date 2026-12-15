@@ -122,7 +122,8 @@
  * direction, Enter and Space open it, and in the submenu the arrow key
  * back in the submenu's direction closes it. Escape
  * closes the popup, or with `closeParentOnEsc` the whole menu, and Tab
- * closes it and moves focus on from the trigger.
+ * closes it and moves focus on from the trigger. Keys held with Alt, Ctrl
+ * or Meta, Escape included, are left to the browser.
  *
  * With a filter, focus stays in the input and the highlighted item is its
  * `aria-activedescendant`. The arrow keys move the highlight, Enter picks
@@ -794,6 +795,7 @@ const MenuModel = Schema.Struct({
   stick: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   activeByKey: Schema.Boolean,
+  focus: Schema.Number,
   typeahead: Typeahead.State,
   spaceDown: Schema.Boolean,
   placement: Schema.NullOr(Positioning.Placement),
@@ -951,6 +953,17 @@ const commit = (
       MenuEvents.Highlighted({ value: after.active, reason })
     )
 
+const initialActive = (
+  props: MenuProps,
+  keyboard: boolean,
+  last = false
+): string | null =>
+  filteringOf(props) && props.autoHighlight === "always"
+    ? visibleOf(props)[0]?.value ?? null
+    : keyboard
+    ? firstEnabled(visibleOf(props), last)?.value ?? null
+    : null
+
 const open = (
   model: MenuModel,
   $: MenuUpdate,
@@ -971,11 +984,7 @@ const open = (
   const sticks = hoverOpened(reason, $) || reason === "trigger-focus"
   const keyboard = method === "keyboard" && reason !== "trigger-hover" &&
     reason !== "trigger-focus"
-  const active = filteringOf(props) && props.autoHighlight === "always"
-    ? visibleOf(props)[0]?.value ?? null
-    : keyboard
-    ? firstEnabled(visibleOf(props), last)?.value ?? null
-    : null
+  const active = initialActive(props, keyboard, last)
   const next = UiStruct.evolve(model, {
     openMethod: method,
     closeMethod: null,
@@ -1129,7 +1138,13 @@ const typeKey = (model: MenuModel, $: MenuUpdate, key: string) => {
   const from = model.active === null
     ? -1
     : items.findIndex((item) => item.value === model.active)
-  const { index, state } = Typeahead.step(model.typeahead, key, items, from)
+  // Omit disabled flags to include disabled matches.
+  const { index, state } = Typeahead.step(
+    model.typeahead,
+    key,
+    items.map(({ label }) => ({ label })),
+    from
+  )
   const item = items[index]
   const moved = item === undefined
     ? {}
@@ -1271,6 +1286,26 @@ const enterTrigger = (
     : hoverOpen(next, $).run(stay)
 }
 
+const enterSubmenu = ($: MenuUpdate, reason: MenuChangeReason) =>
+  commit(
+    $,
+    $.model,
+    UiStruct.evolve($.model, {
+      openMethod: "keyboard",
+      reason,
+      trigger: "submenu",
+      hovering: false,
+      stick: false,
+      keyboard: true,
+      active: initialActive($.props, true),
+      activeByKey: true,
+      focus: $.model.focus + 1,
+      typeahead: Typeahead.reset($.model.typeahead),
+      spaceDown: false
+    }),
+    "none"
+  ).run(Command.interrupt(WaitBeforeHoverClose))
+
 const hoverOpen = (model: MenuModel, $: MenuUpdate) =>
   open(
     UiStruct.evolve(model, { closeDelay: model.hoverCloseDelay }),
@@ -1375,6 +1410,7 @@ const TrackMenuArgs = {
   initialFocus: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
+  focus: Schema.Number,
   pressing: Schema.Boolean,
   finalFocus: Schema.Boolean,
   focusLeft: Schema.Boolean,
@@ -1484,7 +1520,8 @@ const watch = (
 
     const focusActive = (
       scroll: boolean,
-      visible: boolean | undefined
+      visible: boolean | undefined,
+      enter = false
     ) => {
       if (!current.open) return
       const item = current.active === null
@@ -1501,7 +1538,7 @@ const watch = (
       if (item === null) {
         if (
           current.initialFocus && document.activeElement !== popup() &&
-          node.contains(document.activeElement)
+          (enter || node.contains(document.activeElement))
         ) {
           focusWith(popup(), visible)
         }
@@ -1634,10 +1671,8 @@ const watch = (
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!current.open || event.defaultPrevented) return
-      if (
-        event.key === "Tab" && !current.nested && !event.altKey &&
-        !event.ctrlKey && !event.metaKey
-      ) {
+      const chord = event.altKey || event.ctrlKey || event.metaKey
+      if (event.key === "Tab" && !current.nested && !chord) {
         const anchor = returnTo()
         // Inert only until the browser has moved focus on from the anchor, so a refused close leaves it usable.
         node.inert = true
@@ -1656,16 +1691,16 @@ const watch = (
       const field = input()
       if (field === null || event.target !== field || event.isComposing) return
       // The input's handler takes every key, so its Escape is cancelled here for the document listener to skip.
-      if (event.key === "Escape") return event.preventDefault()
+      if (event.key === "Escape" && !chord) return event.preventDefault()
       const item = current.active === null
         ? null
         : document.getElementById(current.active)
       const hasValue = field.value !== ""
-      const plain = !event.shiftKey && !event.ctrlKey && !event.altKey &&
-        !event.metaKey
+      const plain = !chord && !event.shiftKey
       if (
         item !== null &&
-        (event.key === "Enter" || (event.key === " " && !hasValue && plain))
+        ((event.key === "Enter" && !chord) ||
+          (event.key === " " && !hasValue && plain))
       ) {
         event.preventDefault()
         event.stopPropagation()
@@ -1674,7 +1709,7 @@ const watch = (
       }
       const nav = keys(current.orientation, current.provider ?? rtl)
       if (
-        current.orientation === "vertical" &&
+        current.orientation === "vertical" && !chord &&
         (event.key === nav.next || event.key === nav.previous)
       ) {
         event.preventDefault()
@@ -1948,16 +1983,18 @@ const watch = (
       if (previous.open && next.open && next.lock !== previous.lock) {
         cut(trigger())
       }
+      // Re-entry must move focus even if the active item is unchanged.
+      const entered = next.focus !== previous.focus
       if (previous.open && !next.open) {
         closing()
       } else if (!previous.open && next.open) {
         opening()
       } else if (
         next.open &&
-        (next.active !== previous.active ||
+        (entered || next.active !== previous.active ||
           (next.scroll && next.trigger !== previous.trigger))
       ) {
-        focusActive(next.scroll, next.scroll)
+        focusActive(next.scroll, next.scroll, entered)
       }
       const switched = next.open && next.trigger !== viewportKey &&
         viewportKey !== null && next.trigger !== null
@@ -2032,7 +2069,8 @@ const watch = (
             node,
             signal,
             () => send(MenuMessage.PressedKey({ key: "Escape", action: null })),
-            open
+            open,
+            true
           )
         }
         document.addEventListener("mouseout", onTriggerLeave, {
@@ -2412,8 +2450,9 @@ export const MenuTrigger = <Msg, R = never>(
         (pointerType) => message(onPress, methodOf(pointerType), "trigger-press")
       ).on(
         "keydown",
-        ({ composing, key }) =>
-          !open && !composing && (key === "ArrowDown" || key === "ArrowUp")
+        ({ alt, composing, ctrl, key, meta }) =>
+          !open && !composing && !alt && !ctrl && !meta &&
+            (key === "ArrowDown" || key === "ArrowUp")
             ? message(onPress, "keyboard", "trigger-press")
             : undefined,
         { preventDefault: true }
@@ -2619,6 +2658,7 @@ export const Menu = Html.component({
     stick: false,
     active: null,
     activeByKey: false,
+    focus: 0,
     typeahead: Typeahead.initial,
     spaceDown: false,
     placement: null,
@@ -2726,11 +2766,13 @@ export const Menu = Html.component({
     ClickedSubmenuTrigger: ($, { pointerType }) => pressTrigger($, methodOf(pointerType), "submenu", null),
     PressedSubmenuTriggerKey: ($, { key }) => {
       const parent = parentOf($)
-      if ($.props.open || parent === undefined || disabledOf($)) return $.model
+      if (parent === undefined || disabledOf($)) return $.model
       const reason = key === keys(parent.orientation, parent.rtl).open
         ? "list-navigation"
         : "trigger-press"
-      return open($.model, $, reason, "keyboard", "submenu", null)
+      return $.props.open
+        ? enterSubmenu($, reason)
+        : open($.model, $, reason, "keyboard", "submenu", null)
     },
     PressedKey: ($, { action, key }) => pressKey($.model, $, key, action),
     ReleasedSpace: ($, { action }) => {
@@ -3117,7 +3159,10 @@ export const Menu = Html.component({
           .on("blur", MenuMessage.BlurredTrigger())
           .on(
             "keydown",
-            ({ composing, key: pressed }) => composing ? undefined : triggerKey(pressed, key, triggerId),
+            ({ alt, composing, ctrl, key: pressed, meta }) =>
+              composing || alt || ctrl || meta
+                ? undefined
+                : triggerKey(pressed, key, triggerId),
             {
               preventDefault: true
             }
@@ -3235,8 +3280,8 @@ export const Menu = Html.component({
       )
         .on(
           "keydown",
-          ({ composing, key }) =>
-            !composing &&
+          ({ alt, composing, ctrl, key, meta }) =>
+            !composing && !alt && !ctrl && !meta &&
               (key === parentKeys.open || key === "Enter" || key === " ")
               ? MenuMessage.PressedSubmenuTriggerKey({ key })
               : undefined,
@@ -3313,6 +3358,7 @@ export const Menu = Html.component({
             ? itemId(highlighted)
             : null,
           scroll: model.activeByKey,
+          focus: model.focus,
           pressing: model.pressing,
           finalFocus: props.finalFocus !== false,
           focusLeft: model.focusLeft,
@@ -3344,9 +3390,10 @@ export const Menu = Html.component({
     const keyMessage = (action: ItemAction | null) => (event: Html.KeyPayload) =>
       event.composing || (event.key === "Enter" && action?.kind === "link")
         ? undefined
-        : event.key.startsWith("Arrow") || event.key === "Home" ||
-            event.key === "End" || event.key === "Enter" ||
-            event.key === "Escape" || Typeahead.isPrintable(event)
+        : !event.alt && !event.ctrl && !event.meta &&
+            (event.key.startsWith("Arrow") || event.key === "Home" ||
+              event.key === "End" || event.key === "Enter" ||
+              event.key === "Escape" || Typeahead.isPrintable(event))
         ? MenuMessage.PressedKey({ key: event.key, action })
         : undefined
 
@@ -3441,11 +3488,14 @@ export const Menu = Html.component({
         hidden: flag(!shownItem),
         "data-menu-item": value
       })
-      const own = onHover(
-        checks ? checkedAttrs(attrs, item.checked === true) : attrs,
-        () => hovers && !active ? MenuMessage.EnteredItem({ value }) : undefined,
-        () => hovers ? MenuMessage.LeftItem() : undefined
-      )
+      const base = checks ? checkedAttrs(attrs, item.checked === true) : attrs
+      const own = (hovers
+        ? onHover(
+          base,
+          () => active ? undefined : MenuMessage.EnteredItem({ value }),
+          MenuMessage.LeftItem()
+        )
+        : base)
         .on("mousedown", MenuMessage.PressedItem())
         .on(
           "mouseup",
@@ -3592,12 +3642,9 @@ export const Menu = Html.component({
         .disabled(disabled)
         .on("input", ({ value }) => MenuMessage.ChangedInput({ value }))
         .on("keydown", ({ alt, composing, ctrl, key, meta, shift }) =>
-          composing
+          composing || alt || ctrl || meta
             ? undefined
-            : MenuMessage.PressedInputKey({
-              key,
-              modified: alt || ctrl || meta || shift
-            }))
+            : MenuMessage.PressedInputKey({ key, modified: shift }))
         .on("mousedown", MenuMessage.PressedInput())
         .on("focus", MenuMessage.FocusedInput())
         .on("blur", MenuMessage.BlurredInput())

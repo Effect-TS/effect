@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Combobox, Dialog, Field } from "effect/ui/kit"
-import { byId, click, container, holdExits, inIframe, popovers, press, tick } from "./utils/document.ts"
+import { byId, click, container, holdExits, inIframe, mouse, popovers, press, tick } from "./utils/document.ts"
 
 type Rect = {
   readonly x: number
@@ -320,6 +320,7 @@ const mousedown = (target: Element) => {
   target.dispatchEvent(event)
   return event
 }
+const highlighted = () => document.getElementById(input().getAttribute("aria-activedescendant") ?? "")?.dataset.testid
 const type = (value: string) => {
   const target = input()
   target.focus()
@@ -523,6 +524,10 @@ describe("Combobox in a document", { concurrent: false }, () => {
       keydown(input(), "ArrowLeft")
       yield* tick
       assert.strictEqual(document.activeElement, item("chip-grape"))
+      assert.isFalse(
+        keydown(item("chip-grape"), "ArrowLeft", { altKey: true })
+          .defaultPrevented
+      )
       keydown(item("chip-grape"), "ArrowLeft")
       assert.strictEqual(document.activeElement, item("chip-banana"))
       // A stylesheet alone turning the chips right-to-left applies at once.
@@ -555,10 +560,6 @@ describe("Combobox in a document", { concurrent: false }, () => {
       input().focus()
       keydown(input(), "ArrowDown")
       yield* tick
-      const highlighted = () =>
-        document.getElementById(
-          input().getAttribute("aria-activedescendant") ?? ""
-        )?.dataset.testid
       assert.strictEqual(highlighted(), "apple")
       byId("field").style.direction = "rtl"
       yield* tick
@@ -744,5 +745,58 @@ describe("Combobox in a document", { concurrent: false }, () => {
         "RequestedClose escape-key",
         "RequestedInputValue \"\" input-clear"
       ])
+    }).pipe(Effect.scoped))
+
+  for (const inline of [false, true]) {
+    it.effect(`${inline ? "inline" : "popup"}: a still pointer leaves the keyboard highlight alone, and moving it highlights the item under it`, () =>
+      Effect.gen(function*() {
+        yield* mountPage({ inline })
+        input().focus()
+        keydown(input(), "ArrowDown")
+        yield* tick
+        // Simulate the list appearing under a stationary pointer, including
+        // a pointermove at unchanged coordinates.
+        mouse(item("apricot"), "mouseover", 0, 20)
+        mouse(item("apricot"), "mouseenter", 0, 20)
+        mouse(item("apricot"), "mousemove", 0, 20)
+        yield* tick
+        assert.strictEqual(highlighted(), "apple")
+        // Simulate scrolling the highlighted item out from under the pointer.
+        keydown(input(), "ArrowDown")
+        yield* tick
+        mouse(item("apricot"), "mouseleave", 0, 20)
+        mouse(item("grape"), "mouseover", 0, 20)
+        mouse(item("grape"), "mouseenter", 0, 20)
+        yield* tick
+        assert.strictEqual(highlighted(), "apricot")
+        mouse(item("grape"), "mousemove", 0, 24)
+        yield* tick
+        assert.strictEqual(highlighted(), "grape")
+        type("a")
+        yield* tick
+        assert.isUndefined(highlighted())
+        mouse(item("grape"), "mousemove", 0, 28)
+        yield* tick
+        assert.strictEqual(highlighted(), "grape")
+      }).pipe(Effect.scoped))
+  }
+
+  it.effect("with the input in the popup, moving over the input leaves the list under keyboard control", () =>
+    Effect.gen(function*() {
+      yield* mountPage({ inputInPopup: true })
+      byId("trigger").focus()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      mouse(input(), "mouseover", 0, 10)
+      mouse(input(), "mousemove", 0, 14)
+      yield* tick
+      mouse(item("banana"), "mouseover", 0, 20)
+      mouse(item("banana"), "mouseenter", 0, 20)
+      yield* tick
+      assert.strictEqual(highlighted(), "apple")
+      mouse(item("banana"), "mousemove", 0, 24)
+      yield* tick
+      assert.strictEqual(highlighted(), "banana")
     }).pipe(Effect.scoped))
 })

@@ -122,7 +122,9 @@ export type VirtualListProps = typeof VirtualListProps.Type
  * The events of `VirtualList`, as `Virtualizer.Events` describes them. The
  * list is at its start while the scroll offset is within a point of 0, and at
  * its end while the content's end is within the `followEnd` threshold of the
- * viewport's, or a point.
+ * viewport's, or a point. Without `trackScroll`, `offset` and `firstOffset`
+ * are as of the last scroll that changed the visible items or an edge, also
+ * when `scrolling` turns `false`.
  *
  * @stability experimental
  * @category models
@@ -448,6 +450,7 @@ const scrolling = (
       offset: model.offset,
       height: model.height,
       length: model.length,
+      anchor: model.position,
       scrolling: on
     })
   )

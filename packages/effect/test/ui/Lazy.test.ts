@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Component, type MessageLog, UiSchema } from "effect/ui"
+import { Component, type MessageLog, Mount, Renderer, UiSchema } from "effect/ui"
 import { HtmlServer } from "effect/ui/html"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 import { Frame } from "./fixtures/prefetch.ts"
@@ -350,12 +350,71 @@ describe("Component.lazy", () => {
       assert.strictEqual(root.text(), "app:page:a")
     })))
 
+  it.effect("starts a loaded child's mounts once its nodes are placed", () => {
+    let placed: boolean | undefined
+    const Probe = Mount.make("Probe", {}, (node) =>
+      Effect.sync(() => {
+        placed = (node as TestHost.TestElement).parent !== undefined
+        return Component.noop
+      }))
+    const Field = Component.define({ name: "Field", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("input").onMount(Probe())
+    })
+    const LazyField = Component.lazy("LazyField", () => later(Field))
+    const App = Component.define({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("p", LazyField(h, {}))
+    })
+    return Effect.gen(function*() {
+      yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.isTrue(placed)
+    }).pipe(
+      Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
+      provideHost
+    )
+  })
+
   it.effect("the server waits for the load and renders the component", () =>
     Effect.gen(function*() {
       const LazyPage = Component.lazy("LazyPage", () => later(Page))
       const rendered = yield* HtmlServer.renderToHtml(makeApp(LazyPage), {})
       assert.include(rendered.html, "page:a")
     }))
+
+  it.effect("a loaded child's beforeCommit mount starts on a node in the document", () => {
+    const tops: Array<TestHost.TestNode> = []
+    const Track = Mount.make("Track", { args: {}, beforeCommit: true }, (node: unknown) =>
+      Effect.sync(() => {
+        let top = node as TestHost.TestNode
+        while (top.parent !== undefined) top = top.parent
+        tops.push(top)
+        return Component.noop
+      }))
+    const Tracked = Component.define({ name: "Tracked", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("p").onMount(Track())
+    })
+    const LazyTracked = Component.lazy("LazyTracked", () => later(Tracked))
+    const App = Component.define({ name: "App", model: Schema.Null, message: Schema.Never }).make({
+      init: () => null,
+      update: ($) => $.model,
+      view: (h) => h.el("div", LazyTracked(h, {}))
+    })
+    return Effect.gen(function*() {
+      const root = yield* TestHost.mount(App, {})
+      yield* TestHost.settle
+      assert.strictEqual(tops.length, 1)
+      assert.strictEqual(tops[0], root.container)
+    }).pipe(
+      Effect.provide(Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })),
+      provideHost
+    )
+  })
 
   it("a Scene names the child by the lazy component", () => {
     const LazyPage = Component.lazy("LazyPage", () => later(Page))

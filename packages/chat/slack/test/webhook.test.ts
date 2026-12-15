@@ -68,7 +68,7 @@ const handle = Effect.fnUntraced(function*(
     verify,
     appId,
     teamId: team,
-    botUserId: Effect.succeed(botUserId),
+    identity: Effect.succeed({ botUserId }),
     handle: (event) => Effect.sync(() => void events.push(event)),
     deadline: Duration.seconds(2),
     maxBodySize: ByteSize.mebibytes(1),
@@ -135,7 +135,7 @@ describe("webhook", () => {
   it.live("503 so Slack retries: no bot user, NotAccepted, past the deadline", () =>
     Effect.gen(function*() {
       const web = Effect.promise(() => request(JSON.stringify(message)))
-      const noBot = yield* handle({ botUserId: Effect.fail(unavailable) }, yield* web)
+      const noBot = yield* handle({ identity: Effect.fail(unavailable) }, yield* web)
       const refused = yield* handle({ handle: () => Effect.fail(new NotAccepted()) }, yield* web)
       const slow = yield* handle({ handle: () => Effect.never, deadline: Duration.millis(20) }, yield* web)
       assert.deepStrictEqual([noBot, refused, slow].map(({ status }) => status), [503, 503, 503])
@@ -145,7 +145,7 @@ describe("webhook", () => {
   it.live("the deadline covers the bot user lookup", () =>
     Effect.gen(function*() {
       const slowBot = yield* handle(
-        { botUserId: Effect.never, deadline: Duration.millis(20) },
+        { identity: Effect.never, deadline: Duration.millis(20) },
         yield* Effect.promise(() => request(JSON.stringify(message)))
       )
       assert.strictEqual(slowBot.status, 503)

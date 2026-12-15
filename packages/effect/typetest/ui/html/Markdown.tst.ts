@@ -1,6 +1,6 @@
-import { Context, type Effect, Schema } from "effect"
+import { Context, Effect, type Option, type Result, Schema } from "effect"
 import type { Component, View } from "effect/ui"
-import { Html, Markdown } from "effect/ui/html"
+import { Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { describe, expect, it } from "tstyche"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()(
@@ -104,6 +104,45 @@ describe("Markdown.islandsFor", () => {
   it("lets inline islands need the services named in explicit type arguments", () => {
     expect(Markdown.view<never, Clock>).type.toBeCallableWith(h, document, {
       inlineIslands: Markdown.islandsFor({ Seen: Schema.Struct({}) }, { Seen: () => clockChild })
+    })
+  })
+})
+
+describe("MarkdownParser types", () => {
+  const Page = Schema.Struct({
+    title: Schema.String,
+    order: Schema.NumberFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed("0"))),
+    subtitle: Schema.optionalKey(Schema.String)
+  })
+
+  it("infers strict Result and decoded frontmatter types, defaults to Option<never>, and rejects invalid schemas", () => {
+    type Strict<A> = Result.Result<MarkdownParser.Parsed<A>, MarkdownParser.ParseError>
+    const maybePage = Page as typeof Page | undefined
+    const options: MarkdownParser.Options = { frontmatter: Page }
+    const lenient: MarkdownParser.LenientParsed = MarkdownParser.parseMarkdownLenient("", { frontmatter: Page })
+
+    expect(MarkdownParser.parseMarkdown("", options))
+      .type.toBe<Result.Result<Markdown.Document, MarkdownParser.ParseError>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: Page }))
+      .type.toBe<Strict<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownLenient("", { frontmatter: Page }).frontmatter)
+      .type.toBe<Option.Option<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", { frontmatter: maybePage }))
+      .type.toBe<Strict<Schema.Schema.Type<typeof Page>>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("")).type.toBe<Strict<never>>()
+    expect(MarkdownParser.parseMarkdownLenient("", {}).frontmatter).type.toBe<Option.Option<never>>()
+    expect(MarkdownParser.parseMarkdownWithFrontmatter("", options)).type.toBeAssignableTo<Strict<unknown>>()
+    expect(lenient.frontmatter).type.toBe<Option.Option<unknown>>()
+
+    expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
+      frontmatter: Schema.Record(Schema.String, Schema.String)
+    })
+    expect(MarkdownParser.parseMarkdownWithFrontmatter).type.not.toBeCallableWith("", {
+      frontmatter: Schema.Struct({
+        title: Schema.String.pipe(
+          Schema.withDecodingDefaultKey(Clock.use((clock) => Effect.map(clock.now, String)))
+        )
+      })
     })
   })
 })

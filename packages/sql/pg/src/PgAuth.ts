@@ -153,6 +153,20 @@ export interface ScramFinal {
 }
 
 /**
+ * Derived SCRAM-SHA-256 salted password paired with the server salt and
+ * iteration count that produced it.
+ *
+ * @stability unstable
+ * @category SCRAM
+ * @since 4.0.0
+ */
+export interface ScramSaltedPassword {
+  readonly salt: string
+  readonly iterations: number
+  readonly bytes: Uint8Array
+}
+
+/**
  * The SCRAM exchange state.
  *
  * @stability unstable
@@ -238,8 +252,13 @@ export const scramInit = (options: {
  */
 const scramContinueUnsafe = (
   state: ScramFirst,
-  challenge: Uint8Array
-): { readonly state: ScramFinal; readonly response: Uint8Array } => {
+  challenge: Uint8Array,
+  cached?: ScramSaltedPassword | undefined
+): {
+  readonly state: ScramFinal
+  readonly response: Uint8Array
+  readonly saltedPassword: ScramSaltedPassword
+} => {
   const serverFirstMessage = decodeUtf8(challenge, "the SCRAM server-first-message")
   const attributes = parseAttributes(serverFirstMessage)
   const nonce = attribute(attributes, "r")
@@ -261,29 +280,45 @@ const scramContinueUnsafe = (
     return fail(`Invalid SCRAM iteration count: ${iterationText}`)
   }
 
-  const saltedPassword = bytesOf(
-    pbkdf2Sync(textEncoder.encode(state.password), salt, iterations, 32, "sha256")
-  )
-  const clientKey = hmacSha256(saltedPassword, textEncoder.encode("Client Key"))
+  const saltedPassword: ScramSaltedPassword = cached !== undefined &&
+      cached.salt === saltText &&
+      cached.iterations === iterations
+    ? cached
+    : {
+      salt: saltText,
+      iterations,
+      bytes: bytesOf(pbkdf2Sync(textEncoder.encode(state.password), salt, iterations, 32, "sha256"))
+    }
+  const clientKey = hmacSha256(saltedPassword.bytes, textEncoder.encode("Client Key"))
   const storedKey = sha256(clientKey)
   const clientFinalMessageWithoutProof = `c=${CHANNEL_BINDING},r=${nonce}`
   const authMessage = textEncoder.encode(
     `${state.clientFirstMessageBare},${serverFirstMessage},${clientFinalMessageWithoutProof}`
   )
   const clientProof = xor(clientKey, hmacSha256(storedKey, authMessage))
-  const serverKey = hmacSha256(saltedPassword, textEncoder.encode("Server Key"))
+  const serverKey = hmacSha256(saltedPassword.bytes, textEncoder.encode("Server Key"))
 
   return {
     state: {
       _tag: "ScramFinal",
       serverSignature: hmacSha256(serverKey, authMessage)
     },
-    response: textEncoder.encode(`${clientFinalMessageWithoutProof},p=${toBase64(clientProof)}`)
+    response: textEncoder.encode(`${clientFinalMessageWithoutProof},p=${toBase64(clientProof)}`),
+    saltedPassword
   }
 }
 
 /**
  * Processes the server's SCRAM challenge and creates the client proof.
+ *
+ * **Details**
+ *
+ * Reuses `saltedPassword` when its base64 salt and iteration count match the
+ * server's challenge; otherwise derives a new value with PBKDF2. Returns the
+ * salted password used for this exchange.
+ *
+ * Any supplied `saltedPassword` must be derived from `state.password`.
+ * This function checks only the salt and iteration count, not the password.
  *
  * @stability unstable
  * @category SCRAM
@@ -291,9 +326,16 @@ const scramContinueUnsafe = (
  */
 export const scramContinue = (
   state: ScramFirst,
-  challenge: Uint8Array
-): Result.Result<{ readonly state: ScramFinal; readonly response: Uint8Array }, AuthError> =>
-  result(() => scramContinueUnsafe(state, challenge))
+  challenge: Uint8Array,
+  saltedPassword?: ScramSaltedPassword | undefined
+): Result.Result<
+  {
+    readonly state: ScramFinal
+    readonly response: Uint8Array
+    readonly saltedPassword: ScramSaltedPassword
+  },
+  AuthError
+> => result(() => scramContinueUnsafe(state, challenge, saltedPassword))
 
 /**
  * Verifies the server signature carried by `AuthenticationSASLFinal`. Returns

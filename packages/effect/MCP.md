@@ -82,8 +82,8 @@ registered before the server reads its first request. Each registration layer re
 version. Its ordered, non-empty `protocols` declaration names implemented protocol adapters rather
 than arbitrary version strings. This release supports `McpProtocol.v2024_11_05`,
 `McpProtocol.v2025_03_26`, `McpProtocol.v2025_06_18`, `McpProtocol.v2025_11_25`, and
-`McpProtocol.v2026_07_28`. Both `layerStdio` and `layerHttp` support all five adapters;
-`layerHttpRequestScoped` supports only the stateless `v2026_07_28` adapter.
+`McpProtocol.v2026_07_28`. `layerStdio`, `layerHttp`, and `layerHttpRequestScoped` support all
+five adapters; `layerHttpRequestScoped` serves the legacy adapters without sessions.
 The `v2024_11_05` adapter implements that revision's RPC schemas and stdio framing, including its
 batch policy. It does not implement the historical two-endpoint HTTP+SSE transport.
 `McpServer.layerHttp` instead offers the 2024 RPC schema through the same single-endpoint HTTP
@@ -100,6 +100,13 @@ the least recently used idle sessions to make room; requests with evicted ids re
 Active POSTs protect their sessions until the response stream ends, including initialize responses.
 If no idle sessions remain, initialization can exceed the limit. Later `initialize` calls trim the
 surplus as sessions become idle.
+
+When consecutive POSTs can reach different processes, such as on serverless hosts or behind a load
+balancer without sticky sessions, pass `sessionMode: "stateless"` to `layerHttp`. Legacy clients
+then get no `Mcp-Session-Id`, and each later POST is served from its `MCP-Protocol-Version` header
+(`2025-03-26` when absent) with empty client capabilities. Logging, list-change notifications,
+resource subscriptions, and legacy reverse requests are unavailable. `layerHttpRequestScoped`
+always serves legacy adapters this way.
 
 ## Resources
 

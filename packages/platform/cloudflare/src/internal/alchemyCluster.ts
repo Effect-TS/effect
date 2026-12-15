@@ -28,6 +28,7 @@ export interface ClusterHandleOptions {
   readonly layer: Layer.Layer<never, any, any>
   readonly env: Record<string, unknown>
   readonly keepAliveHeartbeat?: Duration.Input | undefined
+  readonly durableObjectSqlClient?: CloudflareCluster.LayerOptions["durableObjectSqlClient"]
   readonly jurisdiction?: DurableObjectJurisdiction | undefined
 }
 
@@ -63,7 +64,8 @@ export const makeClusterHandle = Effect.fnUntraced(function*(options: ClusterHan
         workflowNamespace,
         queueNamespace,
         singletonNamespace,
-        keepAliveHeartbeat: options.keepAliveHeartbeat
+        keepAliveHeartbeat: options.keepAliveHeartbeat,
+        durableObjectSqlClient: options.durableObjectSqlClient
       }))
     ),
     scope

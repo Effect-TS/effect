@@ -18,9 +18,9 @@ import {
   combine as combineDataFirst,
   getAllObjectKeys,
   hashCache,
-  isDomReference,
   mix,
   objectKind,
+  opaqueKey,
   toBytes
 } from "./internal/equal.ts"
 import { hasProperty } from "./internal/predicate.ts"
@@ -92,8 +92,9 @@ export interface Hash {
  * This function can hash primitives (numbers, strings, booleans, etc.) as well as
  * objects, arrays, and other complex data structures. It automatically handles
  * different types and provides a consistent hash value for equivalent inputs.
- * Functions, DOM nodes, and DOM ranges without a `Hash` implementation hash by
- * reference.
+ * Functions, DOM nodes, DOM ranges, `Headers`, and `FormData` without a `Hash`
+ * implementation hash by reference; `URLSearchParams` hash by their string
+ * serialization.
  *
  * **Gotchas**
  *
@@ -168,7 +169,8 @@ export const hash: <A>(self: A) => number = <A>(self: A) => {
           } else if (kind === 4) {
             h = hashUnordered(setSeed, self as any as Set<unknown>, hashSetElement)
           } else {
-            h = isDomReference(self) ? random(self) : structure(self)
+            const key = opaqueKey(self)
+            h = typeof key === "string" ? string(key) : key ? random(self) : structure(self)
           }
         } finally {
           visitedObjects.delete(self)

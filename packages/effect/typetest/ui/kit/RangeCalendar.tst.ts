@@ -47,7 +47,7 @@ describe("RangeCalendar", () => {
 
   it("emits an ordered Utc range, and its range parts return the builder they were given", () => {
     const child = RangeCalendar(h, {
-      props: { value: { start: zoned, end: utc }, month: utc, today: zoned },
+      props: { value: { start: zoned, end: utc }, month: utc, today: zoned, unavailable: [utc] },
       onEmit: {
         Picked: (event) => {
           expect(event).type.toBe<
@@ -67,8 +67,7 @@ describe("RangeCalendar", () => {
         >()
         const day = month.day({
           element: h.button.onMount(NeedsClock()),
-          date: utc,
-          unavailable: true
+          date: utc
         })
         expect(day).type.toBe<Button<Clock>>()
         return rangeCalendar.root(h.div).children(day)

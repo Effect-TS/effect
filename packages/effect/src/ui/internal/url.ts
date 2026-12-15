@@ -68,10 +68,24 @@ export const withPairs = (url: string, pairs: ReadonlyArray<string>): string =>
     ? url
     : `${url}${url.includes("?") ? "&" : "?"}${pairs.join("&")}`
 
+// URL parsers can strip trailing spaces before resolving dot segments.
+// oxlint-disable-next-line no-control-regex
+const unsafeSegment = /^(?:\.|%2e){1,2}$|[\u0000-\u001f\\?#]| $/i
+
 /**
- * The URL a resolved one is replaced with, on the server and in the Router: a redirect or a
- * trailing slash becomes the printed route, and search params dropped as invalid are removed, the
- * others kept as written. Anything else keeps its URL.
+ * Checks whether a segment can appear unescaped in a route template or base path.
+ *
+ * @internal
+ */
+export const isSafePathSegment = (segment: string): boolean => segment !== "" && !unsafeSegment.test(segment)
+
+const isSafeLocalPath = (path: string): boolean =>
+  path.startsWith("/") && !path.startsWith("//") &&
+  !path.slice(1).split("/").some((segment) => unsafeSegment.test(segment))
+
+/**
+ * Prints redirected routes. Otherwise, replaces unsafe paths and removes invalid search
+ * parameters, preserving the remaining URL text.
  *
  * @internal
  */
@@ -82,9 +96,11 @@ export const canonical = (
 ): string => {
   if (resolved.redirected) return routes.print(resolved.route)
   const at = url.indexOf("?")
-  if (at < 0 || resolved.invalid.length === 0) return url
-  return withPairs(
-    url.slice(0, at),
-    pairsWithout(url, new Set(resolved.invalid))
-  )
+  const path = at < 0 ? url : url.slice(0, at)
+  const safePath = url.startsWith("#") || isSafeLocalPath(path)
+    ? path
+    : routes.printPath(resolved.route)
+  return at < 0 || resolved.invalid.length === 0
+    ? safePath + url.slice(path.length)
+    : withPairs(safePath, pairsWithout(url, new Set(resolved.invalid)))
 }

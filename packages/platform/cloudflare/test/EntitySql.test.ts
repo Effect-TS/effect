@@ -7,7 +7,7 @@ import { makeEntityManager } from "@effect/platform-cloudflare/internal/entityRu
 import { ensureEntityStorage } from "@effect/platform-cloudflare/internal/entityStorage"
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Schema, Scope } from "effect"
+import { Cause, Context, Effect, Exit, Schema, Scope, String } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Rpc } from "effect/rpc"
@@ -55,8 +55,8 @@ const registration: EntityRegistration = {
           return payload.ids.length
         })).pipe(Effect.catchTag("SqlError", Effect.die)),
       List: () =>
-        sql<{ readonly id: string }>`SELECT id FROM notes ORDER BY id`.pipe(
-          Effect.map((rows) => rows.map((row) => row.id)),
+        sql<{ readonly noteId: string }>`SELECT id AS note_id FROM notes ORDER BY id`.pipe(
+          Effect.map((rows) => rows.map((row) => row.noteId)),
           Effect.orDie
         ),
       Audit: ({ payload }) =>
@@ -67,7 +67,10 @@ const registration: EntityRegistration = {
     })
   }).pipe(Effect.orDie) as unknown as EntityRegistration["build"],
   options: undefined,
-  context: Context.make(SqlClient.SqlClient, appSql)
+  context: Context.make(SqlClient.SqlClient, appSql),
+  durableObjectSqlClient: {
+    transformResultNames: String.snakeToCamel
+  }
 }
 
 const addressFor = (entityId: string) =>
@@ -78,7 +81,7 @@ const addressFor = (entityId: string) =>
   })
 
 let requestCount = 0
-const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${String(requestCount++).padStart(12, "0")}`
+const nextRequestId = () => `0198bd72-6a80-72f1-8d87-${`${requestCount++}`.padStart(12, "0")}`
 
 const makeNotes = Effect.fnUntraced(function*(entityId: string) {
   const database = yield* Effect.acquireRelease(

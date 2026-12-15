@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `713030eef4e7151d84fde7cdd122917988b2bae9` (`713030eef4e7151d84fde7cdd122917988b2bae9`)
+Head: `0029d511f3135e7c5f35d574de0b8efd325fcb48` (`0029d511f3135e7c5f35d574de0b8efd325fcb48`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -5818,7 +5818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.UnclusteredFlag` -> `none`: The public cluster error was removed.
 
-- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError.
+- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1.
 
 - `ValidationError.ValidationError.Proto` -> `none`: V4 errors are schema-backed classes and expose no shared public prototype type.
 
@@ -7612,6 +7612,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `HttpServerResponse.fileWeb` -> `HttpServerResponse.fileWeb`: Web File offset, bytesToRead, and chunkSize options use number, unlike path-backed ByteSize.Input ranges.
 
+- `HttpServerResponse.fromWeb` -> `HttpServerResponse.fromWeb`: Retained; Set-Cookie headers become Cookies and Web bodies become stream bodies by default. Pass `{ raw: true }` to forward the ReadableStream unchanged.
+
 - `HttpServerResponse.isServerResponse` -> `HttpServerResponse.isHttpServerResponse`: Renamed.
 
 - `HttpServerResponse.redirect` -> `HttpServerResponse.redirect`: Retained, but its options no longer accept contentType because a redirect has no body.
@@ -8156,6 +8158,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layerProtocolHttpRouter` -> `effect/rpc/RpcServer#layerProtocolHttp`: The separate layer-router variant was unified with layerProtocolHttp.
 
+- `RpcServer.layerProtocolSocketServer` -> `RpcServer.layerProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.layerProtocolWebsocketRouter` -> `effect/rpc/RpcServer#layerProtocolWebsocket`: Renamed after the HTTP router services were unified.
@@ -8166,13 +8170,15 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolHttpRouter` -> `effect/rpc/RpcServer#makeProtocolHttp`: The separate router constructor was unified with makeProtocolHttp.
 
+- `RpcServer.makeProtocolSocketServer` -> `RpcServer.makeProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
 - `RpcServer.makeProtocolWithHttpApp` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffect`: HttpApp became HttpEffect; the result contains protocol and httpEffect.
 
-- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect; the result contains the WebSocket protocol and upgrade effect.
+- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect, and it is now a function: call it with no arguments, or pass `{ idleTimeout }`. The result contains the WebSocket protocol and upgrade effect.
 
 - `RpcServer.toHttpApp` -> `effect/rpc/RpcServer#toHttpEffect`: Renamed for the v4 HTTP effect model; it starts the RPC server and returns the request effect.
 
@@ -11466,7 +11472,7 @@ FastCheck.uuid({ version: 4 })
 
 - `Fiber.done` -> `Effect.runFork`: Exit is an Effect in v4, so pass the Exit to Effect.runFork when a completed Fiber handle is required.
 
-- `Fiber.dumpAll` -> `none`: Fiber dump and global diagnostic APIs were removed; retain explicit fibers and inspect id and pollUnsafe where needed.
+- `Fiber.dumpAll` -> `none`: Fiber dumps were removed. Read `id` and `pollUnsafe()` on fiber handles you keep, including finished ones. For live wait diagnostics, install the experimental `FiberDiagnostics` Supervisor before starting the work and call `FiberDiagnostics.snapshot`; it lists only live fibers.
 
 - `Fiber.fail` -> `Effect.runFork(Effect.fail(error))`: Synthetic Fiber constructors were removed; run the corresponding Effect when a Fiber handle is required.
 
@@ -16538,9 +16544,9 @@ switch (strategy) {
 
 - `Supervisor.none` -> `undefined`: There is no no-op Supervisor: `undefined` means none. Provide `undefined` to `Supervisor.Supervisor` to opt a region's forks out.
 
-- `Supervisor.track` -> `none`: There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor` (holding them weakly if they may block forever), or use `FiberSet` for fibers you fork yourself.
+- `Supervisor.track` -> `FiberDiagnostics.make`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshot`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
-- `Supervisor.unsafeTrack` -> `none`: There is no built-in tracking Supervisor. Keep a `Set` of fibers in `onStart`/`onEnd` of a `Supervisor.Supervisor`, or use `FiberSet` for fibers you fork yourself.
+- `Supervisor.unsafeTrack` -> `FiberDiagnostics.makeUnsafe`: Read the experimental `FiberDiagnostics` Supervisor with `FiberDiagnostics.snapshotUnsafe`; it holds live fibers until they end. Use `FiberSet` for fibers you fork yourself.
 
 ### `effect/Symbol`
 

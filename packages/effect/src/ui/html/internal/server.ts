@@ -111,7 +111,8 @@ const escapeText = (text: string): string =>
     ? text.replace(/[&<>]/g, (char) => char === "&" ? "&amp;" : char === "<" ? "&lt;" : "&gt;")
     : text
 
-const escapeAttribute = (value: string): string =>
+/** @internal */
+export const escapeAttribute = (value: string): string =>
   attributeSpecial.test(value)
     ? value.replace(
       /[&"<>]/g,
@@ -134,10 +135,10 @@ const escapeAttribute = (value: string): string =>
 const elementAttributes = (
   tag: string,
   attrs: Readonly<Record<string, string>>,
-  props: Readonly<Record<string, unknown>>
+  props: Readonly<Record<string, unknown>>,
+  svg: boolean
 ): Map<string, string> => {
   const out = new Map<string, string>()
-  const svg = elements.svgTagSet.has(tag)
   for (const [name, value] of Object.entries(attrs)) {
     const normalized = elements.attributeName(name, svg)
     if (normalized === undefined) continue
@@ -196,7 +197,8 @@ const textContent = (tag: string, text: string): string => {
 const plainAttributes = (
   tag: string,
   attrs: Readonly<Record<string, string>>,
-  props: Readonly<Record<string, unknown>>
+  props: Readonly<Record<string, unknown>>,
+  svg: boolean
 ): string | undefined => {
   if (props !== View.noFields) {
     for (const _ in props) return undefined
@@ -205,12 +207,7 @@ const plainAttributes = (
   if (attrs === View.noFields) return ""
   let out = ""
   for (const name in attrs) {
-    if (elements.attributeName(name, false) !== name) {
-      if (
-        !elements.svgTagSet.has(tag) ||
-        elements.attributeName(name, true) !== name
-      ) return undefined
-    }
+    if (elements.attributeName(name, svg) !== name) return undefined
     const value = attrs[name]!
     if (url.blockedAttribute(tag, name, value)) continue
     out += value === "" ? ` ${name}` : ` ${name}="${escapeAttribute(value)}"`
@@ -334,9 +331,10 @@ const write = (tape: ReadonlyArray<any>): string => {
         const name = elements.asciiLower(tag)
         const namespace = namespaceOf(content, name)
         content = namespace === HtmlContent ? HtmlContent : foreignContent(namespace, name, attrs)
-        const plain = plainAttributes(tag, attrs, props)
+        const svg = namespace === SvgContent
+        const plain = plainAttributes(tag, attrs, props, svg)
         if (namespace !== HtmlContent || (selectValue === undefined && !framed.has(tag))) {
-          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props))}>`
+          out += `<${tag}${plain ?? written(elementAttributes(tag, attrs, props, svg))}>`
           // Read for nothing: every element's `value` is read once, whether or not its tag writes it.
           void props.value
           break
@@ -345,7 +343,7 @@ const write = (tape: ReadonlyArray<any>): string => {
         let option: Map<string, string> | undefined
         if (plain !== undefined) out += `${plain}>`
         else {
-          const attributes = elementAttributes(tag, attrs, props)
+          const attributes = elementAttributes(tag, attrs, props, svg)
           if (
             tag === "option" && selectValue !== undefined &&
             !Object.hasOwn(props, "selected")
@@ -469,12 +467,14 @@ export const htmlHead = (head: unknown): Head.HtmlHead => {
 }
 
 /** @internal */
-export const headTags = (head: Head.HtmlHead): string => {
+export const headTags = (head: Head.HtmlHead, nonce?: string | undefined): string => {
   let out = head.title === undefined
     ? ""
     : `<title ${Head.marker}>${escapeText(head.title)}</title>`
   for (const entry of head.meta) out += tag("meta", Head.attributes(entry))
   for (const entry of head.links) out += tag("link", Head.attributes(entry))
+  const styleTag = tag("style", nonce ? [["nonce", nonce]] : [])
+  for (const entry of head.styles) out += `${styleTag}${headAttributes.styleText(entry.css)}</style>`
   // The JSON is canonical, with `<` escaped, so it can't end the script.
   for (const entry of head.jsonLd) {
     out += `${tag("script", [["type", "application/ld+json"]])}${entry.json}</script>`

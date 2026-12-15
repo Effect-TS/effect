@@ -9077,7 +9077,7 @@ export const withSpan: {
   <Args extends ReadonlyArray<any>>(
     name: string,
     options?:
-      | SpanOptionsNoTrace
+      | SpanOptions
       | ((...args: NoInfer<Args>) => SpanOptionsNoTrace)
       | undefined,
     traceOptions?: TraceOptions | undefined

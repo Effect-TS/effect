@@ -482,47 +482,36 @@ const measure = (node: HTMLElement, report: Report) => {
   }
 }
 
-// Once the finite animations the ending style starts have run, or at once
-// without any. It waits until interrupted, not while connected, so a host
-// detached for a moment doesn't strand the toast.
-const exited = (node: HTMLElement) =>
-  Stream.fromEffect(Effect.callback<Tracked>((resume, signal) => {
-    const frame = frameOf(node.ownerDocument.defaultView)
-    frame(() =>
-      whenFinished(
-        () => [node],
-        frame,
-        () => !signal.aborted,
-        () => resume(Effect.succeed({ _tag: "FinishedExit" }))
-      )
-    )
-  }))
-
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
 // Restarting cuts off a swipe without reporting it; clear `data-swiping` here.
-const follow = (node: HTMLElement, options: SwipeOptions) =>
-  Stream.callback<Tracked>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
-        node.style.removeProperty(movementX)
-        node.style.removeProperty(movementY)
-        node.removeAttribute("data-swipe-direction")
-        if (node.hasAttribute("data-swiping")) {
-          report({ _tag: "EndedSwipe", dismissed: false })
-        }
-        const unmeasure = measure(node, report)
-        const unswipe = swipe(node, movementX, movementY, report, options)
-        return () => {
-          unmeasure()
-          unswipe()
-        }
-      }),
-      (stop) => Effect.sync(stop)
-    )
-  )
+const follow = (node: HTMLElement, options: SwipeOptions, report: Report) => {
+  node.style.removeProperty(movementX)
+  node.style.removeProperty(movementY)
+  node.removeAttribute("data-swipe-direction")
+  if (node.hasAttribute("data-swiping")) {
+    report({ _tag: "EndedSwipe", dismissed: false })
+  }
+  const unmeasure = measure(node, report)
+  const unswipe = swipe(node, movementX, movementY, report, options)
+  return () => {
+    unmeasure()
+    unswipe()
+  }
+}
+
+// Once the finite animations the ending style starts have run, or at once
+// without any. It waits until stopped, not while connected, so a host
+// detached for a moment doesn't strand the toast.
+const exit = (node: HTMLElement, report: Report) => {
+  const frame = frameOf(node.ownerDocument.defaultView)
+  let live = true
+  frame(() => whenFinished(() => [node], frame, () => live, () => report({ _tag: "FinishedExit" })))
+  return () => {
+    live = false
+  }
+}
 
 // Measures a toast and follows its swipes until it closes, then reports
 // when its exit transition has finished. `ending` follows the toast, so one
@@ -538,7 +527,23 @@ const TrackToast = Mount.makeStream(
     }
   },
   (node: HTMLElement, _args, changes) =>
-    Stream.switchMap(changes, (args) => args.ending ? exited(node) : follow(node, args))
+    Stream.callback<Tracked>((queue) => {
+      const report: Report = (tracked) => Queue.offerUnsafe(queue, tracked)
+      let stop: (() => void) | undefined
+      const clear = () => {
+        const previous = stop
+        stop = undefined
+        previous?.()
+      }
+      return Effect.ensuring(
+        Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            clear()
+            stop = next.ending ? exit(node, report) : follow(node, next, report)
+          })),
+        Effect.sync(clear)
+      )
+    })
 )
 
 type ViewportFact =
@@ -547,6 +552,8 @@ type ViewportFact =
   | "LeftViewport"
   | "TappedViewport"
   | "PressedOutside"
+  | "FocusedWindow"
+  | "BlurredWindow"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
 const rootAttr = "data-toast-root"
@@ -721,6 +728,14 @@ const TrackViewport = Mount.makeStream(
           if (closing !== null) passOn(closing)
           else if (node.querySelector(focusable) === null) leave()
         }
+        // Hiding from an iframe sends no blur, and returning to one sends no
+        // focus (with Chromium updating `hasFocus()` on the next frame).
+        const frame = frameOf(document.defaultView)
+        const checkFocus = () => Queue.offerUnsafe(queue, document.hasFocus() ? "FocusedWindow" : "BlurredWindow")
+        const onVisibilityChange = () => {
+          checkFocus()
+          frame(checkFocus)
+        }
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             unkeep = topLayer ? keepOnTop(node) : () => {}
@@ -754,6 +769,7 @@ const TrackViewport = Mount.makeStream(
             node.addEventListener("click", onClick, { capture: true, signal })
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
+            document.addEventListener("visibilitychange", onVisibilityChange, { signal })
             return () => {
               unkeep()
               observer.disconnect()
@@ -777,10 +793,13 @@ const TrackViewport = Mount.makeStream(
     )
 )
 
-// The timers pause while the window is blurred or the page is hidden.
+// Pause timers while blurred or hidden; iframe focus blurs the window with `within: true`.
 const attention = [
   HtmlSubscription.onWindow("focus", ToastProviderMessage.FocusedWindow()),
-  HtmlSubscription.onWindow("blur", ToastProviderMessage.BlurredWindow()),
+  HtmlSubscription.onWindow(
+    "blur",
+    ({ within }) => (within ? ToastProviderMessage.FocusedWindow() : ToastProviderMessage.BlurredWindow())
+  ),
   HtmlSubscription.onVisibility((visible) => ToastProviderMessage.ChangedVisibility({ visible }))
 ]
 

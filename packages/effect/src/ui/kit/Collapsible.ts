@@ -300,12 +300,15 @@ const measure = (panel: HTMLElement): Size => {
 const TrackPanelArgs = {
   open: Schema.Boolean,
   mounted: Schema.Boolean,
+  sized: Schema.Boolean,
   started: Schema.Boolean,
   holdExit: Schema.Boolean,
   hiddenUntilFound: Schema.Boolean
 }
 
 type TrackPanelArgs = Schema.Struct<typeof TrackPanelArgs>["Type"]
+
+const closedAtSize = (args: TrackPanelArgs): boolean => !args.open && args.sized
 
 const TrackPanel = Mount.makeStream(
   "TrackPanel",
@@ -332,12 +335,6 @@ const TrackPanel = Mount.makeStream(
           if (current.open && !current.started) {
             send(CollapsibleMessage.RenderedFirstFrame())
           }
-        })
-      }
-      const closed = () => {
-        send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
-        twoFrames(() => {
-          if (!current.open) send(CollapsibleMessage.RenderedSize())
         })
       }
 
@@ -378,7 +375,13 @@ const TrackPanel = Mount.makeStream(
         current = next
         if (next.open) cancelReveal()
         if (!previous.open && next.open) opened()
-        else if (previous.open && !next.open) closed()
+        else if (previous.open && !next.open) send(CollapsibleMessage.MeasuredPanel({ size: measure(node) }))
+        // Wait for the committed size to paint so the transition starts from pixels, not `auto`.
+        if (closedAtSize(next) && !closedAtSize(previous)) {
+          twoFrames(() => {
+            if (!current.open) send(CollapsibleMessage.RenderedSize())
+          })
+        }
         transition.follow(previous, next)
       }
 
@@ -592,6 +595,7 @@ export const Collapsible = Html.component({
           TrackPanel({
             open,
             mounted: model.ending,
+            sized: model.size !== null,
             started: model.started,
             holdExit: props.holdExit === true,
             hiddenUntilFound

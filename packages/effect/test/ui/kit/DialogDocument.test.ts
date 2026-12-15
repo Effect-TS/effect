@@ -1066,6 +1066,36 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
     }))
 
+  it.effect("Tab from static content moves natively, and a stop at the popup's far edge wraps", () =>
+    Effect.gen(function*() {
+      yield* mountPage({})
+      const first = byId("first")
+      const second = byId("second")
+      const popup = first.parentElement!
+      const wrapper = document.createElement("div")
+      wrapper.tabIndex = -1
+      wrapper.textContent = "Static"
+      first.before(wrapper)
+      wrapper.append(first)
+
+      wrapper.focus()
+      // Simulate the caret left by a click in Firefox.
+      document.getSelection()!.collapse(wrapper.firstChild, 1)
+      assert.isFalse(tab(true))
+      assert.strictEqual(document.getSelection()!.rangeCount, 0)
+      const start = popup.firstElementChild as HTMLElement
+      assert.strictEqual(start.tabIndex, 0)
+      start.focus()
+      assert.strictEqual(document.activeElement, second)
+
+      wrapper.focus()
+      assert.isFalse(tab())
+      const end = popup.lastElementChild as HTMLElement
+      assert.strictEqual(end.tabIndex, 0)
+      end.focus()
+      assert.strictEqual(document.activeElement, first)
+    }))
+
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
     Effect.gen(function*() {
       yield* emptyEditable

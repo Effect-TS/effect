@@ -34,6 +34,7 @@ export const emptyHtml = {
   title: undefined,
   meta: [],
   links: [],
+  styles: [],
   jsonLd: [],
   html: { lang: undefined, dir: undefined, class: [], data: {} },
   body: { class: [], data: {} }

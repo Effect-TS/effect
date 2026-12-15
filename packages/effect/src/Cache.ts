@@ -434,56 +434,73 @@ export const get: {
   2,
   <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): Effect.Effect<A, E, R> =>
     core.withFiber((fiber) => {
-      const oentry = MutableHashMap.get(self.map, key)
-      if (Option.isSome(oentry)) {
-        MutableHashMap.remove(self.map, key)
-        if (!hasExpired(oentry.value, fiber)) {
-          // Move the entry to the end of the map to keep it fresh
-          MutableHashMap.set(self.map, key, oentry.value)
-          return oentry.value.await(fiber)
-        }
+      const entry = getImpl(self, key, fiber)
+      if (entry !== undefined) {
+        return entry.await(fiber)
       }
-      const clock = fiber.getRef(effect.ClockRef)
-      const entry = new EntryImpl(fiber, self.lookup(key))
-      entry.onInterrupt = () => removeEntry(self, key, entry)
-      let skipCache = false
-      entry.fiber.addObserver((exit) => {
-        // Release the key once the lookup can no longer be interrupted.
-        entry.onInterrupt = undefined
-        if (effect.exitHasInterrupts(exit)) {
-          removeEntry(self, key, entry)
-          return
-        }
-        const ttl = self.timeToLive(exit, key)
-        if (Duration.isZero(ttl)) {
-          skipCache = true
-          removeEntry(self, key, entry)
-        } else if (Duration.isFinite(ttl)) {
-          entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-        }
-      })
-      const exit = entry.fiber.pollUnsafe()
-      if (!skipCache && (exit === undefined || !effect.exitHasInterrupts(exit))) {
-        MutableHashMap.set(self.map, key, entry)
-      }
-      if (Number.isFinite(self.capacity)) {
-        checkCapacity(self)
-      }
-      return entry.await(fiber)
+      return runLookup(self, key, fiber, false)
     })
 )
+
+const runLookup = <Key, A, E, R>(
+  self: Cache<Key, A, E, R>,
+  key: Key,
+  fiber: Fiber.Fiber<unknown, unknown>,
+  existing: boolean
+): Effect.Effect<A, E> => {
+  const clock = fiber.getRef(effect.ClockRef)
+  const entry = new EntryImpl<A, E>(fiber)
+  entry.onInterrupt = () => removeEntry(self, key, entry)
+  let ttl: Duration.Duration | undefined
+  // Registered first so it runs before any waiter resumes. It runs after forked children shut
+  // down, so a refreshed key keeps its old value until then.
+  entry.fiber.addObserver(() => {
+    entry.onInterrupt = undefined
+    if (ttl === undefined) {
+      removeEntry(self, key, entry)
+    } else if (Duration.isZero(ttl)) {
+      if (existing) MutableHashMap.remove(self.map, key)
+      else removeEntry(self, key, entry)
+    } else {
+      if (Duration.isFinite(ttl)) {
+        entry.expiresAt = clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
+      }
+      if (existing) {
+        MutableHashMap.set(self.map, key, entry)
+        checkCapacity(self)
+      }
+    }
+  })
+  if (!existing) {
+    MutableHashMap.set(self.map, key, entry)
+  }
+  // Count the first waiter before lookup can resume other callers.
+  const joined = entry.await(fiber)
+  let lookup: Effect.Effect<A, E, R>
+  try {
+    // Compute TTL inside the lookup so a throwing timeToLive fails every waiter.
+    lookup = effect.onExitPrimitive(self.lookup(key), (exit) => {
+      if (!effect.exitHasInterrupts(exit)) ttl = self.timeToLive(exit, key)
+      return undefined
+    })
+  } catch (error) {
+    lookup = core.exitDie(error)
+  }
+  entry.fiber.evaluate(lookup as any)
+  if (!existing) {
+    checkCapacity(self)
+  }
+  return entry.fiber.pollUnsafe() ?? joined
+}
 
 class EntryImpl<A, E> implements Entry<A, E> {
   expiresAt: number | undefined
   awaiters: number
-  fiber: Fiber.Fiber<A, E>
+  fiber: effect.FiberImpl<A, E>
   onInterrupt: (() => void) | undefined
 
-  constructor(
-    parent: Fiber.Fiber<unknown, unknown>,
-    valueEffect: Effect.Effect<A, E, any>
-  ) {
-    this.fiber = effect.forkUnsafe(parent, valueEffect, true, true)
+  constructor(parent: Fiber.Fiber<unknown, unknown>) {
+    this.fiber = new effect.FiberImpl(parent.context, true, parent as effect.FiberImpl)
     this.awaiters = 0
     this.expiresAt = undefined
   }
@@ -492,14 +509,13 @@ class EntryImpl<A, E> implements Entry<A, E> {
     if (fiber === undefined) return core.withFiber((fiber) => this.await(fiber))
     const exit = this.fiber.pollUnsafe()
     if (exit) return exit
+    if (fiber === this.fiber) return effect.fiberJoin(this.fiber)
     this.awaiters++
-    // Register cleanup in the same evaluation as the increment, before interruption
-    // can prevent the returned join effect from starting.
+    // Register cleanup now: interruption may prevent the join effect from starting.
     effect.onExitUnsafe(fiber, () => {
       this.awaiters--
       if (this.awaiters > 0 || this.fiber.pollUnsafe()) return effect.void
-      // Detach before interrupting so new lookups do not join the abandoned fiber
-      // while its finalizers run.
+      // Remove the entry before new callers can join a fiber shutting down.
       this.onInterrupt?.()
       return effect.fiberInterrupt(this.fiber)
     })
@@ -817,12 +833,13 @@ export const set: {
   <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key, value: A): Effect.Effect<void> =>
     core.withFiber((fiber) => {
       const exit = core.exitSucceed(value)
-      const entry = new EntryImpl(fiber, exit)
       const ttl = self.timeToLive(exit, key)
       if (Duration.isZero(ttl)) {
         MutableHashMap.remove(self.map, key)
         return effect.void
       }
+      const entry = new EntryImpl<A, E>(fiber)
+      entry.fiber.evaluate(exit as any)
       entry.expiresAt = Duration.isFinite(ttl)
         ? fiber.getRef(effect.ClockRef).currentTimeMillisUnsafe() + Duration.toMillis(ttl)
         : undefined
@@ -1200,38 +1217,7 @@ export const refresh: {
 } = dual(
   2,
   <Key, A, E, R>(self: Cache<Key, A, E, R>, key: Key): Effect.Effect<A, E, R> =>
-    core.withFiber((fiber) => {
-      const clock = fiber.getRef(effect.ClockRef)
-      const entry = new EntryImpl(fiber, self.lookup(key))
-      entry.onInterrupt = () => removeEntry(self, key, entry)
-      const existing = getImpl(self, key, fiber, false) !== undefined
-      if (!existing) {
-        MutableHashMap.set(self.map, key, entry)
-        checkCapacity(self)
-      }
-      entry.fiber.addObserver((exit) => {
-        // Release the key once the lookup can no longer be interrupted.
-        entry.onInterrupt = undefined
-        if (effect.exitHasInterrupts(exit)) {
-          removeEntry(self, key, entry)
-          return
-        }
-        const ttl = self.timeToLive(exit, key)
-        if (Duration.isZero(ttl)) {
-          if (existing) MutableHashMap.remove(self.map, key)
-          else removeEntry(self, key, entry)
-          return effect.void
-        }
-        entry.expiresAt = Duration.isFinite(ttl)
-          ? clock.currentTimeMillisUnsafe() + Duration.toMillis(ttl)
-          : undefined
-        if (existing) {
-          MutableHashMap.set(self.map, key, entry)
-          checkCapacity(self)
-        }
-      })
-      return entry.await(fiber)
-    })
+    core.withFiber((fiber) => runLookup(self, key, fiber, getImpl(self, key, fiber, false) !== undefined))
 )
 
 /**

@@ -38,13 +38,18 @@ export const edgeThreshold = 1
  * Where a scroll request goes: an item by index or by key, a distance from the
  * start of the list, or the end of the list.
  *
+ * **Details**
+ *
+ * An item's `offset` shifts the span that `align` places, so with
+ * `"start"` the viewport starts `offset` into the item.
+ *
  * @stability experimental
  * @category models
  * @since 4.2.0
  */
 export const ScrollTarget = UiSchema.TaggedEnum({
-  Index: { index: Schema.Number },
-  Key: { key: Schema.String },
+  Index: { index: Schema.Number, offset: Schema.optional(Schema.Number) },
+  Key: { key: Schema.String, offset: Schema.optional(Schema.Number) },
   Offset: { offset: Schema.Number },
   End: {}
 })
@@ -88,7 +93,7 @@ export type Align = typeof Align.Type
  */
 export const ScrollTo = Schema.Struct({
   target: ScrollTarget,
-  /** Where an item ends up. `"start"` when omitted, and unused for an offset or the end. */
+  /** Where an item ends up. `"start"` when omitted, and unused for an `Offset` or `End` target. */
   align: Schema.optional(Align),
   /** Tells apart two requests for the same target. */
   id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
@@ -224,6 +229,7 @@ type Tracked = typeof Tracked.Type
 const Scrolled = Schema.Struct({
   ...Visible.fields,
   ...Tracked.fields,
+  firstOffset: Schema.Number,
   scrolling: Schema.Boolean
 })
 
@@ -240,6 +246,10 @@ type Scrolled = typeof Scrolled.Type
  * `offset`, how far the viewport's start is past the start of the first
  * item, in the units of an `Offset` scroll target, `height`, the viewport's
  * size, and `length`, the list's size from the start of its first item.
+ *
+ * `firstOffset` is how far the viewport's start is into `first`, so an
+ * `Index` or `Key` request for `first` with that `offset` comes back to
+ * the same place, whatever the sizes of the items before it.
  *
  * It's emitted when `first`, `last`, `atStart`, `atEnd` or `scrolling`
  * changes, and with `trackScroll` also when `offset`, `height` or `length`
@@ -383,8 +393,9 @@ export type MeasuredItem = typeof MeasuredItem.Type
  *   sizes measured before.
  * - `FocusedItem` and `BlurredItems`: the item that holds the focus, which
  *   stays rendered.
- * - `ScrolledViewport`: the scroll offset, viewport size and length, and
- *   whether a scroll is going on.
+ * - `ScrolledViewport`: the scroll offset, viewport size and length, the
+ *   item at the viewport's start when the host knows it, and whether a
+ *   scroll is going on.
  *
  * @stability experimental
  * @category models
@@ -410,7 +421,11 @@ export const Message = UiSchema.TaggedEnum({
   },
   FocusedItem: ItemRef.fields,
   BlurredItems: {},
-  ScrolledViewport: { ...Tracked.fields, scrolling: Schema.Boolean }
+  ScrolledViewport: {
+    ...Tracked.fields,
+    anchor: Schema.NullOr(Position),
+    scrolling: Schema.Boolean
+  }
 })
 
 /**
@@ -423,8 +438,9 @@ export const Message = UiSchema.TaggedEnum({
 export type Message = typeof Message.Type
 
 /**
- * A scroll request with its target resolved: the item's index, or the
- * offset. Both are `null` for the end.
+ * A scroll request with its target resolved: an item's index, and its offset
+ * if it has one, or the offset from the start of the list. Both are `null`
+ * for the end.
  *
  * @stability experimental
  * @category models
@@ -658,6 +674,15 @@ interface Band {
   readonly end: number
 }
 
+const positionAt = (props: Props, layout: Layout, start: number): Position => {
+  const row = rowAt(layout, start)
+  return {
+    index: row * layout.lanes,
+    key: keyOf(props, row * layout.lanes),
+    offset: start - (layout.offsets[row] ?? 0)
+  }
+}
+
 const restingBand = (
   model: Model,
   props: Props,
@@ -716,11 +741,11 @@ const pendingOf = (
       return {
         scrollTo,
         index: clamp(Math.floor(target.index), 0, layout.count - 1),
-        offset: null
+        offset: target.offset ?? null
       }
     case "Key": {
       const index = resolve(props, { index: -1, key: target.key }, false)
-      return index === null ? null : { scrollTo, index, offset: null }
+      return index === null ? null : { scrollTo, index, offset: target.offset ?? null }
     }
     case "Offset":
       return { scrollTo, index: null, offset: Math.max(0, target.offset) }
@@ -766,8 +791,9 @@ const pendingBand = (
   let start: number
   if (pending.index !== null) {
     const row = rowOf(layout, pending.index)
-    const top = layout.offsets[row]!
-    const bottom = layout.offsets[row + 1]! - layout.gap
+    const offset = pending.offset ?? 0
+    const top = layout.offsets[row]! + offset
+    const bottom = layout.offsets[row + 1]! - layout.gap + offset
     start = alignedStart(
       top,
       bottom,
@@ -791,19 +817,6 @@ const visibleRows = (
       rowAt(layout, band.start),
       rowAt(layout, Math.max(band.start, band.end - 1))
     ]
-
-const visibleItems = (
-  layout: Layout,
-  band: Band | null
-): readonly [number, number] | null => {
-  const rows = visibleRows(layout, band)
-  return rows === null
-    ? null
-    : [
-      rows[0] * layout.lanes,
-      Math.min(layout.count, (rows[1] + 1) * layout.lanes) - 1
-    ]
-}
 
 // Adds a range of rows to keep rendered, merged with any it touches.
 const keep = (
@@ -833,8 +846,9 @@ const windowOf = (
   props: Props,
   layout: Layout,
   band: Band | null,
-  lead: number
+  request: ScrollRequest | null
 ): Window => {
+  const lead = request === null ? model.lead : 0
   const overscan = Math.max(0, Math.floor(props.overscan ?? defaultOverscan))
   const visible = visibleRows(layout, band)
   const ahead = band === null ? null : visibleRows(layout, {
@@ -860,6 +874,11 @@ const windowOf = (
   if (focused !== null) {
     const row = rowOf(layout, focused)
     keep(rows, [Math.max(0, row - 1), Math.min(layout.rows, row + 2)])
+  }
+  // Keep a requested item rendered, since its offset can reach past its estimated size.
+  if (request !== null && request.index !== null) {
+    const row = rowOf(layout, request.index)
+    keep(rows, [row, row + 1])
   }
   // Keep the last sticky item before the window, and the next one once it
   // would be in a window as tall as the pinned item, so a header taller than
@@ -1012,16 +1031,22 @@ const announce = <M extends Model>(
   props: Props,
   layout = layoutOf(next, props)
 ): Updated<M> => {
-  const visible = visibleItems(layout, restingBand(next, props, layout))
-  if (visible === null) return { model: next, events: none }
+  const { position } = next
+  if (position === null || layout.rows === 0) {
+    return { model: next, events: none }
+  }
+  // From the host's position, not the band `followEnd` pins to the list's end.
+  const row = rowOf(layout, resolve(props, position, true)!)
+  const end = rowAt(layout, layout.offsets[row]! + position.offset + next.height - 1)
   const announced = {
-    first: visible[0],
-    last: visible[1],
+    first: row * layout.lanes,
+    last: Math.min(layout.count, (Math.max(row, end) + 1) * layout.lanes) - 1,
     atStart: next.atStart,
     atEnd: next.atEnd,
     offset: next.offset,
     height: next.height,
     length: next.length,
+    firstOffset: position.offset,
     scrolling: next.scrolling
   }
   return next.announced !== null && sameVisible(next.announced, announced) &&
@@ -1102,12 +1127,7 @@ export const update = <M extends Model>(
       } = message
       const model = current(stored, props)
       const layout = layoutOf(model, props)
-      const row = rowAt(layout, start)
-      const position = anchor ?? {
-        index: row * layout.lanes,
-        key: keyOf(props, row * layout.lanes),
-        offset: start - (layout.offsets[row] ?? 0)
-      }
+      const position = anchor ?? positionAt(props, layout, start)
       const before = restingBand(model, props, layout)
       const moved = scrolled === null && before !== null
         ? start - before.start
@@ -1169,10 +1189,16 @@ export const update = <M extends Model>(
         events: none
       }
     case "ScrolledViewport": {
-      const { height, length, offset, scrolling } = message
+      const { anchor, height, length, offset, scrolling } = message
+      const model = current(stored, props)
+      const layout = layoutOf(model, props)
+      const position = model.position === null
+        ? null
+        : anchor ?? positionAt(props, layout, offset)
       return announce(
-        { ...current(stored, props), offset, height, length, scrolling },
-        props
+        { ...model, position, offset, height, length, scrolling },
+        props,
+        layout
       )
     }
   }
@@ -1186,8 +1212,8 @@ export const update = <M extends Model>(
  *
  * - `items`: the indices to render, in order. They're in one range around
  *   the viewport, `window`, from its first index up to its end, and more
- *   ranges for the focused item and the active `sticky` item when they're
- *   outside it.
+ *   ranges for the focused item, the active `sticky` item and the item of
+ *   `request` when they're outside it.
  * - `before`, `gaps` and `after`: the space before the first item, before
  *   each later range by its first index, and after the last item.
  * - `total`: the list's length.
@@ -1245,7 +1271,7 @@ export const plan = (stored: Model, props: Props): Plan => {
     props,
     layout,
     band,
-    request === null ? model.lead : 0
+    request
   )
   return {
     epoch: model.epoch,

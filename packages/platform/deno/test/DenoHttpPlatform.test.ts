@@ -37,6 +37,28 @@ describe("DenoHttpPlatform", () => {
       }).pipe(Effect.provide(DenoHttpPlatform.layer)))
   }
 
+  it.effect("fileWebResponse streams FileLike objects without Blob methods", () =>
+    Effect.gen(function*() {
+      const platform = yield* HttpPlatform.HttpPlatform
+      const file = {
+        name: "file.txt",
+        type: "text/plain",
+        lastModified: 0,
+        size: 4,
+        stream: () => new Blob(["abcd"]).stream()
+      }
+      const cases = [
+        [{}, "abcd"],
+        [{ offset: 1 }, "bcd"],
+        [{ offset: 1, bytesToRead: 2 }, "bc"]
+      ] as const
+      for (const [options, expected] of cases) {
+        const response = yield* platform.fileWebResponse(file, options)
+        assert.strictEqual(yield* readBody(response.body), expected)
+        assert.strictEqual(response.headers["content-length"], String(expected.length))
+      }
+    }).pipe(Effect.provide(DenoHttpPlatform.layer)))
+
   for (
     const { name, offset, bytesToRead, expected } of [
       { name: "clamps bytesToRead beyond EOF", offset: 1, bytesToRead: 10, expected: "bcd" },

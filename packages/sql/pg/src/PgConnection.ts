@@ -188,15 +188,23 @@ export interface Field {
 }
 
 /**
- * The result of a query.
+ * The result of a query, including the metadata from the server's command tag.
+ *
+ * **When to use**
+ *
+ * Use to read the affected row count from an `INSERT`, `UPDATE` or `DELETE`
+ * run with `.raw`, without `RETURNING`.
  *
  * @stability unstable
  * @category models
  * @since 4.0.0
  */
 export interface Result {
+  /** The first word of the command tag, such as `"UPDATE"` or `"CREATE"`. */
   readonly command: string
+  /** The row count from the command tag, or `0` when the command reports none. */
   readonly rowCount: number
+  /** The object id from an `INSERT` tag, or `null` for other commands. */
   readonly oid: number | null
   readonly rows: ReadonlyArray<Row>
   readonly fields: ReadonlyArray<Field>
@@ -595,9 +603,15 @@ class PgConnectionImpl implements PgConnection {
   private readonly dispatch = (message: PgProtocol.BackendMessage<unknown>): void => {
     if (this.deadWith !== undefined) return
     switch (message._tag) {
-      case "ErrorResponse":
+      case "ErrorResponse": {
+        const severity = message.fields.severityUnlocalized ?? message.fields.severity
+        // A terminating backend will never send ReadyForQuery.
+        if (this.consumer !== undefined && (severity === "FATAL" || severity === "PANIC")) {
+          return this.fatal(queryResponseError(message.fields))
+        }
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
+      }
       case "ReadyForQuery": {
         this.transactionStatus = message.status
         if (!this.cancelPending) break
@@ -1896,9 +1910,7 @@ class QueryMachine implements Consumer {
         // Every phase drains the same way: the backend skips the rest of the
         // cycle and sends `ReadyForQuery` after the `Sync` that closes it, so
         // a statement it refused to parse leaves the session usable.
-        this.failure = new SqlError({
-          reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-        })
+        this.failure = queryResponseError(message.fields)
         this.phase = "error"
         return
       }
@@ -2211,9 +2223,7 @@ const streamRows = (
           phase = "complete"
           return
         case "ErrorResponse": {
-          failure = new SqlError({
-            reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
-          })
+          failure = queryResponseError(message.fields)
           phase = "error"
           return
         }
@@ -2529,9 +2539,12 @@ const connect = (
           if (scram === undefined || scram._tag !== "ScramFirst") {
             return failConnect(new Error("Unexpected AuthenticationSASLContinue"), "PgConnection: Protocol desync")
           }
-          const next = PgAuth.scramContinue(scram, message.data)
+          const next = PgAuth.scramContinue(scram, message.data, config.scramSlot?.current)
           if (EffectResult.isFailure(next)) {
             return failAuth(next.failure, "PgConnection: SCRAM authentication failed")
+          }
+          if (config.scramSlot !== undefined) {
+            config.scramSlot.current = next.success.saltedPassword
           }
           scram = next.success.state
           socket.write(PgProtocol.encodeSASLResponse({ data: next.success.response }))
@@ -2692,6 +2705,9 @@ const connect = (
   })
 
 const ignoreError = (_: Error) => {}
+
+const queryResponseError = (fields: PgProtocol.ErrorFields): SqlError =>
+  new SqlError({ reason: classifyFields(fields, "PgConnection: Query failed", "query") })
 
 const classifyFields = (
   fields: PgProtocol.ErrorFields,

@@ -3,6 +3,39 @@
 This package contains the internal bundle-size tooling used to measure Effect
 entrypoints with Rollup, minification, and gzip.
 
+## Compare the Stable Fixtures
+
+Run the complete stable fixture comparison from the repository root:
+
+```sh
+pnpm bundle-compare main
+```
+
+The stable fixtures import only `effect`. The wrapper runs
+`pnpm --filter effect build` in the current checkout and in the base checkout,
+so it compiles and annotates the same `effect/dist` files as the full workspace
+build without building unrelated packages or requiring Rust. The bundle CLI
+itself runs directly from TypeScript source.
+
+The base checkout is retained at `tmp/bundle-base`. It is reused only when its
+commit and successful build stamp both match the requested base. The stamp
+records that only `effect` was built, so other workflows cannot mistake it for
+a complete workspace build. The current checkout is rebuilt on every run to
+include local source changes.
+
+Run the comparison separately from other build or type-check commands: they
+can rewrite `dist` while the bundles are being measured.
+
+Results are written to `tmp/bundle-stats.txt`. To discard the cached base:
+
+```sh
+git worktree remove --force tmp/bundle-base
+```
+
+Keep stable fixtures limited to `effect` imports. The selected-file and
+composition workflows below also support other workspace packages and retain
+their full workspace build.
+
 ## AI Agent Instructions
 
 Use this workflow when a user wants to quickly understand how a local source

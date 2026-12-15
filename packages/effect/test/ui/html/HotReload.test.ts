@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it, vi } from "@effect/vitest"
 import { Deferred, Effect, Exit, Layer, Redacted, Schema, SchemaGetter, Scope } from "effect"
-import { Command, Component, Route, Router, UiSchema } from "effect/ui"
+import { Command, Component, Feature, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 
 const hotKey = Symbol.for("effect/ui/hot")
@@ -728,6 +728,39 @@ describe("hot reload", { concurrent: false }, () => {
           assert.strictEqual(el.textContent, "arow")
           assert.isFalse(hotSwap({ Shell }, { Shell: shell("b") }))
         }))
+    }))
+
+  it.live("restores a Feature, placed or bound, whose owner's Layer builds after the first pass", () =>
+    Effect.gen(function*() {
+      sessionStorage.clear()
+      class Panel extends Feature.Service<Panel>()("Panel", { props: Schema.Struct({}) }) {}
+      const List = Html.component({ name: "List", props: Panel.props, model: Schema.Null, message: Schema.Never })
+        .make({ init: () => null, update: ($) => $.model, view: (h) => h.ul(h.li("panel")) })
+      const Section = Html.component({
+        name: "Section",
+        model: Schema.Null,
+        message: Schema.Never,
+        children: () => ({ panel: Component.child(Panel, { key: "b" }) })
+      }).make({
+        init: () => null,
+        update: ($) => $.model,
+        view: (h) =>
+          h.section(
+            Panel.render(h, { key: "p", props: {}, fallback: () => h.p("loading") }),
+            h.children.panel({ fallback: () => h.p("loading") })
+          )
+      }).pipe(Component.provide(Layer.effectDiscard(Effect.yieldNow)), Component.provide(Panel.toLayer(List)))
+      for (let run = 0; run < 2; run++) {
+        yield* inContainer("feature", (el) =>
+          Effect.gen(function*() {
+            yield* BrowserHost.mountEffect(Section, {}, el)
+            // Re-rendering after the Layer builds can take several scheduler turns.
+            yield* Effect.promise(() =>
+              vi.waitFor(() => assert.strictEqual(el.textContent, "panelpanel"), { timeout: 2000, interval: 5 })
+            )
+            triggerHotSave()
+          }))
+      }
     }))
 
   it.live("gives the hot hooks to the copy that still has mounted roots", () =>

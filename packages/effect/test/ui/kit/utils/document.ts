@@ -229,11 +229,11 @@ export const activate = (target: Element, pointerType = "") =>
 /** Moves the mouse as a browser does: the pointer event, then the mouse event. */
 export const mouse = (
   target: Element,
-  type: "mouseenter" | "mouseleave" | "mousemove",
+  type: "mouseover" | "mouseenter" | "mouseleave" | "mousemove",
   clientX = 0,
   clientY = 0
 ) => {
-  const init = { clientX, clientY, bubbles: type === "mousemove" }
+  const init = { clientX, clientY, bubbles: type === "mouseover" || type === "mousemove" }
   target.dispatchEvent(
     new PointerEvent(type.replace("mouse", "pointer"), {
       ...init,

@@ -49,10 +49,12 @@ class Mounts implements Kernel.Attachable {
     this.own = own
     this.owned = owned
   }
-  "~attach"(rec: Kernel.Rec): void {
+  "~attach"(rec: Kernel.Rec, prev?: Kernel.Attachable): void {
     const was = running.get(rec) ?? []
     const next: Array<Running> = []
     if (this.own !== undefined) this.own["~attach"](rec)
+    // The element dropped its own mount, which may have been attached directly.
+    else (prev instanceof Mounts ? prev.own : prev)?.["~detach"](rec)
     for (const { owner, mount } of this.owned) {
       if (mount === undefined) continue
       const name = mount.name

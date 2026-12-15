@@ -625,6 +625,91 @@ describe("Cache", () => {
           assert.strictEqual(yield* Cache.get(cache, "key"), 2)
           assert.strictEqual(lookups, 2)
         }))
+
+      it.effect.each(["get", "refresh"] as const)(
+        "%s publishes its lookup before starting it",
+        (operation) =>
+          Effect.gen(function*() {
+            const { gate, lookup, lookups, started } = yield* makeGatedLookup
+            const cache = yield* Cache.make({ capacity: 10, lookup })
+
+            const first = yield* (operation === "get" ? Cache.get(cache, "k") : Cache.refresh(cache, "k")).pipe(
+              Effect.forkChild
+            )
+            yield* Deferred.await(started)
+            const shared = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+            yield* Cache.invalidateAll(cache)
+            const fresh = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+            yield* Deferred.succeed(gate, undefined)
+
+            assert.strictEqual(yield* Fiber.join(first), 1)
+            assert.strictEqual(yield* Fiber.join(shared), 1)
+            assert.strictEqual(yield* Fiber.join(fresh), 2)
+            assert.strictEqual(lookups(), 2)
+          })
+      )
+
+      it.effect("a waiter reading again after a zero-TTL lookup starts a new lookup", () =>
+        Effect.gen(function*() {
+          const { gate, lookup, started } = yield* makeGatedLookup
+          const cache = yield* Cache.makeWith(lookup, { capacity: 10, timeToLive: () => Duration.zero })
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          const waiter = yield* Effect.all([Cache.get(cache, "k"), Cache.get(cache, "k")]).pipe(
+            Effect.forkChild({ startImmediately: true })
+          )
+          yield* Deferred.succeed(gate, undefined)
+
+          assert.strictEqual(yield* Fiber.join(first), 1)
+          assert.deepStrictEqual(yield* Fiber.join(waiter), [1, 2])
+        }))
+
+      it.effect("a waiter leaving during lookup startup does not interrupt the first caller", () =>
+        Effect.gen(function*() {
+          const { gate, lookup, lookups, started } = yield* makeGatedLookup
+          const cache = yield* Cache.make({ capacity: 10, lookup })
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.forkChild)
+          yield* Deferred.await(started)
+          const waiter = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
+          yield* Fiber.interrupt(waiter)
+          yield* Deferred.succeed(gate, undefined)
+
+          assert.deepStrictEqual(yield* Fiber.await(first), Exit.succeed(1))
+          assert.strictEqual(lookups(), 1)
+        }))
+
+      it.effect("throwing lookup and timeToLive callbacks do not leave entries behind", () =>
+        Effect.gen(function*() {
+          let lookups = 0
+          const started = yield* Deferred.make<void>()
+          const cache = yield* Cache.makeWith(
+            (_key: string) => {
+              if (++lookups === 1) {
+                Effect.runSync(Deferred.succeed(started, undefined))
+                throw new Error("lookup boom")
+              }
+              return Effect.succeed(lookups)
+            },
+            {
+              capacity: 10,
+              timeToLive: () => {
+                if (lookups === 2) throw new Error("ttl boom")
+                return Duration.infinity
+              }
+            }
+          )
+
+          const first = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild)
+          yield* Deferred.await(started)
+          const joined = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(first)))
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(joined)))
+
+          assert.isTrue(Exit.isFailure(yield* Effect.exit(Cache.get(cache, "k"))))
+          assert.strictEqual(yield* Cache.get(cache, "k"), 3)
+        }))
     })
 
     describe("getOption", () => {
@@ -1152,6 +1237,50 @@ describe("Cache", () => {
           assert.strictEqual(lookupCount, 3)
           assert.deepStrictEqual(results, [1, 2, 3])
         }))
+
+      it.effect("refresh publishes its value after forked children shut down", () =>
+        Effect.gen(function*() {
+          let seen: number | undefined
+          const cache: Cache.Cache<string, number> = yield* Cache.make({
+            capacity: 10,
+            lookup: Effect.fnUntraced(function*(key: string) {
+              yield* Effect.never.pipe(
+                Effect.onInterrupt(() =>
+                  Cache.get(cache, key).pipe(Effect.tap((value) => Effect.sync(() => seen = value)))
+                ),
+                Effect.forkChild({ startImmediately: true })
+              )
+              return 1
+            })
+          })
+
+          yield* Cache.set(cache, "k", 0)
+          assert.strictEqual(yield* Cache.refresh(cache, "k"), 1)
+          assert.strictEqual(seen, 0)
+          assert.strictEqual(yield* Cache.get(cache, "k"), 1)
+        }))
+
+      it.effect(
+        "refresh over a cached value keeps it readable and does not lose invalidations during lookup startup",
+        () =>
+          Effect.gen(function*() {
+            const { gate, lookup, lookups, started } = yield* makeGatedLookup
+            const cache = yield* Cache.make({ capacity: 10, lookup })
+
+            yield* Cache.set(cache, "k", 0)
+            const first = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild)
+            yield* Deferred.await(started)
+            assert.strictEqual(yield* Cache.get(cache, "k"), 0)
+            yield* Cache.invalidateAll(cache)
+            const second = yield* Cache.get(cache, "k").pipe(Effect.forkChild)
+            yield* Effect.yieldNow
+            yield* Deferred.succeed(gate, undefined)
+
+            assert.strictEqual(yield* Fiber.join(first), 1)
+            assert.strictEqual(yield* Fiber.join(second), 2)
+            assert.strictEqual(lookups(), 2)
+          })
+      )
     })
 
     describe("invalidateAll", () => {
@@ -1889,6 +2018,19 @@ describe("PersistedCache", () => {
 
       assert.strictEqual(calls, 1)
     }).pipe(Effect.provide(Persistence.layerMemory)))
+})
+
+// Counts lookups, signals `started` once a lookup begins, and holds it until `gate` opens.
+const makeGatedLookup = Effect.gen(function*() {
+  let lookups = 0
+  const started = yield* Deferred.make<void>()
+  const gate = yield* Deferred.make<void>()
+  const lookup = (_key: string) =>
+    Effect.sync(() => ++lookups).pipe(
+      Effect.tap(() => Deferred.succeed(started, undefined)),
+      Effect.tap(() => Deferred.await(gate))
+    )
+  return { gate, lookup, lookups: () => lookups, started }
 })
 
 const makeTestCache = Effect.fnUntraced(function*(capacity: number, ttl?: Duration.Input) {

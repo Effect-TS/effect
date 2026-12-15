@@ -177,7 +177,7 @@ export const explore = (
   props: unknown,
   options: ExploreOptions<any, ReadonlyArray<ExploredCommand>>
 ): Explored =>
-  atSite(callSite(site), () => {
+  atSite(callSite(site, explore), () => {
     const depth = count("depth", options.depth, 0)
     const budget = count("states", options.states ?? 10_000, 1)
     const lists = new Map(

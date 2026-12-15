@@ -78,3 +78,7 @@ export const TransitionApp = Html.component({
 // each card a `viewTransitionName` with the note's id in it, so the browser
 // morphs every card from its old box to its new one. Leave fast updates, such
 // as typing in a filter field, without a transition so input never lags.
+//
+// Test the types through `update` with a Story:
+// `s.send(msg).expectViewTransition(["forward"])`, or
+// `expectNoViewTransition()` for a step that shouldn't animate.

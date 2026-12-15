@@ -9,11 +9,13 @@
  * @since 4.2.0
  */
 declare module "virtual:effect/ui/document" {
-  import type { Rendered } from "effect/ui/html/HtmlServer"
+  import type { DocumentOptions, Rendered } from "effect/ui/html/HtmlServer"
   /**
    * Fills the app's `index.html` with a rendered page, using
    * `HtmlServer.document`. In dev the template is `index.html` after Vite's
    * HTML transforms, and in a build it is the client build's `index.html`.
+   * Vite's `html.cspNonce` supplies the default `noncePlaceholder`, which
+   * `rendered.nonce` or `options.nonce` replaces.
    */
-  export const document: (rendered: Rendered<unknown>) => string
+  export const document: (rendered: Rendered<unknown>, options?: DocumentOptions) => string
 }

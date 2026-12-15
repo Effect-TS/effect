@@ -313,6 +313,14 @@ existing objects or remove unrestricted twins with the same name.
 - Prefer a tell when no response is needed. For durable long waits, prefer a
   workflow with `DurableClock` and `DurableDeferred`.
 - Stream asks with a future `DeliverAt` are outside v1.
+- Non-persisted, interruptible streams cancel and run their finalizers if a
+  chunk goes unacknowledged for 5 minutes; a late acknowledgement then fails
+  with `PersistenceError`. Use `Persisted` for streams that must outlive a
+  stalled consumer.
+- A persisted, interruptible stream whose chunk goes unacknowledged for 5
+  minutes stops its handler and runs its finalizers without ending the
+  request. An acknowledgement or a retried call resumes it from the last
+  acknowledged chunk.
 
 ## Handler concurrency
 
@@ -450,6 +458,10 @@ back for:
   After a restart it replays every unprocessed row, so an interrupted request
   runs again without a new message. Replay is alarm-driven; any later request
   to the entity replays the rows too.
+- A persisted stream waiting for its caller to acknowledge a chunk keeps the
+  alarm armed while its handler runs, including the 5-minute wait. Once the
+  handler stops, the stream keeps no alarm and is not replayed until the caller
+  acknowledges or retries.
 
 The interval is recovery latency, not a liveness check. At 30 seconds a
 kept-alive entity costs about 2,880 alarm requests a day, which is small next

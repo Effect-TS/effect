@@ -21,6 +21,8 @@ export interface Layer {
   readonly cancelled: () => void
   // Takes Escape only, so a dialog doesn't count focus in it as in a layer.
   readonly escapeOnly?: true
+  // Leaves Escape held with Alt, Ctrl or Meta to the page.
+  readonly plain?: boolean | undefined
 }
 
 export interface Stack {
@@ -154,6 +156,7 @@ export const listenEscape = (
   stack.document.addEventListener("keydown", (event) => {
     if (
       event.key !== "Escape" || event.defaultPrevented || composing(event) ||
+      (layer.plain && (event.altKey || event.ctrlKey || event.metaKey)) ||
       topFor(stack, "escape-key", event) !== layer
     ) return
     event.preventDefault()
@@ -167,7 +170,8 @@ export const joinEscape = (
   node: HTMLElement,
   signal: AbortSignal,
   pressed: () => void,
-  open: () => boolean = () => true
+  open: () => boolean = () => true,
+  plain?: boolean
 ): void => {
   const stack = stackOf(node.ownerDocument)
   const layer: Layer = {
@@ -175,7 +179,8 @@ export const joinEscape = (
     open,
     takes: (claim) => claim === "escape-key",
     cancelled: () => {},
-    escapeOnly: true
+    escapeOnly: true,
+    plain
   }
   stack.layers.push(layer)
   signal.addEventListener("abort", () => {

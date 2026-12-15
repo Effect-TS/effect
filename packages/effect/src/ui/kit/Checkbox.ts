@@ -21,6 +21,11 @@
  * | `root`      | `<button role="checkbox">` |
  * | `indicator` | `<span>` inside the root |
  *
+ * A required checkbox draws its root inside a
+ * `<span style="display:contents">`, next to a visually hidden native
+ * checkbox the browser validates. Turning `required` on or off rebuilds the
+ * button, so it loses focus.
+ *
  * Each part takes the consumer's builder and returns it, so the consumer
  * goes on chaining and adds children with `.children(...)`:
  * `checkbox.root(h.button).children(checkbox.indicator(h.span))`. When the checkbox has
@@ -29,7 +34,7 @@
  * so the form value can't be left out. `indicator` adds no markup.
  *
  * A part's result is still a builder, so it can be another kit call's
- * `element`, and both share one element.
+ * `element`, and both share one element, inside that span when required.
  *
  * Naming the checkbox is the consumer's job: a `<label>` around the root or
  * one pointing at its `id`, an `aria-label` or `aria-labelledby` on the
@@ -71,8 +76,10 @@
  *
  * Place the checkbox inside the form that should submit its value. A
  * `form` attribute on the button does not associate its hidden input
- * with that form. The `required` prop sets `aria-required` and
- * `data-required` but does not block submission when unchecked.
+ * with that form. A required checkbox that isn't checked blocks the
+ * form's submission and matches `:invalid`, as a native one does, and the
+ * focus the browser gives it on submit goes to the button. A disabled one
+ * blocks nothing.
  *
  * **Indicator visibility**
  *
@@ -119,12 +126,15 @@
  * @since 4.2.0
  */
 import * as Schema from "../../Schema.ts"
+import * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import * as Html from "../html/Html.ts"
+import * as HtmlCommand from "../html/HtmlCommand.ts"
 import * as UiSchema from "../UiSchema.ts"
 import { type Attributed, defaults, flag } from "./internal/attributes.ts"
 import { CheckboxGroupKey, CheckboxGroupMessage } from "./internal/checkboxGroup.ts"
-import { field } from "./internal/field.ts"
+import { field, validated } from "./internal/field.ts"
+import { input } from "./internal/formInputs.ts"
 
 /**
  * Props for controlling the checkbox state and the value it submits.
@@ -145,7 +155,8 @@ import { field } from "./internal/field.ts"
  *   every checkbox inside it.
  * - `readOnly`: ignores clicks but stays focusable, and sets
  *   `aria-readonly`.
- * - `required`: sets `aria-required` and `data-required`.
+ * - `required`: sets `aria-required` and `data-required`, and blocks
+ *   the form's submission while the checkbox isn't ticked.
  * - `name`, `value` and `uncheckedValue`: the form field. A ticked
  *   checkbox submits `value`, `"on"` by default. An unticked one submits
  *   `uncheckedValue`, or nothing when it is unset. A disabled checkbox, or
@@ -213,10 +224,14 @@ export type CheckboxEvents = typeof CheckboxEvents.Type
 
 // A click on the root, which Space on the native button arrives as. Enter
 // is its own message so the root can cancel the button's click on Enter.
+// The browser focuses a required checkbox's native input to report it.
 const CheckboxMessage = UiSchema.TaggedEnum({
   ClickedRoot: {},
-  PressedEnter: {}
+  PressedEnter: {},
+  FocusedInput: {}
 })
+
+const Root = Html.ref("CheckboxRoot", "button")
 
 type GroupShared = Component.Shared.Value<typeof CheckboxGroupKey>
 
@@ -379,11 +394,13 @@ export const Checkbox = Html.component({
       }
     },
     // Enter means nothing to a checkbox: the message only cancels it.
-    PressedEnter: ($) => $.model
+    PressedEnter: ($) => $.model,
+    FocusedInput: ($) => $.run(HtmlCommand.Focus.make({ ref: Root }).pipe(Command.asNoop))
   },
   parts: (p) => {
     const resolved = resolve(p.props, p.reads.group)
     const hidden = field(resolved.field)
+    const native = p.part("input", (b) => b.on("focus", CheckboxMessage.FocusedInput()))
     return {
       checked: resolved.checked,
       indeterminate: resolved.indeterminate,
@@ -392,8 +409,8 @@ export const Checkbox = Html.component({
       required: resolved.required,
       root: p.part(
         "button",
-        (b) =>
-          state(
+        (b) => {
+          const root = state(
             p.props.id !== undefined
               ? b.attr("id", p.props.id)
               : resolved.role === "member"
@@ -428,6 +445,10 @@ export const Checkbox = Html.component({
             // The form field goes after the children already on the button, and
             // before the ones the consumer chains afterward.
             .children(hidden)
+          return resolved.required
+            ? root.ref(Root).forward((node) => validated(node, resolved.checked, native(input())))
+            : root
+        }
       ),
       indicator: p.part(
         "span",

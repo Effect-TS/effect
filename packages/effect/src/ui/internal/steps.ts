@@ -103,9 +103,10 @@ export abstract class Cursor {
     } = () => ({})
   ): this {
     engine.checkBefore(this.state, this.name(step), kind)
-    const next = f(this.state)
+    const start = withoutTransition(this.state)
+    const next = f(start)
     const { defaultPrevented = false, interaction } = after()
-    const pruned = next === this.state
+    const pruned = next === start
       ? next
       : engine.pruneKeyed(next, this.module)
     const ack = pruned.ack
@@ -145,6 +146,7 @@ export abstract class Cursor {
       sent: [],
       interrupted: [],
       loadingMore: [],
+      viewTransition: undefined,
       ack: { ...engine.noAck, acted: true },
       shared: engine.withShared(this.state, shared, step)
     })
@@ -166,7 +168,7 @@ export abstract class Cursor {
       })
     const messages = engine.sharedMessages(this.state, provider, value)
     if (messages.length === 0) {
-      const state = given(this.state)
+      const state = given(withoutTransition(this.state))
       const pruned = engine.pruneSharing(state, this.module)
       if (pruned === state) {
         return this.replace(this.givenShared(engine.endKeptSharing(state), step))
@@ -442,11 +444,42 @@ export abstract class Cursor {
     }
     return this
   }
+  expectViewTransition(types: ReadonlyArray<string> = []): this {
+    const asked = this.state.viewTransition
+    const expected = new Set(types)
+    if (
+      asked === undefined || asked.length !== expected.size ||
+      !asked.every((type) => expected.has(type))
+    ) {
+      throw new Error(
+        `${this.name("expectViewTransition")}: expected a view transition with types ${
+          JSON.stringify([...expected])
+        }; ${describeTransition(asked)}`
+      )
+    }
+    return this
+  }
+  expectNoViewTransition(): this {
+    const asked = this.state.viewTransition
+    if (asked !== undefined) {
+      throw new Error(`${this.name("expectNoViewTransition")}: ${describeTransition(asked)}`)
+    }
+    return this
+  }
   expectBound(expected: { readonly [name: string]: Steps.BoundExpected | undefined }): this {
     engine.expectBound(this.state, expected, this.name("expectBound"))
     return this
   }
 }
+
+// Each step reports only the view transition its own `update` calls asked for.
+const withoutTransition = (state: engine.State<any, any, any, any>) =>
+  state.viewTransition === undefined ? state : engine.update(state, { viewTransition: undefined })
+
+const describeTransition = (asked: ReadonlyArray<string> | undefined): string =>
+  asked === undefined
+    ? "the last step asked for none"
+    : `the last step asked for one with types ${JSON.stringify(asked)}`
 
 /**
  * A cursor as a scoped Effect: `begin` makes it, and the scope's finalizer runs the end check once
@@ -460,7 +493,7 @@ export const scoped = <S extends Cursor>(
   make: Function,
   begin: () => S
 ): Effect.Effect<S, never, Scope.Scope> => {
-  const site = callSite(make)
+  const site = callSite(make, scoped)
   return Effect.acquireRelease(
     Effect.sync(begin),
     (steps, exit) =>
@@ -471,10 +504,16 @@ export const scoped = <S extends Cursor>(
 }
 
 /** @internal */
-export const callSite = (fn: Function): Error => {
+export const callSite = (boundary: Function, fallback?: Function): Error => {
   const site = new Error()
-  ;(Error as { captureStackTrace?: (target: object, fn: Function) => void })
-    .captureStackTrace?.(site, fn)
+  const { captureStackTrace } = Error as { captureStackTrace?: (target: object, fn: Function) => void }
+  if (captureStackTrace !== undefined) {
+    captureStackTrace(site, boundary)
+    // Bun can tail-call through a host method, leaving only the error header.
+    if (fallback !== undefined && (!site.stack || site.stack === "Error" || site.stack === "Error: ")) {
+      captureStackTrace(site, fallback)
+    }
+  }
   return site
 }
 
@@ -503,6 +542,7 @@ export const baseRecord = (state: engine.State<any, any, any, any>) => ({
   sent: state.sent,
   interrupted: state.interrupted,
   loadingMore: state.loadingMore,
+  viewTransition: state.viewTransition,
   subscriptions: state.subscriptions,
   queryInfo: state.queryInfo,
   bound: () => engine.boundInfo(state),

@@ -114,8 +114,10 @@ type FlagMap = Record<string, Array<string>>
 /**
  * Registry of known flags for a command level.
  * Enables O(1) lookup of flag definitions by name or alias.
+ *
+ * @internal
  */
-type FlagRegistry = {
+export type FlagRegistry = {
   /** All flag params declared at this command level */
   readonly params: ReadonlyArray<FlagParam>
   /** Maps canonical names and aliases → flag param */
@@ -229,8 +231,10 @@ const makeCursor = (tokens: ReadonlyArray<Token>): TokenCursor => {
 /**
  * Long name that sets a boolean flag to `false`, or `undefined` when the flag
  * has no negated form.
+ *
+ * @internal
  */
-const negatedName = (param: FlagParam): string | undefined =>
+export const negatedName = (param: FlagParam): string | undefined =>
   !Primitive.isBoolean(param.primitiveType) || param.negation === false
     ? undefined
     : param.negation ?? `no-${param.name}`
@@ -336,8 +340,10 @@ const createFlagAccumulator = (params: ReadonlyArray<FlagParam>): FlagAccumulato
 /* Token Classification                                                       */
 /* ========================================================================== */
 
-type FlagToken = Extract<Token, { _tag: "LongOption" | "ShortOption" }>
-type ResolvedFlag = {
+/** @internal */
+export type FlagToken = Extract<Token, { _tag: "LongOption" | "ShortOption" }>
+/** @internal */
+export type ResolvedFlag = {
   readonly param: FlagParam
   readonly negated: boolean
 }
@@ -366,7 +372,8 @@ const isFlagToken = (t: Token): t is FlagToken => t._tag === "LongOption" || t._
 
 const getFlagName = (t: FlagToken): string => t._tag === "LongOption" ? t.name : t.flag
 
-const resolveFlag = (
+/** @internal */
+export const resolveFlag = (
   token: FlagToken,
   registry: FlagRegistry
 ): ResolvedFlag | undefined => {

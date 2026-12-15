@@ -406,8 +406,8 @@ export interface Steps<C extends AnyComponent, Parts = never, Report = never> ex
    *
    * **Details**
    *
-   * Reports each missed function and why it rebuilt (changed argument, shared
-   * first argument, changed function, or missing entry). Covers only this
+   * Reports each missed function and why it rebuilt (changed argument,
+   * changed function, or missing entry). Covers only this
    * component's own view at one state, not child views or changes across steps.
    * Requires a non-production build.
    */

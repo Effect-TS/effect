@@ -9,7 +9,6 @@ import type * as Redacted from "../../Redacted.ts"
 import * as Schema from "../../Schema.ts"
 import * as SchemaAST from "../../SchemaAST.ts"
 import * as SchemaGetter from "../../SchemaGetter.ts"
-import * as AST from "./schemaAST.ts"
 
 const isRedactedAST = (ast: SchemaAST.AST): boolean =>
   ast._tag === "Declaration" &&
@@ -40,23 +39,23 @@ const redactedLink = Schema.link<Redacted.Redacted<unknown>>()(
 export const redactAST: (ast: SchemaAST.AST) => SchemaAST.AST = memoize(
   (ast: SchemaAST.AST): SchemaAST.AST => {
     if (isRedactedAST(ast)) {
-      const out = AST.replaceEncoding(ast, [redactedLink])
+      const out = SchemaAST.replaceEncoding(ast, [redactedLink])
       return ast.context === undefined
         ? out
-        : AST.replaceContextLastLink(out, ast.context)
+        : SchemaAST.replaceContextLastLink(out, ast.context)
     }
     if (ast.encoding !== undefined) {
-      const body = AST.replaceEncoding(ast, undefined)
+      const body = SchemaAST.replaceEncoding(ast, undefined)
       const redactedBody = redactAST(body)
       const encoding = SchemaAST.mapOrSame(
         ast.encoding,
-        (link) => AST.mapLink(link, redactAST)
+        (link) => SchemaAST.mapLink(link, redactAST)
       )
       return redactedBody === body && encoding === ast.encoding
         ? ast
-        : AST.replaceEncoding(redactedBody, encoding)
+        : SchemaAST.replaceEncoding(redactedBody, encoding)
     }
-    return AST.recur(ast, redactAST)
+    return "recur" in ast ? ast.recur(redactAST) : ast
   }
 )
 

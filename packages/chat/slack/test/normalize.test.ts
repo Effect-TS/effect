@@ -93,19 +93,38 @@ describe("normalize", () => {
     assert.strictEqual(normalize(message, { channel: "C0GROUP", channelType: "mpim" }).kind, "direct")
   })
 
-  it("a bot_message's author is its bot_id", () => {
-    const event = normalize({
+  it("a bot_message's author is its bot_id, or the bot user when bot_id is its own", () => {
+    const external = normalize({
       ts: "1794509003.000004",
       subtype: "bot_message",
       bot_id: "B0WEBHOOK",
       username: "incoming-webhook",
       text: "deploy done <@U0CCLMD4S1L>"
     })
-    assert.deepStrictEqual(event.message.author, {
+    assert.deepStrictEqual(external.message.author, {
       id: "B0WEBHOOK",
       name: "incoming-webhook",
       isBot: true,
       isSelf: false
+    })
+
+    const own = created(
+      SlackChat.normalize(
+        messageEnvelope({
+          ts: "1794509003.000007",
+          subtype: "bot_message",
+          bot_id: "B0SELF",
+          username: "Relay",
+          text: "Answer"
+        }),
+        { ...context, botId: "B0SELF" }
+      )
+    )
+    assert.deepStrictEqual(own.message.author, {
+      id: botUserId,
+      name: "Relay",
+      isBot: true,
+      isSelf: true
     })
   })
 

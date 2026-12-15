@@ -238,10 +238,10 @@ describe("History restore", { concurrent: false }, () => {
 
       Locator.fire(at("ac-input"), "input", { value: "b" })
       yield* TestHost.settle
-      Locator.fire(at("ac-item-banana"), "pointerenter")
+      Locator.fire(at("ac-input"), "keydown", { key: "ArrowDown" })
       Locator.fire(at("cb-input"), "input", { value: "b" })
       yield* TestHost.settle
-      Locator.fire(at("cb-item-banana"), "pointerenter")
+      Locator.fire(at("cb-input"), "keydown", { key: "ArrowDown" })
       Locator.fire(at("select-trigger"), "keydown", { key: "b" })
       Locator.fire(at("nf-input"), "input", { value: "12." })
       Locator.fire(at("otp-slot-0"), "focus")

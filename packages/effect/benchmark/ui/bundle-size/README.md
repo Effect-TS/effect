@@ -10,7 +10,7 @@ Each bundle must pass its happy-dom checks before its size is reported. The fixt
 
 - `effect-only.ts`: the Effect-only client baseline.
 - `counter.ts`: a counter with increment and decrement buttons.
-- `features.ts`: a Layer-provided component, a slot, a failure fallback, and a failure count.
+- `features.ts`: a Layer-provided component, a slot, a failure fallback, and a failure count. Without `--package`, it must not bundle `stateCodec` or `schemaRedact`.
 - `menu.ts`: an `effect/ui/kit` menu with a trigger, positioner, popup, and item.
 
 All three UI apps are measured by default. `Added gzip B` is each app's gzip size minus the separately bundled Effect-only client. The `Δ` columns compare the app with an earlier measurement supplied by `--base`.

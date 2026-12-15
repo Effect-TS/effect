@@ -6,13 +6,12 @@
 import * as Cause from "../../Cause.ts"
 import * as Context from "../../Context.ts"
 import * as Effect from "../../Effect.ts"
-import type * as Component from "../Component.ts"
 import * as childView from "./child.ts"
 import * as Kernel from "./kernel.ts"
 import { hostedPath } from "./paths.ts"
 import * as services from "./services.ts"
 import * as sharedRun from "./sharedRun.ts"
-import { decodeAt, type Decoded, type Hosted } from "./stateCodec.ts"
+import type { Hosted } from "./stateCodec.ts"
 
 type Inst = Kernel.Instance
 
@@ -97,7 +96,7 @@ export const first = function(this: Host, host: Inst): void {
  *
  * @internal
  */
-export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq) {
+export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, host, next, seq, swapped) {
   const apply = (): void => {
     const hosted = host.hosted
     if (hosted === undefined || host.closed) return
@@ -111,35 +110,11 @@ export const sync: NonNullable<Kernel.Runnable["~sync"]> = function(this: Host, 
     }
   }
   if (!host.hold?.(apply)) apply()
-  if (!host.closed) Object.getPrototypeOf(this)["~sync"].call(this, host, next, seq)
+  if (!host.closed) Object.getPrototypeOf(this)["~sync"].call(this, host, next, seq, swapped)
 }
 
 /**
- * A host's `~decode`: decodes what `from` saved of its providers at `path`, so none of them starts from `init` while
- * its state decodes. Hydration adopts every provider; `history` skips one with `restore: false`.
- *
- * @internal
- */
-export const decode = function(
-  this: Kernel.Runnable,
-  path: string,
-  from: Readonly<Record<string, any>>,
-  history?: boolean
-): Effect.Effect<Hosted> | undefined {
-  // Read now: a router forgets what it restored while the host's own state decodes.
-  const pages: Array<readonly [string, Effect.Effect<Decoded, unknown>]> = []
-  for (const [provider] of this.hosts!) {
-    const at = hostedPath(path, provider.definition.name)
-    if (!(history && (provider as unknown as Component.Any).definition.restore === false) && Object.hasOwn(from, at)) {
-      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at)])
-    }
-  }
-  if (pages.length === 0) return undefined
-  return Effect.forEach(pages, ([at, page]) => Effect.map(Effect.exit(page), (exit) => [at, exit] as const))
-}
-
-/**
- * A root host's `~restore`: decodes what history saved of its providers, then mounts it.
+ * A root host's `~restore`: mounts it with what the Router decoded of its providers' history.
  *
  * @internal
  */
@@ -149,8 +124,7 @@ export const restore = function<A, E, R>(
   go: (decoded: undefined, hosted?: Hosted) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> {
   return Effect.contextWith((ctx: Context.Context<never>) => {
-    const from = Context.getOrUndefined(ctx, services.RootHooks)?.entry()
-    const hosted = from && decode.call(this, path, from, true)
+    const hosted = Context.getOrUndefined(ctx, services.RootHooks)?.restoreHosted?.(this, path)
     return hosted === undefined ? go(undefined) : Effect.flatMap(hosted, (hosted) => go(undefined, hosted))
   })
 }

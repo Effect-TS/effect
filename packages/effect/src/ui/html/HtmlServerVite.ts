@@ -13,10 +13,17 @@
  * that module's types. `index.html` holds the static markup and the
  * `<!--app-html-->` marker where the page goes.
  *
+ * To use a CSP nonce, configure Vite's `html.cspNonce` with a placeholder
+ * and provide `HtmlServer.Nonce` per request; `document` replaces the
+ * placeholder with `rendered.nonce`.
+ *
  * In dev, Vite answers module, asset and `/@vite` requests first, and every
  * other request goes to the server entry. The template is `index.html`
  * after Vite's HTML transforms. Editing a module or `index.html` reloads
  * the server entry on the next request.
+ * When a plugin such as `@cloudflare/vite-plugin` runs `ssr` itself, it
+ * answers page requests, and `document` still uses the transformed
+ * `index.html`.
  *
  * In a build, it builds the client, then the server entry, using the
  * client's `index.html` as the template. It requests each `prerender`
@@ -30,8 +37,10 @@
  * `<serverOutDir>/index.js` (or `index.mjs` when the app's package isn't
  * `"type": "module"`). It exports `handler` and `dispose` from
  * `HttpRouter.toWebHandler`. A host serves files from the client `outDir`
- * first and passes remaining requests to `handler`. `serverOutDir` must
- * not overlap the client `outDir`.
+ * first and passes remaining requests to `handler`. When the server entry
+ * renders with `document`, the client `index.html` is removed, so a root
+ * that isn't prerendered reaches `handler`. `serverOutDir` must not
+ * overlap the client `outDir`.
  *
  * When another renderer builds the page shell, reduce `index.html` to its
  * asset tags and a `<!--app-html-->` marker directly in `<body>`, so the
@@ -192,15 +201,26 @@ export interface Plugin {
 }
 
 interface LoadContext {
+  readonly environment: {
+    readonly config: { readonly html?: { readonly cspNonce?: string | undefined } | undefined }
+  }
   addWatchFile(file: string): void
 }
 
 interface OutputFile {
   readonly fileName: string
+  readonly originalFileNames?: ReadonlyArray<string> | undefined
   readonly isEntry?: boolean
   readonly code?: string
   readonly source?: string | Uint8Array
 }
+
+interface Bundle {
+  readonly output: ReadonlyArray<OutputFile>
+}
+
+const asBundles = (result: unknown): ReadonlyArray<Bundle> =>
+  (Array.isArray(result) ? result : [result]) as ReadonlyArray<Bundle>
 
 interface DevServer {
   readonly config: {
@@ -236,6 +256,7 @@ interface Environment {
     readonly cacheDir: string
     readonly build: {
       readonly outDir: string
+      readonly write?: boolean | undefined
       readonly watch?: unknown
       readonly rolldownOptions?: {
         readonly output?:
@@ -294,13 +315,17 @@ export const plugin = (options: Options): Plugin => {
   let devServer: DevServer | undefined
   // The app's `index.html` in dev, and the client build's in a build.
   let templateFile = ""
+  let templateEmbedded = false
   // Closes each dev server, by its client environment. A restart
   // configures the new server before it closes the old one.
   const closers = new WeakMap<object, () => Promise<void>>()
 
   const template = async (context: LoadContext): Promise<string> => {
     const html = await fs.readFile(templateFile, "utf8")
-    if (devServer === undefined) return html
+    if (devServer === undefined) {
+      templateEmbedded = true
+      return html
+    }
     context.addWatchFile(templateFile)
     return devServer.transformIndexHtml("/", html)
   }
@@ -332,7 +357,12 @@ export const plugin = (options: Options): Plugin => {
         return [
           `import { document as fill } from "effect/ui/html/HtmlServer"`,
           `const template = ${JSON.stringify(await template(this))}`,
-          `export const document = (rendered) => fill(template, rendered)`
+          `const noncePlaceholder = ${JSON.stringify(this.environment.config.html?.cspNonce ?? "")}`,
+          `export const document = (rendered, options) =>`,
+          `  fill(template, rendered, {`,
+          `    nonce: options?.nonce,`,
+          `    noncePlaceholder: options?.noncePlaceholder ?? noncePlaceholder`,
+          `  })`
         ].join("\n")
       }
       if (id === `\0${serverId}`) {
@@ -362,6 +392,9 @@ export const plugin = (options: Options): Plugin => {
       templateFile = path.join(server.config.root, "index.html")
       // Read now: on restart, Vite copies the new server's fields onto this one.
       const { client, ssr } = server.environments
+      // A plugin such as `@cloudflare/vite-plugin` runs `ssr` and answers
+      // pages. `in` doesn't call Vite's lazy `runner` getter.
+      if (!("runner" in ssr)) return () => {}
       const { logger } = server.config
       let current: ServerModule | undefined
       let closing = false
@@ -511,23 +544,28 @@ export const plugin = (options: Options): Plugin => {
           }
         }
       }
-      await builder.build(client)
+      const sourceTemplate = path.resolve(client.config.root, "index.html")
+      const emitted = asBundles(await builder.build(client))[0]?.output.find((file) =>
+        file.fileName === "index.html" &&
+        file.originalFileNames?.some((name) => path.resolve(client.config.root, name) === sourceTemplate)
+      )?.source
       templateFile = path.join(outDir, "index.html")
-      const rawOutput = await builder.build(ssr)
-      const bundles = (Array.isArray(rawOutput) ? rawOutput : [rawOutput]) as ReadonlyArray<
-        { readonly output: ReadonlyArray<OutputFile> }
-      >
-      if (serverDirs !== undefined) {
-        await Promise.all(
-          bundles.map((bundle, index) => {
+      templateEmbedded = false
+      const bundles = asBundles(await builder.build(ssr))
+      if (serverDirs !== undefined && ssr.config.build.write !== false) {
+        await Promise.all([
+          ...bundles.map((bundle, index) => {
             const bundleEntry = bundle.output.find((file) => file.isEntry)!
             return write(
               serverDirs[index] ?? serverDirs[0]!,
               bundleEntry.fileName.replace(/\.([cm]?)js$/, ".d.$1ts"),
               declaration
             )
-          })
-        )
+          }),
+          templateEmbedded && emitted !== undefined && client.config.build.write !== false
+            ? removeTemplate(templateFile, emitted)
+            : undefined
+        ])
       }
       const output = bundles[0]!
       const entry = output.output.find((file) => file.isEntry)!
@@ -579,6 +617,18 @@ export const plugin = (options: Options): Plugin => {
       await closers.get(this.environment)?.()
     }
   }
+}
+
+// Preserve pages another plugin rewrote on disk or filled in the bundle.
+const removeTemplate = async (file: string, emitted: string | Uint8Array): Promise<void> => {
+  const expected = typeof emitted === "string"
+    ? Buffer.from(emitted)
+    : Buffer.from(emitted.buffer, emitted.byteOffset, emitted.byteLength)
+  if (!expected.includes("<!--app-html-->")) return
+  const written = await fs.readFile(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+  })
+  if (written?.equals(expected)) await fs.rm(file, { force: true })
 }
 
 const resolvedOutDirs = (environment: Environment): ReadonlyArray<string> => {

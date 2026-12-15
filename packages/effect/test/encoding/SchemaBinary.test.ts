@@ -129,7 +129,8 @@ const schemaError = (f: () => unknown): Schema.SchemaError => {
   throw new Error("expected SchemaError")
 }
 
-describe("SchemaBinary", () => {
+// Run tests sequentially so synchronous tests cannot delay the event-loop turns needed by yielding Effect tests.
+describe("SchemaBinary", { concurrent: false }, () => {
   // Rows whose present optional fields differ, shared by the row-run shape
   // tests in both wire modes.
   const Varying = Schema.Struct({
@@ -1524,6 +1525,22 @@ describe("SchemaBinary", () => {
       const exact = SchemaBinary.parser(Schema.String, { maxFrameSize: bytes[0] })
       assert.deepStrictEqual(exact.feedSync(bytes), ["too large"])
       exact.endSync()
+    })
+
+    it("encoders reject a frame the parser would reject", () => {
+      const bytes = encode(Schema.String, "too large")
+      const limit = bytes[0]
+      const Checked = Schema.String.check(Schema.isMinLength(1))
+      for (const schema of [Schema.String, Checked]) {
+        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit })("too large"), bytes)
+        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: Infinity })("too large"), bytes)
+        assert.match(
+          schemaError(() => SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit - 1 })("too large")).message,
+          /frame within maxFrameSize/
+        )
+        const many = SchemaBinary.encodeManyUnknownSync(schema, { maxFrameSize: limit - 1 })
+        assert.match(schemaError(() => many(["ok", "too large"])).message, /frame within maxFrameSize/)
+      }
     })
 
     it("fails a ten-byte unterminated length immediately", () => {

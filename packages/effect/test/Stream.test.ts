@@ -3650,6 +3650,23 @@ describe("Stream", () => {
         deepStrictEqual(result, [0, 2, 4, 6, 8])
       }))
 
+    it.effect("throttleEnforce - ignores wall clock rollback", () =>
+      Effect.gen(function*() {
+        yield* TestClock.setTime(10_000)
+        const result = yield* Stream.make(1, 2).pipe(
+          Stream.rechunk(1),
+          Stream.tap((value) => value === 2 ? TestClock.setTime(5_000) : Effect.void),
+          Stream.throttle({
+            cost: () => 1,
+            units: 1,
+            duration: Duration.seconds(1),
+            strategy: "enforce"
+          }),
+          Stream.runCollect
+        )
+        deepStrictEqual(result, [1])
+      }))
+
     it.effect("throttleShape", () =>
       Effect.gen(function*() {
         const queue = yield* Queue.unbounded<number>()

@@ -1127,7 +1127,9 @@ describe("Command", () => {
 
         assert.strictEqual(handlerFailure, userError)
         assert.isTrue(Runtime.getErrorReported(handlerFailure))
+        assert.strictEqual(Runtime.getErrorExitCode(handlerFailure), 1)
         assert.instanceOf(parseFailure, CliError.ShowHelp)
+        assert.strictEqual(Runtime.getErrorExitCode(parseFailure), 2)
         assert.isEmpty(yield* TestConsole.errorLines)
         assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
       }).pipe(Effect.provide(TestLayer)))
@@ -1143,6 +1145,7 @@ describe("Command", () => {
 
         assert.instanceOf(error, CliError.ShowHelp)
         assert.isEmpty(error.errors)
+        assert.strictEqual(Runtime.getErrorExitCode(error), 0)
         assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
         assert.isEmpty(yield* TestConsole.errorLines)
       }).pipe(Effect.provide(TestLayer)))

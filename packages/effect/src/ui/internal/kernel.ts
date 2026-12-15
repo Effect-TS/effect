@@ -59,10 +59,15 @@ export interface Host<N = any> {
   readonly setProp: (node: N, name: string, value: unknown) => void
   readonly made?: ((node: N, inst: Instance) => void) | undefined
   readonly form?: ((node: N) => void) | undefined
+  /** Track delivered `input` and `change` events during adoption. */
+  readonly track?: ((node: N, on: boolean) => void) | undefined
+  /** Bubble an event unless its handler already received the current control state. */
+  readonly replay?: ((node: N, type: string) => void) | undefined
   readonly setEvents: (node: N, record: Rec, first: boolean) => void
   readonly insert: (parent: N, node: N, before: N | null) => void
   readonly remove: (parent: N, node: N) => void
-  readonly clear?: ((parent: N) => void) | undefined
+  /** Empty `parent` and return `true` if the `count` nodes the renderer placed there are all it holds. */
+  readonly clear?: ((parent: N, count: number) => boolean) | undefined
   readonly parentOf: (node: N) => N
   readonly nextOf: (node: N) => N | null
   readonly commit?: (() => void) | undefined
@@ -85,7 +90,8 @@ export interface Server {
   readonly drop: (
     inst: Instance,
     name: string,
-    issued: Issued | undefined
+    issued: Issued | undefined,
+    expected?: boolean | undefined
   ) => void
   readonly defer: (inst: Instance) => void
   readonly report: (problem: any) => void
@@ -103,7 +109,8 @@ export interface Transitions {
 
 /** @internal */
 export interface Attachable {
-  readonly "~attach": (rec: Rec) => void
+  /** `was` is the mount the element had before, if this replaces it. */
+  readonly "~attach": (rec: Rec, was?: Attachable) => void
   readonly "~detach": (rec: Rec) => void
 }
 
@@ -127,14 +134,7 @@ export interface Runnable {
   readonly layer?: unknown
   /** The providers it hosts, each with what gives its props: each starts with it, at a path beside its children. */
   readonly hosts?: ReadonlyArray<readonly [provider: Runnable, props: HostedProps | undefined]> | undefined
-  /**
-   * Set with `hosts`: decodes what `from` saved of the providers of the host at `path`, or `undefined` when it
-   * saved none. With `history`, skips a provider with `restore: false`.
-   */
-  readonly "~decode"?:
-    | ((path: string, from: Readonly<Record<string, unknown>>, history?: boolean) => Effect.Effect<Hosted> | undefined)
-    | undefined
-  /** Set with `hosts`: before the host mounts as a root, decodes what history saved of its providers. */
+  /** Set with `hosts`: before the host mounts as a root, restores what history saved of its providers. */
   readonly "~restore"?:
     | (<A, E, R>(
       path: string,
@@ -143,7 +143,7 @@ export interface Runnable {
     | undefined
   readonly boot?: ((inst: Instance) => void) | undefined
   readonly "~sync"?:
-    | ((inst: Instance, next?: Next, seq?: number | undefined | void) => void)
+    | ((inst: Instance, next?: Next, seq?: number | undefined | void, swapped?: boolean) => void)
     | undefined
   readonly "~content"?: Function | undefined
   readonly "~owned"?:
@@ -222,6 +222,11 @@ export interface BoundEntry {
 }
 
 /** @internal */
+export interface SavedProps {
+  readonly value: unknown
+}
+
+/** @internal */
 export interface Next {
   readonly model: unknown
   readonly commands: ReadonlyArray<unknown>
@@ -229,6 +234,8 @@ export interface Next {
   readonly lists?: ReadonlyArray<unknown> | undefined
   readonly sends?: ReadonlyArray<unknown> | undefined
   readonly viewTransition?: ReadonlyArray<string> | undefined
+  /** The props an adopted Model was saved under, boxed as they may be `undefined`. */
+  readonly savedProps?: SavedProps | undefined
 }
 
 /** @internal */
@@ -287,10 +294,33 @@ export interface Slow {
   readonly flush?: ((from: bigint, held?: boolean) => void) | undefined
 }
 
+/**
+ * Notifies `Renderer.onFlush` before renderer writes, before host commits,
+ * and after commits and their `committed` callbacks.
+ *
+ * @internal
+ */
+export interface Flushes {
+  readonly writing: () => void
+  readonly committing: () => void
+  readonly flushed: () => void
+}
+
+/**
+ * Set by `mount` so `Renderer.onFlush` can find the fiber's tree.
+ *
+ * @internal
+ */
+export const CurrentTree = Context.Reference<Tree | undefined>(
+  "effect/ui/internal/CurrentTree",
+  { defaultValue: () => undefined }
+)
+
 /** @internal */
 export interface Tree {
   readonly host: Host
   readonly slow?: Slow | undefined
+  flushes?: Flushes | undefined
   readonly report: (
     path: string,
     where: FailedIn,
@@ -341,10 +371,10 @@ export interface Tree {
    * Whether `rec`, a placement of the bound child at `path` that waits for
    * its module or state, keeps the nodes the server wrote for it there.
    * `resumePlace` then calls `go`, which builds the child's nodes, with
-   * those nodes.
+   * those nodes, or in their place when `adopt` is `false`.
    */
   holdPlace?: ((owner: Instance, rec: Rec, path: string) => boolean) | undefined
-  resumePlace?: ((rec: Rec, go: () => void) => void) | undefined
+  resumePlace?: ((rec: Rec, go: () => void, adopt?: boolean) => void) | undefined
   work?: ((idle: boolean) => boolean) | undefined
   committing?: Array<() => void> | undefined
   committed?: Array<() => void> | undefined
@@ -638,11 +668,12 @@ export const fail = (
     const host = tree.host
     const first = nodeOf(old)
     const parentNode = host.parentOf(first)
+    if (parentNode != null) wake(tree)
     const fallback = stand(inst, cause, parentNode)
     if (parentNode != null) {
+      tree.flushes?.writing()
       place(host, parentNode, fallback, first)
       unplace(host, parentNode, old)
-      wake(tree)
     }
     if (at === undefined) inst.rendered = fallback
     else {
@@ -782,11 +813,15 @@ const receive = (
   if (!inst.closed) deliver(inst, message, source)
 }
 
-// Runs `update` and applies its step. Returns whether `applied` synced `inst`.
+// A step and its log entry, to apply with `applied`.
+type Step = readonly [next: Next, seq: number | undefined | void]
+
+// Runs `update` and applies its step, or adds it to `later` to apply. Returns whether `update` stepped.
 const deliver = (
   inst: Instance,
   message: unknown,
-  source: unknown
+  source: unknown,
+  later?: Array<Step>
 ): boolean => {
   const slow = inst.tree.slow
   const from = slow?.update && slow.now()
@@ -826,7 +861,8 @@ const deliver = (
     inst.tree.transitions?.request(next.viewTransition)
   }
   if (next.commands.length > 0) issueAll(inst, next, seq, messageTag(message))
-  applied(inst, next, seq)
+  if (later === undefined) applied(inst, next, seq)
+  else later.push([next, seq])
   return true
 }
 
@@ -953,6 +989,16 @@ export const flush = (
   }
 }
 
+/** @internal */
+export const flushAfter = (tree: Tree, work: () => void): void => {
+  tree.scheduled = true
+  try {
+    work()
+  } finally {
+    flush(tree)
+  }
+}
+
 const flushNow = (tree: Tree, from: bigint | undefined): void => {
   tree.scheduled = true
   tree.flushing = true
@@ -986,10 +1032,12 @@ const flushNow = (tree: Tree, from: bigint | undefined): void => {
   // A host commit can trigger another render with its own callbacks.
   const committed = tree.committed
   tree.committed = undefined
+  tree.flushes?.committing()
   tree.host.commit?.()
   if (committed !== undefined) {
     for (let index = 0; index < committed.length; index++) committed[index]!()
   }
+  tree.flushes?.flushed()
   if (from !== undefined) tree.slow!.flush!(from)
   if (dev) checkRemounts(tree)
 }
@@ -1046,8 +1094,8 @@ export const authorOf = (inst: Instance): Instance =>
     ? inst.parent!
     : inst
 
-// Inits `inst`: its Model, Commands and first sync, without its view.
-const boot = (inst: Instance): readonly [Next, number | undefined | void] | undefined => {
+// Inits `inst`: its Model and Commands, without its view. Returns the steps to apply once it renders.
+const boot = (inst: Instance): Array<Step> | undefined => {
   let first: Next
   const component = inst.component
   try {
@@ -1069,7 +1117,24 @@ const boot = (inst: Instance): readonly [Next, number | undefined | void] | unde
   component.boot?.(inst)
   issueAll(inst, first, seq, "init")
   component["~first"]?.(inst)
-  return inst.closed ? undefined : [first, seq]
+  const steps: Array<Step> = [[first, seq]]
+  // A Model adopted under other props than it was saved under gets onPropsChange's message before the first render.
+  const saved = first.savedProps
+  const onPropsChange = component.onPropsChange
+  if (saved !== undefined && onPropsChange !== undefined && !inst.closed && !propsEqual(inst.props, saved.value)) {
+    let message: unknown
+    try {
+      message = onPropsChange(inst.props, saved.value)
+    } catch (error) {
+      fail(inst, "props", Cause.die(error))
+    }
+    if (message !== undefined) deliver(inst, message, propsSource, steps)
+  }
+  return inst.closed ? undefined : steps
+}
+
+const applyAll = (inst: Instance, steps: ReadonlyArray<Step>): void => {
+  for (let index = 0; index < steps.length; index++) applied(inst, steps[index][0], steps[index][1])
 }
 
 /**
@@ -1116,7 +1181,7 @@ const start = (inst: Instance, parent?: unknown): Rec | undefined => {
   try {
     const booted = boot(inst)
     const rendered = booted && paint(inst, parent)
-    if (rendered !== undefined) applied(inst, booted![0], booted![1])
+    if (rendered !== undefined) applyAll(inst, booted!)
     return rendered
   } finally {
     busy--
@@ -1154,7 +1219,7 @@ export const bindChild = (
     owner.live++
     if (dev) noteMounted(child)
     const booted = boot(child)
-    if (booted !== undefined) applied(child, booted[0], booted[1])
+    if (booted !== undefined) applyAll(child, booted)
     return child
   } finally {
     busy--
@@ -1274,6 +1339,7 @@ const render = (inst: Instance): void => {
     if ((inst.at?.v as View.Child<any, any> | undefined)?.bound !== undefined) follow(inst)
     return
   }
+  inst.tree.flushes?.writing()
   const outer = slot
   const from = born.length
   const fallbacks = shown
@@ -1302,6 +1368,7 @@ const render = (inst: Instance): void => {
  */
 export const clear = (inst: Instance): void => {
   if (inst.rendered !== undefined) {
+    inst.tree.flushes?.writing()
     const lost = dev ? lostIn(inst.tree) : 0
     inst.rendered = patch(authorOf(inst), inst.rendered, emptyText)
     if (dev) noteCleared(inst.tree, lost)
@@ -1409,20 +1476,18 @@ const remove = (inst: Instance, parent: unknown, rec: Rec): void => {
   for (const node of nodesOf(rec, [])) inst.tree.host.remove(parent, node)
 }
 
-// A bound child's old placement may hold only a placeholder while its nodes await a move.
-// Clearing the container would detach those nodes and lose keyboard focus.
+// A bound child's old placement may hold only a placeholder while its nodes await a move,
+// and the container may hold nodes the renderer did not place. Clearing it would detach them.
 const removeAll = (inst: Instance, parent: unknown, olds: ReadonlyArray<Rec>): void => {
   const host = inst.tree.host
   const from = boundReleases
+  const nodes: Array<unknown> = []
   for (let index = 0; index < olds.length; index++) {
     release(inst, olds[index]!)
+    nodesOf(olds[index]!, nodes)
   }
-  if (host.clear !== undefined && boundReleases === from) {
-    host.clear(parent)
-  } else {
-    for (let index = 0; index < olds.length; index++) {
-      unplace(host, parent, olds[index]!)
-    }
+  if (host.clear === undefined || boundReleases !== from || !host.clear(parent, nodes.length)) {
+    for (const node of nodes) host.remove(parent, node)
   }
 }
 
@@ -1466,9 +1531,13 @@ export const mountChild = (owner: Instance, rec: Rec, parent?: unknown): void =>
     const ctx = env.ctx
     if (ctx === undefined) {
       if (dev) checkFallback(owner.path, view)
-      held = showFallback(owner, view, env.cause, parent)
-      if (env.cause === undefined) {
-        env.waiting.push(() => settle(owner, rec, at))
+      if (env.cause === undefined && owner.tree.host.hold?.(owner, rec, at, component)) {
+        held = create(owner, heldText)
+      } else {
+        held = showFallback(owner, view, env.cause, parent)
+        if (env.cause === undefined) {
+          env.waiting.push(() => settle(owner, rec, at))
+        }
       }
     } else {
       const found = Context.getOrUndefined(ctx, component) as any
@@ -1506,7 +1575,12 @@ export const settle = (
   at: string | undefined
 ): void => {
   if (rec.inst !== owner || owner.closed) return
+  // Schedule a flush before building so beforeCommit mounts wait until after placement.
+  wake(owner.tree)
   const host = owner.tree.host
+  owner.tree.flushes?.writing()
+  // Queue mounts until after node placement.
+  wake(owner.tree)
   const old = rec.kids![0]!
   const outer = slot
   slot = at
@@ -1823,6 +1897,8 @@ export const patchChild = (
   if (shown === undefined && inst.tree.holds?.(child, inst, view) === true) {
     return old
   }
+  // Hydration replays a held view outside any render, and slot content can patch without one.
+  inst.tree.flushes?.writing()
   old.v = view
   if (shown !== undefined) {
     // The host settles a held child with the latest view.
@@ -2004,7 +2080,7 @@ const patchElement = (
       was!["~detach"](rec)
     } else {
       if (was === undefined) inst.live++
-      mount["~attach"](rec)
+      mount["~attach"](rec, was)
     }
   }
 }
@@ -2212,8 +2288,11 @@ export const mount = (
     starts: []
   }
   tree.transitions = host.transitions?.(tree)
-  const ctx: Context.Context<any> = options.context ??
-    (Context.empty() as Context.Context<any>)
+  const ctx: Context.Context<any> = Context.add(
+    options.context ?? (Context.empty() as Context.Context<any>),
+    CurrentTree,
+    tree
+  )
   const env: Env = { ctx, cause: undefined, waiting: [] }
   const instance = new Instance(
     tree,

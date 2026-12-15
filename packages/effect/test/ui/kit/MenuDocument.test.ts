@@ -83,7 +83,8 @@ const Config = Schema.Struct({
   shareDisabled: Schema.Boolean,
   rtlRoot: Schema.Boolean,
   rtlShare: Schema.Boolean,
-  topLayer: Schema.optional(Schema.Boolean)
+  topLayer: Schema.optional(Schema.Boolean),
+  shareCloseDelay: Schema.optional(Schema.Number)
 })
 type Config = typeof Config.Type
 
@@ -225,7 +226,8 @@ const Page = Html.component({
                           items: shareItems,
                           parentItem: "share",
                           id: "share-menu",
-                          closeParentOnEsc: h.props.closeParentOnEsc
+                          closeParentOnEsc: h.props.closeParentOnEsc,
+                          closeDelay: h.props.shareCloseDelay
                         },
                         onEmit: {
                           RequestedOpen: ({ reason }) =>
@@ -364,6 +366,23 @@ describe("Menu in a document", { concurrent: false }, () => {
       assert.strictEqual(document.activeElement, trigger)
     }))
 
+  it.effect("typing focuses a disabled item without letting Enter pick it", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage()
+      const trigger = byId("trigger")
+      trigger.focus()
+      keydown(trigger, "ArrowDown")
+      yield* tick
+      keydown(item("copy"), "c")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("cut"))
+      assert.strictEqual(item("cut").getAttribute("aria-disabled"), "true")
+      keydown(item("cut"), "Enter")
+      yield* tick
+      assert.isTrue(shown("positioner"))
+      assert.deepStrictEqual(log(), ["root RequestedOpen list-navigation"])
+    }))
+
   it.effect("Escape gives focus back to the trigger as the close starts, and the popup is inert through its exit", () =>
     Effect.gen(function*() {
       yield* holdExits
@@ -497,6 +516,13 @@ describe("Menu in a document", { concurrent: false }, () => {
       keydown(share, "Enter")
       yield* tick
       assert.strictEqual(document.activeElement, item("email"))
+      assert.isFalse(
+        keydown(item("email"), "Escape", { ctrlKey: true }).defaultPrevented
+      )
+      yield* tick
+      assert.isTrue(shown("share-positioner"))
+      assert.isTrue(shown("positioner"))
+      assert.strictEqual(document.activeElement, item("email"))
       keydown(item("email"), "Escape")
       yield* tick
       assert.isFalse(shown("share-positioner"))
@@ -592,6 +618,9 @@ describe("Menu in a document", { concurrent: false }, () => {
       input.dispatchEvent(new Event("input", { bubbles: true }))
       yield* tick
       keydown(input, "ArrowDown")
+      yield* tick
+      assert.isFalse(keydown(input, "Enter", { ctrlKey: true }).defaultPrevented)
+      assert.isFalse(keydown(input, "Escape", { ctrlKey: true }).defaultPrevented)
       yield* tick
       keydown(input, "Enter")
       yield* tick
@@ -907,6 +936,53 @@ describe("Menu in a document", { concurrent: false }, () => {
         "root RequestedOpen trigger-press",
         "share RequestedOpen trigger-hover",
         "share RequestedClose trigger-hover"
+      ])
+    }))
+
+  it.effect("a key on a hover-opened submenu's trigger focuses its first enabled item and keeps it open when the pointer leaves", () =>
+    Effect.gen(function*() {
+      const { log } = yield* mountPage({ shareCloseDelay: 50 })
+      mousedown(byId("trigger"))
+      yield* tick
+      const share = item("share")
+      for (const [index, key] of (["ArrowRight", "Enter", " "] as const).entries()) {
+        mouse(share, "mouseenter")
+        yield* TestClock.adjust("100 millis")
+        yield* tick
+        assert.strictEqual(document.activeElement, share)
+        if (index > 0) {
+          mouse(document.body, "mousemove", 900, 700)
+          yield* tick
+        }
+        keydown(share, key)
+        yield* TestClock.adjust("50 millis")
+        yield* tick
+        if (key === " ") {
+          item("email").dispatchEvent(
+            new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true })
+          )
+        }
+        mouse(document.body, "mousemove", 910, 710)
+        yield* TestClock.adjust("50 millis")
+        yield* tick
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
+        share.focus()
+        keydown(share, key)
+        yield* tick
+        assert.isTrue(shown("share-positioner"))
+        assert.strictEqual(document.activeElement, item("email"))
+        keydown(item("email"), "ArrowLeft")
+        yield* tick
+      }
+      assert.deepStrictEqual(log(), [
+        "root RequestedOpen trigger-press",
+        "share RequestedOpen trigger-hover",
+        "share RequestedClose list-navigation",
+        "share RequestedOpen trigger-hover",
+        "share RequestedClose list-navigation",
+        "share RequestedOpen trigger-hover",
+        "share RequestedClose list-navigation"
       ])
     }))
 

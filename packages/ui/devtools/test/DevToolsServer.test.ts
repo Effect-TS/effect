@@ -1220,9 +1220,9 @@ describe("DevToolsServer", { concurrent: false }, () => {
         yield* serve({ port })
         const start = Effect.fnUntraced(
           function*(options: DevToolsVite.Options) {
-            let close = () => {}
             const warnings: Array<string> = []
             const plugin = DevToolsVite.plugin(options)
+            const ws = { listen: () => {}, close: () => Promise.resolve() }
             plugin.configureServer({
               config: {
                 logger: {
@@ -1230,11 +1230,15 @@ describe("DevToolsServer", { concurrent: false }, () => {
                   warn: (message) => warnings.push(message)
                 }
               },
-              httpServer: { once: (_, listener) => close = listener },
+              httpServer: null,
+              ws,
               middlewares: { use: () => {} },
               transformIndexHtml: async (_, html) => html
             })
-            yield* Effect.addFinalizer(() => Effect.sync(close))
+            yield* Effect.acquireRelease(
+              Effect.sync(() => ws.listen()),
+              () => Effect.promise(() => ws.close())
+            )
             return { plugin, warnings }
           }
         )

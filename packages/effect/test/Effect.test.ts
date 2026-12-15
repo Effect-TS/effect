@@ -4181,6 +4181,28 @@ describe("Effect", () => {
     })
   })
 
+  describe("matchCauseEffect", () => {
+    it("reads handlers eagerly and passes only the outcome with an undefined receiver", () => {
+      function unary(this: unknown, _outcome: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(["unary", this, arguments.length])
+      }
+      function nullary(this: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed(["nullary", this, arguments.length])
+      }
+      for (const [onSuccessHandler, onFailureHandler] of [[unary, nullary], [nullary, unary]] as const) {
+        const options = { onFailure: onFailureHandler, onSuccess: onSuccessHandler }
+        const onSuccess = Effect.matchCauseEffect(Effect.succeed(1), options)
+        const onFailure = Effect.matchCauseEffect(Effect.fail("error"), options)
+        options.onSuccess = () => Effect.succeed(["mutated", undefined, 0])
+        options.onFailure = () => Effect.succeed(["mutated", undefined, 0])
+        assert.deepStrictEqual(Effect.runSync(onSuccess), [onSuccessHandler.name, undefined, 1])
+        assert.deepStrictEqual(Effect.runSync(onFailure), [onFailureHandler.name, undefined, 1])
+      }
+    })
+  })
+
   describe("flatMap", () => {
     it("passes only the value to callbacks regardless of declared arity", () => {
       function callback(this: unknown, _value: number) {
@@ -4739,17 +4761,22 @@ describe("Effect", () => {
         // eslint-disable-next-line prefer-rest-params
         return Effect.succeed(arguments.length)
       }
+      function unary(this: unknown, _cause: unknown) {
+        // eslint-disable-next-line prefer-rest-params
+        return Effect.succeed([this, arguments.length])
+      }
       assert.deepStrictEqual(
         [
           Effect.runSync(Effect.catchCause(failing, argsOf)),
           Effect.runSync(Effect.catchCause(failing, nullary)),
+          Effect.runSync(Effect.catchCause(failing, unary)),
           Effect.runSync(Effect.catch(failing, argsOf)),
           Effect.runSync(Effect.catchTag(failing, "Boom", argsOf)),
           Effect.runSync(Effect.catchIf(failing, () => true, argsOf)),
           Effect.runSync(Effect.catchCauseIf(failing, () => true, argsOf)),
           Effect.runSync(Effect.sandbox(failing).pipe(Effect.catch(argsOf)))
         ],
-        [1, 1, 1, 1, 1, 1, 1]
+        [1, 1, [undefined, 1], 1, 1, 1, 1, 1]
       )
     })
 

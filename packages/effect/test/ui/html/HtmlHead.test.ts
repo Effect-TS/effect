@@ -166,6 +166,42 @@ describe("HtmlHead", () => {
     )
   })
 
+  it("canonicalises, deduplicates and resolves conflicts for style entries", () => {
+    const raw = HtmlHead.style(".a{content:'</STYLE>'}\r\n.b{content:'a\rb\u0000'}")
+    const same = HtmlHead.style(".a{content:'</STYLE>'}\n.b{content:'a\nb\uFFFD'}")
+    assert.strictEqual(raw.css, ".a{content:'<\\/STYLE>'}\n.b{content:'a\nb\uFFFD'}")
+    assert.notStrictEqual(
+      HtmlHead.identity(HtmlHead.style("key:hover{}")),
+      HtmlHead.identity(HtmlHead.style("hover{}", { key: "hover{}" }))
+    )
+
+    const conflicts: Array<Head.Conflict> = []
+    const head = HtmlHead.merge(
+      at(
+        "/App",
+        [HtmlHead.style(".old{}", { key: "page" })],
+        at("/App/A", [
+          raw,
+          HtmlHead.style(".new{}", { key: "page" }),
+          HtmlHead.style(".a{color:red}", { key: "theme" })
+        ]),
+        at("/App/B", [
+          same,
+          HtmlHead.style(".b{color:blue}", { key: "theme" })
+        ])
+      ),
+      { onConflict: (conflict) => conflicts.push(conflict) }
+    )
+    assert.deepStrictEqual(head.styles.map((entry) => entry.css), [
+      ".new{}",
+      raw.css
+    ])
+    assert.deepStrictEqual(
+      conflicts.map((conflict) => conflict.paths),
+      [["/App/A", "/App/B"]]
+    )
+  })
+
   it("reports what JSON can't hold, with its path", () => {
     assert.throws(
       () => HtmlHead.jsonLd({ a: { when: new Map() } } as any),

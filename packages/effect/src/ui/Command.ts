@@ -444,6 +444,11 @@ export interface Data extends Declared {
    */
   readonly skipOnRestore?: true | undefined
   /**
+   * When `true`, server rendering drops this Command without reporting
+   * `ServerCommandIssued`.
+   */
+  readonly skipOnServer?: true | undefined
+  /**
    * The args Schema, for the log.
    *
    * @internal
@@ -1754,10 +1759,14 @@ export type AwaitsRefetch<C> = C extends Unmatched<infer _A, infer _E, infer R, 
   : C extends Issued<infer _Msg, infer R, infer _S, infer K, infer _SE> ? AwaitsRefetchOf<R, K>
   : never
 
-// `SourceE` is contravariant: `never` admits every issued Command.
+// `Source` and `SourceE` are contravariant: `never` admits every issued Command.
 type Awaitable =
-  | Issued<any, any, any, Kind, never>
+  | Issued<any, any, never, Kind, never>
   | Unmatched<any, any, any, Kind>
+
+// Re-issues `self` with `fields` set, keeping it unmatched if it was.
+const withFields = (self: Awaitable, fields: Partial<Data>): any =>
+  makeIssued({ ...(self as unknown as Fields), ...fields }, UnmatchedTypeId in self)
 
 type AwaitsRefetchOf<R, K> = [K] extends ["Effect"] ? [R] extends [never] ? {
       readonly "Command.afterRefetch takes a Command.Service Command. A Command.make Command invalidates nothing": never
@@ -1833,14 +1842,10 @@ export const afterRefetch: {
     budget: Duration.Input
   ): <C extends Awaitable>(self: C & AwaitsRefetch<C>) => C
   <C extends Awaitable>(self: C & AwaitsRefetch<C>, budget: Duration.Input): C
-} = dual(2, (self: Awaitable, budget: Duration.Input): any =>
-  makeIssued(
-    {
-      ...(self as unknown as Fields),
-      afterRefetch: Duration.fromInputUnsafe(budget)
-    },
-    UnmatchedTypeId in self
-  ))
+} = dual(
+  2,
+  (self: Awaitable, budget: Duration.Input): any => withFields(self, { afterRefetch: Duration.fromInputUnsafe(budget) })
+)
 
 /**
  * Runs a Command as a child of an earlier span context, continuing its trace
@@ -1897,13 +1902,7 @@ export const withParentSpan: {
       span == null || span.traceId === noSpan.traceId ||
       span.spanId === noSpan.spanId
     ) return self
-    return makeIssued(
-      {
-        ...(self as unknown as Fields),
-        parentSpan: spanContextOf(span)
-      },
-      UnmatchedTypeId in self
-    )
+    return withFields(self, { parentSpan: spanContextOf(span) })
   }
 )
 
@@ -1940,11 +1939,41 @@ export const withParentSpan: {
  * @category mapping
  * @since 4.2.0
  */
-export const skipOnRestore = <C extends Awaitable>(self: C): C =>
-  makeIssued(
-    { ...(self as unknown as Fields), skipOnRestore: true },
-    UnmatchedTypeId in self
-  )
+export const skipOnRestore = <C extends Awaitable>(self: C): C => withFields(self, { skipOnRestore: true })
+
+/**
+ * Marks a Command the server is expected to drop, so it isn't reported as
+ * `ServerCommandIssued`. The browser still runs it.
+ *
+ * **When to use**
+ *
+ * Use when `update` issues a Command the browser repeats after hydration.
+ * Data the server renders still belongs in a query.
+ *
+ * **Details**
+ *
+ * Accepts issued and unmatched Commands; `match` and `map` preserve the
+ * marker. The server still logs `CommandDropped`. `Command.interrupt`
+ * needs no marker: the server ignores it.
+ *
+ * **Example** (Restarting a tracker when a prop changes)
+ *
+ * ```ts import.meta.vitest
+ * import { Command } from "effect/ui"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Track = Command.make("Track", { args: { order: Schema.String } }, () => Effect.never)
+ *
+ * // In `update`: `$.run(Command.interrupt(Track)).run(track)`
+ * const track = Track.make({ order: "order-2" }).pipe(Command.skipOnServer)
+ * track.skipOnServer // => true
+ * ```
+ *
+ * @stability experimental
+ * @category mapping
+ * @since 4.2.2
+ */
+export const skipOnServer = <C extends Awaitable>(self: C): C => withFields(self, { skipOnServer: true })
 
 /**
  * Issues a Command that interrupts the running and queued runs of another one.
@@ -1961,7 +1990,8 @@ export const skipOnRestore = <C extends Awaitable>(self: C): C =>
  * a `queue` or `switch` run issued after the interrupt starts once the
  * interrupted run's cleanup has finished. With a pick of the Command's `group`
  * fields, only the runs of that group are interrupted. Without one, every run
- * of the Command the instance has is.
+ * of the Command the instance has is. Server rendering ignores it, since no
+ * Command runs there.
  *
  * **Example** (Cancelling an upload)
  *
@@ -2006,7 +2036,8 @@ export const interrupt = <Args, G extends string>(
  *
  * Data the server renders comes from a query: a query fetched by the
  * server's per-request cache. `init`'s Commands are dropped silently, since
- * the client runs them when it adopts the Model.
+ * the client runs them when it adopts the Model. So are Commands marked with
+ * `Command.skipOnServer`, and `Command.interrupt` is ignored.
  *
  * @stability experimental
  * @category problems

@@ -30,6 +30,56 @@ describe("SchemaAST", () => {
   })
 
   describe("AST updates", () => {
+    it("keeps the same own fields with and without node metadata", () => {
+      const annotations = { title: "Amount" }
+      const checks: SchemaAST.Checks = [Schema.isGreaterThan(0)]
+      const encoding = Schema.NumberFromString.ast.encoding
+      const context = new SchemaAST.Context(true, false)
+      const metadata = [annotations, checks, encoding, context] as const
+      for (
+        const [plain, annotated] of [
+          [new SchemaAST.String(), new SchemaAST.String(...metadata)],
+          [new SchemaAST.Number(), new SchemaAST.Number(...metadata)],
+          [new SchemaAST.BigInt(), new SchemaAST.BigInt(...metadata)],
+          [new SchemaAST.Literal(1), new SchemaAST.Literal(1, ...metadata)],
+          [new SchemaAST.Arrays(false, [], []), new SchemaAST.Arrays(false, [], [], ...metadata)],
+          [new SchemaAST.Objects([], []), new SchemaAST.Objects([], [], ...metadata)],
+          [new SchemaAST.Union([]), new SchemaAST.Union([], undefined, ...metadata)]
+        ] as const
+      ) {
+        deepStrictEqual(Object.keys(plain), Object.keys(annotated))
+        for (const key of ["annotations", "checks", "encoding", "context"] as const) {
+          strictEqual(Object.hasOwn(plain, key), true)
+          strictEqual(plain[key], undefined)
+        }
+        strictEqual(annotated.annotations, annotations)
+        strictEqual(annotated.checks, checks)
+        strictEqual(annotated.encoding, encoding)
+        strictEqual(annotated.context, context)
+      }
+    })
+
+    it("initializes structural node metadata as own fields before a subclass can intercept writes", () => {
+      class Objects extends SchemaAST.Objects {}
+      Object.defineProperty(Objects.prototype, "annotations", {
+        set() {
+          throw new Error("inherited setter")
+        }
+      })
+      const annotations = { title: "Record" }
+      const node = new Objects([], [], annotations)
+      strictEqual(node instanceof Objects, true)
+      strictEqual(node instanceof SchemaAST.Objects, true)
+      strictEqual(SchemaAST.isAST(node), true)
+      strictEqual(node.toString(), "<Objects>")
+      deepStrictEqual(Object.getOwnPropertyDescriptor(node, "annotations"), {
+        value: annotations,
+        configurable: true,
+        enumerable: true,
+        writable: true
+      })
+    })
+
     it("preserves the prototype, children and enumerable symbols when updating a frozen node", () => {
       const marker = Symbol("marker")
       class Objects extends SchemaAST.Objects {
@@ -101,6 +151,37 @@ describe("SchemaAST", () => {
       deepStrictEqual(updated.annotations, { title: "Item", description: "An item identifier" })
       strictEqual(annotated.annotations?.description, undefined)
       strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))("item-a"), "item-a")
+    })
+
+    it("combines key flags on both sides of a transformation without changing the source", () => {
+      const source = Schema.NumberFromString.ast
+      const value = Effect.succeed(0)
+      const annotated = SchemaAST.annotateKey(source, { title: "Amount" })
+      const field = SchemaAST.withConstructorDefault(annotated, value)
+      const optional = SchemaAST.optionalKey(field)
+      const both = SchemaAST.mutableKey(optional)
+
+      strictEqual(SchemaAST.optionalKey(field), optional)
+      strictEqual(SchemaAST.optionalKey(both), both)
+      strictEqual(SchemaAST.mutableKey(both), both)
+      strictEqual(both.context?.constructorDefault, value)
+      strictEqual(both.context?.annotations, annotated.context?.annotations)
+      for (const side of [both, SchemaAST.getLastEncoding(both)]) {
+        strictEqual(SchemaAST.isOptional(side), true)
+        strictEqual(SchemaAST.isMutable(side), true)
+      }
+      strictEqual(SchemaAST.isMutable(optional), false)
+      strictEqual(SchemaAST.isOptional(field), false)
+      strictEqual(source.context, undefined)
+      strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
+    })
+
+    it("makes the encoded key optional when the decoded key is already optional", () => {
+      const source = SchemaAST.replaceContext(Schema.NumberFromString.ast, new SchemaAST.Context(true, false))
+      const optional = SchemaAST.optionalKey(source)
+
+      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(optional)), true)
+      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(source)), false)
     })
 
     it("restores the outer context without restoring an earlier encoding", () => {

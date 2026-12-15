@@ -139,11 +139,17 @@ export interface Options extends Net.ListenOptions {
    * `highWaterMark` is not forwarded. It sets how many inbound bytes may wait
    * for a reader pull before the connection is paused (64 KiB by default).
    *
+   * `closeTimeout` is how many milliseconds a peer gets to answer a close
+   * frame before its connection is destroyed. It defaults to 500 instead of
+   * `ws`'s 30000, so a half-open connection does not hold its socket or delay
+   * shutdown.
+   *
    * @stability unstable
    */
   readonly websocket?:
     | Omit<NodeWS.ServerOptions, "noServer" | "server" | "host" | "port" | "path"> & {
       readonly highWaterMark?: number | undefined
+      readonly closeTimeout?: number | undefined
     }
     | undefined
 }
@@ -260,8 +266,9 @@ export const make = Effect.fnUntraced(function*(
   const boundAddress = yield* effectAddress
 
   const { highWaterMark, ...wsOptions } = options.websocket ?? {}
+  const serverOptions = { ...wsOptions, closeTimeout: wsOptions.closeTimeout ?? closeGracePeriod, noServer: true }
   const wss = yield* Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocketServer({ ...wsOptions, noServer: true })),
+    Effect.sync(() => new NodeWS.WebSocketServer(serverOptions)),
     (wss) =>
       Effect.callback<void>((resume) => {
         wss.close(() => resume(Effect.void))
@@ -1030,12 +1037,13 @@ const writeResponse = (
       return end(nodeResponse, response)
     }
     case "Raw": {
-      const piped = typeof body.body === "object" && body.body !== null && "pipe" in body.body &&
-        typeof body.body.pipe === "function"
+      const raw = body.body
+      const piped = raw instanceof ReadableStream ||
+        (typeof raw === "object" && raw !== null && "pipe" in raw && typeof raw.pipe === "function")
       writeHead(nodeResponse, response, headers, piped)
       if (piped) {
         return Effect.tryPromise({
-          try: (signal) => pipeTo(body.body as Readable, nodeResponse, headers, signal),
+          try: (signal) => pipeTo(raw as Readable | ReadableStream, nodeResponse, headers, signal),
           catch: (cause) =>
             new HttpServerError({
               reason: new ResponseError({
@@ -1050,7 +1058,7 @@ const writeResponse = (
           Effect.tapCause(handleCause(nodeResponse, response))
         )
       }
-      return endAndAwait(nodeResponse, body.body).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
+      return endAndAwait(nodeResponse, raw).pipe(Effect.tapCause(handleCause(nodeResponse, response)))
     }
     case "Uint8Array": {
       writeHead(nodeResponse, response, headers)
@@ -1068,7 +1076,7 @@ const writeResponse = (
       const formHeaders = { ...headers, ...Object.fromEntries(r.headers) }
       writeHead(nodeResponse, response, formHeaders)
       return Effect.tryPromise({
-        try: (signal) => pipeTo(Readable.fromWeb(r.body as any), nodeResponse, formHeaders, signal),
+        try: (signal) => pipeTo(r.body!, nodeResponse, formHeaders, signal),
         catch: (cause) =>
           new HttpServerError({
             reason: new ResponseError({
@@ -1160,7 +1168,8 @@ const withoutConnectionHeaders = (
 // Unread request body discarded after the response to keep the connection alive. Past this it closes.
 const maxDrainBytes = 256 * 1024
 
-// Time the client gets to read the response after the FIN, before a destroy can reset the connection.
+// Time the client gets to read the response after the FIN, or to answer a WebSocket close frame,
+// before a destroy can reset the connection.
 const closeGracePeriod = 500
 
 // Decided when the headers are written, while `Connection: close` can still be sent. A streaming
@@ -1225,6 +1234,11 @@ const cancelResponseBody = (body: HttpServerResponse["body"]): Effect.Effect<voi
   if (stream instanceof Readable) {
     return Effect.sync(() => stream.destroy())
   }
+  if (stream instanceof ReadableStream) {
+    return Effect.sync(() => {
+      stream.cancel().catch(constVoid)
+    })
+  }
   return Effect.void
 }
 
@@ -1262,12 +1276,14 @@ const end = (
 }
 
 // Check lengths before writing: Node's strictContentLength throws uncaught inside pipeline.
+// Call after `writeHead`, so a rejected head can still cancel an unlocked Web stream.
 const pipeTo = (
-  readable: Readable,
+  source: Readable | ReadableStream,
   nodeResponse: Http.ServerResponse,
   headers: Record<string, string | Array<string>>,
   signal: AbortSignal
 ): Promise<void> => {
+  const readable = source instanceof ReadableStream ? Readable.fromWeb(source as any) : source
   const contentLength = headers["content-length"]
   if (typeof contentLength !== "string") {
     return pipeline(readable, nodeResponse, { signal })

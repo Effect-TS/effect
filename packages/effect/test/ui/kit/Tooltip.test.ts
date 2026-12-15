@@ -412,6 +412,28 @@ describe("Tooltip", () => {
         .emitted({ _tag: "RequestedClose" })
     }))
 
+  it.effect("keyboard focus holds it open after the pointer leaves unless keepOpenWhenFocused is false", () =>
+    Effect.gen(function*() {
+      const scene = yield* opened({ open: true })
+      const leave = () =>
+        scene.fire(trigger, "pointerenter")
+          .fire(trigger, "pointerleave")
+          .mounted(tracking(scene), sent("LeftHoverArea"))
+
+      scene.focus(trigger)
+      leave()
+      assert.deepStrictEqual(scene.current.pending, [])
+      assert.deepStrictEqual(scene.current.emitted, [])
+
+      scene.props({ open: true, keepOpenWhenFocused: false })
+      leave()
+      scene.resolve(
+        scene.current.pending[0]!.command,
+        completed("CompletedWaitBeforeClosing")
+      )
+        .emitted({ _tag: "RequestedClose" })
+    }))
+
   it.effect("activation dismisses on click rather than mousedown unless closeOnClick is false", () =>
     Effect.gen(function*() {
       const scene = yield* opened({ open: true })
@@ -420,8 +442,8 @@ describe("Tooltip", () => {
       scene.fire(trigger, "mousedown")
       assert.deepStrictEqual(scene.current.emitted, [])
       scene.props({ open: true, closeOnClick: false })
-        .fire(trigger, "click")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      assert.throws(() => scene.fire(trigger, "click"))
+      assert.throws(() => scene.fire(trigger, "mousedown"))
     }))
 
   it.effect("a press outside closes the tooltip at once, while focus or the close delay holds it open", () =>

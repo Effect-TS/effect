@@ -1683,9 +1683,12 @@ function getEncodePayloadSchemaFromBody(
   if (cached !== undefined) {
     return cached
   }
-  const encoding = HttpApiSchema.getPayloadEncoding(ast, method)
+  const isNoContent = HttpApiSchema.isNoContentPayload(ast)
+  const encoding = isNoContent ? undefined : HttpApiSchema.getPayloadEncoding(ast, method)
   const out = $HttpBody.pipe(Schema.decodeTo(
-    schema,
+    isNoContent && SchemaAST.isVoid(ast)
+      ? Schema.make(new SchemaAST.Undefined(ast.annotations, ast.checks, ast.encoding, ast.context))
+      : schema,
     SchemaTransformation.transformEffect<unknown, HttpBody.HttpBody>({
       decode(input, options) {
         return Effect.fail(
@@ -1693,6 +1696,9 @@ function getEncodePayloadSchemaFromBody(
         )
       },
       encode(t, options) {
+        if (encoding === undefined) {
+          return Effect.succeed(HttpBody.empty)
+        }
         switch (encoding._tag) {
           case "Multipart":
             return Effect.fail(

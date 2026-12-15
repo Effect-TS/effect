@@ -80,6 +80,18 @@ async function checkCounter(chunks) {
 }
 
 async function checkFeatures(chunks) {
+  // Skipped with `--package`, which may measure a base that still bundles them.
+  if (packageDir === undefined) {
+    for (const chunk of chunks) {
+      for (const [id, { renderedLength }] of Object.entries(chunk.modules)) {
+        const name = path.basename(id, ".js")
+        assert.ok(
+          renderedLength === 0 || (name !== "stateCodec" && name !== "schemaRedact"),
+          name + ".js was bundled"
+        )
+      }
+    }
+  }
   await inWindow(async (window, document) => {
     document.body.innerHTML = "<div id=\"app\"></div>"
     await evaluate(window, chunks)

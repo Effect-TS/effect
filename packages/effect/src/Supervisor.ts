@@ -30,9 +30,11 @@
  *
  * **What a blocked fiber waits on**
  *
- * `onBlock` receives the object the fiber waits on. A defined value means
- * only the program itself can complete the wait; `undefined` means something
- * outside the program may (I/O, a timer, a promise). The objects are:
+ * `onBlock` receives the object the fiber waits on. A defined value is an
+ * Effect wait primitive (such as a `Deferred`, `Queue`, or another fiber),
+ * which an external callback may still complete. `undefined` means an
+ * untracked external wait, such as I/O, a live timer or a promise.
+ * The objects are:
  *
  * - `Deferred.await`: the Deferred.
  * - Queue take, offer and await: the Queue.

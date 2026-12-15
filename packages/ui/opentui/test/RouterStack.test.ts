@@ -175,7 +175,7 @@ describe("RouterStack on OpenTUI", () => {
       expect(app.root.model()).toHaveLength(2)
 
       yield* app.pressKey("b")
-      expect(app.root.model()).toEqual([{ id: 0, route: AppRoute.Issues() }])
+      expect(app.root.model()).toEqual([{ id: 0, index: 0, route: AppRoute.Issues() }])
       expect(app.captureFrame()).toContain("line 3")
       expect(app.captureFrame()).not.toContain("line 1")
       // The select kept its focus and its row.

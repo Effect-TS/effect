@@ -225,6 +225,65 @@ describe("Html.customElement", () => {
       expect(app.querySelector("output")!.textContent).toBe("3")
     }).pipe(Effect.scoped))
 
+  it.effect("preventDefault \"always\" keeps a self-committing element on the Model's value", () =>
+    Effect.gen(function*() {
+      // Flips itself unless its cancelable event is cancelled.
+      class TestToggle extends HTMLElement {
+        pressed = false
+        request(value: boolean) {
+          const event = new CustomEvent("pressed-change", { detail: { value }, cancelable: true })
+          if (this.dispatchEvent(event)) this.pressed = value
+          return event.defaultPrevented
+        }
+      }
+      customElements.define("test-toggle", TestToggle)
+      const Toggle = Html.customElement({
+        tag: "test-toggle",
+        properties: { pressed: Schema.Boolean },
+        events: { "pressed-change": Schema.Struct({ value: Schema.Boolean }) }
+      })
+      const ToggleMessage = UiSchema.TaggedEnum({ Asked: { value: Schema.Boolean }, Reset: {} })
+      // Accepts pressing, declines releasing, and resets from a button.
+      const Pin = Html.component({
+        name: "Pin",
+        model: Schema.Struct({ pressed: Schema.Boolean }),
+        message: ToggleMessage
+      }).make({
+        init: () => ({ pressed: false }),
+        update: {
+          Asked: ($, { value }) => value ? { pressed: true } : $.model,
+          Reset: () => ({ pressed: false })
+        },
+        view: (h, { pressed }) =>
+          h.div(
+            Toggle(h)
+              .pressed(pressed)
+              .on("pressed-change", ({ value }) => ToggleMessage.Asked({ value }), { preventDefault: "always" }),
+            h.button.on("click", ToggleMessage.Reset())
+          )
+      })
+      const app = yield* container
+      yield* BrowserHost.mountEffect(Pin, {}, app)
+      yield* tick
+      const toggle = app.querySelector("test-toggle") as TestToggle
+
+      // Accepted: cancelled, then written back.
+      expect(toggle.request(true)).toBe(true)
+      expect(toggle.pressed).toBe(false)
+      yield* tick
+      expect(toggle.pressed).toBe(true)
+
+      // Declined: stays pressed.
+      expect(toggle.request(false)).toBe(true)
+      yield* tick
+      expect(toggle.pressed).toBe(true)
+
+      // Reset from outside.
+      app.querySelector("button")!.click()
+      yield* tick
+      expect(toggle.pressed).toBe(false)
+    }).pipe(Effect.scoped))
+
   it("throws for a tag that isn't a custom element name", () => {
     expect(() => Html.customElement({ tag: "picker" })).toThrow()
   })

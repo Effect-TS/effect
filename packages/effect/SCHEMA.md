@@ -4314,6 +4314,14 @@ console.log(Schema.decodeUnknownSync(A)({ a: "a" }))
 // A { a: 'a', _a: 1 }
 ```
 
+Extra instance fields such as `_a` are omitted from the encoded output by default.
+With `onExcessProperty: "error"`, encoding rejects extra fields such as `_a` that
+are not declared in the schema, even when the class itself adds them. For example, strict
+decoding of `{ a: "a" }` succeeds, but strict encoding of the resulting `A`
+instance fails because `_a` is not declared in the schema. Use getters or methods
+defined in the class body for computed values that should not be encoded, or
+JavaScript private fields such as `#count` for internal state.
+
 #### Filters
 
 To attach a filter to the whole class, pass a `Struct` instead of a field record and call `.check(...)` on it.

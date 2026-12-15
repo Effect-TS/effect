@@ -87,7 +87,7 @@ class Running {
       Context.add(Context.add(ctx, Scope.Scope, scope), Refs, refsOf(inst)),
       Effect.suspend(() =>
         typeof standIn === "function"
-          ? standIn(this, send)
+          ? standIn(this, send, changes)
           : this.mount.run(this.rec.node as never, args, changes, send)
       ),
       true

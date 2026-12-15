@@ -93,6 +93,42 @@ describe("Route", () => {
     )
   })
 
+  it("handles malformed query escapes per field", () => {
+    let calls = 0
+    const routes = Route.union({
+      Search: Route.make("/search", {
+        search: {
+          q: Schema.String.pipe(
+            Schema.withDecodingDefaultKey(Effect.sync(() => `default ${++calls}`))
+          )
+        }
+      }),
+      Required: Route.make("/req", { search: { q: Schema.String } }),
+      NotFound: Route.make("/*")
+    })
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q%=1&q=ok&ref=%E0%A4")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: "ok" } },
+        redirected: false,
+        notFound: false,
+        invalid: []
+      }
+    )
+    const before = calls
+    assert.deepStrictEqual(
+      Option.getOrThrow(routes.resolve("/search?q=%")),
+      {
+        route: { _tag: "Search", params: {}, search: { q: `default ${before + 1}` } },
+        redirected: false,
+        notFound: false,
+        invalid: ["q"]
+      }
+    )
+    assert.strictEqual(calls, before + 1)
+    assert.isTrue(Option.getOrThrow(routes.resolve("/req?q=%")).notFound)
+  })
+
   it("decodes a lone value into an array field", () => {
     const routes = Route.union({
       Tags: Route.make("/", {
@@ -236,6 +272,22 @@ describe("Route", () => {
       notFound: false,
       invalid: []
     })
+  })
+
+  it("omits keys with malformed query values from redirect search data", () => {
+    let seen: Readonly<Record<string, string | ReadonlyArray<string>>> | undefined
+    const routes = Route.union(
+      {
+        Home: Route.make("/"),
+        NotFound: Route.make("/*")
+      },
+      Route.redirect("/old", (_params, search) => {
+        seen = search
+        return { _tag: "Home", params: {}, search: {} }
+      })
+    )
+    assert.isTrue(Option.getOrThrow(routes.resolve("/old?a=1&b=%&b=2&c=x&c=%")).redirected)
+    assert.deepStrictEqual({ ...seen }, { a: "1" })
   })
 
   it("reports notFound when the URL resolves to the catch-all", () => {
@@ -420,6 +472,39 @@ describe("Route", () => {
     assert.throws(
       () => (Route.make as any)("/people/:id", { params: {} }),
       /no Schema for its :id param/
+    )
+  })
+
+  it.effect("keeps resolved, printed, and canonical URLs on the same origin", () => {
+    const routes = makeRoutes()
+
+    for (
+      const [url, _tag, params] of [
+        ["/people/%2Fevil.com", "PersonBySlug", { slug: "/evil.com" }],
+        ["/files/a%2F%2Fb", "Files", { "*": "a//b" }],
+        ["/people/%2E%2E", "NotFound", { "*": "people/.." }],
+        ["/files/a/%2Fb", "NotFound", { "*": "files/a//b" }],
+        ["/files/..%2Fadmin", "NotFound", { "*": "files/../admin" }]
+      ] as const
+    ) {
+      assert.deepStrictEqual(parse(routes, url), { _tag, params, search: {} })
+    }
+    const requiredSearch = Route.union({ NotFound: Route.make("/*", { search: { lang: Schema.String } }) })
+    assert.isTrue(Option.isNone(requiredSearch.resolve("/%2Fevil.com")))
+
+    assert.strictEqual(routes.NotFound.href({ params: { "*": "/evil.com" } }), "/evil.com")
+    for (const slug of ["", ".", ".."]) {
+      assert.throws(() => routes.PersonBySlug.href({ params: { slug } }), /can't print/)
+    }
+    for (const base of ["/en/../admin", "/\t/evil.com"]) {
+      routes.setBase(base)
+      assert.strictEqual(routes.base(), "")
+    }
+    assert.throws(() => Route.make("//evil.com"), /invalid static segment/)
+
+    const history = Router.memoryHistory("/\\evil.com")
+    return Effect.scoped(Effect.provide(Effect.void, Router.make({ routes, history }))).pipe(
+      Effect.map(() => assert.deepStrictEqual(history.entries(), ["/%5Cevil.com"]))
     )
   })
 })

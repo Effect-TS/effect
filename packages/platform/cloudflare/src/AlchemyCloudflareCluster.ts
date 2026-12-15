@@ -54,6 +54,7 @@ import * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import type { PersistedQueueFactory } from "effect/persistence/PersistedQueue"
 import type { WorkflowEngine } from "effect/workflow/WorkflowEngine"
+import type * as CloudflareCluster from "./CloudflareCluster.ts"
 import {
   type DurableObjectProgramState,
   makeClusterDurableQueueProgram,
@@ -121,6 +122,10 @@ export interface MakeOptions<ROut, E, RIn> {
    */
   readonly keepAliveHeartbeat?: Duration.Input | undefined
   /**
+   * Options for each entity's `DurableObjectSqlClient`. The adapter supplies the storage.
+   */
+  readonly durableObjectSqlClient?: CloudflareCluster.LayerOptions["durableObjectSqlClient"]
+  /**
    * Restricts all four cluster Durable Object bindings to a Cloudflare
    * jurisdiction (for example `"eu"`). Opting in does not migrate existing
    * objects or remove unrestricted twins with the same name. Falls back to
@@ -172,6 +177,7 @@ const makeUnsafe = Effect.fnUntraced(function*(options: MakeOptions<any, any, an
     layer: options.layer,
     env,
     keepAliveHeartbeat: options.keepAliveHeartbeat,
+    durableObjectSqlClient: options.durableObjectSqlClient,
     jurisdiction: options.jurisdiction
   })
 })
