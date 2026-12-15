@@ -1,4 +1,4 @@
-import { Context, Effect, type Layer } from "effect"
+import { Context, Effect, Exit, type Layer } from "effect"
 import { Spy } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -28,6 +28,21 @@ describe("Spy", () => {
     const read: Effect.Effect<string, string, Store> = Effect.fail("missing")
     expect(Spy.effect(read)).type.toBe<Effect.Effect<string, string, Store>>()
     expect(Spy.runs(Spy.effect(read))).type.toBe<ReadonlyArray<Spy.Run<string, string>>>()
+  })
+
+  it("infers predicate inputs and returns records without requiring the observed service", () => {
+    const read: Effect.Effect<number, string, Store> = Effect.fail("missing")
+    expect(Spy.awaitCalls(add, 2)).type.toBe<Effect.Effect<void>>()
+    expect(Spy.awaitCall(add, ([n, s]) => n === s.length)).type.toBe<
+      Effect.Effect<Spy.Call<[a: number, b: string], number>>
+    >()
+    expect(Spy.awaitRuns(read, 1)).type.toBe<Effect.Effect<void>>()
+    expect(Spy.awaitExit(read, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
+    expect(Spy.clear).type.toBeCallableWith(read)
+    expect(Spy.clear).type.toBeCallableWith(add)
+    expect(Spy.awaitCall).type.not.toBeCallableWith(add, ([n]: [string]) => n === "a")
+    expect(Spy.awaitRuns).type.not.toBeCallableWith(add, 1)
+    expect(Spy.awaitCalls).type.not.toBeCallableWith(read, 1)
   })
 
   it("rejects constructors and mismatched history readers", () => {

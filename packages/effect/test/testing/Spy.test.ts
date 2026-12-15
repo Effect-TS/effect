@@ -59,6 +59,140 @@ describe("Spy", () => {
       assert.lengthOf(runs, 0)
     }))
 
+  it.effect("matches existing calls in order and checks new calls only once", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[string]>()
+      send("first")
+      send("second")
+      yield* Spy.awaitCalls(send, 2)
+      assert.strictEqual(yield* Spy.awaitCall(send, () => true), Spy.calls(send)[0])
+      const matches = Spy.make(([message]: [string]) => message === "ready")
+      const waiter = yield* Effect.forkChild(Spy.awaitCall(send, matches), { startImmediately: true })
+      send("busy")
+      assert.isUndefined(waiter.pollUnsafe())
+      send("ready")
+      send("later")
+      assert.strictEqual(yield* Fiber.join(waiter), Spy.calls(send)[3])
+      assert.deepStrictEqual(Spy.args(matches), [[["first"]], [["second"]], [["busy"]], [["ready"]]])
+    }))
+
+  it.effect("keeps concurrent waiters across clear and restarts the count", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      send(1)
+      const count = yield* Effect.forkChild(Spy.awaitCalls(send, 2), { startImmediately: true })
+      const match = Spy.awaitCall(send, ([n]) => n === 3)
+      const first = yield* Effect.forkChild(match, { startImmediately: true })
+      const second = yield* Effect.forkChild(match, { startImmediately: true })
+      Spy.clear(send)
+      send(2)
+      assert.isUndefined(count.pollUnsafe())
+      send(3)
+      yield* Fiber.join(count)
+      assert.strictEqual(yield* Fiber.join(first), Spy.calls(send)[1])
+      assert.strictEqual(yield* Fiber.join(second), Spy.calls(send)[1])
+    }))
+
+  it.effect("removes interrupted waiters", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      const matches = Spy.make(([_n]: [number]) => false)
+      const waiter = yield* Effect.forkChild(Spy.awaitCall(send, matches), { startImmediately: true })
+      send(1)
+      yield* Fiber.interrupt(waiter)
+      send(2)
+      assert.lengthOf(Spy.calls(matches), 1)
+    }))
+
+  it.effect("isolates predicate defects from the caller and other waiters", () =>
+    Effect.gen(function*() {
+      const send = Spy.make((n: number) => n + 1)
+      const boom = new Error("boom")
+      const broken = Spy.awaitCall(send, () => {
+        throw boom
+      })
+      const waiter = yield* Effect.forkChild(broken, { startImmediately: true })
+      const other = yield* Effect.forkChild(Spy.awaitCalls(send, 1), { startImmediately: true })
+      assert.strictEqual(send(1), 2)
+      yield* Fiber.join(other)
+      assert.deepStrictEqual(yield* Fiber.await(waiter), Exit.die(boom))
+      assert.deepStrictEqual(yield* Effect.exit(broken), Exit.die(boom))
+    }))
+
+  it.effect("observes reentrant calls in invocation order for every waiter", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      const nested = Spy.awaitCall(send, ([n]) => {
+        if (n === 1) send(2)
+        return n === 2
+      })
+      const first = yield* Effect.forkChild(nested, { startImmediately: true })
+      const second = yield* Effect.forkChild(Spy.awaitCall(send, () => true), { startImmediately: true })
+      send(1)
+      assert.strictEqual(yield* Fiber.join(first), Spy.calls(send)[1])
+      assert.strictEqual(yield* Fiber.join(second), Spy.calls(send)[0])
+    }))
+
+  it.effect("observes new calls when a predicate clears the history during replay", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      send(1)
+      const match = yield* Spy.awaitCall(send, ([n]) => {
+        if (n === 1) {
+          Spy.clear(send)
+          send(2)
+        }
+        return n === 2
+      })
+      assert.deepStrictEqual(match.args, [2])
+    }))
+
+  it.effect("distinguishes started runs from completed runs and ignores cleared exits", () =>
+    Effect.gen(function*() {
+      const wait = Spy.effect(Effect.never)
+      const old = yield* Effect.forkChild(wait, { startImmediately: true })
+      const completion = yield* Effect.forkChild(Spy.awaitExit(wait, Exit.hasInterrupts), { startImmediately: true })
+      Spy.clear(wait)
+      const started = yield* Effect.forkChild(Spy.awaitRuns(wait, 2), { startImmediately: true })
+      const first = yield* Effect.forkChild(wait, { startImmediately: true })
+      yield* Fiber.interrupt(old)
+      assert.isUndefined(completion.pollUnsafe())
+      assert.isUndefined(started.pollUnsafe())
+      const second = yield* Effect.forkChild(wait, { startImmediately: true })
+      yield* Fiber.join(started)
+      assert.isUndefined(completion.pollUnsafe())
+      yield* Fiber.interrupt(second)
+      assert.strictEqual(yield* Fiber.join(completion), Spy.runs(wait)[1].exit)
+      yield* Fiber.interrupt(first)
+      assert.strictEqual(yield* Spy.awaitExit(wait, Exit.isFailure), Spy.runs(wait)[0].exit)
+      yield* Spy.awaitRuns(wait, 2)
+    }))
+
+  it.effect("returns matching failures as values and skips successes", () =>
+    Effect.gen(function*() {
+      const Status = Context.Service<string>("Status")
+      const attempt = Spy.effect(Effect.flatMap(Effect.service(Status), (status) =>
+        status === "busy" ? Effect.fail(status) : Effect.succeed(status)))
+      yield* Effect.provideService(attempt, Status, "ready")
+      assert.isTrue(Exit.isSuccess(yield* Spy.awaitExit(attempt, Exit.isSuccess)))
+      const waiter = yield* Effect.forkChild(Spy.awaitExit(attempt, Exit.isFailure), { startImmediately: true })
+      assert.isUndefined(waiter.pollUnsafe())
+      yield* Effect.exit(Effect.provideService(attempt, Status, "busy"))
+      assert.deepStrictEqual(yield* Fiber.join(waiter), Exit.fail("busy"))
+    }))
+
+  it.effect("accepts zero and rejects invalid counts and non-spies when run", () =>
+    Effect.gen(function*() {
+      const send = Spy.make()
+      yield* Spy.awaitCalls(send, 0)
+      yield* Spy.awaitRuns(Spy.effect(Effect.never), 0)
+      for (const count of [-1, 0.5, NaN, Infinity]) {
+        assert.isTrue(Exit.hasDies(yield* Effect.exit(Spy.awaitCalls(send, count))))
+      }
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(Spy.awaitCalls(Math.abs, 1))))
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(Spy.awaitExit(Effect.void, Exit.isSuccess))))
+    }))
+
   it("preserves the receiver, name, members and return identity", () => {
     const named = Object.assign(function named(this: { n: number }, n: number) {
       this.n += n

@@ -6,6 +6,10 @@
  * A function that returns an Effect records one call each time it creates or
  * returns the Effect. Use {@link effect} to track each execution separately.
  *
+ * Use {@link awaitCall} or {@link awaitExit} to synchronize with a concurrent
+ * program. Waits include existing records and can be interrupted or bounded
+ * with `Effect.timeout`. Use {@link clear} to start a fresh history.
+ *
  * @stability unstable
  * @since 4.2.2
  */
@@ -43,8 +47,31 @@ export interface Run<A, E> {
   readonly exit: Exit.Exit<A, E> | undefined
 }
 
-const callHistory = new WeakMap<object, Array<Call<any, unknown>>>()
-const runHistory = new WeakMap<object, Array<Run<unknown, unknown>>>()
+interface History<A> {
+  readonly entries: Array<A>
+  readonly listeners: Set<(index: number) => void>
+  readonly pending: Array<number>
+}
+
+const makeHistory = <A>(): History<A> => ({ entries: [], listeners: new Set(), pending: [] })
+
+const notify = <A>(history: History<A>, index: number) => {
+  const { listeners, pending } = history
+  if (listeners.size === 0) return
+  // A predicate may call the spy again. Deliver each call to all waiters
+  // before processing nested calls, unless clear discarded the queue.
+  if (pending.push(index) > 1) return
+  for (const i of pending) {
+    for (const listener of listeners) {
+      listener(i)
+      if (pending.length === 0) return
+    }
+  }
+  pending.length = 0
+}
+
+const callHistory = new WeakMap<object, History<Call<any, unknown>>>()
+const runHistory = new WeakMap<object, History<Run<unknown, unknown>>>()
 
 /**
  * Returns whether a value records function calls or Effect executions.
@@ -65,6 +92,7 @@ type Fn = (...args: Array<any>) => any
  *
  * Previously returned argument snapshots are unchanged. In-flight calls and
  * runs still finish, but their records stay out of the cleared history.
+ * Pending waits continue against the new history.
  *
  * @see {@link calls}
  * @see {@link runs}
@@ -75,15 +103,16 @@ type Fn = (...args: Array<any>) => any
 export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void => {
   const history = callHistory.get(spy) ?? runHistory.get(spy)
   if (history === undefined) throw new TypeError("Expected a spy")
-  history.length = 0
+  history.entries.length = 0
+  history.pending.length = 0
 }
 
 const makeFunction = <F extends Fn>(f: F, receiver?: object): F => {
-  const calls: Array<Call<ReadonlyArray<unknown>, unknown>> = []
+  const calls = makeHistory<Call<ReadonlyArray<unknown>, unknown>>()
   const spy = new Proxy(f, {
     apply(target, thisArg, args) {
       const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args, result: undefined }
-      calls.push(call)
+      notify(calls, calls.entries.push(call) - 1)
       try {
         const value = Reflect.apply(target, receiver ?? thisArg, args)
         call.result = Result.succeed(value)
@@ -193,6 +222,12 @@ export const wrap = <S extends object>(service: S): S => {
 export const layer = <I, S extends object>(service: Context.Key<I, S>): Layer.Layer<I, never, I> =>
   Layer.effect(service, Effect.map(Effect.service(service), wrap))
 
+const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) => A): History<Call<Args, A>> => {
+  const history = callHistory.get(spy)
+  if (history === undefined) throw new TypeError("Expected a function spy")
+  return history as History<Call<Args, A>>
+}
+
 /**
  * Returns the live call history in invocation order. Throws a `TypeError`
  * if the function is not a function spy.
@@ -204,11 +239,7 @@ export const layer = <I, S extends object>(service: Context.Key<I, S>): Layer.La
  */
 export const calls = <Args extends ReadonlyArray<unknown>, A>(
   spy: (...args: Args) => A
-): ReadonlyArray<Call<Args, A>> => {
-  const history = callHistory.get(spy)
-  if (history === undefined) throw new TypeError("Expected a function spy")
-  return history as ReadonlyArray<Call<Args, A>>
-}
+): ReadonlyArray<Call<Args, A>> => getCalls(spy).entries
 
 /**
  * Returns a snapshot of the argument lists in invocation order. Throws a
@@ -251,17 +282,25 @@ export const args = <Args extends ReadonlyArray<unknown>>(
  * @since 4.2.2
  */
 export const effect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-  const runs: Array<Run<A, E>> = []
+  const runs = makeHistory<Run<A, E>>()
   const spy = Effect.suspend(() => {
     const run: Mutable<Run<A, E>> = { exit: undefined }
-    runs.push(run)
+    const index = runs.entries.push(run) - 1
+    notify(runs, index)
     return Effect.onExit(effect, (exit) =>
       Effect.sync(() => {
         run.exit = exit
+        if (runs.entries[index] === run) notify(runs, index)
       }))
   })
   runHistory.set(spy, runs)
   return spy
+}
+
+const getRuns = <A, E, R>(spy: Effect.Effect<A, E, R>): History<Run<A, E>> => {
+  const history = runHistory.get(spy)
+  if (history === undefined) throw new TypeError("Expected an effect spy")
+  return history as History<Run<A, E>>
 }
 
 /**
@@ -272,8 +311,129 @@ export const effect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A
  * @category getters
  * @since 4.2.2
  */
-export const runs = <A, E, R>(spy: Effect.Effect<A, E, R>): ReadonlyArray<Run<A, E>> => {
-  const history = runHistory.get(spy)
-  if (history === undefined) throw new TypeError("Expected an effect spy")
-  return history as ReadonlyArray<Run<A, E>>
+export const runs = <A, E, R>(spy: Effect.Effect<A, E, R>): ReadonlyArray<Run<A, E>> => getRuns(spy).entries
+
+// Check existing records once, then inspect only the record that changed.
+const awaitRecord = <A, B>(
+  history: History<A>,
+  select: (entry: A) => B | undefined,
+  from = 0
+): Effect.Effect<B> =>
+  Effect.callback((resume) => {
+    const { entries, listeners } = history
+    const check = (index: number) => {
+      if (index < from) return false
+      try {
+        const result = select(entries[index])
+        if (result === undefined) return false
+        listeners.delete(check)
+        resume(Effect.succeed(result))
+      } catch (error) {
+        listeners.delete(check)
+        resume(Effect.die(error))
+      }
+      return true
+    }
+    for (let i = from; i < entries.length;) {
+      const entry = entries[i]
+      if (check(i)) return
+      // The predicate may have cleared the history and made new calls.
+      i = entries[i] === entry ? i + 1 : from
+    }
+    listeners.add(check)
+    return Effect.sync(() => {
+      listeners.delete(check)
+    })
+  })
+
+const awaitCount = <A>(history: History<A>, count: number): Effect.Effect<void> => {
+  if (!Number.isSafeInteger(count) || count < 0) {
+    return Effect.die(new RangeError("Expected a non-negative safe integer"))
+  }
+  return count === 0 ? Effect.void : Effect.asVoid(awaitRecord(history, (entry) => entry, count - 1))
 }
+
+/**
+ * Waits until a function spy has recorded at least `count` calls, including
+ * calls already recorded and calls still in progress. The count must be a
+ * non-negative safe integer.
+ *
+ * @see {@link awaitCall} to wait for specific arguments
+ * @stability unstable
+ * @category sequencing
+ * @since 4.2.2
+ */
+export const awaitCalls = (spy: Fn, count: number): Effect.Effect<void> =>
+  Effect.suspend(() => awaitCount(getCalls(spy), count))
+
+/**
+ * Waits for the first call whose argument tuple satisfies the predicate,
+ * checking recorded calls in order before waiting for new ones. The returned
+ * record may still be in progress.
+ *
+ * **Details**
+ *
+ * For new calls, the predicate runs synchronously before the implementation.
+ * If it throws, the waiting fiber dies and the observed call proceeds normally.
+ *
+ * **Example** (Waiting for a ready notification)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Spy } from "effect/testing"
+ *
+ * const notify = Spy.make<[status: string, port: number]>()
+ * const program = Effect.gen(function*() {
+ *   yield* Effect.forkChild(Effect.sync(() => notify("ready", 8080)))
+ *   const call = yield* Spy.awaitCall(notify, ([status]) => status === "ready")
+ *   return call.args[1]
+ * })
+ *
+ * await Effect.runPromise(program) // => 8080
+ * ```
+ *
+ * @see {@link awaitCalls}
+ * @stability unstable
+ * @category sequencing
+ * @since 4.2.2
+ */
+export const awaitCall = <Args extends ReadonlyArray<unknown>, A>(
+  spy: (...args: Args) => A,
+  predicate: Predicate.Predicate<Args>
+): Effect.Effect<Call<Args, A>> =>
+  Effect.suspend(() => awaitRecord(getCalls(spy), (call) => predicate(call.args) ? call : undefined))
+
+/**
+ * Waits until an Effect spy has started at least `count` runs, including
+ * recorded runs that have already finished. The count must be a non-negative
+ * safe integer.
+ *
+ * @see {@link awaitExit} to wait for completion
+ * @stability unstable
+ * @category sequencing
+ * @since 4.2.2
+ */
+export const awaitRuns = <A, E, R>(spy: Effect.Effect<A, E, R>, count: number): Effect.Effect<void> =>
+  Effect.suspend(() => awaitCount(getRuns(spy), count))
+
+/**
+ * Waits for a completed run whose `Exit` satisfies the predicate. Checks
+ * completed records in start order, then observes new exits as runs finish.
+ *
+ * **Details**
+ *
+ * The matching exit is returned as a value, including failures and
+ * interruptions. If the predicate throws, only the waiting fiber dies.
+ *
+ * @see {@link awaitRuns}
+ * @stability unstable
+ * @category sequencing
+ * @since 4.2.2
+ */
+export const awaitExit = <A, E, R>(
+  spy: Effect.Effect<A, E, R>,
+  predicate: Predicate.Predicate<Exit.Exit<A, E>>
+): Effect.Effect<Exit.Exit<A, E>> =>
+  Effect.suspend(() =>
+    awaitRecord(getRuns(spy), ({ exit }) => exit !== undefined && predicate(exit) ? exit : undefined)
+  )
