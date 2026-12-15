@@ -429,15 +429,19 @@ const cleanErrorStack = (
   annotations: ReadonlyMap<string, unknown> | undefined
 ): string => {
   const message = `${error.name}: ${error.message}`
-  for (const header of [message, error.toString()]) {
+  // Some producers flatten multiline messages so diagnostic text cannot be mistaken for frames.
+  const flat = message.replace(/[\r\n]+/g, " ")
+  let title = message
+  for (const header of [message, error.toString(), flat]) {
     if (!stack.startsWith(header)) continue
     const end = header.length
     if (stack.length === end || stack[end] === "\n" || stack.startsWith("\r\n", end)) {
+      if (header === flat) title = flat
       stack = stack.slice(end + (stack[end] === "\r" ? 2 : 1))
       break
     }
   }
-  const out: Array<string> = [message]
+  const out: Array<string> = [title]
   for (const line of stack ? stack.split("\n") : []) {
     if (/Generator\.next|~effect\/(?:Effect|Utils)/.test(line)) {
       break
