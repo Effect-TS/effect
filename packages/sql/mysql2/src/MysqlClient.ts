@@ -453,22 +453,16 @@ export const make = (
       ...options.spanAttributes
     })
 
-    // If BEGIN (or a preceding SET TRANSACTION) is interrupted, the server may
-    // have already opened a transaction or changed next-transaction isolation
-    // state. Destroy the pooled connection so it is retired rather than reused.
-    const beginTransaction = (conn: Connection, statement: string | undefined) => {
-      const effect = Effect.asVoid(begin(conn, statement))
-      return conn instanceof ConnectionImpl
-        ? Effect.onInterrupt(effect, () => Effect.sync(() => conn.conn.destroy()))
-        : effect
-    }
-
     return Object.assign(
       yield* Client.make({
         driver: "mysql2",
         acquirer,
-        begin: beginTransaction,
+        begin,
+        // Cancelling a statement returns once it has been killed or its
+        // connection destroyed.
         interruptibleBegin: true,
+        // A destroyed connection has no transaction left to roll back.
+        isTransaction: (conn) => !destroyedConnections.has((conn as ConnectionImpl).conn),
         releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
         compiler,
         spanAttributes,
@@ -550,6 +544,9 @@ const escape = Statement.defaultEscape("`")
  */
 const cancelTimeoutMillis = 5000
 
+/** Connections destroyed because an interrupted statement did not settle in time. */
+const destroyedConnections = new WeakSet<Mysql.PoolConnection>()
+
 /**
  * A statement running on a pool connection: records when the server is done
  * with it, and can stop it.
@@ -612,6 +609,7 @@ class ActiveStatement {
         if (this.settled) finish()
       }
       const timer = setTimeout(() => {
+        destroyedConnections.add(this.conn)
         this.conn.destroy()
         finish()
       }, cancelTimeoutMillis)

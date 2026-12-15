@@ -1,20 +1,6 @@
 import { PgClient, PgConnection, PgPool } from "@effect/sql-pg"
 import { assert, describe, it } from "@effect/vitest"
-import {
-  Cause,
-  Clock,
-  Deferred,
-  Effect,
-  Exit,
-  Fiber,
-  Latch,
-  Option,
-  Queue,
-  Redacted,
-  References,
-  Schedule,
-  Tracer
-} from "effect"
+import { Cause, Clock, Effect, Exit, Fiber, Latch, Option, Queue, Redacted, References, Schedule, Tracer } from "effect"
 import type * as Duration from "effect/Duration"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
@@ -716,19 +702,18 @@ describe("PgClient failed transaction cleanup", () => {
       assert.strictEqual(status, "I")
     })))
 
-  it.live("interrupts a hanging BEGIN in PgClient.withTransaction and retires the dirty session", () =>
-    Effect.scoped(Effect.gen(function*() {
+  it.effect("rolls back an interrupted BEGIN that opened a transaction and reuses the session", () =>
+    Effect.gen(function*() {
       let opened = 0
-      let status = "I"
-      const beginStarted = yield* Deferred.make<void>()
-      let finishBegin!: () => void
+      const statements: Array<string> = []
+      const beginSent = Latch.makeUnsafe()
+      let answerBegin!: () => void
       const sql = yield* PgClient.make({
         username: "test",
         maxConnections: 1,
         prepare: false,
         stream: () => {
-          const id = ++opened
-          status = "I"
+          opened++
           let startup = true
           const socket = new Duplex({
             read() {},
@@ -737,16 +722,14 @@ describe("PgClient failed transaction cleanup", () => {
                 startup = false
                 queueMicrotask(() => socket.push(ready))
               } else if (chunk[0] === 0x50) {
-                if (id === 1 && chunk.includes("BEGIN")) {
-                  finishBegin = () => {
-                    status = "T"
-                    socket.push(completed("BEGIN", "T"))
-                  }
-                  Effect.runSync(Deferred.succeed(beginStarted, undefined))
+                const statement = ["BEGIN", "ROLLBACK", "SELECT 1"].find((sql) => chunk.includes(sql))!
+                statements.push(statement)
+                if (statement === "BEGIN") {
+                  // Hold the reply until the transaction is interrupted.
+                  answerBegin = () => socket.push(completed("BEGIN", "T"))
+                  beginSent.openUnsafe()
                 } else {
-                  const tag = chunk.includes("BEGIN") ? "BEGIN" : chunk.includes("COMMIT") ? "COMMIT" : "SELECT 1"
-                  status = tag === "BEGIN" ? "T" : "I"
-                  queueMicrotask(() => socket.push(completed(tag, status)))
+                  queueMicrotask(() => socket.push(completed(statement, "I")))
                 }
               }
               callback()
@@ -756,26 +739,28 @@ describe("PgClient failed transaction cleanup", () => {
         }
       })
 
-      let bodyRan = false
-      const tx = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => {
-        bodyRan = true
-      })))
-      yield* Deferred.await(beginStarted)
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(tx))
-      yield* Effect.yieldNow
-      // Settle the in-flight BEGIN with transaction status "T" during drainAborted:
-      // PgConnection must retire the session instead of returning it open to the pool.
-      finishBegin()
+      let executed = false
+      const transaction = yield* Effect.forkChild(
+        sql.withTransaction(Effect.sync(() => {
+          executed = true
+        })),
+        { startImmediately: true }
+      )
+      yield* beginSent.await
+      const interrupting = yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
+      answerBegin()
       yield* Fiber.join(interrupting)
-      const exit = yield* Fiber.await(tx)
-      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
-      assert.isFalse(bodyRan)
 
-      // The pool must open a fresh idle session for the next query.
+      const exit = yield* Fiber.await(transaction)
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+      assert.isFalse(executed)
       yield* sql`SELECT 1`
-      assert.strictEqual(opened, 2)
-      assert.strictEqual(status, "I")
-    })).pipe(Effect.provide(Reactivity.layer)))
+      assert.deepStrictEqual(statements, ["BEGIN", "ROLLBACK", "SELECT 1"])
+      assert.strictEqual(opened, 1)
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Reactivity.layer)
+    ))
 })
 
 const readyStream = () => {
