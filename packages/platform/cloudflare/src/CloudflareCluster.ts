@@ -156,7 +156,7 @@ export interface LayerOptions {
   readonly queueNamespace: DurableObjectNamespace
   readonly singletonNamespace: DurableObjectNamespace
   readonly keepAliveHeartbeat?: Duration.Input | undefined
-  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage"> | undefined
+  readonly durableObjectSqlClient?: Omit<SqliteClientConfig, "db" | "storage" | "transaction"> | undefined
 }
 
 const notImplemented = (method: string) =>

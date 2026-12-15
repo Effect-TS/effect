@@ -9,6 +9,7 @@ const workerPath = fileURLToPath(new URL("./fixtures/transaction.ts", import.met
 describe("storage transaction scheduling", () => {
   it.live.each([
     { mode: "commit", success: true, count: 64 },
+    { mode: "bound", success: true, count: 64 },
     { mode: "nested", success: true, count: 64 },
     { mode: "rollback", success: false, count: 0 }
   ])(

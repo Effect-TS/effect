@@ -2,8 +2,9 @@
  * Connects Effect SQL to SQLite storage inside Cloudflare Durable Objects.
  *
  * Provides `SqliteClient` and the generic `SqlClient` service. Pass `db` for
- * queries only, or `storage` for transactions and migrations. SQLite blobs are
- * returned as `Uint8Array`; `updateValues` is unsupported.
+ * queries only. For transactions and migrations, pass `storage` or pair `db`
+ * with its bound `transaction` method. SQLite blobs are returned as
+ * `Uint8Array`. The client does not support `updateValues`.
  *
  * Transactions use `storage.transaction()` instead of transaction SQL, and
  * hold the connection until storage completes. A failed or interrupted nested
@@ -94,7 +95,8 @@ const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.T
 )
 
 /**
- * Configuration for a Cloudflare Durable Object SQLite client, including either a `SqlStorage` handle or the `sql` and `transaction` members of `DurableObjectStorage` for transaction support, span attributes, and query/result name transforms.
+ * Configuration for a Cloudflare Durable Object SQLite client. When supplied,
+ * `storage` takes precedence over both `db` and `transaction`.
  *
  * @stability unstable
  * @category models
@@ -102,7 +104,9 @@ const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.T
  */
 export interface SqliteClientConfig {
   readonly db?: SqlStorage | undefined
-  readonly storage?: Pick<DurableObjectStorage, "sql" | "transaction"> | undefined
+  readonly storage?: DurableObjectStorage | undefined
+  /** Transaction method bound to the Durable Object storage that owns `db`. */
+  readonly transaction?: DurableObjectStorage["transaction"] | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -130,7 +134,7 @@ interface StorageLevel {
 }
 
 const makeStorageBackedWithTransaction = (
-  storage: Pick<DurableObjectStorage, "sql" | "transaction">,
+  transaction: DurableObjectStorage["transaction"],
   connection: Connection,
   acquirer: Effect.Effect<Connection, never, Scope.Scope>,
   spanAttributes: ReadonlyArray<readonly [string, unknown]>
@@ -142,7 +146,7 @@ const makeStorageBackedWithTransaction = (
   // Parks the storage callback so the body runs on the fiber.
   const open = (id: number) =>
     Effect.callback<void, SqlError>((resume) => {
-      const done: Promise<Exit.Exit<void, SqlError>> = storage.transaction((txn) =>
+      const done: Promise<Exit.Exit<void, SqlError>> = transaction((txn) =>
         new Promise<void>((resolve) => {
           resume(Effect.sync(() => {
             levels[id] = { txn, resolve, done }
@@ -217,6 +221,7 @@ export const make = (
       ? Statement.defaultTransforms(options.transformResultNames).array
       : undefined
     const db = options.storage?.sql ?? options.db
+    const transaction = options.storage ? options.storage.transaction.bind(options.storage) : options.transaction
 
     if (db === undefined) {
       return yield* Effect.die("SqliteClient.make requires either a Durable Object storage or sql storage")
@@ -333,10 +338,10 @@ export const make = (
     return Object.assign(client, {
       [TypeId]: TypeId as TypeId,
       config: options,
-      withTransaction: options.storage
-        ? makeStorageBackedWithTransaction(options.storage, connection, acquirer, spanAttributes)
+      withTransaction: transaction
+        ? makeStorageBackedWithTransaction(transaction, connection, acquirer, spanAttributes)
         : makeUnsupportedWithTransaction(
-          "Transactions require Durable Object storage; pass ctx.storage as the storage option"
+          "Transactions require Durable Object storage. Pass storage or a bound transaction method with db"
         )
     })
   })

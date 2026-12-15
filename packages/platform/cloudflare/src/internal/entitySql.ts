@@ -42,7 +42,16 @@ export const makeEntitySql = (storage: Sql["Service"]): EntitySql => {
 
   const make: EntitySql["make"] = (config) =>
     Effect.map(
-      Effect.provideServiceEffect(SqliteClient.make({ ...config, storage }), Reactivity.Reactivity, Reactivity.make),
+      Effect.provideServiceEffect(
+        SqliteClient.make({
+          ...config,
+          storage: undefined,
+          db: storage.sql,
+          transaction: storage.transaction.bind(storage)
+        }),
+        Reactivity.Reactivity,
+        Reactivity.make
+      ),
       (client) => {
         // Nested transactions reuse the outer storage transaction, so only the
         // outermost one takes the gate.
