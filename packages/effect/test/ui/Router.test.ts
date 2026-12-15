@@ -1553,6 +1553,53 @@ describe("Router", { concurrent: false }, () => {
       Effect.provide(Router.make({ routes: StrictRoute, history, onLeave: (index) => left.push(index) }))
     )
   })
+
+  it.effect("skips onHash when navigate sets scroll: false and notifies onLeave/onHash on same-URL pop", () => {
+    const ListRoute = Route.union({
+      List: Route.make("/list", { search: { q: Schema.optional(Schema.String) } })
+    })
+    const events: Array<string> = []
+    const history = Router.memoryHistory("/list")
+    return Effect.gen(function*() {
+      const router = yield* Router.Router
+
+      // Same-URL hash push, repeat, and replace with scroll: false record onLeave on push and no onHash.
+      yield* router.navigate("/list#top", { scroll: false })
+      yield* router.navigate("/list#top", { scroll: false })
+      yield* router.navigate("/list#bio", { replace: true, scroll: false })
+      yield* router.navigate("/list", { replace: true, scroll: false })
+      assert.deepStrictEqual(events, ["leave:0"])
+
+      // Push q=a then replace back to /list so two distinct entries share the printed URL.
+      yield* router.patchSearch(ListRoute.List(), { q: "a" }, { history: "push" })
+      yield* router.patchSearch(ListRoute.List(), { q: undefined })
+      assert.strictEqual(router.location().url, "/list")
+      assert.strictEqual(router.location().index, 2)
+      assert.deepStrictEqual(events, ["leave:0", "leave:1"])
+
+      events.length = 0
+      yield* router.back
+      assert.strictEqual(router.location().index, 1)
+      yield* router.forward
+      assert.strictEqual(router.location().index, 2)
+      assert.deepStrictEqual(events, [
+        "leave:2",
+        "hash::pop:1",
+        "leave:1",
+        "hash::pop:2"
+      ])
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Router.make({
+          routes: ListRoute,
+          history,
+          onLeave: (index) => events.push(`leave:${index}`),
+          onHash: (hash, action, index) => events.push(`hash:${hash}:${action}:${index}`)
+        })
+      )
+    )
+  })
 })
 
 describe("Router.patchSearch", { concurrent: false }, () => {
@@ -1905,6 +1952,65 @@ describe("Router.patchSearch", { concurrent: false }, () => {
     }).pipe(
       Effect.provide(Router.memory({ routes: Routes, history })),
       Effect.ensuring(Effect.sync(() => Routes.setBase("")))
+    )
+  })
+
+  it.effect("keeps Settled.scroll false for loud navigate({ scroll: false }) unless overridden by a scrolling quiet navigation", () => {
+    const Loader = Component.define({ name: "Loader", model: Schema.Boolean, message: Schema.Boolean }).make({
+      init: () => false,
+      update: (_, holding) => holding,
+      subscriptions: ({ model }) => [model && Router.unsettled],
+      view: (h) => h.el("span")
+    })
+    const { history, layer, settled } = searchSetup("/search")
+    const summary = () =>
+      settled.map((done) =>
+        `${done.location.action} ${done.location.url} ${done.quiet ? "quiet" : "loud"} scroll=${done.scroll}`
+      )
+    return run(
+      layer,
+      Effect.gen(function*() {
+        const router = yield* Router.Router
+        yield* TestHost.mount(App, Router.props(Routes))
+        const loader = yield* TestHost.mount(Loader, {})
+        yield* TestHost.settle
+
+        // Loud navigations with scroll: false settle with scroll: false.
+        yield* router.navigate("/items/1", { scroll: false })
+        yield* TestHost.settle
+        yield* router.navigate("/search?q=a", { scroll: false })
+        yield* TestHost.settle
+
+        // Quiet patchSearch without scroll preserves scroll: false on an unsettled loud navigation.
+        loader.send(true)
+        yield* router.navigate("/search?q=b", { scroll: false })
+        yield* router.patchSearch(Routes.Search(), { page: 2 })
+        loader.send(false)
+        yield* TestHost.settle
+
+        // Quiet patchSearch({ scroll: true }) upgrades scroll to true.
+        loader.send(true)
+        yield* router.navigate("/search?q=c", { scroll: false })
+        yield* router.patchSearch(Routes.Search(), { page: 3 }, { scroll: true })
+        loader.send(false)
+        yield* TestHost.settle
+
+        // Quiet same-page pop upgrades scroll to true so back/forward restores scroll position.
+        loader.send(true)
+        yield* router.navigate("/search?q=d", { scroll: false })
+        history.go(-1)
+        loader.send(false)
+        yield* TestHost.settle
+
+        assert.deepStrictEqual(summary(), [
+          "initial /search quiet scroll=false",
+          "push /items/1 loud scroll=false",
+          "push /search?q=a loud scroll=false",
+          "replace /search?q=b&page=2 loud scroll=false",
+          "replace /search?q=c&page=3 loud scroll=true",
+          "pop /search?q=c&page=3 loud scroll=true"
+        ])
+      })
     )
   })
 })
