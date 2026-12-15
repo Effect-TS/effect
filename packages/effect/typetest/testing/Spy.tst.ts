@@ -77,6 +77,16 @@ describe("Spy", () => {
     expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
   })
 
+  it("requires curried matchers to accept every argument tuple of the spy", () => {
+    const send = Spy.make<[value: number | string]>()
+    const text = Spy.awaitCall(([s]: readonly [string]) => s.trim() === "")
+    expect(text).type.not.toBeCallableWith(send)
+    const empty = Spy.awaitCall((args: readonly [string]): args is readonly [""] => args[0].trim() === "")
+    expect(empty).type.not.toBeCallableWith(send)
+    const either = Spy.awaitCall(([value]: readonly [number | string]) => value === 1)
+    expect(either(Spy.make<[number]>())).type.toBe<Effect.Effect<Spy.Call<readonly [number], void>>>()
+  })
+
   it("rejects constructors and mismatched history readers", () => {
     expect(Spy.make).type.not.toBeCallableWith(Map)
     expect(Spy.calls).type.not.toBeCallableWith(Effect.succeed(1))

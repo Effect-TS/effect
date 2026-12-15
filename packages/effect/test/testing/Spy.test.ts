@@ -202,6 +202,40 @@ describe("Spy", () => {
       assert.deepStrictEqual(match.args, [2])
     }))
 
+  it.effect("keeps the first match when a live predicate clears and calls again", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      const wait = Spy.awaitCall(send, ([n]) => {
+        if (n === 1) {
+          Spy.clear(send)
+          send(2)
+        }
+        return true
+      })
+      const waiter = yield* Effect.forkChild(wait, { startImmediately: true })
+      send(1)
+      assert.deepStrictEqual((yield* Fiber.join(waiter)).args, [1])
+      assert.deepStrictEqual((yield* wait).args, [2])
+    }))
+
+  it.effect("observes an earlier run completing during exit replay", () =>
+    Effect.gen(function*() {
+      let first = true
+      const attempt = Spy.effect(Effect.suspend(() => {
+        if (!first) return Effect.succeed(1)
+        first = false
+        return Effect.never
+      }))
+      const running = yield* Effect.forkChild(attempt, { startImmediately: true })
+      yield* attempt
+      const match = yield* Spy.awaitExit(attempt, (exit) => {
+        if (Exit.isSuccess(exit)) running.interruptUnsafe()
+        return Exit.hasInterrupts(exit)
+      }).pipe(Effect.timeoutOption("1 second"), Effect.forkChild({ startImmediately: true }))
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(yield* Fiber.join(match), Option.some(yield* Fiber.await(running)))
+    }))
+
   it.effect("ignores cleared exits even after a new run reuses the index", () =>
     Effect.gen(function*() {
       const wait = Spy.effect(Effect.never)

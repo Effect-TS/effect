@@ -66,6 +66,11 @@ export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (c
 
 type Fn = (...args: Array<any>) => any
 
+// A standalone matcher must accept every tuple the observed function can receive.
+type MatchedFunction<F extends Fn, Args extends ReadonlyArray<unknown>> =
+  & F
+  & (Readonly<Parameters<F>> extends Readonly<Args> ? unknown : never)
+
 const getHistory = <A extends object>(history: History<A> | undefined, message: string): History<A> => {
   if (history === undefined) throw new TypeError(message)
   return history
@@ -439,11 +444,17 @@ export const awaitCalls: {
  */
 export const awaitCall: {
   <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
-    refinement: Predicate.Refinement<Readonly<Args>, B>
+    refinement: Predicate.Refinement<Readonly<NoInfer<Args>>, B>
   ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<B, A>>
   <Args extends ReadonlyArray<unknown>>(
-    predicate: Predicate.Predicate<Readonly<Args>>
+    predicate: Predicate.Predicate<Readonly<NoInfer<Args>>>
   ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Readonly<Args>, A>>
+  <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
+    refinement: Predicate.Refinement<Readonly<Args>, B>
+  ): <F extends Fn>(spy: MatchedFunction<F, Args>) => Effect.Effect<Call<B, ReturnType<F>>>
+  <Args extends ReadonlyArray<unknown>>(
+    predicate: Predicate.Predicate<Readonly<Args>>
+  ): <F extends Fn>(spy: MatchedFunction<F, Args>) => Effect.Effect<Call<Readonly<Parameters<F>>, ReturnType<F>>>
   <Args extends ReadonlyArray<unknown>, A, B extends Readonly<Args>>(
     spy: (...args: Args) => A,
     refinement: Predicate.Refinement<Readonly<Args>, B>
