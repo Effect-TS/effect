@@ -7,7 +7,7 @@ import type * as Command from "../Command.ts"
 import type * as Component from "../Component.ts"
 import { TypeId as FeatureId } from "../Feature.ts"
 import type * as View from "../View.ts"
-import { runCodec } from "./codecRun.ts"
+import { propsToSave, runCodec } from "./codecRun.ts"
 import * as Kernel from "./kernel.ts"
 import * as lazy from "./lazy.ts"
 import { segment } from "./paths.ts"
@@ -197,7 +197,7 @@ export const make = (options: Options): StateRestore => {
           model,
           savedResults(component, inst.results as never),
           inst.providing?.collected,
-          { value: inst.props }
+          propsToSave(inst)
         )
       )
     )
@@ -263,7 +263,7 @@ export const make = (options: Options): StateRestore => {
             codec.encode(
               restore(decoded.model, (held.rec.v as View.Child<any, any>).props),
               savedResults(component, decoded.results),
-              decoded.savedProps
+              decoded.savedProps && propsToSave(inst, decoded.savedProps.value, held.owner)
             ),
             (state) => ({ state, reported: found.reported })
           ))

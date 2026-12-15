@@ -1,10 +1,18 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
-import { Deferred, Effect, Layer, Redacted, Schema, SchemaGetter } from "effect"
+import { Deferred, Effect, Layer, Logger, Redacted, Schema, SchemaGetter } from "effect"
 import { Command, Component, MessageLog, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
 import { Locator, Story, TestHost } from "effect/ui/testing"
+
+const warnings = () => {
+  const messages: Array<string> = []
+  const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+    if (logLevel === "Warn") messages.push(String(message))
+  })
+  return { messages, layer: Logger.layer([logger]) }
+}
 
 const Switched = UiSchema.TaggedEnum({ Switched: { order: Schema.String } })
 const OrderProps = Schema.Struct({ order: Schema.String })
@@ -187,28 +195,6 @@ describe("hydrating under other props", () => {
       assert.deepStrictEqual(seen, [undefined])
     }).pipe(Effect.scoped))
 
-  it.live("waits for props that convert asynchronously while rendering and hydrating", () =>
-    Effect.gen(function*() {
-      const slow = SchemaGetter.transformEffect((label: string) => Effect.as(Effect.sleep(1), label))
-      const Labelled = Html.component({
-        name: "Labelled",
-        props: Schema.Struct({ label: Schema.String.pipe(Schema.decode({ decode: slow, encode: slow })) }),
-        model: Schema.String,
-        message: Schema.String
-      }).make({
-        init: ($) => $.props.label,
-        onPropsChange: (props) => props.label,
-        update: (_, label) => label,
-        view: (h, label) => h.p(`${h.props.label}/${label}`)
-      })
-      const rendered = yield* HtmlServer.renderToHtml(Labelled, { label: "a" })
-      assert.deepStrictEqual(rendered.state["/Labelled"], { model: "a", props: { label: "a" } })
-      const app = yield* container(rendered.html)
-      const root = yield* HtmlHydrate.hydrateEffect(Labelled, { label: "b" }, app, rendered.state)
-      yield* root.adopted
-      assert.strictEqual(app.textContent, "b/b")
-    }).pipe(Effect.scoped))
-
   it.effect("compares props by value after the round trip", () =>
     Effect.gen(function*() {
       const Changed = UiSchema.TaggedEnum({ Changed: {} })
@@ -231,8 +217,9 @@ describe("hydrating under other props", () => {
       assert.strictEqual(app.textContent, "changes 0")
     }).pipe(Effect.scoped))
 
-  it.effect("adopts without comparing props that hold a secret", () =>
-    Effect.gen(function*() {
+  it.effect("adopts without comparing props that hold a secret", () => {
+    const { messages, layer } = warnings()
+    return Effect.gen(function*() {
       const Secret = Html.component({
         name: "Secret",
         props: Schema.Struct({ order: Schema.String, token: Schema.Redacted(Schema.String) }),
@@ -252,7 +239,9 @@ describe("hydrating under other props", () => {
       const root = yield* HtmlHydrate.hydrateEffect(Secret, { order: "order-2", token }, app, rendered.state)
       yield* root.adopted
       assert.strictEqual(app.textContent, "order-2/order-1")
-    }).pipe(Effect.scoped))
+      assert.deepStrictEqual(messages, [])
+    }).pipe(Effect.provide(layer), Effect.scoped)
+  })
 
   it.effect("fails the instance when onPropsChange throws", () =>
     Effect.gen(function*() {
@@ -274,8 +263,9 @@ describe("hydrating under other props", () => {
       )
     }).pipe(Effect.scoped))
 
-  it.effect("adopts without comparing props that aren't JSON", () =>
-    Effect.gen(function*() {
+  it.effect("adopts without comparing props that aren't JSON", () => {
+    const { messages, layer } = warnings()
+    return Effect.gen(function*() {
       const Callback = Html.component({
         name: "Callback",
         props: Schema.Struct({ order: Schema.String, onPick: Schema.Any }),
@@ -287,7 +277,9 @@ describe("hydrating under other props", () => {
         update: (_, { order }) => order,
         view: (h, order) => h.p(`${h.props.order}/${order}`)
       })
-      const rendered = yield* HtmlServer.renderToHtml(Callback, { order: "order-1", onPick: () => {} })
+      const props = { order: "order-1", onPick: () => {} }
+      const rendered = yield* HtmlServer.renderToHtml(Callback, props)
+      yield* HtmlServer.renderToHtml(Callback, props)
       assert.deepStrictEqual(JSON.parse(HtmlServer.serializeState(rendered.state))["/Callback"], { model: "order-1" })
       const app = yield* container(rendered.html)
       const root = yield* HtmlHydrate.hydrateEffect(
@@ -298,7 +290,11 @@ describe("hydrating under other props", () => {
       )
       yield* root.adopted
       assert.strictEqual(app.textContent, "order-2/order-1")
-    }).pipe(Effect.scoped))
+      assert.lengthOf(messages, 1)
+      assert.include(messages[0], "Callback: its props")
+      assert.include(messages[0], "gets no onPropsChange message")
+    }).pipe(Effect.provide(layer), Effect.scoped)
+  })
 
   it.effect("passes Ssr.ssr", () =>
     Effect.gen(function*() {
@@ -432,8 +428,9 @@ describe("hot reload under other props", { concurrent: false }, () => {
       assert.strictEqual(yield* mount("order-2"), "reader order-2/order-2")
     }).pipe(Effect.ensuring(Effect.sync(() => sessionStorage.clear()))))
 
-  it.live("keeps the Model when its props only encode asynchronously", () =>
-    Effect.gen(function*() {
+  it.live("keeps the Model when its props only encode asynchronously", () => {
+    const { messages, layer } = warnings()
+    return Effect.gen(function*() {
       sessionStorage.clear()
       const Counter = Html.component({
         name: "Counter",
@@ -463,5 +460,8 @@ describe("hot reload under other props", { concurrent: false }, () => {
       }, Effect.scoped)
       assert.strictEqual(yield* mount("a", 2), "a 2")
       assert.strictEqual(yield* mount("b", 0), "b 2")
-    }).pipe(Effect.ensuring(Effect.sync(() => sessionStorage.clear()))))
+      assert.lengthOf(messages, 1)
+      assert.include(messages[0], "Counter: its props")
+    }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => sessionStorage.clear())))
+  })
 })

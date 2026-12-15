@@ -49,17 +49,18 @@ export const jsonCodecOf = (schema: Schema.Codec<any, any>): JsonCodec => {
 }
 
 const stateCodecs = new WeakMap<object, StateCodec>()
+interface PropsToSave extends Kernel.SavedProps {
+  readonly onSkip?: () => void
+}
 interface StateCodec {
   readonly redacted: boolean
   readonly encode: (
     model: unknown,
     results: componentQueries.Results | undefined,
-    props?: Kernel.SavedProps,
-    wait?: boolean
+    props?: PropsToSave
   ) => Effect.Effect<unknown, SchemaIssue.Issue>
   readonly decode: (
-    encoded: unknown,
-    wait?: boolean
+    encoded: unknown
   ) => Effect.Effect<Decoded, SchemaIssue.Issue>
 }
 /** @internal */
@@ -120,29 +121,24 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
       const propsCodec = tracked ? jsonCodecOf(component.props) : undefined
       found = {
         redacted: false,
-        encode: (model, results, props, wait = false) => {
+        encode: (model, results, props) => {
           const state = codec.encode(bound === undefined ? { model } : { model, queries: results ?? bound.empty })
           if (propsCodec === undefined || props === undefined) return state
-          return Effect.flatMapEager(
-            state,
-            (state) =>
-              Effect.mapEager(
-                optional(propsCodec.encode(props.value), wait),
-                (exit) =>
-                  Exit.isSuccess(exit) && SchemaAST.isJson(exit.value)
-                    ? { ...(state as object), props: exit.value }
-                    : state
-              )
-          )
+          return Effect.mapEager(state, (state) => {
+            const exit = runSync(propsCodec.encode(props.value))
+            if (Exit.isSuccess(exit) && SchemaAST.isJson(exit.value)) {
+              return { ...(state as object), props: exit.value }
+            }
+            props.onSkip?.()
+            return state
+          })
         },
-        decode: (encoded, wait = false) =>
-          Effect.flatMapEager(codec.decode(encoded), (state: any) => {
+        decode: (encoded) =>
+          Effect.mapEager(codec.decode(encoded), (state: any): Decoded => {
             const decoded: Decoded = { model: state.model, results: state.queries }
-            if (propsCodec === undefined || !Object.hasOwn(encoded as object, "props")) return Effect.succeed(decoded)
-            return Effect.mapEager(
-              optional(propsCodec.decode((encoded as { readonly props: unknown }).props), wait),
-              (exit): Decoded => Exit.isSuccess(exit) ? { ...decoded, savedProps: { value: exit.value } } : decoded
-            )
+            if (propsCodec === undefined || !Object.hasOwn(encoded as object, "props")) return decoded
+            const exit = runSync(propsCodec.decode((encoded as { readonly props: unknown }).props))
+            return Exit.isSuccess(exit) ? { ...decoded, savedProps: { value: exit.value } } : decoded
           })
       }
     }
@@ -151,18 +147,14 @@ export const stateCodecOf = (component: Component.Mountable.Any): StateCodec => 
   return found
 }
 
-// Without `wait`, an optional part that doesn't complete synchronously fails, so the state stays synchronous.
-const optional = <A>(
-  effect: Effect.Effect<A, SchemaIssue.Issue>,
-  wait: boolean
-): Effect.Effect<Exit.Exit<A, unknown>> => {
-  if (wait) return Effect.exit(effect)
+// Props convert synchronously or not at all, so they never hold up the Model.
+const runSync = <A>(effect: Effect.Effect<A, SchemaIssue.Issue>): Exit.Exit<A, unknown> => {
   const exit = Effect.runSyncExit(effect)
   if (Exit.isFailure(exit)) {
     const defect = Cause.findDefect(exit.cause)
     if (defect._tag === "Success" && Cause.isAsyncFiberError(defect.success)) defect.success.fiber.interruptUnsafe()
   }
-  return Effect.succeed(exit)
+  return exit
 }
 
 /** @internal */
@@ -183,13 +175,12 @@ export const encodePage = (
   model: unknown,
   results: unknown,
   collected: ReadonlyArray<unknown> | undefined,
-  props?: Kernel.SavedProps,
-  wait?: boolean
+  props?: PropsToSave
 ): Effect.Effect<
   { readonly state: unknown; readonly reported: unknown },
   SchemaIssue.Issue
 > => {
-  const state = stateCodecOf(component).encode(model, results as never, props, wait)
+  const state = stateCodecOf(component).encode(model, results as never, props)
   // No reports is where an owner starts on the client anyway.
   if (
     collected === undefined || collected.length === 0 ||
@@ -206,10 +197,9 @@ export const encodePage = (
 export const decodePage = (
   component: Component.Any,
   state: unknown,
-  reported: unknown,
-  wait?: boolean
+  reported: unknown
 ): Effect.Effect<Decoded, SchemaIssue.Issue> => {
-  const decoded = stateCodecOf(component).decode(state, wait)
+  const decoded = stateCodecOf(component).decode(state)
   if (component.definition.collects === undefined) return decoded
   const collected = reported === undefined
     ? Effect.succeed(noReports)
@@ -228,13 +218,12 @@ export const decodePage = (
 export const decodeAt = (
   component: Component.Any,
   from: Readonly<Record<string, any>>,
-  path: string,
-  wait?: boolean
-): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path], wait)
+  path: string
+): Effect.Effect<Decoded, SchemaIssue.Issue> => decodePage(component, from[path], from["~reported"]?.[path])
 
 /**
  * Decodes what `from` saved of the providers of the host at `path`, or `undefined` when it saved none. `history`
- * skips providers with `restore: false`, and doesn't wait on their saved props.
+ * skips providers with `restore: false`.
  *
  * @internal
  */
@@ -250,7 +239,7 @@ export const decodeHosted = (
   for (const [provider] of host.hosts) {
     const at = hostedPath(path, provider.definition.name)
     if (!(history && (provider as unknown as Component.Any).definition.restore === false) && Object.hasOwn(from, at)) {
-      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at, !history)])
+      pages.push([at, decodeAt(provider as unknown as Component.Any, from, at)])
     }
   }
   if (pages.length === 0) return undefined

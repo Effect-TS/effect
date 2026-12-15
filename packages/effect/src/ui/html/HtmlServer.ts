@@ -197,7 +197,8 @@ export const Nonce: Context.Reference<string | undefined> = Context.Reference<st
  * Read data is public: `state` includes every settled entry, including typed
  * Failures and entries no view renders, the props of each instance whose
  * component has `onPropsChange`, and with `includeProps` the root's props.
- * Hold a secret prop in `Schema.Redacted` to keep it off the page.
+ * The server ignores `restore`, even `restore: false`. Hold a secret prop in
+ * `Schema.Redacted` to keep it off the page.
  *
  * Route status is the app's: resolve the URL with `AppRoute.resolve` first,
  * answer a `notFound` route with a 404, a `redirected` one with a

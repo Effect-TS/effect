@@ -2852,9 +2852,10 @@ type DispatchedByTag<Msg> = [Msg] extends [{ readonly _tag: string }]
  * hydration and history. An instance that adopts that Model under other props
  * gets `onPropsChange(props, saved)`: its message reaches `update` after
  * `init`'s Commands are issued and before the first render. Props that don't
- * round trip as JSON, or hold a `Schema.Redacted`, aren't saved, and the
- * instance adopts without comparing them. History and hot reload save only
- * props that convert synchronously.
+ * convert to JSON synchronously, or hold a `Schema.Redacted`, aren't saved,
+ * and the instance adopts without comparing them. A failed or asynchronous
+ * encode logs a warning once per component. Saved props that no longer
+ * decode synchronously are ignored.
  *
  * @stability experimental
  * @category models
@@ -3894,8 +3895,13 @@ export interface DefineOptions<
    * that entry again starts from them. `false` saves nothing, so the instance starts from `init`,
    * even from an entry an older build saved it in; the components below it are saved and restored
    * as usual. A function returns the Model to save from the current Model and props. It runs
-   * when the Router saves, not on Back, so a field it clears is never written to `history.state`.
-   * One that throws leaves the instance out, with a warning logged once per component.
+   * when the Router saves. If it throws, the Router skips the instance and warns once per component.
+   *
+   * Clearing a field only removes it from this instance's saved Model. A child with `onPropsChange`
+   * saves its own props in `history.state`, even when the parent clears the field, has `restore: false`
+   * or holds a `Schema.Redacted` in its Model. Hold the prop in `Schema.Redacted` to keep it out of
+   * both history and server state. Giving the child `restore: false` keeps it out of history only.
+   * The server still saves the child's props.
    *
    * **Details**
    *

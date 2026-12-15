@@ -671,8 +671,7 @@ export const ssr = <
           runtime.stateCodecOf(entry.component).encode(
             at.model,
             at.queries,
-            { value: entry.props },
-            true
+            { value: entry.props }
           ),
           queryCore.Shipped,
           shipped
