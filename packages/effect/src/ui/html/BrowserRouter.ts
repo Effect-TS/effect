@@ -42,11 +42,11 @@
  * a saved position is restored.
  * A quiet navigation (see `Router.Settled`), such as `Router.patchSearch`,
  * stays on the page: nothing is announced and focus stays. Back and forward
- * still restore the saved position (including between entries whose URLs
- * print the same), and a `patchSearch` given `{ scroll: true }` scrolls to
- * the top. Calling `router.navigate(href, { scroll: false })` skips scrolling
- * (for both loud navigations and in-page `#hash` steps) while still saving and
- * restoring positions on back and forward.
+ * restore each entry's saved position even when both URLs are identical.
+ * A `patchSearch` given `{ scroll: true }` scrolls to the top.
+ *
+ * Push entries through the Router so it can save the position you leave.
+ * Calling `history.pushState` directly fires no event to notify the Router.
  *
  * A `popstate` with `hasUAVisualTransition: true` suppresses a second view
  * transition for the browser-animated traversal.
@@ -481,7 +481,7 @@ const make = (
       const hashTarget = focus && action === "push" && !inFragment
         ? target(hash)
         : null
-      if (scroll && settled.scroll) {
+      if (scroll) {
         if (action === "pop") restoreScroll(savedPosition())
         else scrollTo(inFragment ? "" : hash)
       }

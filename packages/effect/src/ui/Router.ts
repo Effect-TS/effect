@@ -235,9 +235,6 @@ export type SearchPatch<R> = [R] extends [{ readonly search: infer Q }] ? { read
  * `changes`. Typed `push` and `replace` calls emit nothing unless a push
  * writes a new entry for a hash change. Back and forward to another entry of
  * the same route also emit the current location with that entry's `index`.
- * Passing `{ scroll: false }` to `navigate` skips `onHash` for an in-page
- * `#hash` step while still calling `onLeave` so back and forward restore
- * positions.
  *
  * `settled` replays the latest `Settled`, if any, then emits new settles
  * after the host handles scroll, announcements and focus. See `Settled`
@@ -254,10 +251,7 @@ export interface Router {
   readonly settled: Stream.Stream<Settled>
   readonly navigate: (
     href: string,
-    options?: {
-      readonly replace?: boolean | undefined
-      readonly scroll?: boolean | undefined
-    } | undefined
+    options?: { readonly replace?: boolean | undefined }
   ) => Effect.Effect<Outcome>
   readonly push: (route: { readonly _tag: string }) => Effect.Effect<Outcome>
   readonly replace: (route: { readonly _tag: string }) => Effect.Effect<Outcome>
@@ -1753,9 +1747,9 @@ export interface Settled {
   /** Whether the navigation stayed on the page, so it isn't announced and focus stays. */
   readonly quiet: boolean
   /**
-   * Whether the host scrolls: for a loud navigation unless `navigate` was given
-   * `{ scroll: false }`, always for back and forward, and for a quiet push or
-   * replace only when `patchSearch` was given `{ scroll: true }`.
+   * Whether the host scrolls: always for a loud navigation and for back and
+   * forward, and for a quiet push or replace only when `patchSearch` was given
+   * `{ scroll: true }`.
    */
   readonly scroll: boolean
 }
@@ -1776,13 +1770,11 @@ export interface Options {
    */
   readonly onSettled?: ((settled: Settled) => void) | undefined
   /**
-   * Called for a change to the `#hash` alone within the same route (unless
-   * `navigate` was given `{ scroll: false }`), or on a `pop` to another history
-   * entry with the same printed URL, with the index of the history entry it
-   * moved to. `onLeave` was called for the entry it left, so a pop can restore
-   * that entry's scroll position. An href to the current `#hash` also calls
-   * it, with the current index and no `onLeave`, unless `{ scroll: false }`
-   * was given.
+   * Called with the destination index when only the `#hash` changes or when
+   * back or forward reaches another entry with the same URL and hash. On a
+   * pop, `onLeave` runs first so the host can save the current position
+   * before restoring the destination's saved position. An href to the
+   * current `#hash` also calls it, with the current index and no `onLeave`.
    */
   readonly onHash?:
     | ((hash: string, action: "push" | "pop", index: number) => void)
@@ -2420,7 +2412,6 @@ const build = (
           ...previous,
           location: next,
           index,
-          scroll: previous.scroll || mode.scroll,
           since: undefined,
           checks: [...previous.checks, ...checks],
           blocks: blocked
@@ -2489,8 +2480,7 @@ const build = (
     const navigate = (
       href: string,
       replace: boolean,
-      source: "href" | "route",
-      scroll = true
+      source: "href" | "route"
     ): Outcome => {
       if (isScriptUrl(href)) return "navigated"
       if (holds.length > 0) return stopped({ _tag: "Navigate", href, replace })
@@ -2526,7 +2516,7 @@ const build = (
           current = { ...current, url: next, hash, index }
         }
         // A repeated hash link writes nothing, but the host can still scroll back to it.
-        if (scroll && (changed || (!rewritten && source === "href" && hash !== ""))) {
+        if (changed || (!rewritten && source === "href" && hash !== "")) {
           options.onHash?.(hash, "push", index)
         }
         // A followed href, or a new entry, delivers the location again with the same sequence: a
@@ -2536,7 +2526,7 @@ const build = (
       }
       // A replace that stays on the page is quiet; a push, such as a `?page=2` link, is loud.
       const quiet = replace && samePage(route, printed)
-      go({ route, url: printed, hash }, replace, { quiet, scroll: !quiet && scroll })
+      go({ route, url: printed, hash }, replace, { quiet, scroll: !quiet })
       return "navigated"
     }
 
@@ -2645,13 +2635,12 @@ const build = (
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
-        const moved = hash !== current.hash
-        const stepped = target !== index
+        const moved = hash !== current.hash || (!pushed && target !== index)
         if (pushed) leave()
-        else if (moved || stepped) options.onLeave?.(index)
+        else if (moved) options.onLeave?.(index)
         index = target
         current = { ...current, hash, index, action }
-        if (moved || (!pushed && stepped)) options.onHash?.(hash, action, target)
+        if (moved) options.onHash?.(hash, action, target)
         publish(current)
         return
       }
@@ -2781,15 +2770,7 @@ const build = (
       location: () => current,
       changes,
       settled,
-      navigate: (href, navigateOptions) =>
-        Effect.sync(() =>
-          navigate(
-            href,
-            navigateOptions?.replace === true,
-            "href",
-            navigateOptions?.scroll !== false
-          )
-        ),
+      navigate: (href, navigateOptions) => Effect.sync(() => navigate(href, navigateOptions?.replace === true, "href")),
       push: (route) => Effect.sync(() => navigate(routes.print(route) as string, false, "route")),
       replace: (route) => Effect.sync(() => navigate(routes.print(route) as string, true, "route")),
       patchSearch: (route, search, patchOptions) =>

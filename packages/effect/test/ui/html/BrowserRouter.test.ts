@@ -880,51 +880,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(window.scrollY).toBe(600)
     }).pipe(Effect.scoped))
 
-  it.effect("leaves scrolling to the app when navigate sets scroll: false and restores positions on back and forward", () =>
-    Effect.gen(function*() {
-      const { app, router } = yield* start("/people/2")
-      app.querySelector<HTMLElement>("#bio")!.scrollIntoView = () => window.scrollTo(0, 999)
-
-      window.scrollTo(0, 300)
-      yield* router.navigate("/people/2#bio", { scroll: false })
-      yield* tick
-      expect(window.location.pathname + window.location.hash).toBe("/people/2#bio")
-      expect(window.scrollY).toBe(300)
-
-      window.scrollTo(0, 6617)
-      window.history.back()
-      yield* tick
-      expect(window.location.pathname + window.location.hash).toBe("/people/2")
-      expect(window.scrollY).toBe(300)
-
-      window.history.forward()
-      yield* tick
-      expect(window.location.pathname + window.location.hash).toBe("/people/2#bio")
-      expect(window.scrollY).toBe(6617)
-    }).pipe(Effect.scoped))
-
-  it.effect("leaves scrolling to the app on a loud navigate with scroll: false and restores positions on back and forward", () =>
-    Effect.gen(function*() {
-      const { router } = yield* start("/people/1")
-
-      window.scrollTo(0, 300)
-      yield* router.navigate("/people/2", { scroll: false })
-      yield* tick
-      expect(window.location.pathname).toBe("/people/2")
-      expect(window.scrollY).toBe(300)
-
-      window.scrollTo(0, 900)
-      window.history.back()
-      yield* tick
-      expect(window.location.pathname).toBe("/people/1")
-      expect(window.scrollY).toBe(300)
-
-      window.history.forward()
-      yield* tick
-      expect(window.location.pathname).toBe("/people/2")
-      expect(window.scrollY).toBe(900)
-    }).pipe(Effect.scoped))
-
   it.effect("goes to a link's #hash and moves focus there, and to the top for a bare #", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/")
@@ -1021,6 +976,34 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* router.navigate("/people/1#other")
       expect(disconnect).toHaveBeenCalled()
     }).pipe(Effect.scoped))
+
+  it.effect("restores each entry's scroll position when replacing the search makes the URLs identical", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=a")
+      const { router } = yield* reload
+      const search = AppRoute.Search({ search: { q: "a" } })
+      window.scrollTo(0, 300)
+      yield* router.patchSearch(search, { q: "b" }, { history: "push" })
+      yield* tick
+      window.scrollTo(0, 900)
+      yield* router.patchSearch(search, { q: "a" })
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=a")
+
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+      window.scrollTo(0, 400)
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(window.scrollY, 900)
+
+      yield* reload
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 400)
+    }))
 
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
@@ -1299,7 +1282,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const context = yield* Layer.build(
         BrowserRouter.layer({ routes: ListRoute })
       )
-      const router = Context.get(context, Router.Router)
       yield* Effect.flatMap(
         Router.currentRoute(ListRoute),
         (route) => BrowserHost.mountEffect(ListApp, { route }, app)
@@ -1310,7 +1292,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const field = HtmlLocator.getByRole(app, "textbox", {
         name: "Search"
       }) as HTMLInputElement
-      return { app, field, router }
+      return { app, field }
     })
     const url = () => window.location.pathname + window.location.search
 
@@ -1355,47 +1337,6 @@ describe("BrowserRouter", { concurrent: false }, () => {
         expect(HtmlLocator.getByRole(app, "textbox", { name: "Search" })).toBe(
           field
         )
-      }).pipe(Effect.scoped))
-
-    it.effect("restores the scroll position on back and forward between entries with the same URL", () =>
-      Effect.gen(function*() {
-        const { router } = yield* startList("/list")
-        window.scrollTo(0, 300)
-        yield* router.patchSearch(ListOnly.List(), { q: "a" }, { history: "push" })
-        yield* tick
-        window.scrollTo(0, 900)
-        yield* router.patchSearch(ListOnly.List(), { q: undefined })
-        yield* tick
-        expect(url()).toBe("/list")
-
-        window.history.back()
-        yield* tick
-        expect(window.scrollY).toBe(300)
-
-        window.history.forward()
-        yield* tick
-        expect(window.scrollY).toBe(900)
-      }).pipe(Effect.scoped))
-
-    it.effect("leaves scrolling to the app on a loud push-search navigate with scroll: false and restores positions on back and forward", () =>
-      Effect.gen(function*() {
-        const { router } = yield* startList("/list")
-        window.scrollTo(0, 300)
-        yield* router.navigate("/list?q=a", { scroll: false })
-        yield* tick
-        expect(url()).toBe("/list?q=a")
-        expect(window.scrollY).toBe(300)
-
-        window.scrollTo(0, 900)
-        window.history.back()
-        yield* tick
-        expect(url()).toBe("/list")
-        expect(window.scrollY).toBe(300)
-
-        window.history.forward()
-        yield* tick
-        expect(url()).toBe("/list?q=a")
-        expect(window.scrollY).toBe(900)
       }).pipe(Effect.scoped))
 
     it.effect("throttles the search writes of typing to one per 200 ms, writing the latest", () =>
