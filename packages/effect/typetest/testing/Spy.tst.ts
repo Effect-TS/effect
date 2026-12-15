@@ -10,12 +10,23 @@ describe("Spy", () => {
   it("infers arguments and results from the original function", () => {
     expect(Spy.isSpy).type.toBe<(value: unknown) => boolean>()
     expect(add).type.toBe<(a: number, b: string) => number>()
-    expect(Spy.calls(add)).type.toBe<ReadonlyArray<Spy.Call<[a: number, b: string], number>>>()
-    expect(Spy.args(add)).type.toBe<ReadonlyArray<[a: number, b: string]>>()
+    expect(Spy.calls(add)).type.toBe<ReadonlyArray<Spy.Call<readonly [a: number, b: string], number>>>()
+    expect(Spy.args(add)).type.toBe<ReadonlyArray<readonly [a: number, b: string]>>()
+    expect(Spy.calls(add)[0]?.args).type.toBe<readonly [a: number, b: string] | undefined>()
+    expect(Spy.awaitCall).type.not.toBeCallableWith(add, (args: [number, string]) => args.reverse().length > 0)
     expect(Spy.make<[value: number]>()).type.toBe<(value: number) => void>()
     const identity = <A>(value: A): A => value
     const spied = Spy.make(identity)
     expect(spied).type.toBe<typeof identity>()
+    expect(Spy.args(spied)).type.toBe<ReadonlyArray<readonly [value: unknown]>>()
+    function convert(value: string): number
+    function convert(value: number): string
+    function convert(value: string | number) {
+      return typeof value === "string" ? value.length : String(value)
+    }
+    const overloaded = Spy.make(convert)
+    expect(overloaded("a")).type.toBe<number>()
+    expect(overloaded(1)).type.toBe<string>()
     const method = function(this: { n: number }, i: number) {
       return this.n + i
     }
@@ -35,7 +46,7 @@ describe("Spy", () => {
     const read: Effect.Effect<number, string, Store> = Effect.fail("missing")
     expect(Spy.awaitCalls(add, 2)).type.toBe<Effect.Effect<void>>()
     expect(Spy.awaitCall(add, ([n, s]) => n === s.length)).type.toBe<
-      Effect.Effect<Spy.Call<[a: number, b: string], number>>
+      Effect.Effect<Spy.Call<readonly [a: number, b: string], number>>
     >()
     expect(Spy.awaitRuns(read, 1)).type.toBe<Effect.Effect<void>>()
     expect(Spy.awaitExit(read, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
@@ -52,13 +63,13 @@ describe("Spy", () => {
   })
 
   it("preserves argument refinements and return types in both forms", () => {
-    const isFirst = (args: [number, string]): args is [1, string] => args[0] === 1
+    const isFirst = (args: readonly [number, string]): args is readonly [1, string] => args[0] === 1
     const waitForFirst = Spy.awaitCall(isFirst)
-    expect(waitForFirst(add)).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
-    expect(Spy.awaitCall(add, isFirst)).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
-    expect(pipe(add, Spy.awaitCall(isFirst))).type.toBe<Effect.Effect<Spy.Call<[1, string], number>>>()
+    expect(waitForFirst(add)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
+    expect(Spy.awaitCall(add, isFirst)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
+    expect(pipe(add, Spy.awaitCall(isFirst))).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
     expect(pipe(add, Spy.awaitCall(([n, s]) => n === s.length))).type.toBe<
-      Effect.Effect<Spy.Call<[number, string], number>>
+      Effect.Effect<Spy.Call<readonly [number, string], number>>
     >()
     expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
   })

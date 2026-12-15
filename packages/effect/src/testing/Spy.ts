@@ -17,23 +17,25 @@
 import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
-import { dual, identity } from "../Function.ts"
+import { dual } from "../Function.ts"
 import * as Layer from "../Layer.ts"
 import * as Predicate from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import type { Mutable, NoInfer } from "../Types.ts"
+import { History } from "./internal/spy.ts"
 
 /**
  * A function call with its arguments and a result containing the returned
  * value on success or the thrown value on failure. The result is `undefined`
- * while the call is in progress.
+ * while the call is in progress. The argument tuple is frozen. Its elements
+ * retain their original identities.
  *
  * @stability unstable
  * @category models
  * @since 4.2.2
  */
 export interface Call<Args extends ReadonlyArray<unknown>, A> {
-  readonly args: Args
+  readonly args: Readonly<Args>
   readonly result: Result.Result<A, unknown> | undefined
 }
 
@@ -47,31 +49,6 @@ export interface Call<Args extends ReadonlyArray<unknown>, A> {
  */
 export interface Run<A, E> {
   readonly exit: Exit.Exit<A, E> | undefined
-}
-
-type Listener = (index: number) => void
-
-interface History<A> {
-  readonly entries: Array<A>
-  readonly listeners: Set<Listener>
-  readonly queue: Array<{ readonly index: number; readonly listeners: Array<Listener> }>
-}
-
-const makeHistory = <A>(): History<A> => ({ entries: [], listeners: new Set(), queue: [] })
-
-const notify = <A>({ listeners, queue }: History<A>, index: number) => {
-  if (listeners.size === 0) return
-  // A waiter added during delivery already sees all queued entries during replay.
-  // Deliver nested calls after the current one, skipping waiters that have left.
-  queue.push({ index, listeners: Array.from(listeners) })
-  if (queue.length > 1) return
-  for (const event of queue) {
-    for (const listener of event.listeners) {
-      if (listeners.has(listener)) listener(event.index)
-      if (queue.length === 0) return
-    }
-  }
-  queue.length = 0
 }
 
 const callHistory = new WeakMap<object, History<Call<any, unknown>>>()
@@ -89,7 +66,7 @@ export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (c
 
 type Fn = (...args: Array<any>) => any
 
-const getHistory = <A>(history: History<A> | undefined, message: string): History<A> => {
+const getHistory = <A extends object>(history: History<A> | undefined, message: string): History<A> => {
   if (history === undefined) throw new TypeError(message)
   return history
 }
@@ -111,17 +88,16 @@ const getHistory = <A>(history: History<A> | undefined, message: string): Histor
  * @since 4.2.2
  */
 export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void => {
-  const history = getHistory<unknown>(callHistory.get(spy) ?? runHistory.get(spy), "Expected a spy")
-  history.entries.length = 0
-  history.queue.length = 0
+  const history = getHistory<object>(callHistory.get(spy) ?? runHistory.get(spy), "Expected a spy")
+  history.clear()
 }
 
 const makeFunction = <F extends Fn>(f: F, receiver?: object): F => {
-  const calls = makeHistory<Call<ReadonlyArray<unknown>, unknown>>()
+  const calls = new History<Call<ReadonlyArray<unknown>, unknown>>()
   const spy = new Proxy(f, {
     apply(target, thisArg, args) {
-      const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args, result: undefined }
-      notify(calls, calls.entries.push(call) - 1)
+      const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args: Object.freeze(args), result: undefined }
+      calls.append(call)
       try {
         const value = Reflect.apply(target, receiver ?? thisArg, args)
         call.result = Result.succeed(value)
@@ -169,14 +145,18 @@ export const make: {
  *
  * **Details**
  *
- * JavaScript classes and Effect members pass through unchanged, including
- * callable Effects such as service keys and unimplemented methods from `Layer.mock`.
+ * Only calls through the wrapper are recorded. A method calling another
+ * method on `this` goes directly to the original service. Effect members,
+ * including service keys and unimplemented methods from `Layer.mock`, pass
+ * through unchanged.
  *
  * **Gotchas**
  *
  * The proxy returns non-configurable, non-writable own methods unchanged,
  * including methods frozen on the service. These methods do not record calls.
  * A getter that creates a new function on each read also creates a new history.
+ * The wrapper recognizes class declarations and expressions. Use the original
+ * service for constructors, since bound or proxied classes can look like methods.
  *
  * @see {@link layer}
  * @stability unstable
@@ -247,6 +227,11 @@ const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) =
  * Returns the live call history in invocation order. Throws a `TypeError`
  * if the function is not a function spy.
  *
+ * **Gotchas**
+ *
+ * For overloaded functions, TypeScript infers the history from the last
+ * overload. The history contains calls made through every overload.
+ *
  * @see {@link args}
  * @stability unstable
  * @category getters
@@ -254,10 +239,10 @@ const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) =
  */
 export const calls = <Args extends ReadonlyArray<unknown>, A>(
   spy: (...args: Args) => A
-): ReadonlyArray<Call<Args, A>> => getCalls(spy).entries
+): ReadonlyArray<Call<Readonly<Args>, A>> => getCalls(spy).entries
 
 /**
- * Returns a snapshot of the argument lists in invocation order. Throws a
+ * Returns a snapshot of the frozen argument tuples in invocation order. Throws a
  * `TypeError` if the function is not a function spy.
  *
  * @see {@link calls}
@@ -267,7 +252,7 @@ export const calls = <Args extends ReadonlyArray<unknown>, A>(
  */
 export const args = <Args extends ReadonlyArray<unknown>>(
   spy: (...args: Args) => unknown
-): ReadonlyArray<Args> => calls(spy).map((call) => call.args)
+): ReadonlyArray<Readonly<Args>> => calls(spy).map((call) => call.args)
 
 /**
  * Creates an Effect that records each execution and its final `Exit`,
@@ -297,21 +282,20 @@ export const args = <Args extends ReadonlyArray<unknown>>(
  * @since 4.2.2
  */
 export const effect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-  const runs = makeHistory<Run<A, E>>()
+  const runs = new History<Run<A, E>>()
   const spy = Effect.suspend(() => {
     const run: Mutable<Run<A, E>> = { exit: undefined }
-    let index = -1
+    let complete: (() => void) | undefined
     // Install the finalizer before publishing the run. The scheduler can
     // yield and accept an interrupt between any two Effect instructions.
     return Effect.onExitPrimitive(
       Effect.suspend(() => {
-        index = runs.entries.push(run) - 1
-        notify(runs, index)
+        complete = runs.start(run)
         return effect
       }),
       (exit) => {
         run.exit = exit
-        if (runs.entries[index] === run) notify(runs, index)
+        complete?.()
         return undefined
       }
     )
@@ -333,46 +317,6 @@ const getRuns = <A, E, R>(spy: Effect.Effect<A, E, R>): History<Run<A, E>> =>
  */
 export const runs = <A, E, R>(spy: Effect.Effect<A, E, R>): ReadonlyArray<Run<A, E>> => getRuns(spy).entries
 
-// Check existing records once, then inspect only the record that changed.
-const awaitRecord = <A, B>(
-  history: History<A>,
-  select: (entry: A) => B | undefined,
-  from = 0
-): Effect.Effect<B> =>
-  Effect.callback((resume) => {
-    const { entries, listeners } = history
-    const check = (index: number) => {
-      if (index < from) return false
-      try {
-        const result = select(entries[index])
-        if (result === undefined) return false
-        listeners.delete(check)
-        resume(Effect.succeed(result))
-      } catch (error) {
-        listeners.delete(check)
-        resume(Effect.die(error))
-      }
-      return true
-    }
-    for (let i = from; i < entries.length;) {
-      const entry = entries[i]
-      if (check(i)) return
-      // The predicate may have cleared the history and made new calls.
-      i = entries[i] === entry ? i + 1 : from
-    }
-    listeners.add(check)
-    return Effect.sync(() => {
-      listeners.delete(check)
-    })
-  })
-
-const awaitCount = <A>(history: History<A>, count: number): Effect.Effect<void> => {
-  if (!Number.isSafeInteger(count) || count < 0) {
-    return Effect.die(new RangeError("Expected a non-negative safe integer"))
-  }
-  return count === 0 ? Effect.void : Effect.asVoid(awaitRecord(history, identity, count - 1))
-}
-
 /**
  * Waits until a function spy has recorded at least `count` calls, including
  * calls already recorded and calls still in progress. The count must be a
@@ -386,7 +330,7 @@ const awaitCount = <A>(history: History<A>, count: number): Effect.Effect<void> 
 export const awaitCalls: {
   (count: number): (spy: Fn) => Effect.Effect<void>
   (spy: Fn, count: number): Effect.Effect<void>
-} = dual(2, (spy: Fn, count: number) => Effect.suspend(() => awaitCount(getCalls(spy), count)))
+} = dual(2, (spy: Fn, count: number) => Effect.suspend(() => getCalls(spy).awaitCount(count)))
 
 /**
  * Waits for the first call whose argument tuple satisfies the predicate,
@@ -395,8 +339,9 @@ export const awaitCalls: {
  *
  * **Details**
  *
- * For new calls, the predicate runs synchronously before the implementation.
- * If it throws, the waiting fiber dies and the observed call proceeds normally.
+ * Waiters observe calls in invocation order. A nested call made by a
+ * predicate can finish before its arguments are checked. If a predicate
+ * throws, the waiting fiber dies and the observed call proceeds normally.
  *
  * **Example** (Waiting for a ready notification)
  *
@@ -420,24 +365,24 @@ export const awaitCalls: {
  * @since 4.2.2
  */
 export const awaitCall: {
-  <Args extends ReadonlyArray<unknown>, B extends Args>(
-    refinement: Predicate.Refinement<Args, B>
+  <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
+    refinement: Predicate.Refinement<Readonly<Args>, B>
   ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<B, A>>
   <Args extends ReadonlyArray<unknown>>(
-    predicate: Predicate.Predicate<Args>
-  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Args, A>>
-  <Args extends ReadonlyArray<unknown>, A, B extends Args>(
+    predicate: Predicate.Predicate<Readonly<Args>>
+  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Readonly<Args>, A>>
+  <Args extends ReadonlyArray<unknown>, A, B extends Readonly<Args>>(
     spy: (...args: Args) => A,
-    refinement: Predicate.Refinement<Args, B>
+    refinement: Predicate.Refinement<Readonly<Args>, B>
   ): Effect.Effect<Call<B, A>>
   <Args extends ReadonlyArray<unknown>, A>(
     spy: (...args: Args) => A,
-    predicate: Predicate.Predicate<NoInfer<Args>>
-  ): Effect.Effect<Call<Args, A>>
+    predicate: Predicate.Predicate<Readonly<NoInfer<Args>>>
+  ): Effect.Effect<Call<Readonly<Args>, A>>
 } = dual(2, <Args extends ReadonlyArray<unknown>, A>(
   spy: (...args: Args) => A,
-  predicate: Predicate.Predicate<Args>
-) => Effect.suspend(() => awaitRecord(getCalls(spy), (call) => predicate(call.args) ? call : undefined)))
+  predicate: Predicate.Predicate<Readonly<Args>>
+) => Effect.suspend(() => getCalls(spy).awaitRecord((call) => predicate(call.args) ? call : undefined)))
 
 /**
  * Waits until an Effect spy has started at least `count` runs, including
@@ -454,7 +399,7 @@ export const awaitRuns: {
   <A, E, R>(spy: Effect.Effect<A, E, R>, count: number): Effect.Effect<void>
 } = dual(
   2,
-  <A, E, R>(spy: Effect.Effect<A, E, R>, count: number) => Effect.suspend(() => awaitCount(getRuns(spy), count))
+  <A, E, R>(spy: Effect.Effect<A, E, R>, count: number) => Effect.suspend(() => getRuns(spy).awaitCount(count))
 )
 
 /**
@@ -505,5 +450,5 @@ export const awaitExit: {
   predicate: Predicate.Predicate<Exit.Exit<A, E>>
 ) =>
   Effect.suspend(() =>
-    awaitRecord(getRuns(spy), ({ exit }) => exit !== undefined && predicate(exit) ? exit : undefined)
+    getRuns(spy).awaitRecord(({ exit }) => exit !== undefined && predicate(exit) ? exit : undefined)
   ))

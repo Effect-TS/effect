@@ -35,6 +35,25 @@ describe("Spy", () => {
     assert.deepStrictEqual(calls.map((call) => call.result), [Result.succeed(undefined), Result.succeed(undefined)])
   })
 
+  it.effect("protects argument tuples from observers and retains argument identity", () =>
+    Effect.gen(function*() {
+      const input = { value: 1 }
+      const read = Spy.make((item: typeof input) => item)
+      const waiter = yield* Effect.forkChild(
+        Spy.awaitCall(read, (args) => {
+          Reflect.set(args, 0, { value: 2 })
+          return true
+        }),
+        { startImmediately: true }
+      )
+      assert.strictEqual(read(input), input)
+      const call = yield* Fiber.join(waiter)
+      assert.isFalse(Reflect.set(Spy.args(read)[0], 0, { value: 3 }))
+      assert.strictEqual(call.args[0], input)
+      assert.strictEqual(Spy.calls(read)[0].args[0], input)
+      assert.isFalse(Object.isFrozen(input))
+    }))
+
   it("clears live calls and preserves snapshots and the implementation", () => {
     const double = Spy.make((n: number) => n * 2)
     const calls = Spy.calls(double)
@@ -66,7 +85,7 @@ describe("Spy", () => {
       send("second")
       yield* Spy.awaitCalls(send, 2)
       assert.strictEqual(yield* Spy.awaitCall(send, () => true), Spy.calls(send)[0])
-      const matches = Spy.make(([message]: [string]) => message === "ready")
+      const matches = Spy.make(([message]: readonly [string]) => message === "ready")
       const waiter = yield* Effect.forkChild(Spy.awaitCall(send, matches), { startImmediately: true })
       send("busy")
       assert.isUndefined(waiter.pollUnsafe())
@@ -96,7 +115,7 @@ describe("Spy", () => {
   it.effect("composes pipeable waits with timeout and releases the listener", () =>
     Effect.gen(function*() {
       const send = Spy.make<[string]>()
-      const ready = Spy.make(([status]: [string]) => status === "ready")
+      const ready = Spy.make(([status]: readonly [string]) => status === "ready")
       const wait = pipe(send, Spy.awaitCall(ready), Effect.timeoutOption("1 second"))
       const fiber = yield* Effect.forkChild(wait, { startImmediately: true })
       send("starting")
@@ -111,7 +130,7 @@ describe("Spy", () => {
   it.effect("removes interrupted waiters", () =>
     Effect.gen(function*() {
       const send = Spy.make<[number]>()
-      const matches = Spy.make(([_n]: [number]) => false)
+      const matches = Spy.make(([_n]: readonly [number]) => false)
       const waiter = yield* Effect.forkChild(Spy.awaitCall(send, matches), { startImmediately: true })
       send(1)
       yield* Fiber.interrupt(waiter)
@@ -139,7 +158,7 @@ describe("Spy", () => {
       const send = Spy.make<[number]>()
       const nested = Spy.awaitCall(send, ([n]) => {
         if (n === 1) send(2)
-        return n === 2
+        return n === 2 && Spy.calls(send)[1].result !== undefined
       })
       const first = yield* Effect.forkChild(nested, { startImmediately: true })
       const second = yield* Effect.forkChild(Spy.awaitCall(send, () => true), { startImmediately: true })
@@ -151,8 +170,8 @@ describe("Spy", () => {
   it.effect("replays each call once when a waiter registers during delivery", () =>
     Effect.gen(function*() {
       const send = Spy.make<[number]>()
-      const matches = Spy.make(([n]: [number]) => n === 3)
-      let nested: Fiber.Fiber<Spy.Call<[number], void>> | undefined
+      const matches = Spy.make(([n]: readonly [number]) => n === 3)
+      let nested: Fiber.Fiber<Spy.Call<readonly [number], void>> | undefined
       const outer = yield* Effect.forkChild(
         Spy.awaitCall(send, () => {
           send(2)
@@ -347,6 +366,29 @@ describe("Spy", () => {
     assert.strictEqual(increment, wrapped.increment)
     assert.isFalse(Spy.isSpy(original.increment))
     assert.lengthOf(Spy.calls(wrapped.increment), 1)
+  })
+
+  it("records calls through the wrapper while internal calls use the original receiver", () => {
+    const store = Spy.wrap({
+      get(id: string) {
+        return id
+      },
+      read(id: string) {
+        return this.get(id)
+      }
+    })
+    assert.strictEqual(store.read("a"), "a")
+    assert.deepStrictEqual(Spy.args(store.read), [["a"]])
+    assert.lengthOf(Spy.calls(store.get), 0)
+  })
+
+  it("forwards constructor arguments for bound and proxied class members", () => {
+    class Item {
+      constructor(readonly id: number) {}
+    }
+    const service = Spy.wrap({ Bound: Item.bind(null), Proxied: new Proxy(Item, {}) })
+    assert.strictEqual(new service.Bound(1).id, 1)
+    assert.instanceOf(new service.Proxied(2), Item)
   })
 
   it("passes through frozen methods even when the method was already cached", () => {
