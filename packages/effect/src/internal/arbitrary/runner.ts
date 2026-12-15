@@ -203,6 +203,7 @@ const generateAttempt = <A>(
     shrinks,
     diagnostics,
     diagnosticPath: [],
+    sequencePath: diagnostics !== undefined && generator.hasSequence ? [] : undefined,
     // This is fast-check v4.9.0's run-dependent numeric bias schedule (MIT). It makes short checks edge-heavy while
     // progressively dedicating more attempts to the complete domain, without becoming part of the public API.
     // https://github.com/dubzzz/fast-check/blob/v4.9.0/packages/fast-check/src/check/property/IRawProperty.ts#L92-L95
@@ -248,7 +249,8 @@ export function map<A, B>(self: Arbitrary<A>, f: (value: A) => B): Arbitrary<B> 
       Model.mapGeneration(
         self.gen.generate(state),
         (attempt) => attempt._tag === "Discarded" ? attempt : Model.mapSample(attempt, f)
-      )
+      ),
+    self.gen.hasSequence
   ))
 }
 
@@ -262,7 +264,8 @@ export function filter<A>(self: Arbitrary<A>, predicate: (value: A) => boolean):
         if (!state.shrinks) return predicate(attempt.value) ? attempt : Model.discarded
         const sample = Model.filterSample(attempt, predicate)
         return sample ?? Model.discarded
-      })
+      }),
+    self.gen.hasSequence
   ))
 }
 
@@ -284,7 +287,8 @@ export function filterMap<A, B, X>(
           if (attempt._tag === "Discarded") return attempt
           const result = apply(attempt.value)
           return Option.isSome(result) ? Model.makeSample(result.value) : Model.discarded
-        })
+        }),
+    self.gen.hasSequence
   ))
 }
 
@@ -327,15 +331,16 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
           minimum
         }, state.shrinks)
     )
-  }))
+  }, child.hasSequence))
 }
 
 function recordInsufficientLength(
-  { diagnostics, sequencePath: path = [] }: Model.GenerationState,
+  { diagnostics, sequencePath }: Model.GenerationState,
   minimum: number,
   length: number
 ): void {
   if (diagnostics === undefined) return
+  const path = sequencePath ?? []
   for (let i = 0; i < diagnostics.length; i++) {
     const previous = diagnostics[i]
     if (
@@ -346,7 +351,7 @@ function recordInsufficientLength(
       return
     }
   }
-  diagnostics.push({ _tag: "InsufficientLength", path, minimum, length })
+  diagnostics.push({ _tag: "InsufficientLength", path: path.slice(), minimum, length })
 }
 
 const maxUnfoldRejections = 100
@@ -441,7 +446,7 @@ export function unfold<S, C extends Arbitrary<any>, A>(
     }
 
     return loop()
-  }))
+  }, true))
 }
 
 /** @internal */
@@ -455,14 +460,19 @@ export function all(
     : keys!.map((key) => (input as Record<PropertyKey, Arbitrary<any>>)[key])
   const generators = members.map((member) => member.gen)
   let minCost = 0
-  for (let index = 0; index < generators.length; index++) minCost += generators[index].minCost
+  let hasSequence = false
+  for (let index = 0; index < generators.length; index++) {
+    minCost += generators[index].minCost
+    if (generators[index].hasSequence) hasSequence = true
+  }
   const indexes = generators.map((_, index) => index)
+  const pathKeys = hasSequence ? (keys ?? indexes) : undefined
   return make(Model.makeGenerator(
     minCost,
     (state) => {
       const order = indexes.length < 2 ? undefined : Model.shuffle(state, indexes)
       return Model.mapComputation(
-        Model.generateProduct(generators, state, order, minCost, keys ?? indexes),
+        Model.generateProduct(generators, state, order, minCost, pathKeys),
         (samples) => {
           if (samples === undefined) return Model.discarded
           return Model.productSample(samples, (samples) => {
@@ -475,7 +485,8 @@ export function all(
           })
         }
       )
-    }
+    },
+    hasSequence
   ))
 }
 
@@ -582,7 +593,7 @@ export function flatMap<A, B>(self: Arbitrary<A>, f: (value: A) => Arbitrary<B>)
         return attempt._tag === "Discarded" ? attempt : flatMapSample(source, attempt, f, checkpoint, state, residual)
       })
     })
-  }))
+  }, true))
 }
 
 /** @internal */

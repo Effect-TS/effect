@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Option, Result, Schema } from "effect"
+import { Arbitrary, Effect, Option, Result, Schema, SchemaTransformation } from "effect"
 
 describe("Arbitrary generation diagnostics", () => {
   const pattern = /^(?!0{32})[0-9a-f]{32}$/
@@ -71,14 +71,28 @@ describe("Arbitrary generation diagnostics", () => {
         "Sequence generation stopped at 2 element(s) before the minimum of 3."
       )
 
-      const sequence = (limit: number) =>
+      const effectfulOne = Arbitrary.schema(
+        Schema.Literal(1).pipe(
+          Schema.decodeTo(
+            Schema.Literal(1),
+            SchemaTransformation.transformEffect({
+              decode: () => Effect.yieldNow.pipe(Effect.as(1 as const)),
+              encode: () => Effect.succeed(1 as const)
+            })
+          )
+        )
+      )
+      const sequence = (limit: number, item: Arbitrary.Arbitrary<number> = Arbitrary.Constant(1)) =>
         Arbitrary.unfold({
           initial: () => 0,
-          choose: (n) => n < limit ? Arbitrary.Constant(1) : undefined,
+          choose: (n) => n < limit ? item : undefined,
           step: (n, delta) => Option.some([n, n + delta]),
           minLength: 3
         })
-      const input = Arbitrary.all({ sequences: Arbitrary.all([sequence(1), sequence(2)]) })
+      const input = Arbitrary.all({
+        prefix: Arbitrary.flatMap(effectfulOne, Arbitrary.Constant),
+        sequences: Arbitrary.all([sequence(1), sequence(2, effectfulOne)])
+      })
       const result = yield* Arbitrary.checkEffect(input, () => true, { seed: 7, maxDiscards: 20 })
       assert.strictEqual(result._tag, "Exhausted")
       if (result._tag !== "Exhausted") return
