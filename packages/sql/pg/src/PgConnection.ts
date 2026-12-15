@@ -603,9 +603,19 @@ class PgConnectionImpl implements PgConnection {
   private readonly dispatch = (message: PgProtocol.BackendMessage<unknown>): void => {
     if (this.deadWith !== undefined) return
     switch (message._tag) {
-      case "ErrorResponse":
+      case "ErrorResponse": {
+        const severity = message.fields.severityUnlocalized ?? message.fields.severity
+
+        if (this.consumer !== undefined && (severity === "FATAL" || severity === "PANIC")) {
+          return this.fatal(
+            new SqlError({
+              reason: classifyFields(message.fields, "PgConnection: Query failed", "query")
+            })
+          )
+        }
         if (message.fields.code === queryCanceledCode) this.cancelPending = false
         break
+      }
       case "ReadyForQuery": {
         this.transactionStatus = message.status
         if (!this.cancelPending) break

@@ -514,6 +514,7 @@ describe("PgConnection in-process server", () => {
 
         assert.propertyVal(error.reason.cause, "code", "0A000")
         assert.strictEqual(writes.length, 3)
+        assert.deepStrictEqual((yield* connection.query("SELECT 2")).rows, [])
       }))
 
     it.effect("returns no results without writing for an empty batch", () =>
@@ -1177,15 +1178,16 @@ describe("PgConnection in-process server", () => {
       }
     })))
 
-  it.live("preserves a FATAL ErrorResponse sent before the server closes the connection", () =>
+  it.live("fails a statement on FATAL without waiting for the server to close", () =>
     Effect.scoped(Effect.gen(function*() {
       const { port } = yield* withTcpServer((socket) => {
         consumeFrontend(socket, (tag) => {
           if (tag === undefined) {
             socket.write(Buffer.concat([authenticationOk, backendKeyData, readyForQuery]))
           } else if (tag === "S") {
-            socket.end(errorResponse([
-              ["S", "FATAL"],
+            socket.write(errorResponse([
+              ["S", "FATALER FEHLER"],
+              ["V", "FATAL"],
               ["C", "25P04"],
               ["M", "terminating connection due to transaction timeout"]
             ]))
