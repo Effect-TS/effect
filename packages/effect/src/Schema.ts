@@ -7925,6 +7925,7 @@ export const isBetween: (options: {
   readonly exclusiveMaximum?: boolean | undefined
 }, annotations?: Annotations.Filter) => SchemaAST.Filter<number> = makeIsBetween({
   order: Order.Number,
+  formatter: globalThis.String,
   annotate: (options) => {
     const exclusiveMinimum = options.exclusiveMinimum ? true : undefined
     const exclusiveMaximum = options.exclusiveMaximum ? true : undefined
