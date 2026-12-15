@@ -71,6 +71,7 @@
  * @since 4.2.0
  */
 import type * as Effect from "../../Effect.ts"
+import { capture as callSite } from "../../internal/stackTrace.ts"
 import type * as Scope from "../../Scope.ts"
 import type * as Component from "../Component.ts"
 import * as internal from "../internal/play.ts"
@@ -242,7 +243,7 @@ export const make = <
     caller: make,
     start: { component, props },
     steps: () => ({})
-  }) as any
+  }, callSite(make)) as any
 
 /**
  * Mounts a `Case` on `TestHost`, sends its messages, settles, and returns
@@ -271,7 +272,7 @@ export const fromCase = <C extends Case.AnyComponent, R>(
     caller: fromCase,
     start: c,
     steps: () => ({})
-  }) as any
+  }, callSite(fromCase)) as any
 
 /**
  * Checks matched elements and returns a failure reason or `undefined` on

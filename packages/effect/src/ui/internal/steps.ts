@@ -7,6 +7,7 @@
 import * as Cause from "../../Cause.ts"
 import * as Effect from "../../Effect.ts"
 import * as Exit from "../../Exit.ts"
+import { type CallSite, frames, setStack } from "../../internal/stackTrace.ts"
 import { pipeArguments } from "../../Pipeable.ts"
 import * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Scope from "../../Scope.ts"
@@ -490,10 +491,9 @@ const describeTransition = (asked: ReadonlyArray<string> | undefined): string =>
  * @internal
  */
 export const scoped = <S extends Cursor>(
-  make: Function,
+  site: CallSite,
   begin: () => S
 ): Effect.Effect<S, never, Scope.Scope> => {
-  const site = callSite(make)
   return Effect.acquireRelease(
     Effect.sync(begin),
     (steps, exit) =>
@@ -504,20 +504,13 @@ export const scoped = <S extends Cursor>(
 }
 
 /** @internal */
-export const callSite = (fn: Function): Error => {
-  const site = new Error()
-  ;(Error as { captureStackTrace?: (target: object, fn: Function) => void })
-    .captureStackTrace?.(site, fn)
-  return site
-}
-
-/** @internal */
-export const atSite = <A>(site: Error, f: () => A): A => {
+export const atSite = <A>(site: CallSite, f: () => A): A => {
   try {
     return f()
   } catch (error) {
-    if (error instanceof Error && site.stack !== undefined) {
-      error.stack = `${error.name}: ${error.message}\n${site.stack.split("\n").slice(1).join("\n")}`
+    if (error instanceof Error) {
+      const trace = frames(site)
+      if (trace) setStack(error, `${error.name}: ${error.message}${trace}`)
     }
     throw error
   }

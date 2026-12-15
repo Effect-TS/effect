@@ -10,6 +10,7 @@
  */
 import * as Equal from "../../Equal.ts"
 import * as Hash from "../../Hash.ts"
+import type { CallSite } from "../../internal/stackTrace.ts"
 import * as MutableHashSet from "../../MutableHashSet.ts"
 import type * as Schema from "../../Schema.ts"
 import * as Command from "../Command.ts"
@@ -17,7 +18,7 @@ import type * as Component from "../Component.ts"
 import type { Pending } from "../testing/Steps.ts"
 import type { Explored, ExploredCommand, ExploreOptions } from "../testing/Story.ts"
 import { isNoop, isNoopSchema, noop } from "./noop.ts"
-import { atSite, callSite, type Cursor, initial, stateOf } from "./steps.ts"
+import { atSite, type Cursor, initial, stateOf } from "./steps.ts"
 import * as engine from "./story.ts"
 import * as rules from "./storyRules.ts"
 
@@ -171,13 +172,13 @@ const count = (name: string, value: number, least: number): number => {
  * @internal
  */
 export const explore = (
-  site: Function,
+  site: CallSite,
   at: (state: State) => Story,
   component: Component.Any,
   props: unknown,
   options: ExploreOptions<any, ReadonlyArray<ExploredCommand>>
 ): Explored =>
-  atSite(callSite(site), () => {
+  atSite(site, () => {
     const depth = count("depth", options.depth, 0)
     const budget = count("states", options.states ?? 10_000, 1)
     const lists = new Map(

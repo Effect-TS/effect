@@ -72,6 +72,7 @@
  * @since 4.2.0
  */
 import type * as Effect from "../../../Effect.ts"
+import { capture as callSite } from "../../../internal/stackTrace.ts"
 import type * as Schema from "../../../Schema.ts"
 import type * as Scope from "../../../Scope.ts"
 import type * as Component from "../../Component.ts"
@@ -840,7 +841,7 @@ export const make: {
   >
 } = (component: any, props: any, options?: any): any =>
   cursor.scoped(
-    make,
+    callSite(make),
     () => internal.begin(StepsImpl, "HtmlScene", component, props, options)
   )
 

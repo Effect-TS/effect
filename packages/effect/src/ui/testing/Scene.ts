@@ -69,6 +69,7 @@
  */
 import type * as Cause from "../../Cause.ts"
 import type * as Effect from "../../Effect.ts"
+import { capture as callSite } from "../../internal/stackTrace.ts"
 import type * as AsyncResult from "../../reactivity/AsyncResult.ts"
 import type * as Scope from "../../Scope.ts"
 import type * as Component from "../Component.ts"
@@ -524,7 +525,7 @@ export const make: {
   >
 } = (component: any, props: any, options?: any): any =>
   cursor.scoped(
-    make,
+    callSite(make),
     () => internal.begin(internal.SceneCursor, "Scene", component, props, options)
   )
 

@@ -12,7 +12,7 @@
  * @since 2.0.0
  */
 import type { Kind, TypeLambda } from "./HKT.ts"
-import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTraceLimit.ts"
+import { getStackTraceLimit, setStackTraceLimit } from "./internal/stackTrace.ts"
 import type * as Types from "./Types.ts"
 
 /**
@@ -212,9 +212,13 @@ const pickInternalCall = (): <A>(body: () => A) => A => {
   const limit = getStackTraceLimit()
   if (limit === 0) return forced[InternalTypeId]
   // Only the callback and internal call frames are needed for detection.
+  let error: globalThis.Error
   setStackTraceLimit(2)
-  const error = standard[InternalTypeId](() => new Error())
-  setStackTraceLimit(limit)
+  try {
+    error = standard[InternalTypeId](() => new Error())
+  } finally {
+    setStackTraceLimit(limit)
+  }
   return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId]
 }
 

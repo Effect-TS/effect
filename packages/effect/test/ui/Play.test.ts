@@ -93,6 +93,14 @@ const bombPage = (handling: "none" | "brokenFallback" | "handled") =>
 const failureOf = (exit: Exit.Exit<unknown, unknown>): string =>
   Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "succeeded"
 
+const assertCaller = (exit: Exit.Exit<unknown, unknown>) => {
+  if (!Exit.isFailure(exit) || typeof Error.captureStackTrace !== "function") return
+  const error = Cause.squash(exit.cause)
+  assert.instanceOf(error, Error)
+  const caller = error.stack?.split("\n").find((line) => line.trimStart().startsWith("at "))
+  assert.include(caller, "Play.test.ts")
+}
+
 it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
   it.effect("runs a child's real Command, and picks up the clock at the next step", () =>
     Effect.gen(function*() {
@@ -108,10 +116,12 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
     Effect.gen(function*() {
       const play = yield* Play.make(Page, {})
       yield* play.click("Nothing")
+      const missingAck = yield* Effect.exit(play.click("Save"))
       assert.match(
-        failureOf(yield* Effect.exit(play.click("Save"))),
+        failureOf(missingAck),
         /Play\.click: the click before it produced no message: acknowledge it with expectIgnored\(\)/
       )
+      assertCaller(missingAck)
       yield* play.expectIgnored()
       yield* play.click("Save")
       assert.match(
@@ -123,6 +133,7 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
         Play.make(Page, {}),
         (play) => play.click("Nothing")
       )))
+      assertCaller(unacknowledged)
       assert.match(
         failureOf(unacknowledged),
         /Play\.make: the last click produced no message/
@@ -133,12 +144,12 @@ it.layer(TestHost.layer(), { buildPerTest: true })("Play", (it) => {
     Effect.gen(function*() {
       const play = yield* Play.make(Page, {})
       yield* play.expect(saves).toHaveAttribute("data-missing", false)
+      const exit = yield* Effect.exit(play.expect(saves).toHaveText("saves: 9"))
       assert.match(
-        failureOf(
-          yield* Effect.exit(play.expect(saves).toHaveText("saves: 9"))
-        ),
+        failureOf(exit),
         /Play\.expect\(<p>\)\.toHaveText\("saves: 9"\): its text is "saves: 0"; elements:\n  <div>/
       )
+      assertCaller(exit)
     }))
 
   it.effect("a child failure nothing handles fails the next step and the end check until TestHost.expectFailure takes it", () =>
