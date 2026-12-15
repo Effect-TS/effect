@@ -382,24 +382,116 @@ describe("Spy", () => {
     assert.lengthOf(Spy.calls(store.get), 0)
   })
 
-  it("forwards constructor arguments for bound and proxied class members", () => {
+  it("can record self calls with a wrapper receiver and forwards writes", () => {
+    const original = {
+      count: 0,
+      increment() {
+        return ++this.count
+      },
+      twice() {
+        return this.increment() + this.increment()
+      }
+    }
+    const wrapped = Spy.wrap(original, { receiver: "wrapper" })
+    assert.strictEqual(wrapped.twice(), 3)
+    assert.strictEqual(original.count, 2)
+    assert.lengthOf(Spy.calls(wrapped.increment), 2)
+    assert.lengthOf(Spy.calls(wrapped.twice), 1)
+  })
+
+  it("can preserve bound and proxied constructors by identity", () => {
     class Item {
       constructor(readonly id: number) {}
     }
-    const service = Spy.wrap({ Bound: Item.bind(null), Proxied: new Proxy(Item, {}) })
-    assert.strictEqual(new service.Bound(1).id, 1)
+    const original = { Bound: Item.bind(null), Proxied: new Proxy(Item, {}), read: () => 1 }
+    const service = Spy.wrap(original, { exclude: ["Bound", "Proxied"] })
+    assert.strictEqual(service.Bound, original.Bound)
+    assert.strictEqual(service.Proxied, original.Proxied)
+    assert.instanceOf(new service.Bound(1), Item)
     assert.instanceOf(new service.Proxied(2), Item)
+    assert.isTrue(Spy.isSpy(service.read))
   })
 
-  it("passes through frozen methods even when the method was already cached", () => {
+  it.effect("forwards wrapper options to each layer build", () =>
+    Effect.gen(function*() {
+      const Counter = Context.Service<{ next(): number; read(): number; reset(): void }>("Counter")
+      const original = Object.freeze({
+        next() {
+          return this.read() + 1
+        },
+        read() {
+          return 1
+        },
+        reset() {}
+      })
+      const layer = Spy.layer(Counter, { receiver: "wrapper", exclude: ["reset"] }).pipe(
+        Layer.provide(Layer.succeed(Counter, original))
+      )
+      const counter = yield* Effect.provide(Effect.service(Counter), layer)
+      assert.strictEqual(counter.next(), 2)
+      assert.lengthOf(Spy.calls(counter.read), 1)
+      assert.strictEqual(counter.reset, original.reset)
+    }))
+
+  it("records frozen methods without changing the original service", () => {
     const service = { read: () => 42 }
     const wrapped = Spy.wrap(service)
-    assert.isTrue(Spy.isSpy(wrapped.read))
+    const read = wrapped.read
     Object.freeze(service)
-    assert.strictEqual(wrapped.read, service.read)
+    assert.strictEqual(wrapped.read, read)
     assert.strictEqual(wrapped.read(), 42)
-    assert.strictEqual(Spy.wrap(service).read, service.read)
+    assert.lengthOf(Spy.calls(read), 1)
+    const frozen = Spy.wrap(service)
+    assert.strictEqual(frozen.read(), 42)
+    assert.lengthOf(Spy.calls(frozen.read), 1)
+    assert.isFalse(Spy.isSpy(service.read))
+    assert.deepStrictEqual(Object.keys(frozen), ["read"])
+    assert.strictEqual({ ...frozen }.read, frozen.read)
+    assert.isFalse(Reflect.set(frozen, "read", () => 0))
   })
+
+  it("forwards property changes, symbols and enumeration to the original service", () => {
+    const read = Symbol("read")
+    class Service {
+      [read]() {
+        return this.value
+      }
+      value = 1
+    }
+    const service = new Service()
+    const wrapped = Spy.wrap(service)
+    assert.instanceOf(wrapped, Service)
+    assert.isTrue(read in wrapped)
+    wrapped.value = 2
+    assert.strictEqual(wrapped[read](), 2)
+    assert.lengthOf(Spy.calls(wrapped[read]), 1)
+    assert.strictEqual(service.value, 2)
+    assert.isTrue(Reflect.defineProperty(wrapped, "label", { configurable: true, enumerable: true, value: "test" }))
+    assert.deepStrictEqual(Object.keys(wrapped), ["value", "label"])
+    assert.strictEqual(Reflect.get(service, "label"), "test")
+    assert.isTrue(Reflect.deleteProperty(wrapped, "label"))
+    assert.isFalse("label" in service)
+  })
+
+  it.effect("shares a getter's history while retaining each function's captured values", () =>
+    Effect.gen(function*() {
+      class Service {
+        #version = 0
+        get read() {
+          const version = ++this.#version
+          return (key: string) => [key, version]
+        }
+      }
+      const wrapped = Spy.wrap(new Service())
+      const first = wrapped.read
+      const waiter = yield* Effect.forkChild(Spy.awaitCalls(first, 2), { startImmediately: true })
+      assert.deepStrictEqual(wrapped.read("b"), ["b", 2])
+      assert.deepStrictEqual(first("a"), ["a", 1])
+      assert.deepStrictEqual(Spy.args(wrapped.read), [["b"], ["a"]])
+      yield* Fiber.join(waiter)
+      Spy.clear(wrapped.read)
+      assert.lengthOf(Spy.calls(first), 0)
+    }))
 
   it("preserves class identity and refreshes replaced methods", () => {
     class Item {

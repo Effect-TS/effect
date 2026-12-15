@@ -36,6 +36,9 @@ describe("Spy", () => {
   it("keeps service types and Effect channels", () => {
     const service = { get: (key: string) => Effect.succeed(key) }
     expect(Spy.wrap(service)).type.toBe<typeof service>()
+    expect(Spy.wrap(service, { receiver: "wrapper", exclude: ["get"] })).type.toBe<typeof service>()
+    expect(Spy.wrap).type.not.toBeCallableWith(service, { exclude: ["missing"] })
+    expect(Spy.layer).type.not.toBeCallableWith(Store, { exclude: ["missing"] })
     expect(Spy.layer(Store)).type.toBe<Layer.Layer<Store, never, Store>>()
     const read: Effect.Effect<string, string, Store> = Effect.fail("missing")
     expect(Spy.effect(read)).type.toBe<Effect.Effect<string, string, Store>>()

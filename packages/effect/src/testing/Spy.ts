@@ -92,8 +92,11 @@ export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void 
   history.clear()
 }
 
-const makeFunction = <F extends Fn>(f: F, receiver?: object): F => {
-  const calls = new History<Call<ReadonlyArray<unknown>, unknown>>()
+const makeFunction = <F extends Fn>(
+  f: F,
+  receiver?: object,
+  calls = new History<Call<ReadonlyArray<unknown>, unknown>>()
+): F => {
   const spy = new Proxy(f, {
     apply(target, thisArg, args) {
       const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args: Object.freeze(args), result: undefined }
@@ -139,56 +142,120 @@ export const make: {
   <Args extends ReadonlyArray<unknown> = []>(): (...args: Args) => void
 } = (f: Fn = () => undefined) => makeFunction(f)
 
+// A proxy targeting the service directly cannot return a spy for a frozen
+// own method. Keep the target extensible and forward operations to the service.
+const serviceView = <S extends object>(service: S, get: (key: PropertyKey) => unknown): S => {
+  if (typeof service === "function" || Array.isArray(service)) {
+    return new Proxy(service, {
+      get(target, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(target, key)
+        return descriptor?.configurable === false && descriptor.writable === false ? descriptor.value : get(key)
+      }
+    })
+  }
+  return new Proxy(Object.create(null) as S, {
+    get: (_, key) => get(key),
+    set: (_, key, value) => Reflect.set(service, key, value),
+    has: (_, key) => Reflect.has(service, key),
+    deleteProperty: (_, key) => Reflect.deleteProperty(service, key),
+    ownKeys: () => Reflect.ownKeys(service),
+    getPrototypeOf: () => Reflect.getPrototypeOf(service),
+    getOwnPropertyDescriptor(_, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(service, key)
+      return descriptor && { ...descriptor, configurable: true }
+    },
+    defineProperty: (_, key, descriptor) =>
+      descriptor.configurable !== false && Reflect.defineProperty(service, key, descriptor),
+    setPrototypeOf: (_, proto) => Reflect.setPrototypeOf(service, proto),
+    preventExtensions: () => false
+  })
+}
+
+const memberSource = (service: object, key: PropertyKey, value: Function): Function => {
+  for (let current: object | null = service; current !== null; current = Reflect.getPrototypeOf(current)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(current, key)
+    if (descriptor) return descriptor.get ?? value
+  }
+  return value
+}
+
 /**
- * Wraps a service so each method records calls and runs with the original
- * service as its receiver. Repeated reads of the same method share a spy.
+ * Wraps a service and records calls to its methods, including methods on
+ * frozen objects. Each method has its own history.
  *
  * **Details**
  *
- * Only calls through the wrapper are recorded. A method calling another
- * method on `this` goes directly to the original service. Effect members,
- * including service keys and unimplemented methods from `Layer.mock`, pass
- * through unchanged.
+ * By default, methods run with the original service as `this`, so private
+ * fields work and calls through `this` bypass the spies. Set `receiver` to
+ * `"wrapper"` to observe those calls on services that use ordinary properties.
+ *
+ * Functions returned by the same getter share history. Replacing a method
+ * starts a new history. Effect values, service keys, unimplemented members
+ * of `Layer.mock` and class declarations pass through unchanged.
  *
  * **Gotchas**
  *
- * The proxy returns non-configurable, non-writable own methods unchanged,
- * including methods frozen on the service. These methods do not record calls.
- * A getter that creates a new function on each read also creates a new history.
- * The wrapper recognizes class declarations and expressions. Use the original
- * service for constructors, since bound or proxied classes can look like methods.
+ * - Keep the default receiver for methods that access private fields.
+ * - List bound or proxied constructors in `exclude` to preserve their identity.
+ * - Freeze the original object before wrapping it. The wrapper stays extensible
+ *   so it can expose spies for frozen methods. On arrays and callable services,
+ *   frozen own methods pass through unchanged.
+ *
+ * **Example** (Recording calls between service methods)
+ *
+ * ```ts import.meta.vitest
+ * import { Spy } from "effect/testing"
+ *
+ * const store = Spy.wrap({
+ *   get(key: string) { return key },
+ *   read() { return this.get("current") }
+ * }, { receiver: "wrapper" })
+ *
+ * store.read()
+ * Spy.args(store.get) // => [["current"]]
+ * ```
  *
  * @see {@link layer}
  * @stability unstable
  * @category constructors
  * @since 4.2.2
  */
-export const wrap = <S extends object>(service: S): S => {
-  const members = new Map<PropertyKey, { original: Function; spy: Function }>()
-  return new Proxy(service, {
-    get(target, key) {
-      const value: unknown = Reflect.get(target, key, target)
-      if (typeof value !== "function" || Effect.isEffect(value)) return value
-      const descriptor = Object.getOwnPropertyDescriptor(target, key)
-      if (descriptor?.configurable === false && descriptor.writable === false) return value
-      const member = members.get(key)
-      if (member?.original === value) return member.spy
-      // Classes have a fixed prototype. Check the source too, since a regular
-      // callable function can have a frozen prototype property.
-      if (
-        Object.getOwnPropertyDescriptor(value, "prototype")?.writable === false &&
-        /^class(?:\s|[/{])/.test(Function.prototype.toString.call(value))
-      ) return value
-      const spy = makeFunction(value as Fn, target)
-      members.set(key, { original: value, spy })
-      return spy
-    }
+export const wrap = <S extends object>(
+  service: S,
+  options?: {
+    readonly receiver?: "service" | "wrapper" | undefined
+    readonly exclude?: ReadonlyArray<keyof NoInfer<S>> | undefined
+  }
+): S => {
+  const excluded: ReadonlyArray<PropertyKey> | undefined = options?.exclude?.map((key) =>
+    typeof key === "number" ? String(key) : key
+  )
+  const members = new Map<PropertyKey, { source: Function; original: Function; spy: Fn }>()
+  const wrapped: S = serviceView(service, (key) => {
+    const value: unknown = Reflect.get(service, key)
+    if (typeof value !== "function" || excluded?.includes(key) || Effect.isEffect(value)) return value
+    const member = members.get(key)
+    if (member?.original === value) return member.spy
+    // Classes have a fixed prototype. Check the source too, since a regular
+    // callable function can have a frozen prototype property.
+    if (
+      Object.getOwnPropertyDescriptor(value, "prototype")?.writable === false &&
+      /^class(?:\s|[/{])/.test(Function.prototype.toString.call(value))
+    ) return value
+    const source = memberSource(service, key, value)
+    const history = member?.source === source ? callHistory.get(member.spy) : undefined
+    const spy = makeFunction(value as Fn, receiver, history)
+    members.set(key, { source, original: value, spy })
+    return spy
   })
+  const receiver = options?.receiver === "wrapper" ? wrapped : service
+  return wrapped
 }
 
 /**
  * Creates a layer that requires an existing service and provides a wrapped
- * version with fresh call histories for each independent layer build.
+ * version with fresh call histories for each independent layer build. The
+ * `receiver` and `exclude` options work as in {@link wrap}.
  *
  * **Example** (Observing a mock service)
  *
@@ -217,8 +284,14 @@ export const wrap = <S extends object>(service: S): S => {
  * @category layers
  * @since 4.2.2
  */
-export const layer = <I, S extends object>(service: Context.Key<I, S>): Layer.Layer<I, never, I> =>
-  Layer.effect(service, Effect.map(Effect.service(service), wrap))
+export const layer = <I, S extends object>(
+  service: Context.Key<I, S>,
+  options?: {
+    readonly receiver?: "service" | "wrapper" | undefined
+    readonly exclude?: ReadonlyArray<keyof NoInfer<S>> | undefined
+  }
+): Layer.Layer<I, never, I> =>
+  Layer.effect(service, Effect.map(Effect.service(service), (value) => wrap(value, options)))
 
 const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) => A): History<Call<Args, A>> =>
   getHistory(callHistory.get(spy), "Expected a function spy") as History<Call<Args, A>>
