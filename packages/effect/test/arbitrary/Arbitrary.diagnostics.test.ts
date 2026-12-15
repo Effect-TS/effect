@@ -71,16 +71,21 @@ describe("Arbitrary generation diagnostics", () => {
         "Sequence generation stopped at 2 element(s) before the minimum of 3."
       )
 
+      let yields = 0
       const effectfulOne = Arbitrary.schema(
-        Schema.Literal(1).pipe(
-          Schema.decodeTo(
-            Schema.Literal(1),
-            SchemaTransformation.transformEffect({
-              decode: () => Effect.yieldNow.pipe(Effect.as(1 as const)),
-              encode: () => Effect.succeed(1 as const)
-            })
-          )
-        )
+        Schema.declare<number>((input): input is number => input === 1, {
+          toCodecArbitrary: () =>
+            Schema.link<number>()(
+              Schema.Literal(0),
+              SchemaTransformation.transformEffect<number, 0>({
+                decode: () => {
+                  yields++
+                  return Effect.yieldNow.pipe(Effect.as(1))
+                },
+                encode: () => Effect.succeed(0)
+              })
+            )
+        })
       )
       const sequence = (limit: number, item: Arbitrary.Arbitrary<number> = Arbitrary.Constant(1)) =>
         Arbitrary.unfold({
@@ -94,6 +99,7 @@ describe("Arbitrary generation diagnostics", () => {
         sequences: Arbitrary.all([sequence(1), sequence(2, effectfulOne)])
       })
       const result = yield* Arbitrary.checkEffect(input, () => true, { seed: 7, maxDiscards: 20 })
+      assert.isAbove(yields, 0)
       assert.strictEqual(result._tag, "Exhausted")
       if (result._tag !== "Exhausted") return
       assert.sameDeepMembers([...result.diagnostics], [
