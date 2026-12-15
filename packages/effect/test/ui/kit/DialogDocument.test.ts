@@ -1385,6 +1385,31 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
     }))
 
+  it.effect("a dialog drops data-starting-style one frame after it shows", () =>
+    Effect.gen(function*() {
+      const original = window.requestAnimationFrame
+      const queued: Array<FrameRequestCallback> = []
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          window.requestAnimationFrame = (f) => queued.push(f)
+        }),
+        () => Effect.sync(() => (window.requestAnimationFrame = original))
+      )
+      const { app } = yield* mountPage({ a: false })
+      byId("trigger").click()
+      yield* tick
+      const popup = app.querySelector(".popup-a")!
+      assert.strictEqual(popup.getAttribute("data-starting-style"), "")
+      for (const f of queued.splice(0)) f(performance.now())
+      yield* tick
+      assert.isNull(popup.getAttribute("data-starting-style"))
+      while (queued.length > 0) {
+        for (const f of queued.splice(0)) f(performance.now())
+        yield* tick
+      }
+      assert.strictEqual(document.activeElement?.id, "first")
+    }))
+
   it.effect("focus an app moves into the popup as it shows, also to a slotted field, stays after the opening frame", () =>
     Effect.gen(function*() {
       yield* popovers
