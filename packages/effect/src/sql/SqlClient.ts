@@ -363,14 +363,16 @@ export declare namespace SqlClient {
       | ((conn: Connection.Connection, statement: string | undefined) => Effect.Effect<void, SqlError>)
       | undefined
     /**
-     * Whether a top-level `BEGIN` runs inside `restore` so a hanging `BEGIN`
-     * can be interrupted.
+     * Whether interrupting a transaction also interrupts its top-level
+     * `BEGIN`, so a timeout can end a transaction stuck waiting on the server.
      *
      * **Details**
      *
-     * Off by default: interrupting an in-flight `BEGIN` is only safe when the
-     * driver cancels the statement and retires any connection whose transaction
-     * state may be dirty when the transaction scope closes.
+     * When `BEGIN` is interrupted, the transaction rolls back and releases the
+     * connection as it does when its body is interrupted. Off by default:
+     * enable it only when interrupting a statement returns once the connection
+     * can run another statement or has been closed, and `rollback` succeeds
+     * or is skipped (see `isTransaction`) on such a connection.
      */
     readonly interruptibleBegin?: boolean | undefined
     readonly rollback?: string | undefined
@@ -766,10 +768,10 @@ export const makeWithTransaction = <I, S>(options: {
    */
   readonly begin: (conn: NoInfer<S>, statement: string | undefined) => Effect.Effect<void, SqlError>
   /**
-   * Whether a top-level `begin` runs inside `restore` so a hanging `BEGIN` can
-   * be interrupted. Defaults to `false`; enable only when the driver cancels an
-   * interrupted `BEGIN` and retires connections whose transaction state may be
-   * dirty when the transaction scope closes.
+   * Runs a top-level `begin` interruptibly, followed by `rollback` if it is
+   * interrupted. Enable only when an interrupted `begin` returns once the
+   * connection can run `rollback` or has been closed, and `rollback` handles
+   * both. Savepoints, commits and rollbacks stay uninterruptible.
    */
   readonly interruptibleBegin?: boolean | undefined
   readonly savepoint: (conn: NoInfer<S>, id: number) => Effect.Effect<void, SqlError>
@@ -843,15 +845,20 @@ export const makeWithTransaction = <I, S>(options: {
               open: true
             }
             let committed = false
-            const start = (conn: S) =>
-              id === 0
-                ? options.interruptibleBegin === true
-                  ? Effect.andThen(
-                    restore(Effect.void),
-                    control("BEGIN", restore(options.begin(conn, fiber.getRef(BeginTransaction))))
+            const start = (conn: S) => {
+              if (id > 0) return control("SAVEPOINT", options.savepoint(conn, id))
+              const begin = options.begin(conn, fiber.getRef(BeginTransaction))
+              return options.interruptibleBegin === true
+                ? Effect.andThen(
+                  // An interrupt that arrived during acquisition ends the transaction before BEGIN is sent.
+                  restore(Effect.void),
+                  Effect.onInterrupt(
+                    control("BEGIN", restore(begin)),
+                    () => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
                   )
-                  : control("BEGIN", options.begin(conn, fiber.getRef(BeginTransaction)))
-                : control("SAVEPOINT", options.savepoint(conn, id))
+                )
+                : control("BEGIN", begin)
+            }
             const transaction = Effect.flatMap(
               conn,
               (conn) =>

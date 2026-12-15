@@ -1,6 +1,6 @@
 import { MysqlClient } from "@effect/sql-mysql2"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Cause, Effect, Exit, Fiber, Latch, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
@@ -189,7 +189,105 @@ describe("MysqlClient", () => {
           log.join(", ")
         )
       }), { timeout: 60_000 })
+
+    it.effect("kills an interrupted BEGIN and rolls back before releasing the connection", () =>
+      Effect.gen(function*() {
+        const log: Array<string> = []
+        // The kill makes the server answer BEGIN, which opened a transaction.
+        const pool = mockBeginPool(log, () => pool.answerBegin())
+
+        const exit = yield* withMockClient(interruptBegin(log, pool, Effect.yieldNow))
+
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+        assert.deepStrictEqual(log, ["BEGIN", "kill 7", "ROLLBACK", "release"])
+      }))
+
+    it.effect("does not roll back on a connection destroyed because its interrupted BEGIN never settled", () =>
+      Effect.gen(function*() {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+          () => Effect.sync(() => vi.useRealTimers())
+        )
+        const log: Array<string> = []
+        // The kill settles, but BEGIN does not, so the cancel timeout destroys the connection.
+        const pool = mockBeginPool(log, () => {})
+
+        const exit = yield* withMockClient(interruptBegin(
+          log,
+          pool,
+          Effect.andThen(Effect.yieldNow, Effect.sync(() => vi.advanceTimersByTime(5000)))
+        ))
+
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+        assert.deepStrictEqual(log, ["BEGIN", "kill 7", "destroy", "release"])
+      }))
   })
+})
+
+/**
+ * Provides a mysql2 pool whose only connection, thread 7, holds BEGIN until
+ * `answerBegin` is called, answers other statements at once, and fails them
+ * once destroyed. A `KILL QUERY` is logged and then calls `onKill`.
+ */
+const mockBeginPool = (log: Array<string>, onKill: () => void) => {
+  const beginSent = Latch.makeUnsafe()
+  let answer = () => {}
+  let destroyed = false
+  const conn = {
+    threadId: 7,
+    query: (options: { sql: string }, callback: (cause: Error | null, rows?: Array<unknown>) => void) => {
+      log.push(options.sql)
+      if (destroyed) return callback(new Error("Can't add new command when connection is in closed state"))
+      if (options.sql !== "BEGIN") return callback(null, [])
+      answer = () => {
+        answer = () => {}
+        callback(null, [])
+      }
+      beginSent.openUnsafe()
+    },
+    release: () => log.push("release"),
+    destroy: () => {
+      destroyed = true
+      log.push("destroy")
+    }
+  }
+  vi.mocked(Mysql.createPool).mockReturnValueOnce({
+    query: (_sql: string, callback: (cause: null) => void) => callback(null),
+    getConnection: (callback: (cause: null, conn: unknown) => void) => callback(null, conn),
+    end: (callback: () => void) => callback()
+  } as unknown as Mysql.Pool)
+  vi.mocked(Mysql.createConnection).mockImplementationOnce(() =>
+    ({
+      on: () => {},
+      destroy: () => {},
+      query: (_sql: string, values: Array<unknown>, callback: () => void) => {
+        log.push(`kill ${values[0]}`)
+        onKill()
+        callback()
+      }
+    }) as unknown as Mysql.Connection
+  )
+  return { beginSent, answerBegin: () => answer() }
+}
+
+/** Interrupts a transaction while its BEGIN is in flight, running `whileInterrupting` before BEGIN is answered. */
+const interruptBegin = Effect.fnUntraced(function*(
+  log: Array<string>,
+  pool: ReturnType<typeof mockBeginPool>,
+  whileInterrupting: Effect.Effect<void>
+) {
+  const sql = yield* MysqlClient.MysqlClient
+  const transaction = yield* Effect.forkChild(
+    sql.withTransaction(Effect.sync(() => log.push("body"))),
+    { startImmediately: true }
+  )
+  yield* pool.beginSent.await
+  const interrupting = yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
+  yield* whileInterrupting
+  // Answer BEGIN in case the interrupt could not reach it, so the test fails rather than hangs.
+  pool.answerBegin()
+  yield* Fiber.join(interrupting)
+  return yield* Fiber.await(transaction)
 })
 
 /**
