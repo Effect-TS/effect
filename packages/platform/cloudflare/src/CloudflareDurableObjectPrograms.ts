@@ -91,7 +91,24 @@ export class Alarms
   )
 {}
 
-export { EntityPeers, WorkflowPeers }
+export {
+  /**
+   * Resolves entity peers by canonical object name for keep-alive and scheduled replies.
+   *
+   * @stability experimental
+   * @category services
+   * @since 4.2.2
+   */
+  EntityPeers,
+  /**
+   * Resolves parent workflows by canonical object name to resume them after completion.
+   *
+   * @stability experimental
+   * @category services
+   * @since 4.2.2
+   */
+  WorkflowPeers
+}
 
 const provideStorage = (storage: DurableObjectStorage) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
