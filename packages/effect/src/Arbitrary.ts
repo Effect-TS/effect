@@ -143,7 +143,8 @@ export type GenerationDiagnostic = UnsupportedPatternDiagnostic | InsufficientLe
 
 /**
  * Describes an {@link unfold} sequence that ended before reaching its required minimum length.
- * `length` is the longest prefix reached for this minimum across discarded attempts.
+ * `path` contains the enclosing {@link all} keys and indexes. `length` is the longest prefix
+ * reached for this path and minimum across discarded attempts.
  *
  * @stability unstable
  * @category models
@@ -472,8 +473,11 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
 
 function formatGenerationDiagnostic(diagnostic: GenerationDiagnostic): string {
   switch (diagnostic._tag) {
-    case "InsufficientLength":
-      return `\n\nSequence generation stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. Check choose, step and minLength.`
+    case "InsufficientLength": {
+      const location = diagnostic.path.length === 0 ? "" : ` at ${Formatter.formatPath(diagnostic.path)}`
+      return `\n\nSequence generation${location} stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. ` +
+        "Check choose, step and minLength."
+    }
     case "UnsupportedPattern":
       return `\n\nPattern unavailable for constructive generation at ${
         diagnostic.path.length === 0 ? "<root>" : Formatter.formatPath(diagnostic.path)
@@ -604,7 +608,8 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  *
  * Callbacks must be pure and deterministic. During shrinking, `choose` only checks for the end of
  * the sequence. An earlier decision may no longer be drawable in the new state. Interpret it in
- * that state or reject it in `step`.
+ * that state or reject it in `step`. Otherwise, shrinking can report a sequence that generation
+ * could never produce. Hoist reusable Arbitraries out of `choose` to avoid rebuilding them on every edit.
  *
  * **Example** (Generating a nonnegative walk)
  *
@@ -631,11 +636,15 @@ export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary
  * @category constructors
  * @since 4.3.0
  */
-export const unfold: <S, D, A>(
+export const unfold: <S, C extends Arbitrary<unknown>, A>(
   options: ArrayOptions & {
     readonly initial: () => S
-    readonly choose: (state: S, index: number) => Arbitrary<D> | undefined
-    readonly step: (state: S, decision: D, index: number) => Option.Option<readonly [A, S]>
+    readonly choose: (state: S, index: number) => C | undefined
+    readonly step: (
+      state: S,
+      decision: C extends Arbitrary<infer D> ? D : never,
+      index: number
+    ) => Option.Option<readonly [A, S]>
   }
 ) => Arbitrary<Array<A>> = Internal.unfold
 

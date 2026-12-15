@@ -67,6 +67,8 @@ export interface GenerationState {
   readonly random: GenerationRandom
   readonly diagnostics: Array<GenerationDiagnostic> | undefined
   readonly diagnosticPath: ReadonlyArray<PropertyKey>
+  // Schema diagnostics stay relative to the schema, even inside Arbitrary.all.
+  readonly sequencePath?: ReadonlyArray<PropertyKey> | undefined
   readonly budget: {
     remaining: number
   }
@@ -423,7 +425,8 @@ export function generateProduct(
   children: ReadonlyArray<Generator<any>>,
   state: GenerationState,
   order: ReadonlyArray<number> | undefined,
-  initialReserved: number
+  initialReserved: number,
+  keys?: ReadonlyArray<PropertyKey>
 ): Computation<Array<Sample<any>> | undefined> {
   let reserved = initialReserved
   if (reserved > state.budget.remaining) return undefined
@@ -435,7 +438,10 @@ export function generateProduct(
       index++
       const child = children[childIndex]
       reserved -= child.minCost
-      const generated = generateWithReservedBudget(child, state, reserved)
+      const childState = keys === undefined || state.diagnostics === undefined
+        ? state
+        : { ...state, sequencePath: [...(state.sequencePath ?? []), keys[childIndex]] }
+      const generated = generateWithReservedBudget(child, childState, reserved)
       if (isAttempt(generated)) {
         if (generated._tag === "Discarded") return undefined
         out[childIndex] = generated

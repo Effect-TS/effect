@@ -68,6 +68,25 @@ describe("Arbitrary", () => {
     expect(values).type.toBe<Arbitrary.Arbitrary<Array<string>>>()
   })
 
+  it("infers every decision type that choose can return", () => {
+    const number = Arbitrary.schema(Schema.Number)
+    const text = Arbitrary.schema(Schema.String)
+    const values = Arbitrary.unfold({
+      initial: () => 0,
+      choose: (n) => n > 5 ? undefined : n === 0 ? number : text,
+      step: (n, decision) => {
+        expect(decision).type.toBe<number | string>()
+        return Option.some([decision, n + 1])
+      }
+    })
+    expect(values).type.toBe<Arbitrary.Arbitrary<Array<number | string>>>()
+    expect(Arbitrary.unfold).type.not.toBeCallableWith({
+      initial: () => 0,
+      choose: () => number,
+      step: (n: number) => Option.some([n, "invalid state"] as const)
+    })
+  })
+
   it("composes Arbitraries", () => {
     const strings = Arbitrary.schema(Schema.String)
     const stringOrNumber = Arbitrary.schema(Schema.Union([Schema.String, Schema.Number]))

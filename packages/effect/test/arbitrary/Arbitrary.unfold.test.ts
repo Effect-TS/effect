@@ -119,6 +119,42 @@ describe("Arbitrary.unfold", () => {
       assert.strictEqual(result.shrunkInput.length, 2)
     }))
 
+  it.effect("stops at an earlier terminal state when a decision shrinks", () =>
+    Effect.gen(function*() {
+      const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
+      const tail = Arbitrary.Constant(2)
+      const input = Arbitrary.unfold({
+        initial: () => true,
+        choose: (active, index) => !active ? undefined : index === 0 ? bit : tail,
+        step: (_, n) => Option.some([n, n !== 0]),
+        minLength: 1,
+        maxLength: 3
+      })
+      const check = (xs: Array<number>) => {
+        if (xs[0] === 0) assert.deepStrictEqual(xs, [0])
+        return xs.length !== 3 && xs[0] !== 0
+      }
+      const result = yield* Arbitrary.checkEffect(input, check, { runs: 1, seed: 9, size: 3 })
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.deepStrictEqual(result.initialInput, [1, 2, 2])
+      assert.deepStrictEqual(result.shrunkInput, [0])
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(input, check, { replay: result.replay }), result)
+    }))
+
+  it.effect("keeps a valid prefix after 100 rejections at the next position", () =>
+    Effect.gen(function*() {
+      const input = Arbitrary.unfold({
+        initial: () => 0,
+        choose: () => Arbitrary.Constant(1),
+        step: (n, delta) => n === 0 ? Option.some([delta, n + delta]) : Option.none(),
+        minLength: 1,
+        maxLength: 2
+      })
+      const samples = yield* Arbitrary.sampleEffect(input, { seed: 9, size: 2, count: 10, maxDiscards: 0 })
+      assert.deepStrictEqual(samples, Array.from({ length: 10 }, () => [1]))
+    }))
+
   it.effect("reports the longest valid prefix when the minimum is unreachable", () =>
     Effect.gen(function*() {
       const input = Arbitrary.unfold({

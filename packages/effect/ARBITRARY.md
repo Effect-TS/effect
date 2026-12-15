@@ -702,7 +702,8 @@ returning `undefined`. Both callbacks receive the number of elements emitted so 
 `Option.some([element, nextState])` to accept a decision. During generation, `Option.none()` retries
 the same position. After 100 consecutive rejections the sequence ends. A discarded draw or a sequence
 shorter than `minLength` discards the entire attempt. On exhaustion, `InsufficientLength` reports
-the longest prefix reached for each minimum.
+the longest prefix reached for each minimum at each location in `Arbitrary.all`. Record keys and
+tuple indexes identify the sequence in the failure message.
 
 Shrinking edits decisions and rebuilds the outputs. For example, the directions `[1, -1, 1]` produce
 positions `[1, 0, 1]`. Removing the first direction leaves `[-1, 1]`. At zero, `step` skips the

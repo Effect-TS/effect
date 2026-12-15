@@ -330,11 +330,31 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
   }))
 }
 
+function recordInsufficientLength(
+  { diagnostics, sequencePath: path = [] }: Model.GenerationState,
+  minimum: number,
+  length: number
+): void {
+  if (diagnostics === undefined) return
+  for (let i = 0; i < diagnostics.length; i++) {
+    const previous = diagnostics[i]
+    if (
+      previous._tag === "InsufficientLength" && previous.minimum === minimum &&
+      previous.path.length === path.length && previous.path.every((key, index) => key === path[index])
+    ) {
+      if (previous.length < length) diagnostics[i] = { ...previous, length }
+      return
+    }
+  }
+  diagnostics.push({ _tag: "InsufficientLength", path, minimum, length })
+}
+
 /** @internal */
-export function unfold<S, D, A>(
-  options: Parameters<typeof unfoldArbitrary<S, D, A>>[0]
+export function unfold<S, C extends Arbitrary<any>, A>(
+  options: Parameters<typeof unfoldArbitrary<S, C, A>>[0]
 ): Arbitrary<Array<A>> {
   const { initial, choose, step } = options
+  type D = Parameters<typeof step>[1]
   const { minimum, maximum } = lengthBounds("unfold", options)
 
   const shrink = (items: ReadonlyArray<Model.Retained<D>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
@@ -384,22 +404,7 @@ export function unfold<S, D, A>(
         if (values.length === index) break
       }
       if (values.length < minimum) {
-        if (state.diagnostics !== undefined) {
-          const index = state.diagnostics.findIndex((d) => d._tag === "InsufficientLength" && d.minimum === minimum)
-          const diagnostic = {
-            _tag: "InsufficientLength" as const,
-            path: state.diagnosticPath,
-            minimum,
-            length: values.length
-          }
-          if (index === -1) state.diagnostics.push(diagnostic)
-          else {
-            const previous = state.diagnostics[index]
-            if (previous._tag === "InsufficientLength" && previous.length < values.length) {
-              state.diagnostics[index] = diagnostic
-            }
-          }
-        }
+        recordInsufficientLength(state, minimum, values.length)
         return Model.discarded
       }
       return state.shrinks
@@ -427,7 +432,7 @@ export function all(
     (state) => {
       const order = indexes.length < 2 ? undefined : Model.shuffle(state, indexes)
       return Model.mapComputation(
-        Model.generateProduct(generators, state, order, minCost),
+        Model.generateProduct(generators, state, order, minCost, keys ?? indexes),
         (samples) => {
           if (samples === undefined) return Model.discarded
           return Model.productSample(samples, (samples) => {

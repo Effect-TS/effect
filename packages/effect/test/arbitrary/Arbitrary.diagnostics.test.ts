@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Result, Schema } from "effect"
+import { Arbitrary, Effect, Option, Result, Schema } from "effect"
 
 describe("Arbitrary generation diagnostics", () => {
   const pattern = /^(?!0{32})[0-9a-f]{32}$/
@@ -50,6 +50,28 @@ describe("Arbitrary generation diagnostics", () => {
           "The pattern remains a validation filter.\n" +
           "Consider adding a supported pattern to guide generation."
       )
+    }))
+
+  it.effect("distinguishes sequences with the same minimum by their positions in all", () =>
+    Effect.gen(function*() {
+      const sequence = (limit: number) =>
+        Arbitrary.unfold({
+          initial: () => 0,
+          choose: (n) => n < limit ? Arbitrary.Constant(1) : undefined,
+          step: (n, delta) => Option.some([n, n + delta]),
+          minLength: 3
+        })
+      const input = Arbitrary.all({ sequences: Arbitrary.all([sequence(1), sequence(2)]) })
+      const result = yield* Arbitrary.checkEffect(input, () => true, { seed: 7, maxDiscards: 20 })
+      assert.strictEqual(result._tag, "Exhausted")
+      if (result._tag !== "Exhausted") return
+      assert.sameDeepMembers([...result.diagnostics], [
+        { _tag: "InsufficientLength", path: ["sequences", 0], minimum: 3, length: 1 },
+        { _tag: "InsufficientLength", path: ["sequences", 1], minimum: 3, length: 2 }
+      ])
+      const message = Arbitrary.formatCheckFailure(result)!
+      assert.include(message, "[\"sequences\"][0]")
+      assert.include(message, "[\"sequences\"][1]")
     }))
 
   it.effect("includes an empty diagnostics array for unrelated exhaustion", () =>
