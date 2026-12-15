@@ -3897,13 +3897,13 @@ export interface DefineOptions<
    * as usual. A function returns the Model to save from the current Model and props. It runs
    * when the Router saves. If it throws, the Router skips the instance and warns once per component.
    *
+   * **Details**
+   *
    * Clearing a field only removes it from this instance's saved Model. A child with `onPropsChange`
    * saves its own props in `history.state`, even when the parent clears the field, has `restore: false`
    * or holds a `Schema.Redacted` in its Model. Hold the prop in `Schema.Redacted` to keep it out of
    * both history and server state. Giving the child `restore: false` keeps it out of history only.
    * The server still saves the child's props.
-   *
-   * **Details**
    *
    * Leave out what depends on a Command an `update` started, such as a timer or a request, and
    * what only the DOM knew, such as hover, focus or a measurement: restore replays `init`'s
