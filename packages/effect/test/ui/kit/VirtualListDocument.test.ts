@@ -25,14 +25,15 @@ const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x:
 
 /**
  * Places the list at `listTop` with `trailing` pixels after it in the
- * scroller. The item at `tall.index` is `tall.size` tall.
+ * scroller. The row pitches `itemSize` and `tall.size` include the gap.
  */
 const layout = (
   page = false,
   listTop = 0,
   trailing = 0,
   tall?: { readonly index: number; readonly size: number },
-  roundScroll = false
+  roundScroll = false,
+  gap = 0
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -55,7 +56,7 @@ const layout = (
           : 0
       const listHeight = () =>
         padding(list(), "start") +
-        list().querySelectorAll(".item").length * itemSize + extra(Infinity) +
+        Math.max(0, list().querySelectorAll(".item").length * itemSize - gap) + extra(Infinity) +
         padding(list(), "end")
       // Exclude virtualized rows to isolate the `contentAlignment: "end"` fill.
       const fill = () =>
@@ -76,7 +77,7 @@ const layout = (
           const index = Number(this.getAttribute("data-index"))
           return rect(
             listTop - top() + fill() + index * itemSize + extra(index),
-            index === tall?.index ? tall.size : itemSize
+            (index === tall?.index ? tall.size : itemSize) - gap
           )
         }
         return original.call(this)
@@ -230,7 +231,8 @@ const sideways = (rtl: boolean) =>
 
 const Steps = Effect.fnUntraced(function*(
   steps: ReadonlyArray<Partial<VirtualListProps>>,
-  { footer = false, inline, listTop = 0, ownViewport = false, page = false, roundScroll = false, tall, trailing }: {
+  { footer = false, gap, inline, listTop = 0, ownViewport = false, page = false, roundScroll, tall, trailing }: {
+    readonly gap?: number
     readonly footer?: boolean
     readonly listTop?: number
     readonly trailing?: number
@@ -244,7 +246,7 @@ const Steps = Effect.fnUntraced(function*(
   } = {}
 ) {
   const geometry = yield* (inline === undefined
-    ? layout(page, listTop, trailing, tall, roundScroll)
+    ? layout(page, listTop, trailing, tall, roundScroll, gap)
     : sideways(inline === "rtl"))
   const events: Array<VirtualListEvents> = []
   const Message = UiSchema.TaggedEnum({ Advanced: {} })
@@ -1196,6 +1198,18 @@ describe("VirtualList in a document", { concurrent: false }, () => {
           assert.strictEqual(events.at(-1)?.atEnd, true)
         }))
       }
+    }))
+
+  it.effect("keeps the first visible item when scrolling into a gap before a resize is measured", () =>
+    Effect.gen(function*() {
+      const tall = { index: 1, size: itemSize }
+      const { events, item, scrollTo } = yield* Steps([{ count: 40 }], { gap: 8, tall })
+      tall.size += 200
+      scrollTo(5 * itemSize + 200 - 4)
+      yield* tick
+      assert.strictEqual(events.at(-1)?.first, 5)
+      assert.strictEqual(events.at(-1)?.firstOffset, -4)
+      assert.strictEqual(item(5).getBoundingClientRect().top, 4)
     }))
 
   it.effect("recaptures the anchor when the anchored row shrinks above the viewport", () =>
