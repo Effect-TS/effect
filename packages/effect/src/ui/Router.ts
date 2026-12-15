@@ -1770,9 +1770,10 @@ export interface Options {
    */
   readonly onSettled?: ((settled: Settled) => void) | undefined
   /**
-   * Called for a change to the `#hash` alone within the same route, with the
-   * index of the history entry it moved to. `onLeave` was called for the entry
-   * it left, so a pop can restore that entry's scroll position. An href to the
+   * Called with the destination index when only the `#hash` changes or when
+   * back or forward reaches another entry with the same URL and hash. On a
+   * pop, `onLeave` runs first so the host can save the current position
+   * before restoring the destination's saved position. An href to the
    * current `#hash` also calls it, with the current index and no `onLeave`.
    */
   readonly onHash?:
@@ -2634,7 +2635,7 @@ const build = (
       if (printed === current.url) {
         // Another entry of the same route: the route doesn't change, but the
         // location is delivered again with the entry's index.
-        const moved = hash !== current.hash
+        const moved = hash !== current.hash || (!pushed && target !== index)
         if (pushed) leave()
         else if (moved) options.onLeave?.(index)
         index = target

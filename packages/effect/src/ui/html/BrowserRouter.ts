@@ -42,8 +42,11 @@
  * a saved position is restored.
  * A quiet navigation (see `Router.Settled`), such as `Router.patchSearch`,
  * stays on the page: nothing is announced and focus stays. Back and forward
- * still restore the saved position, and a `patchSearch` given
- * `{ scroll: true }` scrolls to the top.
+ * restore each entry's saved position even when both URLs are identical.
+ * A `patchSearch` given `{ scroll: true }` scrolls to the top.
+ *
+ * Push entries through the Router so it can save the position you leave.
+ * Calling `history.pushState` directly fires no event to notify the Router.
  *
  * A `popstate` with `hasUAVisualTransition: true` suppresses a second view
  * transition for the browser-animated traversal.

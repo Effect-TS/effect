@@ -977,6 +977,34 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(disconnect).toHaveBeenCalled()
     }).pipe(Effect.scoped))
 
+  it.effect("restores each entry's scroll position when replacing the search makes the URLs identical", () =>
+    Effect.gen(function*() {
+      const reload = yield* reloader
+      window.history.replaceState(null, "", "/search?q=a")
+      const { router } = yield* reload
+      const search = AppRoute.Search({ search: { q: "a" } })
+      window.scrollTo(0, 300)
+      yield* router.patchSearch(search, { q: "b" }, { history: "push" })
+      yield* tick
+      window.scrollTo(0, 900)
+      yield* router.patchSearch(search, { q: "a" })
+      yield* tick
+      assert.strictEqual(window.location.search, "?q=a")
+
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 300)
+      window.scrollTo(0, 400)
+      window.history.forward()
+      yield* tick
+      assert.strictEqual(window.scrollY, 900)
+
+      yield* reload
+      window.history.back()
+      yield* tick
+      assert.strictEqual(window.scrollY, 400)
+    }))
+
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
     Effect.gen(function*() {
       const reload = yield* reloader
