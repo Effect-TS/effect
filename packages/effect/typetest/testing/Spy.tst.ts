@@ -1,4 +1,4 @@
-import { Context, Effect, Exit, type Layer, pipe } from "effect"
+import { Context, Effect, Exit, pipe } from "effect"
 import { Spy } from "effect/testing"
 import { describe, expect, it } from "tstyche"
 
@@ -8,7 +8,6 @@ class Store extends Context.Service<Store, { readonly get: (key: string) => Effe
 
 describe("Spy", () => {
   it("infers arguments and results from the original function", () => {
-    expect(Spy.isSpy).type.toBe<(value: unknown) => boolean>()
     expect(add).type.toBe<(a: number, b: string) => number>()
     expect(Spy.calls(add)).type.toBe<ReadonlyArray<Spy.Call<readonly [a: number, b: string], number>>>()
     expect(Spy.args(add)).type.toBe<ReadonlyArray<readonly [a: number, b: string]>>()
@@ -33,18 +32,7 @@ describe("Spy", () => {
     expect(Spy.make(method)).type.toBe<typeof method>()
   })
 
-  it("keeps service types and Effect channels", () => {
-    const service = { get: (key: string) => Effect.succeed(key), name: "store", size: Effect.succeed(1), Store }
-    expect(Spy.wrap(service, ["get"])).type.toBe<typeof service>()
-    expect(Spy.layer(Store, ["get"])).type.toBe<Layer.Layer<Store, never, Store>>()
-    expect(Spy.wrap).type.not.toBeCallableWith(service)
-    expect(Spy.layer).type.not.toBeCallableWith(Store)
-    expect(Spy.wrap).type.not.toBeCallableWith(service, ["missing"])
-    expect(Spy.wrap).type.not.toBeCallableWith(service, ["name"])
-    expect(Spy.wrap).type.not.toBeCallableWith(service, ["size"])
-    expect(Spy.wrap).type.not.toBeCallableWith(service, ["Store"])
-    expect(Spy.wrap).type.not.toBeCallableWith({ Item: Map }, ["Item"])
-    expect(Spy.layer).type.not.toBeCallableWith(Store, ["missing"])
+  it("keeps Effect channels", () => {
     const read: Effect.Effect<string, string, Store> = Effect.fail("missing")
     expect(Spy.effect(read)).type.toBe<Effect.Effect<string, string, Store>>()
     expect(Spy.runs(Spy.effect(read))).type.toBe<ReadonlyArray<Spy.Run<string, string>>>()
@@ -76,13 +64,22 @@ describe("Spy", () => {
     expect(waitForFirst(add)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
     expect(Spy.awaitCall(add, isFirst)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
     expect(pipe(add, Spy.awaitCall(isFirst))).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
-    expect(pipe(add, Spy.awaitCall(([n, s]) => n === s.length))).type.toBe<
+    expect(pipe(
+      add,
+      Spy.awaitCall(([n, s]) => {
+        expect(n).type.toBe<number>()
+        expect(s).type.toBe<string>()
+        return n === s.length
+      })
+    )).type.toBe<
       Effect.Effect<Spy.Call<readonly [number, string], number>>
     >()
     expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
   })
 
   it("requires curried matchers to accept every argument tuple of the spy", () => {
+    const next = Spy.awaitCall(() => true)
+    expect(next(Spy.make<[number]>())).type.toBe<Effect.Effect<Spy.Call<readonly [number], void>>>()
     const send = Spy.make<[value: number | string]>()
     const text = Spy.awaitCall(([s]: readonly [string]) => s.trim() === "")
     expect(text).type.not.toBeCallableWith(send)

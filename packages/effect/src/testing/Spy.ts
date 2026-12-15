@@ -1,10 +1,7 @@
 /**
  * Spies record function calls and Effect executions for inspection in tests.
- * Use {@link make} for a callback, {@link wrap} for an object, or {@link layer}
- * for a service supplied by a layer.
- *
- * A function that returns an Effect records one call each time it creates or
- * returns the Effect. Use {@link effect} to track each execution separately.
+ * Use {@link make} to record calls. If the function returns an Effect,
+ * use {@link effect} to track each execution separately.
  *
  * Use {@link awaitCalls} and {@link awaitRuns} to wait for counts, or
  * {@link awaitCall} and {@link awaitExit} to wait for a match.
@@ -14,12 +11,10 @@
  * @stability unstable
  * @since 4.2.2
  */
-import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
-import { dual } from "../Function.ts"
-import * as Layer from "../Layer.ts"
-import * as Predicate from "../Predicate.ts"
+import { dual, identity } from "../Function.ts"
+import type * as Predicate from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import type { Mutable, NoInfer } from "../Types.ts"
 import { History } from "./internal/spy.ts"
@@ -54,16 +49,6 @@ export interface Run<A, E> {
 const callHistory = new WeakMap<object, History<Call<any, unknown>>>()
 const runHistory = new WeakMap<object, History<Run<unknown, unknown>>>()
 
-/**
- * Returns whether a value records function calls or Effect executions.
- * For a service returned by {@link wrap}, check the individual methods.
- *
- * @stability unstable
- * @category predicates
- * @since 4.2.2
- */
-export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (callHistory.has(u) || runHistory.has(u))
-
 type Fn = (...args: Array<any>) => any
 
 // A standalone matcher must accept every tuple the observed function can receive.
@@ -97,30 +82,16 @@ export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void 
   history.clear()
 }
 
-const makeFunction = <F extends Function>(f: F, receiver?: object): F => {
-  const calls = new History<Call<ReadonlyArray<unknown>, unknown>>()
-  const spy = new Proxy(f, {
-    apply(target, thisArg, args) {
-      const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args: Object.freeze(args), result: undefined }
-      calls.append(call)
-      try {
-        const value = Reflect.apply(target, receiver ?? thisArg, args)
-        call.result = Result.succeed(value)
-        return value
-      } catch (error) {
-        call.result = Result.fail(error)
-        throw error
-      }
-    }
-  })
-  callHistory.set(spy, calls)
-  return spy
-}
-
 /**
  * Creates a function that records its calls and forwards the receiver,
  * arguments, return value and thrown errors unchanged. Without an
  * implementation, it records the arguments and returns `undefined`.
+ *
+ * **Details**
+ *
+ * Calls record the immediate return value, including a Promise or an Effect.
+ * Use `Layer.mock` to supply a spy as a service method. Create the spy inside
+ * `Layer.sync` when each layer build needs a fresh history.
  *
  * **Example** (Checking callback arguments)
  *
@@ -133,79 +104,7 @@ const makeFunction = <F extends Function>(f: F, receiver?: object): F => {
  * Spy.args(onChange) // => [[1], [2]]
  * ```
  *
- * @see {@link calls}
- * @see {@link effect} to record executions of a returned Effect
- * @stability unstable
- * @category constructors
- * @since 4.2.2
- */
-export const make: {
-  <F extends Fn>(f: F): F
-  <Args extends ReadonlyArray<unknown> = []>(): (...args: Args) => void
-} = (f: Fn = () => undefined) => makeFunction(f)
-
-type MethodKey<S> = {
-  [K in keyof S]-?: S[K] extends Fn ? S[K] extends Effect.Effect<unknown, unknown, unknown> ? never : K : never
-}[keyof S]
-
-/**
- * Creates a wrapper that records calls to the selected service methods.
- *
- * **Details**
- *
- * Each selected method is captured once and called with the original service
- * as `this`. Calls between methods on the original service bypass the spies.
- * The wrapper inherits other properties from the service. Only the selected
- * methods are own properties, so spreading the wrapper copies only the spies.
- *
- * **Gotchas**
- *
- * Select every method that needs the original receiver, including methods
- * that access private fields. Selecting a missing method or an unimplemented
- * member of `Layer.mock` throws a `TypeError`.
- *
- * **Example** (Observing one method of a frozen service)
- *
- * ```ts import.meta.vitest
- * import { Spy } from "effect/testing"
- *
- * const store = Object.freeze({
- *   get: (key: string) => key,
- *   reset: () => {}
- * })
- * const wrapped = Spy.wrap(store, ["get"])
- * wrapped.get("current")
- *
- * Spy.args(wrapped.get) // => [["current"]]
- * wrapped.reset === store.reset // => true
- * ```
- *
- * @see {@link layer}
- * @stability unstable
- * @category constructors
- * @since 4.2.2
- */
-export const wrap = <S extends object>(service: S, methods: ReadonlyArray<MethodKey<S>>): S => {
-  const wrapped: S = Object.create(service)
-  for (const key of methods) {
-    if (Object.hasOwn(wrapped, key)) continue
-    const method = service[key]
-    if (typeof method !== "function" || Effect.isEffect(method)) {
-      throw new TypeError(`Expected an implemented method at ${String(key)}`)
-    }
-    Object.defineProperty(wrapped, key, {
-      value: makeFunction(method, service),
-      enumerable: true
-    })
-  }
-  return wrapped
-}
-
-/**
- * Creates a layer that requires an existing service and records calls to
- * the selected methods with fresh histories for each independent build.
- *
- * **Example** (Observing a mock service)
+ * **Example** (Distinguishing a service call from running its Effect)
  *
  * ```ts import.meta.vitest
  * import { Context, Effect, Layer } from "effect"
@@ -215,28 +114,46 @@ export const wrap = <S extends object>(service: S, methods: ReadonlyArray<Method
  *   readonly send: (to: string) => Effect.Effect<void>
  * }>()("Mailer") {}
  *
- * const layer = Spy.layer(Mailer, ["send"]).pipe(
- *   Layer.provide(Layer.mock(Mailer, { send: () => Effect.void }))
- * )
- * const program = Effect.gen(function*() {
- *   const mailer = yield* Mailer
- *   yield* mailer.send("ada")
- *   return Spy.args(mailer.send)
- * })
+ * const delivery = Spy.effect(Effect.void)
+ * const send = Spy.make((_to: string) => delivery)
+ * const mock = Layer.mock(Mailer, { send })
+ * const program = Effect.map(Mailer, (mailer) => mailer.send("ada"))
+ * const attempt = await Effect.runPromise(Effect.provide(program, mock))
  *
- * await Effect.runPromise(Effect.provide(program, layer)) // => [["ada"]]
+ * Spy.args(send) // => [["ada"]]
+ * Spy.runs(delivery).length // => 0
+ * await Effect.runPromise(attempt)
+ * Spy.runs(delivery).length // => 1
  * ```
  *
- * @see {@link wrap}
+ * @see {@link calls}
+ * @see {@link effect} to record executions of a returned Effect
  * @stability unstable
- * @category layers
+ * @category constructors
  * @since 4.2.2
  */
-export const layer = <I, S extends object>(
-  service: Context.Key<I, S>,
-  methods: ReadonlyArray<MethodKey<S>>
-): Layer.Layer<I, never, I> =>
-  Layer.effect(service, Effect.map(Effect.service(service), (value) => wrap(value, methods)))
+export const make: {
+  <F extends Fn>(f: F): F
+  <Args extends ReadonlyArray<unknown> = []>(): (...args: Args) => void
+} = (f: Fn = () => undefined) => {
+  const calls = new History<Call<ReadonlyArray<unknown>, unknown>>()
+  const spy = new Proxy(f, {
+    apply(target, thisArg, args) {
+      const call: Mutable<Call<ReadonlyArray<unknown>, unknown>> = { args: Object.freeze(args), result: undefined }
+      calls.append(call)
+      try {
+        const value = Reflect.apply(target, thisArg, args)
+        call.result = Result.succeed(value)
+        return value
+      } catch (error) {
+        call.result = Result.fail(error)
+        throw error
+      }
+    }
+  })
+  callHistory.set(spy, calls)
+  return spy
+}
 
 const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) => A): History<Call<Args, A>> =>
   getHistory(callHistory.get(spy), "Expected a function spy") as History<Call<Args, A>>
@@ -388,7 +305,9 @@ export const awaitCall: {
   ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<B, A>>
   <Args extends ReadonlyArray<unknown>>(
     predicate: Predicate.Predicate<Readonly<NoInfer<Args>>>
-  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Readonly<Args>, A>>
+  ): ReadonlyArray<unknown> extends Args
+    ? <F extends Fn>(spy: F) => Effect.Effect<Call<Readonly<Parameters<F>>, ReturnType<F>>>
+    : <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Readonly<Args>, A>>
   <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
     refinement: Predicate.Refinement<Readonly<Args>, B>
   ): <F extends Fn>(spy: MatchedFunction<F, Args>) => Effect.Effect<Call<B, ReturnType<F>>>
@@ -406,7 +325,7 @@ export const awaitCall: {
 } = dual(2, <Args extends ReadonlyArray<unknown>, A>(
   spy: (...args: Args) => A,
   predicate: Predicate.Predicate<Readonly<Args>>
-) => Effect.suspend(() => getCalls(spy).awaitRecord((call) => predicate(call.args) ? call : undefined)))
+) => Effect.suspend(() => getCalls(spy).awaitRecord(identity, (call) => predicate(call.args))))
 
 /**
  * Waits until an Effect spy has started at least `count` runs, including
@@ -445,7 +364,7 @@ export const awaitRuns: {
  * const attempt = Effect.fail("busy").pipe(Spy.effect)
  * await Effect.runPromiseExit(attempt)
  *
- * const failure = await Effect.runPromise(attempt.pipe(Spy.awaitExit(Exit.isFailure)))
+ * const failure = await Effect.runPromise(Spy.awaitExit(attempt, Exit.isFailure))
  * Cause.squash(failure.cause) // => "busy"
  * ```
  *
@@ -472,7 +391,4 @@ export const awaitExit: {
 } = dual(2, <A, E, R>(
   spy: Effect.Effect<A, E, R>,
   predicate: Predicate.Predicate<Exit.Exit<A, E>>
-) =>
-  Effect.suspend(() =>
-    getRuns(spy).awaitRecord(({ exit }) => exit !== undefined && predicate(exit) ? exit : undefined)
-  ))
+) => Effect.suspend(() => getRuns(spy).awaitRecord(({ exit }) => exit, predicate)))

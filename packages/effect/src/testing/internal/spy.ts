@@ -2,7 +2,8 @@ import * as Effect from "../../Effect.ts"
 import { identity } from "../../Function.ts"
 
 interface Waiter {
-  readonly pending: Set<number>
+  readonly enqueue: (index: number) => void
+  readonly clear: () => void
   readonly drain: () => void
 }
 
@@ -21,7 +22,7 @@ export class History<A extends object> {
 
   clear(): void {
     this.records.length = 0
-    for (const waiter of this.waiters) waiter.pending.clear()
+    for (const waiter of this.waiters) waiter.clear()
   }
 
   append(entry: A): void {
@@ -39,7 +40,7 @@ export class History<A extends object> {
 
   private notify(index: number): void {
     // Enqueue for everyone before any predicate can cause a nested call.
-    for (const waiter of this.waiters) waiter.pending.add(index)
+    for (const waiter of this.waiters) waiter.enqueue(index)
     for (const waiter of this.waiters) waiter.drain()
   }
 
@@ -47,27 +48,30 @@ export class History<A extends object> {
     if (!Number.isSafeInteger(count) || count < 0) {
       return Effect.die(new RangeError("Expected a non-negative safe integer"))
     }
-    return count === 0 ? Effect.void : Effect.asVoid(this.awaitRecord(identity, count - 1))
+    return count <= this.records.length ? Effect.void : Effect.asVoid(this.awaitRecord(identity, () => true, count - 1))
   }
 
-  awaitRecord<B>(select: (entry: A) => B | undefined, from = 0): Effect.Effect<B> {
+  awaitRecord<B>(select: (entry: A) => B | undefined, matches: (value: B) => boolean, from = 0): Effect.Effect<B> {
     return Effect.callback((resume) => {
       const { records, waiters } = this
-      const pending = new Set<number>()
+      const pending = new Map<number, B>()
       let draining = false
       const waiter: Waiter = {
-        pending,
+        enqueue(index) {
+          if (index < from) return
+          const value = select(records[index])
+          if (value !== undefined) pending.set(index, value)
+        },
+        clear: () => pending.clear(),
         drain() {
           if (draining) return
           draining = true
           try {
-            for (const index of pending) {
+            for (const [index, value] of pending) {
               pending.delete(index)
-              if (index < from) continue
-              const result = select(records[index])
-              if (result === undefined) continue
+              if (!matches(value)) continue
               waiters.delete(waiter)
-              resume(Effect.succeed(result))
+              resume(Effect.succeed(value))
               return
             }
           } catch (error) {
@@ -78,9 +82,9 @@ export class History<A extends object> {
           }
         }
       }
-      // Subscribe before replay. A run completing during replay needs another
-      // check only if its index has already been visited.
-      for (let i = from; i < records.length; i++) pending.add(i)
+      // Snapshot eligible records before running predicates. Exits delivered
+      // during replay must follow every exit already available.
+      for (let i = from; i < records.length; i++) waiter.enqueue(i)
       waiters.add(waiter)
       waiter.drain()
       return Effect.sync(() => {

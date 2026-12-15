@@ -5,15 +5,11 @@ import { Spy, TestClock } from "effect/testing"
 class Store extends Context.Service<Store, {
   readonly get: (key: string) => Effect.Effect<string>
   readonly check: (n: number) => Exit.Exit<number>
-  readonly size: Effect.Effect<number>
-  readonly name: string
 }>()("Store") {
-  static readonly layer = Layer.succeed(Store, {
-    get: (key) => Effect.succeed(`value of ${key}`),
-    check: (n) => Exit.succeed(n),
-    size: Effect.succeed(1),
-    name: "store"
-  })
+  static readonly layer = Layer.sync(Store, () => ({
+    get: Spy.make((key: string) => Effect.succeed(`value of ${key}`)),
+    check: (n: number) => Exit.succeed(n)
+  }))
 }
 
 class Cache extends Context.Service<Cache, { readonly read: (key: string) => Effect.Effect<string> }>()("Cache") {
@@ -218,6 +214,23 @@ describe("Spy", () => {
       assert.deepStrictEqual((yield* wait).args, [2])
     }))
 
+  it.effect("checks completed runs before exits delivered during replay", () =>
+    Effect.gen(function*() {
+      let index = 0
+      const attempt = Spy.effect(Effect.suspend(() => ++index === 2 ? Effect.never : Effect.succeed(index)))
+      yield* attempt
+      const running = yield* Effect.forkChild(attempt, { startImmediately: true })
+      yield* attempt
+      const match = yield* Spy.awaitExit(attempt, (exit) => {
+        if (Exit.isSuccess(exit) && exit.value === 1) {
+          running.interruptUnsafe()
+          return false
+        }
+        return true
+      })
+      assert.deepStrictEqual(match, Exit.succeed(3))
+    }))
+
   it.effect("observes an earlier run completing during exit replay", () =>
     Effect.gen(function*() {
       let first = true
@@ -330,8 +343,6 @@ describe("Spy", () => {
     assert.strictEqual(object.n, 5)
     assert.strictEqual(object.add.name, "named")
     assert.strictEqual(object.add.label, "add")
-    assert.isFalse(Spy.isSpy(named))
-    assert.isTrue(Spy.isSpy(object.add))
     const result = Spy.calls(object.add)[0].result
     assert.isDefined(result)
     assert.isTrue(Result.isSuccess(result))
@@ -378,125 +389,7 @@ describe("Spy", () => {
     assert.throws(() => Spy.args(Math.abs), TypeError)
     assert.throws(() => Spy.runs(Effect.void), TypeError)
     assert.throws(() => Spy.clear(Math.abs), TypeError)
-    assert.isFalse(Spy.isSpy(null))
   })
-
-  it("calls methods on the original service and reads current data", () => {
-    class Counter {
-      #n = 0
-      count() {
-        return this.#n
-      }
-      increment() {
-        return ++this.#n
-      }
-    }
-    const original = new Counter()
-    const wrapped = Spy.wrap(original, ["increment", "count"])
-    const increment = wrapped.increment
-    assert.strictEqual(wrapped.count(), 0)
-    assert.strictEqual(increment(), 1)
-    assert.strictEqual(wrapped.count(), 1)
-    assert.strictEqual(increment, wrapped.increment)
-    assert.isFalse(Spy.isSpy(original.increment))
-    assert.lengthOf(Spy.calls(wrapped.increment), 1)
-  })
-
-  it("records calls through the wrapper while internal calls use the original receiver", () => {
-    const store = Spy.wrap({
-      get(id: string) {
-        return id
-      },
-      read(id: string) {
-        return this.get(id)
-      }
-    }, ["read", "get"])
-    assert.strictEqual(store.read("a"), "a")
-    assert.deepStrictEqual(Spy.args(store.read), [["a"]])
-    assert.lengthOf(Spy.calls(store.get), 0)
-  })
-
-  it("can preserve bound and proxied constructors by identity", () => {
-    class Item {
-      constructor(readonly id: number) {}
-    }
-    const original = { Bound: Item.bind(null), Proxied: new Proxy(Item, {}), read: () => 1 }
-    const service = Spy.wrap(original, ["read"])
-    assert.strictEqual(service.Bound, original.Bound)
-    assert.strictEqual(service.Proxied, original.Proxied)
-    assert.instanceOf(new service.Bound(1), Item)
-    assert.instanceOf(new service.Proxied(2), Item)
-    assert.isTrue(Spy.isSpy(service.read))
-  })
-
-  it.effect("records only selected methods on a frozen service layer", () =>
-    Effect.gen(function*() {
-      const Counter = Context.Service<{ next(): number; read(): number; reset(): void }>("Counter")
-      const original = Object.freeze({
-        next() {
-          return this.read() + 1
-        },
-        read() {
-          return 1
-        },
-        reset() {}
-      })
-      const layer = Spy.layer(Counter, ["next"]).pipe(
-        Layer.provide(Layer.succeed(Counter, original))
-      )
-      const counter = yield* Effect.provide(Effect.service(Counter), layer)
-      assert.strictEqual(counter.next(), 2)
-      assert.lengthOf(Spy.calls(counter.next), 1)
-      assert.strictEqual(counter.read, original.read)
-      assert.strictEqual(counter.reset, original.reset)
-    }))
-
-  it("captures selected methods once and inherits other members without reading them", () => {
-    const key = Symbol("read")
-    let reads = 0
-    const service = {
-      get [key]() {
-        const version = ++reads
-        return () => version
-      },
-      get unused(): never {
-        throw new Error("unexpected property access")
-      },
-      value: 1
-    }
-    const wrapped = Spy.wrap(service, [key, key])
-    assert.strictEqual(reads, 1)
-    assert.strictEqual(wrapped[key](), 1)
-    assert.strictEqual(wrapped[key](), 1)
-    assert.lengthOf(Spy.calls(wrapped[key]), 2)
-    service.value = 2
-    assert.strictEqual(wrapped.value, 2)
-    const child = Object.create(wrapped)
-    child.value = 3
-    assert.strictEqual(service.value, 2)
-  })
-
-  it("keeps the captured implementation when the original method changes", () => {
-    const service = { read: () => 1 }
-    const wrapped = Spy.wrap(service, ["read"])
-    service.read = () => 2
-    assert.strictEqual(wrapped.read(), 1)
-    assert.strictEqual(Spy.wrap(service, ["read"]).read(), 2)
-    assert.isFalse(Spy.isSpy(service.read))
-    assert.isFalse(Spy.isSpy(wrapped))
-  })
-
-  it.effect("preserves Effect members, callable Effects and returned Exits", () =>
-    Effect.gen(function*() {
-      const size = Effect.succeed(1)
-      const exit = Exit.succeed(2)
-      const wrapped = Spy.wrap({ size, Store, check: () => exit }, ["check"])
-      assert.strictEqual(wrapped.size, size)
-      assert.strictEqual(wrapped.Store, Store)
-      assert.strictEqual(wrapped.check(), exit)
-      assert.strictEqual(yield* exit, 2)
-      assert.isFalse(Spy.isSpy(exit))
-    }))
 
   it.effect("records one call and each retry of the same returned Effect", () =>
     Effect.gen(function*() {
@@ -504,7 +397,6 @@ describe("Spy", () => {
       const load = Spy.make(() => attempt)
       const returned = load()
       assert.strictEqual(returned, attempt)
-      assert.isTrue(Spy.isSpy(attempt))
       const runs = Spy.runs(attempt)
       assert.lengthOf(runs, 0)
       assert.deepStrictEqual(yield* Effect.exit(Effect.retry(returned, Schedule.recurs(2))), Exit.fail("busy"))
@@ -564,7 +456,7 @@ describe("Spy", () => {
 
   it.effect("records calls from dependent services afresh on each build", () =>
     Effect.gen(function*() {
-      const layer = Cache.layer.pipe(Layer.provideMerge(Spy.layer(Store, ["get"]).pipe(Layer.provide(Store.layer))))
+      const layer = Cache.layer.pipe(Layer.provideMerge(Store.layer))
       const program = Effect.gen(function*() {
         assert.strictEqual(yield* (yield* Cache).read("a"), "value of a")
         return (yield* Store).get
@@ -578,13 +470,11 @@ describe("Spy", () => {
 
   it.effect("observes Layer.mock implementations and leaves missing methods alone", () =>
     Effect.gen(function*() {
-      const mock = Layer.mock(Store, { name: "mock", get: (key) => Effect.succeed(key) })
-      const store = yield* Effect.provide(Effect.service(Store), Spy.layer(Store, ["get"]).pipe(Layer.provide(mock)))
+      const get = Spy.make((key: string) => Effect.succeed(key))
+      const store = yield* Effect.provide(Store, Layer.mock(Store, { get }))
       assert.strictEqual(yield* store.get("a"), "a")
       assert.strictEqual(yield* Spy.awaitCall(store.get, ([key]) => key === "a"), Spy.calls(store.get)[0])
       assert.deepStrictEqual(Spy.args(store.get), [["a"]])
-      assert.isFalse(Spy.isSpy(store.check))
-      assert.throws(() => Spy.wrap(store, ["check"]), TypeError)
       assert.isTrue(Exit.hasDies(yield* Effect.exit(store.check(1))))
     }))
 })
