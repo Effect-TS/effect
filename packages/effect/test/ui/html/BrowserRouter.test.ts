@@ -787,6 +787,17 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
+  it.effect("waits intentDelay before reporting hover intent", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/", { intentDelay: "500 millis" })
+      const intents = intentsOf(router)
+      link(app, "Person 1").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
+      yield* TestClock.adjust("499 millis")
+      expect(intents).toEqual([])
+      yield* TestClock.adjust("1 millis")
+      expect(intents).toEqual(["/people/1"])
+    }).pipe(Effect.scoped))
+
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
     Effect.gen(function*() {
       const { app, root } = yield* start("/")

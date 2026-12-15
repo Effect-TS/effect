@@ -113,6 +113,7 @@
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
+import * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import * as Layer from "../../Layer.ts"
@@ -124,9 +125,6 @@ import { decodeComponent } from "../internal/url.ts"
 import type * as Route from "../Route.ts"
 import * as Router from "../Router.ts"
 import * as submit from "./internal/submit.ts"
-
-/** Fixed hover and focus delay before reporting link intent. */
-const intentDelay = "50 millis"
 
 /**
  * The least time between two same-page replaces. WebKit throws after 100
@@ -185,6 +183,11 @@ export interface Options {
    * cancelled `beforeunload` refuses to close the window without asking.
    */
   readonly warnOnUnload?: boolean | undefined
+  /**
+   * How long hover or focus stays on a link before its intent is reported to
+   * `Router.prefetch` declarations. Defaults to 50 ms. Touch reports at once.
+   */
+  readonly intentDelay?: Duration.Input | undefined
   /** The window to run in. Defaults to the global `window`. */
   readonly window?: Window | undefined
 }
@@ -198,8 +201,8 @@ export interface Options {
  * claim is released when the Layer's Scope closes.
  *
  * Reports link intent to `Router.prefetch` declarations through `intent`
- * after 50 ms of hover or focus on the Effect `Clock`, or immediately on
- * touch. Only links a click would follow count.
+ * after `intentDelay` (50 ms by default) of hover or focus on the Effect
+ * `Clock`, or immediately on touch. Only links a click would follow count.
  *
  * Replaces that stay on the page, such as a `Router.patchSearch` per
  * keystroke, are written to `window.history` at most once per 200 ms on the
@@ -257,6 +260,7 @@ const make = (
     const scroll = options.scroll !== false
     const announce = options.announce !== false
     const focus = options.focus !== false
+    const intentDelay = Duration.fromInputUnsafe(options.intentDelay ?? "50 millis")
     const location = window.location
     const history = window.history
     const view = window as Window & typeof globalThis
@@ -713,7 +717,7 @@ const make = (
     }
 
     // --- intent ------------------------------------------------------------
-    // Hover and focus count after 50 ms on the Effect Clock, touch at once. Moving between elements
+    // Hover and focus count after `intentDelay` on the Effect Clock, touch at once. Moving between elements
     // inside one anchor neither cancels nor restarts the wait.
     const intentContext = yield* Effect.context<never>()
     let intended: Element | undefined
