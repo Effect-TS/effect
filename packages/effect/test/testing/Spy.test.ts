@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Context, Effect, Exit, Fiber, Layer, Option, pipe, Result, Schedule } from "effect"
+import { Cause, Context, Effect, Exit, Fiber, Layer, Option, pipe, Result, Schedule, Scheduler } from "effect"
 import { Spy, TestClock } from "effect/testing"
 
 class Store extends Context.Service<Store, {
@@ -148,6 +148,27 @@ describe("Spy", () => {
       assert.strictEqual(yield* Fiber.join(second), Spy.calls(send)[0])
     }))
 
+  it.effect("replays each call once when a waiter registers during delivery", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      const matches = Spy.make(([n]: [number]) => n === 3)
+      let nested: Fiber.Fiber<Spy.Call<[number], void>> | undefined
+      const outer = yield* Effect.forkChild(
+        Spy.awaitCall(send, () => {
+          send(2)
+          nested = Effect.runFork(Spy.awaitCall(send, matches))
+          return true
+        }),
+        { startImmediately: true }
+      )
+      send(1)
+      yield* Fiber.join(outer)
+      send(3)
+      assert.isDefined(nested)
+      yield* Fiber.join(nested)
+      assert.deepStrictEqual(Spy.args(matches), [[[1]], [[2]], [[3]]])
+    }))
+
   it.effect("observes new calls when a predicate clears the history during replay", () =>
     Effect.gen(function*() {
       const send = Spy.make<[number]>()
@@ -162,16 +183,25 @@ describe("Spy", () => {
       assert.deepStrictEqual(match.args, [2])
     }))
 
-  it.effect("distinguishes started runs from completed runs and ignores cleared exits", () =>
+  it.effect("ignores cleared exits even after a new run reuses the index", () =>
     Effect.gen(function*() {
       const wait = Spy.effect(Effect.never)
       const old = yield* Effect.forkChild(wait, { startImmediately: true })
       const completion = yield* Effect.forkChild(Spy.awaitExit(wait, Exit.hasInterrupts), { startImmediately: true })
       Spy.clear(wait)
-      const started = yield* Effect.forkChild(Spy.awaitRuns(wait, 2), { startImmediately: true })
-      const first = yield* Effect.forkChild(wait, { startImmediately: true })
+      const current = yield* Effect.forkChild(wait, { startImmediately: true })
       yield* Fiber.interrupt(old)
       assert.isUndefined(completion.pollUnsafe())
+      yield* Fiber.interrupt(current)
+      assert.strictEqual(yield* Fiber.join(completion), Spy.runs(wait)[0].exit)
+    }))
+
+  it.effect("distinguishes started runs from completed runs", () =>
+    Effect.gen(function*() {
+      const wait = Spy.effect(Effect.never)
+      const completion = yield* Effect.forkChild(Spy.awaitExit(wait, Exit.hasInterrupts), { startImmediately: true })
+      const started = yield* Effect.forkChild(Spy.awaitRuns(wait, 2), { startImmediately: true })
+      const first = yield* Effect.forkChild(wait, { startImmediately: true })
       assert.isUndefined(started.pollUnsafe())
       const second = yield* Effect.forkChild(wait, { startImmediately: true })
       yield* Fiber.join(started)
@@ -181,6 +211,33 @@ describe("Spy", () => {
       yield* Fiber.interrupt(first)
       assert.strictEqual(yield* Spy.awaitExit(wait, Exit.isFailure), Spy.runs(wait)[0].exit)
       yield* wait.pipe(Spy.awaitRuns(2))
+    }))
+
+  it.effect("isolates exit predicate defects from the run and other waiters", () =>
+    Effect.gen(function*() {
+      const attempt = Spy.effect(Effect.succeed(42))
+      const boom = new Error("boom")
+      const broken = yield* Effect.forkChild(
+        Spy.awaitExit(attempt, () => {
+          throw boom
+        }),
+        { startImmediately: true }
+      )
+      const other = yield* Effect.forkChild(Spy.awaitExit(attempt, Exit.isSuccess), { startImmediately: true })
+      assert.strictEqual(yield* attempt, 42)
+      assert.deepStrictEqual(yield* Fiber.await(broken), Exit.die(boom))
+      assert.strictEqual(yield* Fiber.join(other), Spy.runs(attempt)[0].exit)
+    }))
+
+  it.effect("stops checking exits after a waiter is interrupted", () =>
+    Effect.gen(function*() {
+      const attempt = Spy.effect(Effect.void)
+      const matches = Spy.make(() => false)
+      const waiter = yield* Effect.forkChild(Spy.awaitExit(attempt, matches), { startImmediately: true })
+      yield* attempt
+      yield* Fiber.interrupt(waiter)
+      yield* attempt
+      assert.lengthOf(Spy.calls(matches), 1)
     }))
 
   it.effect("returns matching failures as values and skips successes", () =>
@@ -227,6 +284,21 @@ describe("Spy", () => {
     assert.isTrue(Result.isSuccess(result))
     assert.strictEqual(Result.getOrThrow(result), object)
   })
+
+  it.effect("matches a call before its implementation throws and retains its final result", () =>
+    Effect.gen(function*() {
+      const boom = new Error("boom")
+      const fail = Spy.make(() => {
+        throw boom
+      })
+      const waiter = yield* Effect.forkChild(Spy.awaitCall(fail, () => Spy.calls(fail)[0].result === undefined), {
+        startImmediately: true
+      })
+      assert.throws(fail, boom)
+      const call = yield* Fiber.join(waiter)
+      assert.strictEqual(call, Spy.calls(fail)[0])
+      assert.deepStrictEqual(call.result, Result.fail(boom))
+    }))
 
   it("records and rethrows the original error", () => {
     const boom = new Error("boom")
@@ -277,6 +349,32 @@ describe("Spy", () => {
     assert.lengthOf(Spy.calls(wrapped.increment), 1)
   })
 
+  it("passes through frozen methods even when the method was already cached", () => {
+    const service = { read: () => 42 }
+    const wrapped = Spy.wrap(service)
+    assert.isTrue(Spy.isSpy(wrapped.read))
+    Object.freeze(service)
+    assert.strictEqual(wrapped.read, service.read)
+    assert.strictEqual(wrapped.read(), 42)
+    assert.strictEqual(Spy.wrap(service).read, service.read)
+  })
+
+  it("preserves class identity and refreshes replaced methods", () => {
+    class Item {
+      constructor(readonly id: number) {}
+    }
+    const service = { Item, read: () => 1 }
+    const wrapped = Spy.wrap(service)
+    assert.strictEqual(wrapped.Item, Item)
+    assert.isFalse(Spy.isSpy(wrapped.Item))
+    assert.isFalse(Spy.isSpy(wrapped))
+    const first = wrapped.read
+    service.read = () => 2
+    assert.strictEqual(wrapped.read(), 2)
+    assert.lengthOf(Spy.calls(first), 0)
+    assert.lengthOf(Spy.calls(wrapped.read), 1)
+  })
+
   it.effect("preserves Effect members, callable Effects and returned Exits", () =>
     Effect.gen(function*() {
       const size = Effect.succeed(1)
@@ -301,6 +399,24 @@ describe("Spy", () => {
       assert.deepStrictEqual(yield* Effect.exit(Effect.retry(returned, Schedule.recurs(2))), Exit.fail("busy"))
       assert.lengthOf(Spy.calls(load), 1)
       assert.deepStrictEqual(runs.map((run) => run.exit), [Exit.fail("busy"), Exit.fail("busy"), Exit.fail("busy")])
+    }))
+
+  it.effect("records interruption when the scheduler yields as soon as the run is visible", () =>
+    Effect.gen(function*() {
+      const wait = Spy.effect(Effect.never)
+      const scheduler = new Scheduler.MixedScheduler()
+      let yielded = false
+      scheduler.shouldYield = () => {
+        if (yielded || Spy.runs(wait).length === 0) return false
+        yielded = true
+        return true
+      }
+      const fiber = Effect.runFork(wait, { scheduler })
+      yield* Fiber.interrupt(fiber)
+      assert.isTrue(yielded)
+      const exit = yield* Fiber.await(fiber)
+      assert.isTrue(Exit.hasInterrupts(exit))
+      assert.deepStrictEqual(Spy.runs(wait)[0].exit, exit)
     }))
 
   it.effect("keeps concurrent runs in start order when interrupted in reverse", () =>
@@ -354,6 +470,7 @@ describe("Spy", () => {
       const mock = Layer.mock(Store, { name: "mock", get: (key) => Effect.succeed(key) })
       const store = yield* Effect.provide(Effect.service(Store), Spy.layer(Store).pipe(Layer.provide(mock)))
       assert.strictEqual(yield* store.get("a"), "a")
+      assert.strictEqual(yield* Spy.awaitCall(store.get, ([key]) => key === "a"), Spy.calls(store.get)[0])
       assert.deepStrictEqual(Spy.args(store.get), [["a"]])
       assert.isFalse(Spy.isSpy(store.check))
       assert.isTrue(Exit.hasDies(yield* Effect.exit(store.check(1))))

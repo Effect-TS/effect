@@ -8,6 +8,7 @@ class Store extends Context.Service<Store, { readonly get: (key: string) => Effe
 
 describe("Spy", () => {
   it("infers arguments and results from the original function", () => {
+    expect(Spy.isSpy).type.toBe<(value: unknown) => boolean>()
     expect(add).type.toBe<(a: number, b: string) => number>()
     expect(Spy.calls(add)).type.toBe<ReadonlyArray<Spy.Call<[a: number, b: string], number>>>()
     expect(Spy.args(add)).type.toBe<ReadonlyArray<[a: number, b: string]>>()

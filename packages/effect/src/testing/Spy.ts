@@ -6,8 +6,9 @@
  * A function that returns an Effect records one call each time it creates or
  * returns the Effect. Use {@link effect} to track each execution separately.
  *
- * Use {@link awaitCall} or {@link awaitExit} to synchronize with a concurrent
- * program. Waits include existing records and can be interrupted or bounded
+ * Use {@link awaitCalls} and {@link awaitRuns} to wait for counts, or
+ * {@link awaitCall} and {@link awaitExit} to wait for a match.
+ * Waits include existing records and can be interrupted or bounded
  * with `Effect.timeout`. Use {@link clear} to start a fresh history.
  *
  * @stability unstable
@@ -48,27 +49,29 @@ export interface Run<A, E> {
   readonly exit: Exit.Exit<A, E> | undefined
 }
 
+type Listener = (index: number) => void
+
 interface History<A> {
   readonly entries: Array<A>
-  readonly listeners: Set<(index: number) => void>
-  readonly pending: Array<number>
+  readonly listeners: Set<Listener>
+  readonly queue: Array<{ readonly index: number; readonly listeners: Array<Listener> }>
 }
 
-const makeHistory = <A>(): History<A> => ({ entries: [], listeners: new Set(), pending: [] })
+const makeHistory = <A>(): History<A> => ({ entries: [], listeners: new Set(), queue: [] })
 
-const notify = <A>(history: History<A>, index: number) => {
-  const { listeners, pending } = history
+const notify = <A>({ listeners, queue }: History<A>, index: number) => {
   if (listeners.size === 0) return
-  // A predicate may call the spy again. Deliver each call to all waiters
-  // before processing nested calls, unless clear discarded the queue.
-  if (pending.push(index) > 1) return
-  for (const i of pending) {
-    for (const listener of listeners) {
-      listener(i)
-      if (pending.length === 0) return
+  // A waiter added during delivery already sees all queued entries during replay.
+  // Deliver nested calls after the current one, skipping waiters that have left.
+  queue.push({ index, listeners: Array.from(listeners) })
+  if (queue.length > 1) return
+  for (const event of queue) {
+    for (const listener of event.listeners) {
+      if (listeners.has(listener)) listener(event.index)
+      if (queue.length === 0) return
     }
   }
-  pending.length = 0
+  queue.length = 0
 }
 
 const callHistory = new WeakMap<object, History<Call<any, unknown>>>()
@@ -76,6 +79,7 @@ const runHistory = new WeakMap<object, History<Run<unknown, unknown>>>()
 
 /**
  * Returns whether a value records function calls or Effect executions.
+ * For a service returned by {@link wrap}, check the individual methods.
  *
  * @stability unstable
  * @category predicates
@@ -84,6 +88,11 @@ const runHistory = new WeakMap<object, History<Run<unknown, unknown>>>()
 export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (callHistory.has(u) || runHistory.has(u))
 
 type Fn = (...args: Array<any>) => any
+
+const getHistory = <A>(history: History<A> | undefined, message: string): History<A> => {
+  if (history === undefined) throw new TypeError(message)
+  return history
+}
 
 /**
  * Clears the live history of a function or Effect spy while preserving its
@@ -98,14 +107,13 @@ type Fn = (...args: Array<any>) => any
  * @see {@link calls}
  * @see {@link runs}
  * @stability unstable
- * @category combinators
+ * @category mutations
  * @since 4.2.2
  */
 export const clear = (spy: Fn | Effect.Effect<unknown, unknown, unknown>): void => {
-  const history = callHistory.get(spy) ?? runHistory.get(spy)
-  if (history === undefined) throw new TypeError("Expected a spy")
+  const history = getHistory<unknown>(callHistory.get(spy) ?? runHistory.get(spy), "Expected a spy")
   history.entries.length = 0
-  history.pending.length = 0
+  history.queue.length = 0
 }
 
 const makeFunction = <F extends Fn>(f: F, receiver?: object): F => {
@@ -161,13 +169,14 @@ export const make: {
  *
  * **Details**
  *
- * Effect members pass through unchanged, including callable Effects such as
- * service keys and unimplemented methods from `Layer.mock`.
+ * JavaScript classes and Effect members pass through unchanged, including
+ * callable Effects such as service keys and unimplemented methods from `Layer.mock`.
  *
  * **Gotchas**
  *
- * The wrapper uses a proxy. JavaScript prevents it from wrapping own methods
- * that are both non-configurable and non-writable, such as frozen methods.
+ * The proxy returns non-configurable, non-writable own methods unchanged,
+ * including methods frozen on the service. These methods do not record calls.
+ * A getter that creates a new function on each read also creates a new history.
  *
  * @see {@link layer}
  * @stability unstable
@@ -180,8 +189,16 @@ export const wrap = <S extends object>(service: S): S => {
     get(target, key) {
       const value: unknown = Reflect.get(target, key, target)
       if (typeof value !== "function" || Effect.isEffect(value)) return value
+      const descriptor = Object.getOwnPropertyDescriptor(target, key)
+      if (descriptor?.configurable === false && descriptor.writable === false) return value
       const member = members.get(key)
       if (member?.original === value) return member.spy
+      // Classes have a fixed prototype. Check the source too, since a regular
+      // callable function can have a frozen prototype property.
+      if (
+        Object.getOwnPropertyDescriptor(value, "prototype")?.writable === false &&
+        /^class(?:\s|[/{])/.test(Function.prototype.toString.call(value))
+      ) return value
       const spy = makeFunction(value as Fn, target)
       members.set(key, { original: value, spy })
       return spy
@@ -223,11 +240,8 @@ export const wrap = <S extends object>(service: S): S => {
 export const layer = <I, S extends object>(service: Context.Key<I, S>): Layer.Layer<I, never, I> =>
   Layer.effect(service, Effect.map(Effect.service(service), wrap))
 
-const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) => A): History<Call<Args, A>> => {
-  const history = callHistory.get(spy)
-  if (history === undefined) throw new TypeError("Expected a function spy")
-  return history as History<Call<Args, A>>
-}
+const getCalls = <Args extends ReadonlyArray<unknown>, A>(spy: (...args: Args) => A): History<Call<Args, A>> =>
+  getHistory(callHistory.get(spy), "Expected a function spy") as History<Call<Args, A>>
 
 /**
  * Returns the live call history in invocation order. Throws a `TypeError`
@@ -286,23 +300,28 @@ export const effect = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A
   const runs = makeHistory<Run<A, E>>()
   const spy = Effect.suspend(() => {
     const run: Mutable<Run<A, E>> = { exit: undefined }
-    const index = runs.entries.push(run) - 1
-    notify(runs, index)
-    return Effect.onExitPrimitive(effect, (exit) => {
-      run.exit = exit
-      if (runs.entries[index] === run) notify(runs, index)
-      return undefined
-    })
+    let index = -1
+    // Install the finalizer before publishing the run. The scheduler can
+    // yield and accept an interrupt between any two Effect instructions.
+    return Effect.onExitPrimitive(
+      Effect.suspend(() => {
+        index = runs.entries.push(run) - 1
+        notify(runs, index)
+        return effect
+      }),
+      (exit) => {
+        run.exit = exit
+        if (runs.entries[index] === run) notify(runs, index)
+        return undefined
+      }
+    )
   })
   runHistory.set(spy, runs)
   return spy
 }
 
-const getRuns = <A, E, R>(spy: Effect.Effect<A, E, R>): History<Run<A, E>> => {
-  const history = runHistory.get(spy)
-  if (history === undefined) throw new TypeError("Expected an effect spy")
-  return history as History<Run<A, E>>
-}
+const getRuns = <A, E, R>(spy: Effect.Effect<A, E, R>): History<Run<A, E>> =>
+  getHistory(runHistory.get(spy), "Expected an effect spy") as History<Run<A, E>>
 
 /**
  * Returns the live execution history in start order. Throws a `TypeError`
