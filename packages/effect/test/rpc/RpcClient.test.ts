@@ -42,7 +42,7 @@ import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError"
 import * as Socket from "effect/socket/Socket"
 import { TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
-import { WorkerError, WorkerReceiveError } from "effect/workers/WorkerError"
+import { WorkerError, WorkerReceiveError, WorkerSpawnError } from "effect/workers/WorkerError"
 import { vi } from "vitest"
 import type * as RpcClientErrorModule from "../../src/rpc/RpcClientError.ts"
 
@@ -240,6 +240,24 @@ const PlainJsonRpcGroup = RpcGroup.make(
   Rpc.make("Ping", { error: MethodNotFound }),
   Rpc.make("Notify", { payload: { value: Schema.String } })
 )
+
+describe("RpcClientError", () => {
+  it("exposes the original worker failure to Cause.pretty", () => {
+    const cause = new Error("worker script missing")
+    const reason = new WorkerSpawnError({ message: "spawn failed", cause })
+    const error = new RpcClientError({ reason })
+
+    assert.strictEqual(error.reason, reason)
+    assert.strictEqual(error.message, "WorkerSpawnError: spawn failed")
+    assert.strictEqual(error.cause, cause)
+    assert.include(Cause.pretty(Cause.fail(error)), "Error: worker script missing")
+  })
+
+  it("leaves cause undefined when the reason has no cause", () => {
+    const reason = new WorkerSpawnError({ message: "spawn failed" })
+    assert.isUndefined(new RpcClientError({ reason }).cause)
+  })
+})
 
 describe("RpcClient", () => {
   it.effect("does not fail a new request started synchronously during connection defect delivery", () =>
