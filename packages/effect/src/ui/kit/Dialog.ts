@@ -1034,9 +1034,8 @@ const TrackDialog = Mount.makeStream(
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
         })
-      // The popup has rendered with `data-starting-style` once a frame has
-      // passed, and the message's render lands after that frame's styles, so
-      // the enter transition starts on the next one. Focus has its own wait.
+      // The popup paints once with `data-starting-style`, then drops it so the
+      // enter transition starts on the next frame, apart from the focus frame.
       const starting = () => {
         if (current.open && !current.started) {
           frame(() => send(DialogMessage.RenderedFirstFrame()))
