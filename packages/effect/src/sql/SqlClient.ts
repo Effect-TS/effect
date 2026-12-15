@@ -337,11 +337,17 @@ export declare namespace SqlClient {
      * When `BEGIN` is interrupted, the transaction rolls back and releases the
      * connection as it does when its body is interrupted. Off by default:
      * enable it only when interrupting a statement returns once the connection
-     * can run another statement or has been closed, and `rollback` succeeds
-     * or is skipped (see `isTransaction`) on such a connection.
+     * can run another statement or has been closed, and `rollback` either
+     * ends the transaction, closes the connection when it can't, or is
+     * skipped (see `isTransaction`) on a closed one.
      */
     readonly interruptibleBegin?: boolean | undefined
-    readonly rollback?: string | undefined
+    /**
+     * Rollback SQL, or an effect that rolls back on the connection, such as
+     * one that closes a connection whose transaction may still be open after
+     * the rollback fails.
+     */
+    readonly rollback?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Commit SQL, or an effect that commits on the connection and checks the result. */
     readonly commit?: string | ((conn: Connection.Connection) => Effect.Effect<void, SqlError>) | undefined
     /** Cleanup on the same connection when COMMIT fails. Omit when the driver already ends the transaction. */
@@ -428,7 +434,11 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       : undefined,
     commit: typeof commit === "string" ? (conn) => control(conn, commit) : commit,
     onCommitFailure: options.onCommitFailure,
-    rollback: (conn) => cleanup(conn, rollback),
+    rollback: typeof rollback === "string"
+      ? (conn) => cleanup(conn, rollback)
+      : isTransaction
+      ? (conn) => isTransaction(conn) ? rollback(conn) : Effect.void
+      : rollback,
     rollbackSavepoint: (conn, id) => cleanup(conn, rollbackSavepoint(`effect_sql_${id}`))
   })
 
