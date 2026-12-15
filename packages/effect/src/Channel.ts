@@ -7175,12 +7175,21 @@ export const unwrapUpstreamFailure = <E>(cause: Cause.Cause<E>): Cause.Cause<unk
  * The type parameters are explicit because the restored error type includes
  * the upstream error, which is not part of the input effect's type.
  *
+ * The failure handler is installed outside the interruptible region: a handler
+ * is skipped when the fiber is interrupted, which would leave the encoded
+ * `Die(Done(cause))` defect in the final cause.
+ *
  * @internal
  */
 export const restoreUpstreamFailure = <A, E, R>(
   effect: Effect.Effect<A, NoInfer<E>, R>
 ): Effect.Effect<A, E, R> =>
-  Effect.catchCause(effect, (cause) => Effect.failCause(unwrapUpstreamFailure(cause) as Cause.Cause<E>))
+  Effect.uninterruptibleMask((restore) =>
+    Effect.catchCause(
+      restore(effect),
+      (cause) => Effect.failCause(unwrapUpstreamFailure(cause) as Cause.Cause<E>)
+    )
+  )
 
 /**
  * Constructs a `Channel` from a scoped effect that will result in a

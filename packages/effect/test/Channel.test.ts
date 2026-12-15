@@ -9,10 +9,12 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Filter from "effect/Filter"
 import * as Latch from "effect/Latch"
+import * as Pull from "effect/Pull"
 import * as Queue from "effect/Queue"
 import * as Result from "effect/Result"
 import * as Schedule from "effect/Schedule"
 import * as Scheduler from "effect/Scheduler"
+import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
 
 describe("Channel", () => {
@@ -688,6 +690,47 @@ describe("Channel", () => {
         yield* Deferred.fail(deferred, "fail")
         const result = yield* Effect.result(Channel.runDrain(channel))
         assertFailure(result, "fail")
+      }))
+  })
+
+  describe("upstream failures", () => {
+    it.effect("pipeToOrFail restores the upstream failure when the consumer is interrupted during cleanup", () =>
+      Effect.gen(function*() {
+        const cleanupStarted = yield* Deferred.make<void>()
+        const finishCleanup = yield* Deferred.make<void>()
+        // A sink that releases its resource, asynchronously and uninterruptibly,
+        // when the upstream fails.
+        const sink = Sink.fromChannel(
+          Channel.fromTransform((upstream: Pull.Pull<Arr.NonEmptyReadonlyArray<number>, never, void>) => {
+            const pull: Pull.Pull<never, never, Sink.End<void>> = Effect.onError(
+              upstream,
+              () =>
+                Deferred.succeed(cleanupStarted, void 0).pipe(
+                  Effect.andThen(Deferred.await(finishCleanup))
+                )
+            ).pipe(
+              Pull.catchDone(() => Cause.done<Sink.End<void>>([void 0])),
+              Effect.andThen(Cause.done<Sink.End<void>>([void 0]))
+            )
+            return Effect.succeed(pull)
+          })
+        )
+        const fiber = yield* Effect.forkChild(Stream.run(Stream.fail("boom"), sink))
+        yield* Deferred.await(cleanupStarted)
+        // The fiber is interrupted while the upstream failure is already
+        // encoded and waiting for the cleanup to finish.
+        fiber.interruptUnsafe()
+        yield* Deferred.succeed(finishCleanup, void 0)
+        const exit = yield* Fiber.await(fiber)
+        assertTrue(Exit.isFailure(exit))
+        if (Exit.isFailure(exit)) {
+          assert.deepStrictEqual(
+            exit.cause.reasons.filter((reason) => reason._tag === "Fail").map((reason) => reason.error),
+            ["boom"]
+          )
+          assertTrue(Cause.hasInterrupts(exit.cause))
+          assertTrue(!Cause.hasDies(exit.cause))
+        }
       }))
   })
 
