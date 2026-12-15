@@ -10,15 +10,13 @@
  *
  * @internal
  */
-import type { DurableObjectStorage } from "@cloudflare/workers-types"
-import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as SqlClient from "effect/sql/SqlClient"
 import { DurableObjectSqlClient } from "../CloudflareCluster.ts"
+import type { EntityTransactions } from "../CloudflareDurableObjectPrograms.ts"
 import type { EntityRegistration } from "./entityRegistry.ts"
 
 /** @internal */
@@ -37,12 +35,12 @@ const InUserTransaction = Context.Reference<boolean>(
 )
 
 /** @internal */
-export const makeEntitySql = (storage: DurableObjectStorage): EntitySql => {
+export const makeEntitySql = (transactions: EntityTransactions["Service"]): EntitySql => {
   const gate = Semaphore.makeUnsafe(1)
 
   const make: EntitySql["make"] = (config) =>
     Effect.map(
-      Effect.provideServiceEffect(SqliteClient.make({ ...config, storage }), Reactivity.Reactivity, Reactivity.make),
+      transactions.makeClient(config),
       (client) => {
         // Nested transactions reuse the outer storage transaction, so only the
         // outermost one takes the gate.

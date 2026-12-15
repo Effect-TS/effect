@@ -1,5 +1,4 @@
 /** @internal */
-import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as Cause from "effect/Cause"
 import * as ClusterMetrics from "effect/cluster/ClusterMetrics"
 import { isUninterruptibleForServer, Persisted } from "effect/cluster/ClusterSchema"
@@ -26,7 +25,13 @@ import * as RpcServer from "effect/rpc/RpcServer"
 import type * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type { EntityDeliveryOptions, EntityInvokeResult } from "../CloudflareDurableObjectPrograms.ts"
+import type {
+  Alarms,
+  EntityDeliveryOptions,
+  EntityInvokeResult,
+  EntityTransactions,
+  Sql
+} from "../CloudflareDurableObjectPrograms.ts"
 import { setWithEviction } from "./boundedMap.ts"
 import { encodeName } from "./clusterName.ts"
 import type { EntityKeepAlive } from "./entityKeepAlive.ts"
@@ -511,7 +516,9 @@ interface RunOptions {
 
 /** @internal */
 export interface EntityManagerOptions {
-  readonly storage: DurableObjectStorage
+  readonly sql: Sql["Service"]
+  readonly alarm: Alarms["Service"]
+  readonly transactions: EntityTransactions["Service"]
   readonly address: EntityAddress.EntityAddress
   readonly entityName: string
   readonly keepAlive: EntityKeepAlive
@@ -614,8 +621,7 @@ const makeHandlerPermit = (semaphore: Semaphore.Semaphore | undefined): HandlerP
  * @internal
  */
 export const makeEntityManager = (options: EntityManagerOptions): EntityManager => {
-  const storage = options.storage
-  const sql = storage.sql
+  const { alarm: alarms, sql, transactions } = options
   // Serializes storage entry: envelope decode, persist-before-run, dedupe,
   // duplicate resume, and alarm arming. Handler execution runs in forked
   // fibers governed by the handler concurrency semaphore below.
@@ -635,11 +641,11 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   // Bounded set of interrupted client ids for early arrivals and in-flight redeliveries.
   const interruptedRequests = new Map<string, true>()
   const replyRegistry = makeReplyRegistry()
-  const entitySql = makeEntitySql(storage)
+  const entitySql = makeEntitySql(transactions)
   // Every mailbox write runs in its own storage transaction and waits for any
   // open user transaction, so a user rollback cannot take a reply with it.
   const write = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
-    entitySql.guard(withTransaction(storage, effect))
+    entitySql.guard(withTransaction(transactions, effect))
   let runtime: EntityRuntime | undefined
 
   const getRuntime = (registration: EntityRegistration): Effect.Effect<EntityRuntime> =>
@@ -658,7 +664,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
 
   const armEarliestAlarm = Effect.suspend(() => {
     const deliverAt = earliestDeliverAt(sql)
-    return deliverAt === undefined ? Effect.void : armAlarm(storage, deliverAt)
+    return deliverAt === undefined ? Effect.void : armAlarm(alarms, deliverAt)
   })
 
   const heartbeatMillis = () => keepAliveHeartbeatMillis(options.address.entityType)
@@ -667,7 +673,7 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
 
   // Hot paths only ever move the alarm earlier. A heartbeat while a persisted
   // row runs leaves an alarm behind for the restart that kills its handler.
-  const armHeartbeat = Effect.suspend(() => armAlarm(storage, Date.now() + heartbeatMillis()))
+  const armHeartbeat = Effect.suspend(() => armAlarm(alarms, Date.now() + heartbeatMillis()))
 
   // Recomputes the single alarm from the whole entity state. Callers hold the
   // entry permit, so a concurrent keep-alive write cannot slip in between the
@@ -675,12 +681,12 @@ export const makeEntityManager = (options: EntityManagerOptions): EntityManager 
   const rearm = Effect.suspend(() => {
     const next = nextAlarmAt(sql, { now: Date.now(), heartbeatMillis: heartbeatMillis(), isRunning })
     return Effect.flatMap(
-      Effect.promise(() => storage.getAlarm()),
+      Effect.promise(() => alarms.getAlarm()),
       (current) => {
         if (next !== undefined) {
-          return current === next ? Effect.void : Effect.promise(() => storage.setAlarm(next))
+          return current === next ? Effect.void : Effect.promise(() => alarms.setAlarm(next))
         }
-        return current === null ? Effect.void : Effect.promise(() => storage.deleteAlarm())
+        return current === null ? Effect.void : Effect.promise(() => alarms.deleteAlarm())
       }
     )
   })

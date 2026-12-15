@@ -58,7 +58,7 @@ export interface WorkflowRuntimeOptions {
   readonly alarm: WorkflowAlarm
   readonly now: () => number
   readonly waitUntil: (promise: Promise<unknown>) => void
-  readonly getStub: (name: string) => WorkflowStub
+  readonly getStub: (name: string) => Pick<WorkflowStub, "resume">
 }
 
 /** @internal */

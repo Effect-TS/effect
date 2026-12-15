@@ -1,5 +1,6 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
+import { EntityTransactions } from "@effect/platform-cloudflare/CloudflareDurableObjectPrograms"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
 import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
 import type { EntityRegistration } from "@effect/platform-cloudflare/internal/entityRegistry"
@@ -92,7 +93,9 @@ const makeNotes = Effect.fnUntraced(function*(entityId: string) {
   ensureEntityStorage(storage.sql)
   const address = addressFor(entityId)
   const manager = makeEntityManager({
-    storage: storage as unknown as DurableObjectStorage,
+    sql: storage.sql,
+    alarm: storage,
+    transactions: EntityTransactions.fromStorage(storage as unknown as DurableObjectStorage),
     address,
     entityName: `${Notes.type.length}:${Notes.type}${entityId}`,
     keepAlive: makeEntityKeepAlive({

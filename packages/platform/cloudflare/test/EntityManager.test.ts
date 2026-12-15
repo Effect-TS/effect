@@ -1,5 +1,6 @@
 import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as CloudflareCluster from "@effect/platform-cloudflare/CloudflareCluster"
+import { EntityTransactions } from "@effect/platform-cloudflare/CloudflareDurableObjectPrograms"
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
 import { ackChunk, loadNextReply } from "@effect/platform-cloudflare/internal/entityMailbox"
 import { registerEntity, unregisterEntity } from "@effect/platform-cloudflare/internal/entityRegistry"
@@ -77,7 +78,9 @@ const makeMailbox = Effect.fnUntraced(function*(
   const waitUntilFibers: Array<Fiber.Fiber<unknown>> = []
   const restart = () =>
     makeEntityManager({
-      storage: storage as unknown as DurableObjectStorage,
+      sql: storage.sql,
+      alarm: storage,
+      transactions: EntityTransactions.fromStorage(storage as unknown as DurableObjectStorage),
       address,
       entityName: `${entityType.length}:${entityType}${entityId}`,
       keepAlive: makeEntityKeepAlive({
