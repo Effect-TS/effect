@@ -13,6 +13,7 @@ import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import type * as Exit from "../Exit.ts"
 import * as Layer from "../Layer.ts"
+import * as Predicate from "../Predicate.ts"
 import * as Result from "../Result.ts"
 import type { Mutable } from "../Types.ts"
 
@@ -52,7 +53,7 @@ const runHistory = new WeakMap<object, ReadonlyArray<Run<unknown, unknown>>>()
  * @category predicates
  * @since 4.2.2
  */
-export const isSpy = (value: unknown): boolean => callHistory.has(value as object) || runHistory.has(value as object)
+export const isSpy = (u: unknown): boolean => Predicate.isObjectKeyword(u) && (callHistory.has(u) || runHistory.has(u))
 
 type Fn = (...args: Array<any>) => any
 
