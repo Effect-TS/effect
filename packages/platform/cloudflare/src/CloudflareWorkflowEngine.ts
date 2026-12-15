@@ -25,14 +25,9 @@ import * as Schedule from "effect/Schedule"
 import * as Workflow from "effect/workflow/Workflow"
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine"
 import { encodeName } from "./internal/clusterName.ts"
+import { type Registrations, sharedRegistry } from "./internal/clusterRegistry.ts"
 import { callDurableObject } from "./internal/transport.ts"
-import {
-  CurrentExecutionHandle,
-  registerWorkflow,
-  unregisterWorkflow,
-  type WorkflowRegistration,
-  type WorkflowStub
-} from "./internal/workflowRegistry.ts"
+import { CurrentExecutionHandle, type WorkflowRegistration, type WorkflowStub } from "./internal/workflowRegistry.ts"
 import { InterruptSignalName } from "./internal/workflowRuntime.ts"
 import { decodeExit, decodeResult, encodeExit, encodePayload } from "./internal/workflowWire.ts"
 
@@ -67,7 +62,14 @@ const retryPolicy = Schedule.min([
  * @category constructors
  * @since 4.1.3
  */
-export const make = Effect.fnUntraced(function*(options: LayerOptions) {
+export const make = (options: LayerOptions) =>
+  makeFromPeers((name) => options.workflowNamespace.getByName(name) as unknown as WorkflowStub, sharedRegistry)
+
+type Resolve = (name: string) => WorkflowStub
+
+/** @internal */
+export const makeFromPeers = Effect.fnUntraced(function*(resolve: Resolve, registry: Registrations) {
+  const { workflows } = registry
   const clock = yield* Clock
 
   // Inside a run the execution's own handle avoids a self-RPC; every other
@@ -91,7 +93,7 @@ export const make = Effect.fnUntraced(function*(options: LayerOptions) {
       }
       const name = encodeName(workflowName, executionId)
       return callDurableObject({
-        resolve: () => options.workflowNamespace.getByName(name) as unknown as WorkflowStub,
+        resolve: () => resolve(name),
         call,
         retry: retryPolicy
       }).pipe(Effect.orDie)
@@ -112,10 +114,10 @@ export const make = Effect.fnUntraced(function*(options: LayerOptions) {
     register: Effect.fnUntraced(function*(workflow, execute) {
       const context = yield* Effect.context<never>()
       const registration: WorkflowRegistration = { workflow, execute, context }
-      if (!registerWorkflow(workflow._tag, registration)) return
+      if (!workflows.register(workflow._tag, registration)) return
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          unregisterWorkflow(workflow._tag, registration)
+          workflows.unregister(workflow._tag, registration)
         })
       )
     }),

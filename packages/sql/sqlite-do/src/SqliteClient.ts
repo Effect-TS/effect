@@ -94,7 +94,7 @@ const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.T
 )
 
 /**
- * Configuration for a Cloudflare Durable Object SQLite client, including either a `SqlStorage` handle or the full `DurableObjectStorage` for transaction support, span attributes, and query/result name transforms.
+ * Configuration for a Cloudflare Durable Object SQLite client, including either a `SqlStorage` handle or the `sql` and `transaction` members of `DurableObjectStorage` for transaction support, span attributes, and query/result name transforms.
  *
  * @stability unstable
  * @category models
@@ -102,7 +102,7 @@ const SqliteTransaction = Context.Service<Client.TransactionConnection, Client.T
  */
 export interface SqliteClientConfig {
   readonly db?: SqlStorage | undefined
-  readonly storage?: DurableObjectStorage | undefined
+  readonly storage?: Pick<DurableObjectStorage, "sql" | "transaction"> | undefined
   readonly spanAttributes?: Record<string, unknown> | undefined
 
   readonly transformResultNames?: ((str: string) => string) | undefined
@@ -130,7 +130,7 @@ interface StorageLevel {
 }
 
 const makeStorageBackedWithTransaction = (
-  storage: DurableObjectStorage,
+  storage: Pick<DurableObjectStorage, "sql" | "transaction">,
   connection: Connection,
   acquirer: Effect.Effect<Connection, never, Scope.Scope>,
   spanAttributes: ReadonlyArray<readonly [string, unknown]>

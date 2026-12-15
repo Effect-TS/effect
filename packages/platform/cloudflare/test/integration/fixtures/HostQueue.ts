@@ -10,7 +10,7 @@ export class HostQueue extends DurableObject<unknown> {
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
     const host = Layer.merge(
-      Layer.succeed(Programs.Sql, ctx.storage.sql),
+      Layer.succeed(Programs.Sql, ctx.storage),
       Layer.succeed(Programs.Alarms, ctx.storage)
     )
     this.#runtime = ctx.blockConcurrencyWhile(() =>

@@ -9,15 +9,15 @@
  * class methods to the returned handles.
  *
  * Hosts with their own bindings can provide `Sql` and `Alarms` layers to the
- * runtime makers. Entities also require `EntityTransactions` and `EntityPeers`,
- * and workflows require `WorkflowPeers`. Initialize application registrations
- * before constructing a runtime and retain its handle for the activation.
+ * runtime makers. Build the application registration layers with
+ * `CloudflareCluster.layerFromPeers` once per cluster per isolate. Provide
+ * that context to each entity, workflow and singleton runtime. Keep one
+ * runtime per live object instance and rely on eviction for teardown.
  *
  * @stability experimental
  * @since 4.1.3
  */
-import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types"
-import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient"
+import type { DurableObjectStorage } from "@cloudflare/workers-types"
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as ClusterMetrics from "effect/cluster/ClusterMetrics"
@@ -27,10 +27,7 @@ import * as EntityType from "effect/cluster/EntityType"
 import * as ShardId from "effect/cluster/ShardId"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import * as Reactivity from "effect/reactivity/Reactivity"
-import type * as Scope from "effect/Scope"
-import type * as SqlClient from "effect/sql/SqlClient"
-import type { LayerOptions } from "./CloudflareCluster.ts"
+import { ClusterRegistry, defaultRegistry, getRegistry } from "./CloudflareCluster.ts"
 import { decodeName, encodeName } from "./internal/clusterName.ts"
 import { makeEntityKeepAlive } from "./internal/entityKeepAlive.ts"
 import { keepAliveHeartbeatMillis } from "./internal/entityRegistry.ts"
@@ -44,7 +41,6 @@ import {
 } from "./internal/entityStorage.ts"
 import { makeQueueRuntime } from "./internal/queueRuntime.ts"
 import { earliestLeaseExpiry } from "./internal/queueStorage.ts"
-import { getSingletonRegistration } from "./internal/singletonRegistry.ts"
 import { makeSingletonRuntime as makeSingletonDriver } from "./internal/singletonRuntime.ts"
 import { ensureSingletonStorage, loadSingletonState, rememberSingletonName } from "./internal/singletonStorage.ts"
 import { makeWorkflowRuntime as makeWorkflowDriver } from "./internal/workflowRuntime.ts"
@@ -78,36 +74,9 @@ export interface DurableObjectProgramState {
  * @category services
  * @since 4.2.2
  */
-export class Sql extends Context.Service<Sql, SqlStorage>()(
+export class Sql extends Context.Service<Sql, Pick<DurableObjectStorage, "sql" | "transactionSync" | "transaction">>()(
   "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/Sql"
 ) {}
-
-/**
- * Runs synchronous mailbox transactions and creates a fresh transactional SQL
- * client for each entity handler build. Both must use the database supplied by
- * `Sql`. The runtime serializes mailbox writes with handler transactions.
- *
- * @stability experimental
- * @category services
- * @since 4.2.2
- */
-export class EntityTransactions extends Context.Service<EntityTransactions, {
-  readonly transactionSync: DurableObjectStorage["transactionSync"]
-  readonly makeClient: (
-    config: LayerOptions["durableObjectSqlClient"]
-  ) => Effect.Effect<SqlClient.SqlClient, never, Scope.Scope>
-}>()(
-  "@effect/platform-cloudflare/CloudflareDurableObjectPrograms/EntityTransactions"
-) {
-  /** Adapts the native storage transaction methods and SQLite client. */
-  static fromStorage(storage: DurableObjectStorage): EntityTransactions["Service"] {
-    return {
-      transactionSync: (f) => storage.transactionSync(f),
-      makeClient: (config) =>
-        Effect.provideServiceEffect(SqliteClient.make({ ...config, storage }), Reactivity.Reactivity, Reactivity.make)
-    }
-  }
-}
 
 /**
  * Reads, schedules and clears the single alarm for this object.
@@ -155,7 +124,7 @@ export class WorkflowPeers extends Context.Service<WorkflowPeers, {
 
 const provideStorage = (storage: DurableObjectStorage) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
-    Effect.provideService(Sql, storage.sql),
+    Effect.provideService(Sql, storage),
     Effect.provideService(Alarms, storage)
   )
 
@@ -264,8 +233,8 @@ export type ClusterEntityProgram = {
  */
 export const makeClusterEntityProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
   return yield* makeEntityRuntime(state.id.name, (promise) => state.waitUntil(promise)).pipe(
-    Effect.provideService(EntityTransactions, EntityTransactions.fromStorage(state.storage)),
     Effect.provideService(EntityPeers, exportedPeers(state, "ClusterEntity")),
+    Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
 })
@@ -282,10 +251,11 @@ export const makeClusterEntityProgram = Effect.fnUntraced(function*(state: Durab
  */
 export const makeEntityRuntime = Effect.fnUntraced(
   function*(objectName: string | undefined, waitUntil: WaitUntil) {
-    const sql = yield* Sql
+    const registry = getRegistry(yield* ClusterRegistry)
+    const storage = yield* Sql
+    const { sql } = storage
     const alarm = yield* Alarms
     const peers = yield* EntityPeers
-    const transactions = yield* EntityTransactions
     ensureEntityStorage(sql)
     const stored = loadEntityState(sql)
     // An alarm wake may carry no `id.name`; fall back to the name stored by an
@@ -301,12 +271,12 @@ export const makeEntityRuntime = Effect.fnUntraced(
       startHold: () => peers.getByName(entityName).hold(),
       wanted: stored.keepAlive,
       persist: (wanted) => manager.saveKeepAlive(wanted),
-      retryCapMillis: () => keepAliveHeartbeatMillis(name.type)
+      retryCapMillis: () => keepAliveHeartbeatMillis(registry.entities, name.type)
     })
     const manager = makeEntityManager({
-      sql,
+      storage,
       alarm,
-      transactions,
+      entities: registry.entities,
       address: EntityAddress.make({
         shardId: ShardId.make("default", 1),
         entityType: EntityType.make(name.type),
@@ -323,7 +293,7 @@ export const makeEntityRuntime = Effect.fnUntraced(
     // activation would fire one wasted alarm per wake.
     const deliverAt = earliestDeliverAt(sql)
     const alarmAt = stored.keepAlive
-      ? Math.min(deliverAt ?? Infinity, Date.now() + keepAliveHeartbeatMillis(name.type))
+      ? Math.min(deliverAt ?? Infinity, Date.now() + keepAliveHeartbeatMillis(registry.entities, name.type))
       : deliverAt
     if (alarmAt !== undefined) {
       yield* armAlarm(alarm, alarmAt)
@@ -408,6 +378,7 @@ export type ClusterWorkflowProgram = {
 export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
   return yield* makeWorkflowRuntime(state.id.name, (promise) => state.waitUntil(promise)).pipe(
     Effect.provideService(WorkflowPeers, exportedPeers(state, "ClusterWorkflow")),
+    Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
 })
@@ -424,7 +395,8 @@ export const makeClusterWorkflowProgram = Effect.fnUntraced(function*(state: Dur
  */
 export const makeWorkflowRuntime = Effect.fnUntraced(
   function*(objectName: string | undefined, waitUntil: WaitUntil) {
-    const sql = yield* Sql
+    const registry = getRegistry(yield* ClusterRegistry)
+    const { sql } = yield* Sql
     const alarm = yield* Alarms
     const peers = yield* WorkflowPeers
     const clock = yield* Clock.Clock
@@ -449,6 +421,7 @@ export const makeWorkflowRuntime = Effect.fnUntraced(
         throw new Error("ClusterWorkflow requires a canonical workflow Durable Object name")
       }
       runtime = makeWorkflowDriver({
+        registry,
         name,
         sql,
         alarm,
@@ -555,7 +528,7 @@ export const makeClusterDurableQueueProgram = Effect.fnUntraced(function*(state:
  * @since 4.2.2
  */
 export const makeDurableQueueRuntime = Effect.fnUntraced(function*(objectName?: string) {
-  const sql = yield* Sql
+  const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
   if (objectName !== undefined && decodeName(objectName) === undefined) {
@@ -638,6 +611,7 @@ const wakeSuccess: SingletonWakeResult = { _tag: "Success" }
  */
 export const makeClusterSingletonProgram = Effect.fnUntraced(function*(state: DurableObjectProgramState) {
   return yield* makeSingletonRuntime(state.id.name).pipe(
+    Effect.provideService(ClusterRegistry, defaultRegistry),
     provideStorage(state.storage)
   )
 })
@@ -652,7 +626,8 @@ export const makeClusterSingletonProgram = Effect.fnUntraced(function*(state: Du
  * @since 4.2.2
  */
 export const makeSingletonRuntime = Effect.fnUntraced(function*(objectName?: string) {
-  const sql = yield* Sql
+  const registry = getRegistry(yield* ClusterRegistry)
+  const { sql } = yield* Sql
   const alarm = yield* Alarms
   const clock = yield* Clock.Clock
   ensureSingletonStorage(sql)
@@ -671,7 +646,7 @@ export const makeSingletonRuntime = Effect.fnUntraced(function*(objectName?: str
       throw new Error("ClusterSingleton requires a Singleton/<name> Durable Object name")
     }
     const singletonName = name.slice("Singleton/".length)
-    const registration = getSingletonRegistration(singletonName)
+    const registration = registry.singletons.get(singletonName)
     if (registration === undefined) {
       throw new Error(`CloudflareCluster: no singleton registered under the name "${singletonName}"`)
     }
