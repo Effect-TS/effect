@@ -39,8 +39,6 @@ const completed = (tag: string, status: string) =>
     backendMessage("Z", Buffer.from(status))
   ])
 
-const cancelRequestCode = 80_877_102
-
 const waitFor = (predicate: () => boolean) =>
   Effect.promise(async () => {
     for (let i = 0; i < 100 && !predicate(); i++) {
@@ -703,75 +701,6 @@ describe("PgClient failed transaction cleanup", () => {
       assert.strictEqual(opened, 2)
       assert.strictEqual(status, "I")
     })))
-
-  it.live("retires a session whose interrupted BEGIN opened a transaction despite the cancel", () => {
-    // BEGIN is only answered once the interrupt cancels it, and the cancel
-    // is not confirmed: BEGIN opened a transaction, so the session is retired
-    // without running the body or any statement on it.
-    const sessions: Array<Array<string>> = []
-    const beginSent = Latch.makeUnsafe()
-    let answerBegin!: () => void
-    let cancels = 0
-    return Effect.gen(function*() {
-      const sql = yield* PgClient.make({
-        username: "test",
-        maxConnections: 1,
-        prepare: false,
-        stream: () => {
-          let statements: Array<string> | undefined
-          const socket = new Duplex({
-            read() {},
-            write(chunk: Buffer, _encoding, callback) {
-              if (statements === undefined && chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
-                cancels++
-                answerBegin()
-                socket.destroy()
-              } else if (statements === undefined) {
-                statements = []
-                sessions.push(statements)
-                queueMicrotask(() => socket.push(ready))
-              } else if (chunk[0] === 0x50) {
-                const statement = ["BEGIN", "ROLLBACK", "SELECT 1"].find((sql) => chunk.includes(sql)) ?? "other"
-                statements.push(statement)
-                if (statement === "BEGIN") {
-                  answerBegin = () => {
-                    answerBegin = () => {}
-                    socket.push(completed("BEGIN", "T"))
-                  }
-                  beginSent.openUnsafe()
-                } else {
-                  queueMicrotask(() => socket.push(completed(statement, "I")))
-                }
-              }
-              callback()
-            }
-          })
-          return socket
-        }
-      })
-
-      let executed = false
-      const transaction = yield* Effect.forkChild(
-        sql.withTransaction(Effect.sync(() => {
-          executed = true
-        })),
-        { startImmediately: true }
-      )
-      yield* beginSent.await
-      // Answer BEGIN in case the interrupt could not cancel it, so the test fails rather than hangs.
-      yield* Effect.forkChild(Effect.delay(Effect.sync(() => answerBegin()), "1 second"))
-      const exit = yield* Effect.andThen(Fiber.interrupt(transaction), Fiber.await(transaction))
-
-      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
-      assert.isFalse(executed)
-      yield* sql`SELECT 1`
-      assert.deepStrictEqual(sessions, [["BEGIN"], ["SELECT 1"]])
-      assert.strictEqual(cancels, 1)
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Reactivity.layer)
-    )
-  })
 })
 
 const readyStream = () => {
@@ -952,24 +881,28 @@ describe("PgPool transport capacity", () => {
 })
 
 describe("PgPool unconfirmed cancellation", () => {
+  const cancelRequestCode = 80_877_102
+
   const withCancelSession = <A, E, R>(
     f: (ctx: {
-      readonly held: PgConnection.PgConnection
+      readonly config: PgPool.Config
+      readonly opened: () => number
       readonly queryStarted: Latch.Latch
       readonly cancelStarted: Latch.Latch
       readonly postStartupWrites: () => number
-      readonly completeUnconfirmed: () => void
+      readonly completeUnconfirmed: (response?: Buffer) => void
     }) => Effect.Effect<A, E, R>
   ) => {
     const queryStarted = Latch.makeUnsafe()
     const cancelStarted = Latch.makeUnsafe()
     const sockets: Array<Duplex> = []
     let session!: Duplex
-    let cancel!: Duplex
+    let cancel: Duplex | undefined
     let postStartupWrites = 0
+    let opened = 0
 
     return Effect.scoped(Effect.gen(function*() {
-      const pool = yield* PgPool.make({
+      const config: PgPool.Config = {
         username: "test",
         maxConnections: 1,
         prepare: false,
@@ -984,6 +917,7 @@ describe("PgPool unconfirmed cancellation", () => {
                   cancel = socket
                   cancelStarted.openUnsafe()
                 } else {
+                  opened++
                   session = socket
                   queueMicrotask(() => socket.push(ready))
                 }
@@ -998,15 +932,16 @@ describe("PgPool unconfirmed cancellation", () => {
           sockets.push(socket)
           return socket
         }
-      })
+      }
       return yield* f({
-        held: yield* pool.get,
+        config,
+        opened: () => opened,
         queryStarted,
         cancelStarted,
         postStartupWrites: () => postStartupWrites,
-        completeUnconfirmed: () => {
-          session.push(emptyQueryResult)
-          cancel.destroy()
+        completeUnconfirmed: (response = emptyQueryResult) => {
+          session.push(response)
+          cancel?.destroy()
         }
       })
     })).pipe(
@@ -1017,14 +952,42 @@ describe("PgPool unconfirmed cancellation", () => {
     )
   }
 
+  it.live("retires a session when BEGIN succeeds despite cancellation", () =>
+    withCancelSession(
+      Effect.fnUntraced(
+        function*({ cancelStarted, completeUnconfirmed, config, opened, postStartupWrites, queryStarted }) {
+          const sql = yield* PgClient.make(config)
+          let executed = false
+          const transaction = yield* Effect.forkChild(sql.withTransaction(Effect.sync(() => {
+            executed = true
+          })))
+          yield* queryStarted.await
+          const interruption = yield* Effect.forkChild(Fiber.interrupt(transaction))
+          // Always unblock BEGIN, even if the driver never sends a cancel.
+          yield* cancelStarted.await.pipe(
+            Effect.timeout("1 second"),
+            Effect.ensuring(Effect.sync(() => completeUnconfirmed(completed("BEGIN", "T"))))
+          )
+          yield* Fiber.join(interruption)
+          const exit = yield* Fiber.await(transaction)
+          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
+          assert.isFalse(executed)
+          assert.strictEqual(postStartupWrites(), 1)
+          yield* sql`SELECT 1`
+          assert.strictEqual(opened(), 2)
+        }
+      )
+    ).pipe(Effect.provide(Reactivity.layer)))
+
   it.live("rejects queued and follow-up queries on a held checkout after an unconfirmed cancel", () =>
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      held,
+      config,
       postStartupWrites,
       queryStarted
     }) {
+      const held = yield* Effect.flatMap(PgPool.make(config), (pool) => pool.get)
       const original = yield* Effect.forkChild(held.query("SELECT 1"))
       yield* queryStarted.await
       const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
@@ -1046,10 +1009,11 @@ describe("PgPool unconfirmed cancellation", () => {
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      held,
+      config,
       postStartupWrites,
       queryStarted
     }) {
+      const held = yield* Effect.flatMap(PgPool.make(config), (pool) => pool.get)
       const sequence = yield* Effect.forkChild(Effect.gen(function*() {
         const first = yield* held.query("SELECT 1")
         const second = yield* Effect.flip(held.query("SELECT 2"))
