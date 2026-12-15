@@ -886,6 +886,7 @@ describe("PgPool unconfirmed cancellation", () => {
   const withCancelSession = <A, E, R>(
     f: (ctx: {
       readonly config: PgPool.Config
+      readonly checkout: Effect.Effect<PgConnection.PgConnection, SqlError, Scope.Scope>
       readonly opened: () => number
       readonly queryStarted: Latch.Latch
       readonly cancelStarted: Latch.Latch
@@ -935,6 +936,7 @@ describe("PgPool unconfirmed cancellation", () => {
       }
       return yield* f({
         config,
+        checkout: Effect.flatMap(PgPool.make(config), (pool) => pool.get),
         opened: () => opened,
         queryStarted,
         cancelStarted,
@@ -983,11 +985,11 @@ describe("PgPool unconfirmed cancellation", () => {
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      config,
+      checkout,
       postStartupWrites,
       queryStarted
     }) {
-      const held = yield* Effect.flatMap(PgPool.make(config), (pool) => pool.get)
+      const held = yield* checkout
       const original = yield* Effect.forkChild(held.query("SELECT 1"))
       yield* queryStarted.await
       const queued = yield* Effect.forkChild(Effect.flip(held.query("SELECT 2")), { startImmediately: true })
@@ -1009,11 +1011,11 @@ describe("PgPool unconfirmed cancellation", () => {
     withCancelSession(Effect.fnUntraced(function*({
       cancelStarted,
       completeUnconfirmed,
-      config,
+      checkout,
       postStartupWrites,
       queryStarted
     }) {
-      const held = yield* Effect.flatMap(PgPool.make(config), (pool) => pool.get)
+      const held = yield* checkout
       const sequence = yield* Effect.forkChild(Effect.gen(function*() {
         const first = yield* held.query("SELECT 1")
         const second = yield* Effect.flip(held.query("SELECT 2"))

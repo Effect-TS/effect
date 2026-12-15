@@ -450,6 +450,9 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
   const savepoint = options.savepoint ?? ((name: string) => `SAVEPOINT ${name}`)
   const releaseSavepoint = options.releaseSavepoint
   const rollback = options.rollback ?? "ROLLBACK"
+  const rollbackWith = typeof rollback === "string"
+    ? (conn: Connection.Connection) => unprepared(conn, rollback)
+    : rollback
   const rollbackSavepoint = options.rollbackSavepoint ?? ((name: string) => `ROLLBACK TO SAVEPOINT ${name}`)
   const transactionAcquirer = options.transactionAcquirer ?? options.acquirer
   const unprepared = (conn: Connection.Connection, sql: string) => conn.executeUnprepared(sql, [], undefined)
@@ -474,11 +477,7 @@ export const make = Effect.fnUntraced(function*(options: SqlClient.MakeOptions) 
       : undefined,
     commit: typeof commit === "string" ? (conn) => control(conn, commit) : commit,
     onCommitFailure: options.onCommitFailure,
-    rollback: typeof rollback === "string"
-      ? (conn) => cleanup(conn, rollback)
-      : isTransaction
-      ? (conn) => isTransaction(conn) ? rollback(conn) : Effect.void
-      : rollback,
+    rollback: (conn) => endedByDatabase(conn) ? Effect.void : rollbackWith(conn),
     rollbackSavepoint: (conn, id) => cleanup(conn, rollbackSavepoint(`effect_sql_${id}`))
   })
 
@@ -855,19 +854,16 @@ export const makeWithTransaction = <I, S>(options: {
               open: true
             }
             let committed = false
+            const rollback = (conn: S) => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
             const start = (conn: S) => {
               if (id > 0) return control("SAVEPOINT", options.savepoint(conn, id))
               const begin = options.begin(conn, fiber.getRef(BeginTransaction))
-              return options.interruptibleBegin === true
-                ? Effect.andThen(
-                  // An interrupt that arrived during acquisition ends the transaction before BEGIN is sent.
-                  restore(Effect.void),
-                  Effect.onInterrupt(
-                    control("BEGIN", restore(begin)),
-                    () => Effect.orDie(control("ROLLBACK", options.rollback(conn)))
-                  )
-                )
-                : control("BEGIN", begin)
+              if (options.interruptibleBegin !== true) return control("BEGIN", begin)
+              return Effect.andThen(
+                // An interrupt that arrived during acquisition ends the transaction before BEGIN is sent.
+                restore(Effect.void),
+                Effect.onInterrupt(control("BEGIN", restore(begin)), () => rollback(conn))
+              )
             }
             const transaction = Effect.flatMap(
               conn,
@@ -917,11 +913,9 @@ export const makeWithTransaction = <I, S>(options: {
                             effect = Effect.void
                           }
                         } else {
-                          effect = Effect.orDie(
-                            id > 0
-                              ? control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id))
-                              : control("ROLLBACK", options.rollback(conn))
-                          )
+                          effect = id > 0
+                            ? Effect.orDie(control("ROLLBACK TO SAVEPOINT", options.rollbackSavepoint(conn, id)))
+                            : rollback(conn)
                         }
                         if (id > 0 && options.releaseSavepoint) {
                           const release = Effect.orDie(control("RELEASE SAVEPOINT", options.releaseSavepoint(conn, id)))
