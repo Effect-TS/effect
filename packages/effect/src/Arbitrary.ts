@@ -11,6 +11,7 @@ import * as Formatter from "./Formatter.ts"
 import { dual } from "./Function.ts"
 import type * as Model from "./internal/arbitrary/model.ts"
 import * as Internal from "./internal/arbitrary/runner.ts"
+import type * as Option from "./Option.ts"
 import type { Pipeable } from "./Pipeable.ts"
 import { hasProperty, type Predicate, type Refinement } from "./Predicate.ts"
 import type * as Schema_ from "./Schema.ts"
@@ -472,7 +473,7 @@ export function formatCheckFailure<A, E>(result: CheckResult<A, E>): string | un
 function formatGenerationDiagnostic(diagnostic: GenerationDiagnostic): string {
   switch (diagnostic._tag) {
     case "InsufficientLength":
-      return `\n\nSequence generation stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. Check generate, requires and minLength.`
+      return `\n\nSequence generation stopped at ${diagnostic.length} element(s) before the minimum of ${diagnostic.minimum}. Check choose, step and minLength.`
     case "UnsupportedPattern":
       return `\n\nPattern unavailable for constructive generation at ${
         diagnostic.path.length === 0 ? "<root>" : Formatter.formatPath(diagnostic.path)
@@ -584,31 +585,57 @@ export function Constant<const A>(value: A): Arbitrary<A> {
 export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary<Array<A>> = Internal.array
 
 /**
- * Generates an array from left to right, choosing each element's Arbitrary from the current state.
+ * Generates an array by drawing decisions and interpreting them from left to right.
  *
  * **Details**
  *
- * Each sequence starts with `initial()`. Returning `undefined` from `generate` ends the sequence.
- * A discarded element discards the sequence. If `requires` rejects 100 consecutive draws at one
- * position, generation stops at the current prefix. The length grows with size, bounded by
- * `minLength` (default zero) and `maxLength`. Sequences shorter than `minLength` are discarded.
+ * Starting from `initial()`, `choose(state, index)` supplies the next decision's Arbitrary or
+ * returns `undefined` to end the sequence. `step(state, decision, index)` returns
+ * `Option.some([element, nextState])` to emit an element or `Option.none()` to retry at the same index.
+ * Both indexes count emitted elements from zero.
  *
- * Shrinking removes blocks and shrinks individual elements. It replays `next` from the initial state,
- * dropping elements rejected by `requires` and stopping at terminal states. Callbacks must be pure
- * and deterministic. Put state-dependent validity checks in `requires` because changing a prefix can
- * invalidate an earlier draw even when `generate` still returns an Arbitrary.
+ * Generation stops after 100 consecutive rejections at one position. A discarded decision or a
+ * sequence shorter than `minLength` discards the entire attempt.
+ *
+ * Shrinking removes blocks of decisions and simplifies individual decisions. It runs `step` again
+ * from the initial state, skipping rejected decisions and rebuilding the output after each edit.
+ *
+ * **Gotchas**
+ *
+ * Callbacks must be pure and deterministic. During shrinking, `choose` only checks for the end of
+ * the sequence. An earlier decision may no longer be drawable in the new state. Interpret it in
+ * that state or reject it in `step`.
+ *
+ * **Example** (Generating a nonnegative walk)
+ *
+ * ```ts import.meta.vitest
+ * import { Arbitrary, Effect, Option, Schema } from "effect"
+ *
+ * const direction = Arbitrary.schema(Schema.Literals([-1, 1]))
+ * const walk = Arbitrary.unfold({
+ *   initial: () => 0,
+ *   choose: () => direction,
+ *   step: (position, delta) => {
+ *     const next = position + delta
+ *     return next < 0 ? Option.none() : Option.some([next, next] as const)
+ *   },
+ *   minLength: 1
+ * })
+ *
+ * const [positions] = await Effect.runPromise(Arbitrary.sampleEffect(walk, { count: 1, seed: 42 }))
+ * positions[0] // => 1
+ * ```
  *
  * @see {@link array} for independent elements
  * @stability unstable
  * @category constructors
  * @since 4.3.0
  */
-export const unfold: <S, A>(
+export const unfold: <S, D, A>(
   options: ArrayOptions & {
     readonly initial: () => S
-    readonly generate: (state: S, index: number) => Arbitrary<A> | undefined
-    readonly next: (state: S, value: A) => S
-    readonly requires?: ((state: S, value: A) => boolean) | undefined
+    readonly choose: (state: S, index: number) => Arbitrary<D> | undefined
+    readonly step: (state: S, decision: D, index: number) => Option.Option<readonly [A, S]>
   }
 ) => Arbitrary<Array<A>> = Internal.unfold
 

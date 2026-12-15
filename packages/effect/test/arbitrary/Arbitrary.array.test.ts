@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Result, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
 
 describe("Arbitrary array shrinking", () => {
@@ -214,7 +214,12 @@ describe("Arbitrary array shrinking", () => {
       for (
         const sequence of [
           Arbitrary.array(chain, bounds),
-          Arbitrary.unfold({ ...bounds, initial: () => 0, generate: () => chain, next: (n) => n + 1 })
+          Arbitrary.unfold({
+            ...bounds,
+            initial: () => 0,
+            choose: () => chain,
+            step: (n, item) => Option.some([item, n + 1] as const)
+          })
         ]
       ) {
         const values = yield* Arbitrary.sampleEffect(Arbitrary.all([sequence, chain]), {

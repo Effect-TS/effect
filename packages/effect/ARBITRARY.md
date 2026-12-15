@@ -677,30 +677,41 @@ history that clearly shows which state change the implementation handled incorre
 
 ### Generating dependent sequences
 
-Use `Arbitrary.unfold` when the current state determines which element can come next.
-For example, generate a walk that stays at or above zero.
+Use `Arbitrary.unfold` when each output depends on earlier choices. For example, generate the
+positions of a walk that starts at zero and never goes below zero. The decisions are directions,
+and the outputs are positions.
 
 ```ts
-import { Arbitrary, Schema } from "effect"
+import { Arbitrary, Option, Schema } from "effect"
 
 const direction = Arbitrary.schema(Schema.Literals([-1, 1]))
 const walk = Arbitrary.unfold({
   initial: () => 0,
-  generate: (position) => position === 0 ? Arbitrary.Constant(1) : direction,
-  next: (position, delta) => position + delta,
-  requires: (position, delta) => position + delta >= 0,
+  choose: () => direction,
+  step: (position, delta) => {
+    const next = position + delta
+    return next < 0 ? Option.none() : Option.some([next, next] as const)
+  },
   minLength: 1,
   maxLength: 50
 })
 ```
 
-Shrinking removes blocks and simplifies individual elements. After each edit the generator walks
-the remaining sequence from the beginning. The `requires` predicate above drops any downward step
-that would now cross zero. Returning `undefined` from `generate` ends the walk.
+`choose(state, index)` can select an Arbitrary based on the current state or end the sequence by
+returning `undefined`. Both callbacks receive the number of elements emitted so far. `step` returns
+`Option.some([element, nextState])` to accept a decision. During generation, `Option.none()` retries
+the same position. After 100 consecutive rejections the sequence ends. A discarded draw or a sequence
+shorter than `minLength` discards the entire attempt. On exhaustion, `InsufficientLength` reports
+the longest prefix reached for each minimum.
 
-If `requires` rejects 100 consecutive draws at one position, the sequence ends there. A discarded
-element or a sequence shorter than `minLength` discards the entire attempt. When the minimum is
-unreachable, `InsufficientLength` reports the longest prefix reached.
+Shrinking edits decisions and rebuilds the outputs. For example, the directions `[1, -1, 1]` produce
+positions `[1, 0, 1]`. Removing the first direction leaves `[-1, 1]`. At zero, `step` skips the
+downward move and the remaining move produces `[1]`.
+
+During shrinking, `choose` checks only whether the sequence has ended. A retained decision may come
+from an earlier state. For example, choosing an existing key during generation cannot guarantee that
+the key still exists after a deletion. Check membership in `step` and return `Option.none()` to skip
+a missing key, or derive the key from a decision that can be interpreted in either state.
 
 ## Replaying a Failure
 

@@ -1,13 +1,13 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Effect, Schema } from "effect"
+import { Arbitrary, Effect, Option, Schema } from "effect"
 
 describe("Arbitrary.unfold", () => {
   it.effect("generates left to right, stops at a terminal state and honors minimum length at size zero", () =>
     Effect.gen(function*() {
       const countdown = Arbitrary.unfold({
         initial: () => 3,
-        generate: (n) => n === 0 ? undefined : Arbitrary.Constant(n),
-        next: (n) => n - 1,
+        choose: (n) => n === 0 ? undefined : Arbitrary.Constant(1),
+        step: (n, delta) => Option.some([n, n - delta] as const),
         minLength: 3
       })
       for (const size of [0, 30]) {
@@ -20,9 +20,9 @@ describe("Arbitrary.unfold", () => {
     Effect.gen(function*() {
       const input = Arbitrary.unfold({
         initial: () => false,
-        generate: (_, index) => Arbitrary.Constant(["open", "read", "fail"][index]),
-        next: (open, step) => open || step === "open",
-        requires: (open, step) => step !== "read" || open,
+        choose: (_, index) => Arbitrary.Constant(["open", "read", "fail"][index]),
+        step: (open, action) =>
+          action === "read" && !open ? Option.none() : Option.some([action, open || action === "open"] as const),
         maxLength: 3
       })
       const check = (steps: ReadonlyArray<string>) => {
@@ -37,16 +37,78 @@ describe("Arbitrary.unfold", () => {
       assert.deepStrictEqual(replay, { ...result, runs: 1, discards: 0 })
     }))
 
+  it.effect("recomputes outputs and indexes after deleting decisions", () =>
+    Effect.gen(function*() {
+      const counter = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (_, index) => Arbitrary.Constant(index),
+        step: (n, original, index) => Option.some([{ original, n, index }, n + 1] as const)
+      })
+      const result = yield* Arbitrary.checkEffect(counter, (xs) => !xs.some(({ original }) => original === 3), {
+        seed: 1
+      })
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.deepStrictEqual(result.shrunkInput, [{ original: 3, n: 0, index: 0 }])
+    }))
+
+  it.effect("rebuilds dependent outputs after shrinking a decision and on replay", () =>
+    Effect.gen(function*() {
+      const first = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })))
+      const copy = Arbitrary.Constant(0)
+      const pair = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (_, index) => index === 0 ? first : copy,
+        step: (previous, decision, index) => {
+          const value = index === 0 ? decision : previous
+          return Option.some([value, value] as const)
+        },
+        minLength: 2,
+        maxLength: 2
+      })
+      const check = ([a, b]: Array<number>) => {
+        assert.strictEqual(a, b)
+        return a < 5
+      }
+      const result = yield* Arbitrary.checkEffect(pair, check, { seed: 7 })
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.isAbove(result.initialInput[0], 5)
+      assert.deepStrictEqual(result.shrunkInput, [5, 5])
+      const replay = yield* Arbitrary.checkEffect(pair, check, { replay: result.replay })
+      assert.deepStrictEqual(replay, { ...result, runs: 1, discards: 0 })
+    }))
+
+  it.effect("retries earlier shrinks when simplifying a decision drops a later step", () =>
+    Effect.gen(function*() {
+      const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
+      const tail = Arbitrary.Constant(2)
+      const input = Arbitrary.unfold({
+        initial: () => 0,
+        choose: (_, index) => index === 2 ? tail : bit,
+        step: (previous, n) => n === 2 && previous === 0 ? Option.none() : Option.some([n, n] as const),
+        minLength: 2,
+        maxLength: 3
+      })
+      // The first bit can only shrink after the second bit shrinks and removes the tail.
+      const check = (xs: Array<number>) => xs.length === 3 ? xs[0] === 0 : xs[1] !== 0
+      const result = yield* Arbitrary.checkEffect(input, check, { seed: 19, size: 3, runs: 1 })
+      assert.strictEqual(result._tag, "Falsified")
+      if (result._tag !== "Falsified") return
+      assert.deepStrictEqual(result.initialInput, [1, 1, 2])
+      assert.deepStrictEqual(result.shrunkInput, [0, 0])
+      assert.deepStrictEqual(yield* Arbitrary.checkEffect(input, check, { replay: result.replay }), result)
+    }))
+
   it.effect("rechecks dependent arguments even when length cannot shrink", () =>
     Effect.gen(function*() {
       const input = Arbitrary.unfold({
         initial: () => 0,
-        generate: (_, index) =>
+        choose: (_, index) =>
           index === 0
             ? Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 10 })), { shrink: () => [2] })
             : Arbitrary.Constant(4),
-        next: (_, n) => n,
-        requires: (previous, n) => previous === 0 || n <= previous,
+        step: (previous, n) => previous === 0 || n <= previous ? Option.some([n, n] as const) : Option.none(),
         minLength: 2,
         maxLength: 2
       })
@@ -61,9 +123,8 @@ describe("Arbitrary.unfold", () => {
     Effect.gen(function*() {
       const input = Arbitrary.unfold({
         initial: () => 0,
-        generate: (n) => n === 0 ? Arbitrary.schema(Schema.Boolean) : Arbitrary.Constant(false),
-        requires: (n) => n < 2,
-        next: (_, extend) => extend ? 1 : 2,
+        choose: (n) => n === 0 ? Arbitrary.schema(Schema.Boolean) : Arbitrary.Constant(false),
+        step: (n, extend) => n < 2 ? Option.some([extend, extend ? 1 : 2] as const) : Option.none(),
         minLength: 3
       })
       const result = yield* Arbitrary.checkEffect(input, () => true, { maxDiscards: 8, seed: 42 })
@@ -80,18 +141,17 @@ describe("Arbitrary.unfold", () => {
       let draws = 0
       const inner = Arbitrary.unfold({
         initial: () => 0,
-        generate: () => Arbitrary.Constant(0),
-        requires: () => {
+        choose: () => Arbitrary.Constant(0),
+        step: () => {
           draws++
-          return false
+          return Option.none()
         },
-        next: (n) => n,
         minLength: 1
       })
       const outer = Arbitrary.unfold({
         initial: () => 0,
-        generate: () => inner,
-        next: (n) => n,
+        choose: () => inner,
+        step: (n, inner) => Option.some([inner, n] as const),
         minLength: 1
       })
       const result = yield* Arbitrary.checkEffect(outer, () => true, { maxDiscards: 0, seed: 42 })
@@ -103,8 +163,8 @@ describe("Arbitrary.unfold", () => {
     assert.throws(() =>
       Arbitrary.unfold({
         initial: () => 0,
-        generate: () => Arbitrary.Constant(0),
-        next: (state) => state,
+        choose: () => Arbitrary.Constant(0),
+        step: (state, n) => Option.some([n, state] as const),
         minLength: 2,
         maxLength: 1
       }), RangeError)

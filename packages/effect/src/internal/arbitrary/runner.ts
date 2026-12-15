@@ -331,74 +331,80 @@ export function array<A>(item: Arbitrary<A>, options?: ArrayOptions): Arbitrary<
 }
 
 /** @internal */
-export function unfold<S, A>(
-  options: Parameters<typeof unfoldArbitrary<S, A>>[0]
+export function unfold<S, D, A>(
+  options: Parameters<typeof unfoldArbitrary<S, D, A>>[0]
 ): Arbitrary<Array<A>> {
-  const { initial, generate, next, requires } = options
+  const { initial, choose, step } = options
   const { minimum, maximum } = lengthBounds("unfold", options)
 
-  const shrink = (items: ReadonlyArray<Model.Retained<A>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
+  const shrink = (items: ReadonlyArray<Model.Retained<D>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
     Effect.map(Arrays.edits(items, minimum, start), (edit) => {
       if (edit._tag === "Discarded") return edit
-      // Shrink the surviving elements so later edits cannot bring back an invalid step.
-      const valid: Array<Model.Retained<A>> = []
+      // Keep only accepted decisions so a later edit cannot resurrect a skipped step.
+      const kept: Array<Model.Retained<D>> = []
+      const values: Array<A> = []
       let current = initial()
       for (const item of edit.children) {
-        if (generate(current, valid.length) === undefined) break
-        if (requires !== undefined && !requires(current, item.value)) continue
-        valid.push(item)
-        current = next(current, item.value)
+        if (choose(current, values.length) === undefined) break
+        const result = step(current, item.value, values.length)
+        if (Option.isNone(result)) continue
+        kept.push(item)
+        values.push(result.value[0])
+        current = result.value[1]
       }
-      if (valid.length < minimum) return Model.discarded
-      return Model.makeSample(valid.map((item) => item.value), shrink(valid, edit.elementStart))
+      if (values.length < minimum) return Model.discarded
+      // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
+      return Model.makeSample(values, shrink(kept, kept.length < edit.children.length ? 0 : edit.elementStart))
     })
 
   return make(Model.makeGenerator(
     0,
     Effect.fnUntraced(function*(state: Model.GenerationState) {
       const length = Model.randomLength(state, minimum, Math.min(maximum, Math.max(minimum, state.size)))
-      const items: Array<Model.Sample<A>> = []
+      const decisions: Array<Model.Sample<D>> = []
+      const values: Array<A> = []
       let current = initial()
       for (let index = 0; index < length; index++) {
-        const element = generate(current, index)
-        if (element === undefined) break
-        const child = element.gen
+        const choice = choose(current, index)
+        if (choice === undefined) break
+        const child = choice.gen
         const residual = state.budget.remaining
         for (let retry = 0; retry < 100; retry++) {
           const childState = makeGenerationState(state, state.random, residual + child.minCost)
           const attempt = yield* Model.toEffectGeneration(child.generate(childState))
           if (attempt._tag === "Discarded") return attempt
-          if (requires !== undefined && !requires(current, attempt.value)) continue
+          const result = step(current, attempt.value, index)
+          if (Option.isNone(result)) continue
           state.budget.remaining = Math.min(residual, childState.budget.remaining)
-          items.push(attempt)
-          current = next(current, attempt.value)
+          if (state.shrinks) decisions.push(attempt)
+          values.push(result.value[0])
+          current = result.value[1]
           break
         }
-        if (items.length === index) break
+        if (values.length === index) break
       }
-      if (items.length < minimum) {
+      if (values.length < minimum) {
         if (state.diagnostics !== undefined) {
           const index = state.diagnostics.findIndex((d) => d._tag === "InsufficientLength" && d.minimum === minimum)
           const diagnostic = {
             _tag: "InsufficientLength" as const,
             path: state.diagnosticPath,
             minimum,
-            length: items.length
+            length: values.length
           }
           if (index === -1) state.diagnostics.push(diagnostic)
           else {
             const previous = state.diagnostics[index]
-            if (previous._tag === "InsufficientLength" && previous.length < items.length) {
+            if (previous._tag === "InsufficientLength" && previous.length < values.length) {
               state.diagnostics[index] = diagnostic
             }
           }
         }
         return Model.discarded
       }
-      const value = items.map((item) => item.value)
       return state.shrinks
-        ? Model.makeSampleWithLazyShrinks(value, () => shrink(items.map(Model.retain)))
-        : Model.makeSample(value)
+        ? Model.makeSampleWithLazyShrinks(values, () => shrink(decisions.map(Model.retain)))
+        : Model.makeSample(values)
     })
   ))
 }
