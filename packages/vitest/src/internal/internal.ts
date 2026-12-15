@@ -43,11 +43,34 @@ const runPromise = <E, A>(
     { signal: ctx?.signal }
   )
 
-const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
+// Rejects with the pretty errors themselves, an `AggregateError` when there are
+// several, so that Vitest reports each failure of the cause rather than only
+// the one `Cause.squash` selects.
+const failureOf = (cause: Cause.Cause<unknown>): unknown => {
+  const errors = Cause.prettyErrors(cause)
+  return errors.length > 1 ? new AggregateError(errors) : errors[0] ?? Cause.squash(cause)
+}
+
+const settleOnAbort = <A>(
+  ctx: Vitest.TestContext,
+  promise: Promise<A>,
+  exit?: Promise<Exit.Exit<A, unknown>>
+) => {
   // Vitest stops awaiting the promise once the signal aborts (timeout or
-  // cancellation), so only then add a hook that waits for the finalizers.
-  // Registering it unconditionally would change the teardown of every test.
-  const onAbort = () => ctx.onTestFinished(() => promise.then(constVoid, constVoid))
+  // cancellation), so only then add a hook that waits for the finalizers and
+  // reports a failure raised while the test was being interrupted, such as a
+  // finalizer defect. Registering it unconditionally would change the teardown
+  // of every test.
+  const onAbort = () =>
+    ctx.onTestFinished(() =>
+      exit === undefined
+        ? promise.then(constVoid, constVoid)
+        : exit.then((exit) => {
+          if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+            return Promise.reject(failureOf(exit.cause))
+          }
+        })
+    )
   ctx.signal.addEventListener("abort", onAbort, { once: true })
   const cleanup = () => ctx.signal.removeEventListener("abort", onAbort)
   promise.then(cleanup, cleanup)
@@ -58,8 +81,11 @@ const settleOnAbort = <A>(ctx: Vitest.TestContext, promise: Promise<A>) => {
 
 /** @internal */
 const runTest = (ctx?: Vitest.TestContext) => <E, A>(effect: Effect.Effect<A, E>) => {
-  const promise = runPromise(effect, ctx)
-  return ctx ? settleOnAbort(ctx, promise) : promise
+  // The fiber is interrupted as soon as the signal aborts and its exit carries
+  // every failure, including those of finalizers that run during the interrupt.
+  const exit = Effect.runPromiseExit(effect, { signal: ctx?.signal })
+  const promise = exit.then((exit) => Exit.isSuccess(exit) ? exit.value : Promise.reject(failureOf(exit.cause)))
+  return ctx ? settleOnAbort(ctx, promise, exit) : promise
 }
 
 /** @internal */
