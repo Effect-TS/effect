@@ -677,9 +677,8 @@ history that clearly shows which state change the implementation handled incorre
 
 ### Generating dependent sequences
 
-Use `Arbitrary.unfold` when each output depends on earlier choices. For example, generate the
-positions of a walk that starts at zero and never goes below zero. The decisions are directions,
-and the outputs are positions.
+Use `Arbitrary.unfold` when each element depends on state from earlier elements. Here, the decisions
+are directions and the emitted values are positions on a nonnegative walk:
 
 ```ts
 import { Arbitrary, Option, Schema } from "effect"
@@ -697,22 +696,16 @@ const walk = Arbitrary.unfold({
 })
 ```
 
-`choose(state, index)` can select an Arbitrary based on the current state or end the sequence by
-returning `undefined`. Both callbacks receive the number of elements emitted so far. `step` returns
-`Option.some([element, nextState])` to accept a decision. During generation, `Option.none()` retries
-the same position. After 100 consecutive rejections the sequence ends. A discarded draw or a sequence
-shorter than `minLength` discards the entire attempt. On exhaustion, `InsufficientLength` reports
-the longest prefix reached for each minimum at each location in `Arbitrary.all`. Record keys and
-tuple indexes identify the sequence in the failure message.
+`choose(state, index)` returns the next decision `Arbitrary` or `undefined` to stop, and
+`step(state, decision, index)` returns `Option.some([element, nextState])` or `Option.none()` to
+retry the same position (stopping after 100 consecutive rejections). A discarded draw or a sequence
+shorter than `minLength` discards the attempt; on exhaustion, `InsufficientLength` reports the
+longest prefix reached per `Arbitrary.all` location.
 
-Shrinking edits decisions and rebuilds the outputs. For example, the directions `[1, -1, 1]` produce
-positions `[1, 0, 1]`. Removing the first direction leaves `[-1, 1]`. At zero, `step` skips the
-downward move and the remaining move produces `[1]`.
-
-During shrinking, `choose` checks only whether the sequence has ended. A retained decision may come
-from an earlier state. For example, choosing an existing key during generation cannot guarantee that
-the key still exists after a deletion. Check membership in `step` and return `Option.none()` to skip
-a missing key, or derive the key from a decision that can be interpreted in either state.
+Shrinking deletes and simplifies decisions, then replays them from `initial()`, skipping rejected
+steps—for example, removing the first direction from `[1, -1, 1]` skips `-1` at zero and yields
+`[1]`. Because `choose` is only checked for `undefined` during shrinking, validate state-dependent
+decisions in `step` (returning `Option.none()` when invalid).
 
 ## Replaying a Failure
 

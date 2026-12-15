@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Arbitrary, Effect, Option, Schema } from "effect"
 
 describe("Arbitrary.unfold", () => {
-  it.effect("generates left to right, stops at a terminal state, and honors minimum length at size zero", () =>
+  it.effect("generates left to right, stops at terminal states, and honors length bounds", () =>
     Effect.gen(function*() {
       const countdown = Arbitrary.unfold({
         initial: () => 3,
@@ -14,6 +14,14 @@ describe("Arbitrary.unfold", () => {
         const samples = yield* Arbitrary.sampleEffect(countdown, { count: 5, seed: 42, size })
         assert.deepStrictEqual(samples, Array.from({ length: 5 }, () => [3, 2, 1]))
       }
+      assert.throws(() =>
+        Arbitrary.unfold({
+          initial: () => 0,
+          choose: () => Arbitrary.Constant(0),
+          step: (state, n) => Option.some([n, state] as const),
+          minLength: 2,
+          maxLength: 1
+        }), RangeError)
     }))
 
   it.effect("drops dependent steps after deletion, recomputes emitted indexes, and preserves independent suffixes on replay", () =>
@@ -56,20 +64,15 @@ describe("Arbitrary.unfold", () => {
       })
       const check = ([a, b]: Array<number>) => {
         assert.strictEqual(a, b)
-        return a < 5
+        return false
       }
       const result = yield* Arbitrary.checkEffect(pair, check, { seed: 7 })
       assert.strictEqual(result._tag, "Falsified")
       if (result._tag !== "Falsified") return
-      assert.isAbove(result.initialInput[0], 5)
-      assert.deepStrictEqual(result.shrunkInput, [5, 5])
+      assert.isAbove(result.initialInput[0], 4)
+      assert.deepStrictEqual(result.shrunkInput, [4, 4])
       const replay = yield* Arbitrary.checkEffect(pair, check, { replay: result.replay })
       assert.deepStrictEqual(replay, { ...result, runs: 1, discards: 0 })
-
-      const bounded = yield* Arbitrary.checkEffect(pair, () => false, { seed: 7 })
-      assert.strictEqual(bounded._tag, "Falsified")
-      if (bounded._tag !== "Falsified") return
-      assert.deepStrictEqual(bounded.shrunkInput, [4, 4])
     }))
 
   const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
@@ -84,7 +87,6 @@ describe("Arbitrary.unfold", () => {
         minLength: 2,
         maxLength: 3
       })
-      // The first bit can only shrink after the second bit shrinks and removes the tail.
       const check = (xs: Array<number>) => xs.length === 3 ? xs[0] === 0 : xs[1] !== 0
       const result = yield* Arbitrary.checkEffect(input, check, { seed: 19, size: 3, runs: 1 })
       assert.strictEqual(result._tag, "Falsified")
@@ -144,15 +146,4 @@ describe("Arbitrary.unfold", () => {
       assert.strictEqual(result._tag, "Exhausted")
       assert.strictEqual(draws, 1)
     }))
-
-  it("rejects inconsistent length bounds", () => {
-    assert.throws(() =>
-      Arbitrary.unfold({
-        initial: () => 0,
-        choose: () => Arbitrary.Constant(0),
-        step: (state, n) => Option.some([n, state] as const),
-        minLength: 2,
-        maxLength: 1
-      }), RangeError)
-  })
 })

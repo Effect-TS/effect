@@ -412,7 +412,6 @@ export function unfold<S, C extends Arbitrary<any>, A>(
         if (attempt === undefined) {
           child ??= choose(current, values.length)?.gen
           if (child === undefined) break
-          // Rejected draws leave the parent budget untouched.
           childState.budget.remaining = state.budget.remaining + child.minCost
           const generated = child.generate(childState)
           if (!Model.isAttempt(generated)) return Model.flatMapGeneration(generated, loop)

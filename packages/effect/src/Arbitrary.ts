@@ -142,9 +142,8 @@ export interface SampleOptions {
 export type GenerationDiagnostic = UnsupportedPatternDiagnostic | InsufficientLengthDiagnostic
 
 /**
- * Describes an {@link unfold} sequence that ended before reaching its required minimum length.
- * `path` contains the enclosing {@link all} keys and indexes. `length` is the longest prefix
- * reached for this path and minimum across discarded attempts.
+ * Describes an {@link unfold} sequence that stopped before reaching `minLength`, reporting the
+ * longest prefix reached at each enclosing {@link all} `path`.
  *
  * @stability unstable
  * @category models
@@ -589,27 +588,22 @@ export function Constant<const A>(value: A): Arbitrary<A> {
 export const array: <A>(item: Arbitrary<A>, options?: ArrayOptions) => Arbitrary<Array<A>> = Internal.array
 
 /**
- * Generates an array by drawing decisions and interpreting them from left to right.
+ * Generates an array by drawing decisions and folding them left to right.
  *
  * **Details**
  *
- * Starting from `initial()`, `choose(state, index)` supplies the next decision's Arbitrary or
- * returns `undefined` to end the sequence. `step(state, decision, index)` returns
- * `Option.some([element, nextState])` to emit an element or `Option.none()` to retry at the same index.
- * Both indexes count emitted elements from zero.
+ * Starting from `initial()`, `choose(state, index)` returns the next decision `Arbitrary` or
+ * `undefined` to stop, and `step(state, decision, index)` returns `Option.some([element, nextState])`
+ * or `Option.none()` to retry at the same emitted `index` (up to 100 consecutive rejections). A
+ * discarded draw or a sequence shorter than `minLength` discards the attempt.
  *
- * Generation stops after 100 consecutive rejections at one position. A discarded decision or a
- * sequence shorter than `minLength` discards the entire attempt.
- *
- * Shrinking removes blocks of decisions and simplifies individual decisions. It runs `step` again
- * from the initial state, skipping rejected decisions and rebuilding the output after each edit.
+ * Shrinking edits decisions and replays `step` from `initial()`, skipping rejected decisions.
  *
  * **Gotchas**
  *
- * Callbacks must be pure and deterministic. During shrinking, `choose` only checks for the end of
- * the sequence. An earlier decision may no longer be drawable in the new state. Interpret it in
- * that state or reject it in `step`. Otherwise, shrinking can report a sequence that generation
- * could never produce. Hoist reusable Arbitraries out of `choose` to avoid rebuilding them on every edit.
+ * Callbacks must be pure and deterministic. During shrinking, `choose` is only checked for
+ * `undefined`; enforce state-dependent validity in `step` so retained decisions from earlier states
+ * are reinterpreted or skipped. Hoist reusable Arbitraries out of `choose`.
  *
  * **Example** (Generating a nonnegative walk)
  *
