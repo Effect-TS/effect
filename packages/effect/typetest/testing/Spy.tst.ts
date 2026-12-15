@@ -40,6 +40,7 @@ describe("Spy", () => {
 
   it("infers predicate inputs and returns records without requiring the observed service", () => {
     const read: Effect.Effect<number, string, Store> = Effect.fail("missing")
+    expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
     expect(Spy.awaitCalls(add, 2)).type.toBe<Effect.Effect<void>>()
     expect(Spy.awaitCall(add, ([n, s]) => n === s.length)).type.toBe<
       Effect.Effect<Spy.Call<readonly [a: number, b: string], number>>
@@ -47,7 +48,16 @@ describe("Spy", () => {
     expect(Spy.awaitRuns(read, 1)).type.toBe<Effect.Effect<void>>()
     expect(Spy.awaitExit(read, Exit.isFailure)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
     expect(read.pipe(Spy.awaitExit(Exit.isSuccess))).type.toBe<Effect.Effect<Exit.Success<number, string>>>()
-    expect(read.pipe(Spy.awaitExit(() => true))).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
+    const nextExit = Spy.awaitExit(() => true)
+    expect(nextExit(read)).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
+    expect(nextExit(Spy.effect(Effect.succeed(1)))).type.toBe<Effect.Effect<Exit.Exit<number, never>>>()
+    const numeric = Spy.awaitExit((exit: Exit.Exit<number, string>) => Exit.isSuccess(exit) && exit.value > 0)
+    expect(numeric).type.not.toBeCallableWith(Effect.succeed("invalid"))
+    expect(numeric).type.not.toBeCallableWith(Effect.fail(42))
+    expect(read.pipe(Spy.awaitExit((exit) => {
+      expect(exit).type.toBe<Exit.Exit<number, string>>()
+      return true
+    }))).type.toBe<Effect.Effect<Exit.Exit<number, string>>>()
     const waitForFailure = Spy.awaitExit(Exit.isFailure)
     expect(waitForFailure(read)).type.toBe<Effect.Effect<Exit.Failure<number, string>>>()
     expect(read.pipe(Spy.awaitRuns(1))).type.toBe<Effect.Effect<void>>()
@@ -58,35 +68,19 @@ describe("Spy", () => {
     expect(Spy.awaitCalls).type.not.toBeCallableWith(read, 1)
   })
 
-  it("preserves argument refinements and return types in both forms", () => {
+  it("infers matcher inputs from the spy and narrows matching arguments", () => {
     const isFirst = (args: readonly [number, string]): args is readonly [1, string] => args[0] === 1
-    const waitForFirst = Spy.awaitCall(isFirst)
-    expect(waitForFirst(add)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
     expect(Spy.awaitCall(add, isFirst)).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
-    expect(pipe(add, Spy.awaitCall(isFirst))).type.toBe<Effect.Effect<Spy.Call<readonly [1, string], number>>>()
-    expect(pipe(
-      add,
-      Spy.awaitCall(([n, s]) => {
-        expect(n).type.toBe<number>()
-        expect(s).type.toBe<string>()
-        return n === s.length
-      })
-    )).type.toBe<
-      Effect.Effect<Spy.Call<readonly [number, string], number>>
-    >()
-    expect(pipe(add, Spy.awaitCalls(2))).type.toBe<Effect.Effect<void>>()
-  })
-
-  it("requires curried matchers to accept every argument tuple of the spy", () => {
-    const next = Spy.awaitCall(() => true)
-    expect(next(Spy.make<[number]>())).type.toBe<Effect.Effect<Spy.Call<readonly [number], void>>>()
     const send = Spy.make<[value: number | string]>()
-    const text = Spy.awaitCall(([s]: readonly [string]) => s.trim() === "")
-    expect(text).type.not.toBeCallableWith(send)
-    const empty = Spy.awaitCall((args: readonly [string]): args is readonly [""] => args[0].trim() === "")
-    expect(empty).type.not.toBeCallableWith(send)
-    const either = Spy.awaitCall(([value]: readonly [number | string]) => value === 1)
-    expect(either(Spy.make<[number]>())).type.toBe<Effect.Effect<Spy.Call<readonly [number], void>>>()
+    const text = ([s]: readonly [string]) => s.trim() === ""
+    const empty = (args: readonly [string]): args is readonly [""] => args[0].trim() === ""
+    expect(Spy.awaitCall).type.not.toBeCallableWith(text)
+    expect(Spy.awaitCall).type.not.toBeCallableWith(send, text)
+    expect(Spy.awaitCall).type.not.toBeCallableWith(send, empty)
+    expect(Spy.awaitCall(send, ([value]) => {
+      expect(value).type.toBe<number | string>()
+      return value === 1
+    })).type.toBe<Effect.Effect<Spy.Call<readonly [value: number | string], void>>>()
   })
 
   it("rejects constructors and mismatched history readers", () => {

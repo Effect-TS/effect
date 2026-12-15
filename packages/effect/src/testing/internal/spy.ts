@@ -88,6 +88,7 @@ export class History<A extends object> {
       waiters.add(waiter)
       waiter.drain()
       return Effect.sync(() => {
+        pending.clear()
         waiters.delete(waiter)
       })
     })

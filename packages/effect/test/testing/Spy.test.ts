@@ -108,11 +108,11 @@ describe("Spy", () => {
       assert.strictEqual(yield* Fiber.join(second), Spy.calls(send)[1])
     }))
 
-  it.effect("composes pipeable waits with timeout and releases the listener", () =>
+  it.effect("releases the listener on timeout and replays calls on the next wait", () =>
     Effect.gen(function*() {
       const send = Spy.make<[string]>()
       const ready = Spy.make(([status]: readonly [string]) => status === "ready")
-      const wait = pipe(send, Spy.awaitCall(ready), Effect.timeoutOption("1 second"))
+      const wait = Spy.awaitCall(send, ready).pipe(Effect.timeoutOption("1 second"))
       const fiber = yield* Effect.forkChild(wait, { startImmediately: true })
       send("starting")
       yield* TestClock.adjust("1 second")
@@ -132,6 +132,24 @@ describe("Spy", () => {
       yield* Fiber.interrupt(waiter)
       send(2)
       assert.lengthOf(Spy.calls(matches), 1)
+    }))
+
+  it.effect("discards queued calls when a predicate interrupts its waiter", () =>
+    Effect.gen(function*() {
+      const send = Spy.make<[number]>()
+      const seen: Array<number> = []
+      const wait = Spy.awaitCall(send, ([n]) => {
+        seen.push(n)
+        if (n === 1) {
+          send(2)
+          waiter.interruptUnsafe()
+        }
+        return false
+      })
+      const waiter = yield* Effect.forkChild(wait, { startImmediately: true })
+      send(1)
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
+      assert.deepStrictEqual(seen, [1])
     }))
 
   it.effect("isolates predicate defects from the caller and other waiters", () =>
@@ -364,15 +382,21 @@ describe("Spy", () => {
       assert.deepStrictEqual(call.result, Result.fail(boom))
     }))
 
-  it("records and rethrows the original error", () => {
-    const boom = new Error("boom")
+  it("records and rethrows a non-Error value by identity", () => {
+    const thrown = { reason: "busy" }
     const fail = Spy.make(() => {
-      throw boom
+      throw thrown
     })
-    assert.throws(fail, boom)
+    try {
+      fail()
+      assert.fail("Expected the spy to throw")
+    } catch (error) {
+      assert.strictEqual(error, thrown)
+    }
     const result = Spy.calls(fail)[0].result
     assert.isDefined(result)
-    assert.deepStrictEqual(result, Result.fail(boom))
+    assert(Result.isFailure(result))
+    assert.strictEqual(result.failure, thrown)
   })
 
   it("exposes an unfinished call during execution", () => {

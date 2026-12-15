@@ -8,6 +8,11 @@
  * Waits include existing records and can be interrupted or bounded
  * with `Effect.timeout`. Use {@link clear} to start a fresh history.
  *
+ * **Gotchas**
+ *
+ * Waits validate their inputs when run. They die with a `TypeError` for a
+ * missing or incompatible spy, or a `RangeError` for an invalid count.
+ *
  * @stability unstable
  * @since 4.2.2
  */
@@ -50,11 +55,6 @@ const callHistory = new WeakMap<object, History<Call<any, unknown>>>()
 const runHistory = new WeakMap<object, History<Run<unknown, unknown>>>()
 
 type Fn = (...args: Array<any>) => any
-
-// A standalone matcher must accept every tuple the observed function can receive.
-type MatchedFunction<F extends Fn, Args extends ReadonlyArray<unknown>> =
-  & F
-  & (Readonly<Parameters<F>> extends Readonly<Args> ? unknown : never)
 
 const getHistory = <A extends object>(history: History<A> | undefined, message: string): History<A> => {
   if (history === undefined) throw new TypeError(message)
@@ -180,6 +180,10 @@ export const calls = <Args extends ReadonlyArray<unknown>, A>(
  * Returns a snapshot of the frozen argument tuples in invocation order. Throws a
  * `TypeError` if the function is not a function spy.
  *
+ * **Gotchas**
+ *
+ * As with {@link calls}, the inferred tuple reflects only the last overload.
+ *
  * @see {@link calls}
  * @stability unstable
  * @category getters
@@ -278,6 +282,11 @@ export const awaitCalls: {
  * predicate can finish before its arguments are checked. If a predicate
  * throws, the waiting fiber dies and the observed call proceeds normally.
  *
+ * **Gotchas**
+ *
+ * For overloaded functions, TypeScript infers the last overload's argument
+ * tuple. The predicate must handle calls through every overload.
+ *
  * **Example** (Waiting for a ready notification)
  *
  * ```ts import.meta.vitest
@@ -300,32 +309,18 @@ export const awaitCalls: {
  * @since 4.2.2
  */
 export const awaitCall: {
-  <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
-    refinement: Predicate.Refinement<Readonly<NoInfer<Args>>, B>
-  ): <A>(spy: (...args: Args) => A) => Effect.Effect<Call<B, A>>
-  <Args extends ReadonlyArray<unknown>>(
-    predicate: Predicate.Predicate<Readonly<NoInfer<Args>>>
-  ): ReadonlyArray<unknown> extends Args
-    ? <F extends Fn>(spy: F) => Effect.Effect<Call<Readonly<Parameters<F>>, ReturnType<F>>>
-    : <A>(spy: (...args: Args) => A) => Effect.Effect<Call<Readonly<Args>, A>>
-  <Args extends ReadonlyArray<unknown>, B extends Readonly<Args>>(
-    refinement: Predicate.Refinement<Readonly<Args>, B>
-  ): <F extends Fn>(spy: MatchedFunction<F, Args>) => Effect.Effect<Call<B, ReturnType<F>>>
-  <Args extends ReadonlyArray<unknown>>(
-    predicate: Predicate.Predicate<Readonly<Args>>
-  ): <F extends Fn>(spy: MatchedFunction<F, Args>) => Effect.Effect<Call<Readonly<Parameters<F>>, ReturnType<F>>>
-  <Args extends ReadonlyArray<unknown>, A, B extends Readonly<Args>>(
-    spy: (...args: Args) => A,
-    refinement: Predicate.Refinement<Readonly<Args>, B>
-  ): Effect.Effect<Call<B, A>>
-  <Args extends ReadonlyArray<unknown>, A>(
-    spy: (...args: Args) => A,
-    predicate: Predicate.Predicate<Readonly<NoInfer<Args>>>
-  ): Effect.Effect<Call<Readonly<Args>, A>>
-} = dual(2, <Args extends ReadonlyArray<unknown>, A>(
-  spy: (...args: Args) => A,
-  predicate: Predicate.Predicate<Readonly<Args>>
-) => Effect.suspend(() => getCalls(spy).awaitRecord(identity, (call) => predicate(call.args))))
+  <F extends Fn, B extends Readonly<Parameters<F>>>(
+    spy: F,
+    refinement: Predicate.Refinement<Readonly<Parameters<F>>, B>
+  ): Effect.Effect<Call<B, ReturnType<F>>>
+  <F extends Fn>(
+    spy: F,
+    predicate: Predicate.Predicate<Readonly<Parameters<F>>>
+  ): Effect.Effect<Call<Readonly<Parameters<F>>, ReturnType<F>>>
+} = <F extends Fn>(spy: F, predicate: Predicate.Predicate<Readonly<Parameters<F>>>) =>
+  Effect.suspend(() =>
+    getCalls<Parameters<F>, ReturnType<F>>(spy).awaitRecord(identity, (call) => predicate(call.args))
+  )
 
 /**
  * Waits until an Effect spy has started at least `count` runs, including
@@ -379,7 +374,7 @@ export const awaitExit: {
   ): (spy: Effect.Effect<A, E, unknown>) => Effect.Effect<B>
   <A, E>(
     predicate: Predicate.Predicate<Exit.Exit<A, E>>
-  ): (spy: Effect.Effect<A, E, unknown>) => Effect.Effect<Exit.Exit<A, E>>
+  ): <A2 extends A, E2 extends E>(spy: Effect.Effect<A2, E2, unknown>) => Effect.Effect<Exit.Exit<A2, E2>>
   <A, E, R, B extends Exit.Exit<A, E>>(
     spy: Effect.Effect<A, E, R>,
     refinement: Predicate.Refinement<Exit.Exit<A, E>, B>
