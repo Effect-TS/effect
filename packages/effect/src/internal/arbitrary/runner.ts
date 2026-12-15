@@ -364,8 +364,7 @@ export function unfold<S, C extends Arbitrary<any>, A>(
       items,
       minimum,
       (next, nextStart) => {
-        // Keep only accepted decisions so a later edit cannot resurrect a skipped step.
-        const kept: Array<Model.Retained<D>> = []
+        // Compact the fresh edit in place so later edits cannot resurrect skipped decisions.
         const values: Array<A> = []
         let current = initial()
         let ready = false
@@ -376,15 +375,17 @@ export function unfold<S, C extends Arbitrary<any>, A>(
           }
           const result = step(current, item.value, values.length)
           if (Option.isNone(result)) continue
-          kept.push(item)
+          next[values.length] = item
           values.push(result.value[0])
           current = result.value[1]
           ready = false
         }
         if (values.length < minimum) return Model.discarded
-        const nextShrinks = kept.length > minimum || kept.some((item) => item.shrinks !== undefined)
-          // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
-          ? shrink(kept, kept.length < next.length ? 0 : nextStart)
+        // Dropping a decision can make an earlier shrink viable again, just like a block deletion.
+        const start = values.length < next.length ? 0 : nextStart
+        next.length = values.length
+        const nextShrinks = next.length > minimum || next.some((item) => item.shrinks !== undefined)
+          ? shrink(next, start)
           : undefined
         return Model.makeSample(values, nextShrinks)
       },
@@ -397,13 +398,35 @@ export function unfold<S, C extends Arbitrary<any>, A>(
     const decisions: Array<Model.Sample<D>> | undefined = state.shrinks ? [] : undefined
     const values: Array<A> = []
     let current = initial()
-    let index = 0
-    let retry = 0
+    let rejections = 0
     let child: Model.Generator<D> | undefined
-    let residual = 0
-    let childState: Model.GenerationState | undefined
+    const childState = makeGenerationState(state, state.random, 0)
 
-    const finish = (): Model.Attempt<Array<A>> => {
+    const loop = (attempt?: Model.Attempt<D>): Model.Generation<Array<A>> => {
+      while (values.length < length && rejections < maxUnfoldRejections) {
+        if (attempt === undefined) {
+          child ??= choose(current, values.length)?.gen
+          if (child === undefined) break
+          // Rejected draws leave the parent budget untouched.
+          childState.budget.remaining = state.budget.remaining + child.minCost
+          const generated = child.generate(childState)
+          if (!Model.isAttempt(generated)) return Model.flatMapGeneration(generated, loop)
+          attempt = generated
+        }
+        if (attempt._tag === "Discarded") return attempt
+        const result = step(current, attempt.value, values.length)
+        if (Option.isNone(result)) {
+          rejections++
+        } else {
+          state.budget.remaining = Math.min(state.budget.remaining, childState.budget.remaining)
+          decisions?.push(attempt)
+          values.push(result.value[0])
+          current = result.value[1]
+          child = undefined
+          rejections = 0
+        }
+        attempt = undefined
+      }
       if (values.length < minimum) {
         recordInsufficientLength(state, minimum, values.length)
         return Model.discarded
@@ -415,53 +438,6 @@ export function unfold<S, C extends Arbitrary<any>, A>(
         return Model.makeSample(values)
       }
       return Model.makeSampleWithLazyShrinks(values, () => shrink(decisions.map(Model.retain)))
-    }
-
-    const accept = (attempt: Model.Attempt<D>): number => {
-      if (attempt._tag === "Discarded") return -1
-      const result = step(current, attempt.value, index)
-      if (Option.isNone(result)) return 0
-      state.budget.remaining = Math.min(residual, childState!.budget.remaining)
-      if (decisions !== undefined) decisions.push(attempt)
-      values.push(result.value[0])
-      current = result.value[1]
-      child = undefined
-      return 1
-    }
-
-    const loop = (): Model.Generation<Array<A>> => {
-      while (index < length) {
-        if (child === undefined) {
-          const choice = choose(current, index)
-          if (choice === undefined) break
-          child = choice.gen
-          residual = state.budget.remaining
-          childState = makeGenerationState(state, state.random, residual + child.minCost)
-          retry = 0
-        }
-        while (retry < maxUnfoldRejections) {
-          retry++
-          childState!.budget.remaining = residual + child.minCost
-          const generated = child.generate(childState!)
-          if (!Model.isAttempt(generated)) {
-            return Effect.flatMapEager(generated, (attempt) => {
-              const status = accept(attempt)
-              if (status < 0) return Effect.succeed(Model.discarded)
-              if (status > 0) index++
-              else if (retry >= maxUnfoldRejections) return Effect.succeed(finish())
-              return Model.toEffectGeneration(loop())
-            })
-          }
-          const status = accept(generated)
-          if (status < 0) return Model.discarded
-          if (status > 0) {
-            index++
-            break
-          }
-        }
-        if (child !== undefined) break
-      }
-      return finish()
     }
 
     return loop()

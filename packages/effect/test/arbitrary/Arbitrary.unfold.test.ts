@@ -72,10 +72,11 @@ describe("Arbitrary.unfold", () => {
       assert.deepStrictEqual(bounded.shrunkInput, [4, 4])
     }))
 
+  const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
+  const tail = Arbitrary.Constant(2)
+
   it.effect("retries earlier shrinks when simplifying a decision drops a later step", () =>
     Effect.gen(function*() {
-      const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
-      const tail = Arbitrary.Constant(2)
       const input = Arbitrary.unfold({
         initial: () => 0,
         choose: (_, index) => index === 2 ? tail : bit,
@@ -95,8 +96,6 @@ describe("Arbitrary.unfold", () => {
 
   it.effect("stops at an earlier terminal state when a decision shrinks", () =>
     Effect.gen(function*() {
-      const bit = Arbitrary.schema(Schema.Literals([0, 1]), { shrink: (n) => n === 1 ? [0] as const : [] })
-      const tail = Arbitrary.Constant(2)
       const input = Arbitrary.unfold({
         initial: () => true,
         choose: (active, index) => !active ? undefined : index === 0 ? bit : tail,

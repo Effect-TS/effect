@@ -16,7 +16,7 @@ export interface Shape {
 export function shrinkEdits<A, B>(
   children: ReadonlyArray<Model.Retained<A>>,
   minimum: number,
-  onEdit: (children: ReadonlyArray<Model.Retained<A>>, elementStart: number) => Model.Attempt<B>,
+  onEdit: (children: Array<Model.Retained<A>>, elementStart: number) => Model.Attempt<B>,
   elementStart = 0,
   tuple?: Shape
 ): Model.ShrinkPull<Model.Attempt<B>> {
@@ -72,24 +72,27 @@ export function shrinkEdits<A, B>(
   return loop()
 }
 
+function values<A>(children: ReadonlyArray<{ readonly value: A }>): Array<A> {
+  return children.map((child) => child.value)
+}
+
 /** @internal */
 export function sample<A>(
   children: ReadonlyArray<Model.Sample<A>>,
   shape: Shape,
   shrinks = true
 ): Model.Sample<Array<A>> {
-  const value = children.map((child) => child.value)
-  if (!shrinks) return Model.makeSample(value)
+  if (!shrinks) return Model.makeSample(values(children))
   if (children.length <= shape.minimum || shape.repeatCount === 0 && shape.optionalCount === 0) {
-    return Model.productSample(children, (children) => children.map((child) => child.value))
+    return Model.productSample(children, values<A>)
   }
   const shrink = (items: ReadonlyArray<Model.Retained<A>>, start = 0): Model.ShrinkPull<Model.Attempt<Array<A>>> =>
     shrinkEdits(
       items,
       shape.minimum,
-      (next, nextStart) => Model.makeSample(next.map((child) => child.value), shrink(next, nextStart)),
+      (next, nextStart) => Model.makeSample(values(next), shrink(next, nextStart)),
       start,
       shape
     )
-  return Model.makeSampleWithLazyShrinks(value, () => shrink(children.map(Model.retain)))
+  return Model.makeSampleWithLazyShrinks(values(children), () => shrink(children.map(Model.retain)))
 }
