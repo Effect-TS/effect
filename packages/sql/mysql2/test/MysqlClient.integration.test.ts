@@ -221,15 +221,29 @@ describe("MysqlClient", () => {
         assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
         assert.deepStrictEqual(log, ["BEGIN", "kill 7", "destroy", "release"])
       }))
+
+    it.effect("destroys a connection whose interrupted BEGIN was answered but whose rollback failed", () =>
+      Effect.gen(function*() {
+        const log: Array<string> = []
+        // BEGIN opened a transaction that the failed ROLLBACK may not have
+        // closed, so the session must not return to the pool.
+        const pool = mockBeginPool(log, () => pool.answerBegin(), { failRollback: true })
+
+        const exit = yield* withMockClient(interruptBegin(log, pool, Effect.yieldNow))
+
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+        assert.deepStrictEqual(log, ["BEGIN", "kill 7", "ROLLBACK", "destroy", "release"])
+      }))
   })
 })
 
 /**
  * Provides a mysql2 pool whose only connection, thread 7, holds BEGIN until
  * `answerBegin` is called, answers other statements at once, and fails them
- * once destroyed. A `KILL QUERY` is logged and then calls `onKill`.
+ * once destroyed. A `KILL QUERY` is logged and then calls `onKill`. With
+ * `failRollback`, ROLLBACK fails with an ordinary SQL error.
  */
-const mockBeginPool = (log: Array<string>, onKill: () => void) => {
+const mockBeginPool = (log: Array<string>, onKill: () => void, { failRollback = false } = {}) => {
   const beginSent = Latch.makeUnsafe()
   let answer = () => {}
   let destroyed = false
@@ -238,6 +252,7 @@ const mockBeginPool = (log: Array<string>, onKill: () => void) => {
     query: (options: { sql: string }, callback: (cause: Error | null, rows?: Array<unknown>) => void) => {
       log.push(options.sql)
       if (destroyed) return callback(new Error("Can't add new command when connection is in closed state"))
+      if (options.sql === "ROLLBACK" && failRollback) return callback(new Error("Lock wait timeout exceeded"))
       if (options.sql !== "BEGIN") return callback(null, [])
       answer = () => {
         answer = () => {}

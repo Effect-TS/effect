@@ -39,6 +39,8 @@ const completed = (tag: string, status: string) =>
     backendMessage("Z", Buffer.from(status))
   ])
 
+const cancelRequestCode = 80_877_102
+
 const waitFor = (predicate: () => boolean) =>
   Effect.promise(async () => {
     for (let i = 0; i < 100 && !predicate(); i++) {
@@ -702,31 +704,40 @@ describe("PgClient failed transaction cleanup", () => {
       assert.strictEqual(status, "I")
     })))
 
-  it.effect("rolls back an interrupted BEGIN that opened a transaction and reuses the session", () =>
-    Effect.gen(function*() {
-      let opened = 0
-      const statements: Array<string> = []
-      const beginSent = Latch.makeUnsafe()
-      let answerBegin!: () => void
+  it.live("retires a session whose interrupted BEGIN opened a transaction despite the cancel", () => {
+    // BEGIN is only answered once the interrupt cancels it, and the cancel
+    // is not confirmed: BEGIN opened a transaction, so the session is retired
+    // without running the body or any statement on it.
+    const sessions: Array<Array<string>> = []
+    const beginSent = Latch.makeUnsafe()
+    let answerBegin!: () => void
+    let cancels = 0
+    return Effect.gen(function*() {
       const sql = yield* PgClient.make({
         username: "test",
         maxConnections: 1,
         prepare: false,
         stream: () => {
-          opened++
-          let startup = true
+          let statements: Array<string> | undefined
           const socket = new Duplex({
             read() {},
             write(chunk: Buffer, _encoding, callback) {
-              if (startup) {
-                startup = false
+              if (statements === undefined && chunk.length >= 8 && chunk.readInt32BE(4) === cancelRequestCode) {
+                cancels++
+                answerBegin()
+                socket.destroy()
+              } else if (statements === undefined) {
+                statements = []
+                sessions.push(statements)
                 queueMicrotask(() => socket.push(ready))
               } else if (chunk[0] === 0x50) {
-                const statement = ["BEGIN", "ROLLBACK", "SELECT 1"].find((sql) => chunk.includes(sql))!
+                const statement = ["BEGIN", "ROLLBACK", "SELECT 1"].find((sql) => chunk.includes(sql)) ?? "other"
                 statements.push(statement)
                 if (statement === "BEGIN") {
-                  // Hold the reply until the transaction is interrupted.
-                  answerBegin = () => socket.push(completed("BEGIN", "T"))
+                  answerBegin = () => {
+                    answerBegin = () => {}
+                    socket.push(completed("BEGIN", "T"))
+                  }
                   beginSent.openUnsafe()
                 } else {
                   queueMicrotask(() => socket.push(completed(statement, "I")))
@@ -747,20 +758,20 @@ describe("PgClient failed transaction cleanup", () => {
         { startImmediately: true }
       )
       yield* beginSent.await
-      const interrupting = yield* Effect.forkChild(Fiber.interrupt(transaction), { startImmediately: true })
-      answerBegin()
-      yield* Fiber.join(interrupting)
+      // Answer BEGIN in case the interrupt could not cancel it, so the test fails rather than hangs.
+      yield* Effect.forkChild(Effect.delay(Effect.sync(() => answerBegin()), "1 second"))
+      const exit = yield* Effect.andThen(Fiber.interrupt(transaction), Fiber.await(transaction))
 
-      const exit = yield* Fiber.await(transaction)
       assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause))
       assert.isFalse(executed)
       yield* sql`SELECT 1`
-      assert.deepStrictEqual(statements, ["BEGIN", "ROLLBACK", "SELECT 1"])
-      assert.strictEqual(opened, 1)
+      assert.deepStrictEqual(sessions, [["BEGIN"], ["SELECT 1"]])
+      assert.strictEqual(cancels, 1)
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
-    ))
+    )
+  })
 })
 
 const readyStream = () => {
@@ -941,8 +952,6 @@ describe("PgPool transport capacity", () => {
 })
 
 describe("PgPool unconfirmed cancellation", () => {
-  const cancelRequestCode = 80_877_102
-
   const withCancelSession = <A, E, R>(
     f: (ctx: {
       readonly held: PgConnection.PgConnection
