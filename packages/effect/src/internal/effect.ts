@@ -1452,8 +1452,11 @@ export const fn: typeof Effect.fn = function() {
   let defError: Error | undefined
   if (prevLimit !== 0) {
     setStackTraceLimit(2)
-    defError = new globalThis.Error()
-    setStackTraceLimit(prevLimit)
+    try {
+      defError = new globalThis.Error()
+    } finally {
+      setStackTraceLimit(prevLimit)
+    }
   }
 
   if (curried) {
@@ -1514,8 +1517,11 @@ const makeFn = (
       let callError: Error | undefined
       if (prevLimit !== 0) {
         setStackTraceLimit(2)
-        callError = new globalThis.Error()
-        setStackTraceLimit(prevLimit)
+        try {
+          callError = new globalThis.Error()
+        } finally {
+          setStackTraceLimit(prevLimit)
+        }
       }
       frame = makeCallFrame(callError)
     }

@@ -2393,9 +2393,13 @@ const mockImpl = <I, S extends object>(service: Context.Key<I, S>, implementatio
           return target[prop as keyof S]
         }
         const prevLimit = getStackTraceLimit()
+        let error: globalThis.Error
         setStackTraceLimit(2)
-        const error = new Error(`${service.key}: Unimplemented method "${prop.toString()}"`)
-        setStackTraceLimit(prevLimit)
+        try {
+          error = new Error(`${service.key}: Unimplemented method "${prop.toString()}"`)
+        } finally {
+          setStackTraceLimit(prevLimit)
+        }
         error.name = "UnimplementedError"
         return makeUnimplemented(error)
       },

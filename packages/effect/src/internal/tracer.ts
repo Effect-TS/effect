@@ -19,9 +19,13 @@ export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
   if (limit === 0 && options?.captureStackTrace !== true) {
     return { ...options, captureStackTrace: false } as A
   }
+  let traceError: globalThis.Error
   setStackTraceLimit(3)
-  const traceError = new Error()
-  setStackTraceLimit(limit)
+  try {
+    traceError = new Error()
+  } finally {
+    setStackTraceLimit(limit)
+  }
   return {
     ...options,
     captureStackTrace: spanCleaner(() => traceError.stack)
