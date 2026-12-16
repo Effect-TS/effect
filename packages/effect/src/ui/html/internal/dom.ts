@@ -972,33 +972,36 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      if (
-        normalized !== "style" || element.style === undefined ||
-        element.getAttribute("style") === (previous ?? null)
-      ) {
+      if (normalized !== "style" || element.style === undefined) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
         return
       }
       const style = element.style
-      const before = scratch ??= document.createElement("div").style
-      before.cssText = previous ?? ""
-      const kept: Array<string> = []
-      for (let index = 0; index < style.length; index++) {
-        const property = style[index]!
-        const own = style.getPropertyValue(property)
-        const priority = style.getPropertyPriority(property)
-        if (
-          own !== before.getPropertyValue(property) ||
-          priority !== before.getPropertyPriority(property)
-        ) {
-          kept.push(property, own, priority)
+      // CSSOM writes work under style-src-attr 'none'. The browser normalizes
+      // the text, so compare declarations to find changes made outside the view.
+      let kept: Array<string> | undefined
+      if (style.length > 0) {
+        const before = scratch ??= document.createElement("div").style
+        before.cssText = previous ?? ""
+        for (let index = 0; index < style.length; index++) {
+          const property = style[index]!
+          const own = style.getPropertyValue(property)
+          const priority = style.getPropertyPriority(property)
+          if (
+            own !== before.getPropertyValue(property) ||
+            priority !== before.getPropertyPriority(property)
+          ) {
+            ;(kept ??= []).push(property, own, priority)
+          }
         }
       }
       if (value === undefined) element.removeAttribute("style")
-      else element.setAttribute("style", value)
-      for (let index = 0; index < kept.length; index += 3) {
-        style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+      else style.cssText = value
+      if (kept !== undefined) {
+        for (let index = 0; index < kept.length; index += 3) {
+          style.setProperty(kept[index]!, kept[index + 1]!, kept[index + 2])
+        }
       }
     },
     setProp(node, name, value) {

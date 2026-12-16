@@ -5,10 +5,10 @@ import { Progress } from "effect/ui/kit"
 const Upload = Html.component({
   name: "Upload",
   model: Schema.Number,
-  message: Schema.Never
+  message: Schema.Number
 }).make({
   init: () => 40,
-  update: ($) => $.model,
+  update: (_, value) => value,
   view: (h, value) =>
     Progress(h, {
       props: { value },
@@ -21,7 +21,8 @@ const Upload = Html.component({
 
 Effect.runFork(
   Effect.gen(function*() {
-    yield* BrowserHost.mountEffect(Upload, {}, document.getElementById("root")!)
+    const root = yield* BrowserHost.mountEffect(Upload, {}, document.getElementById("root")!)
+    Object.assign(globalThis, { advance: () => root.send(70) })
     document.body.setAttribute("data-ready", "")
     return yield* Effect.never
   }).pipe(Effect.scoped)
