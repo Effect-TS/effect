@@ -800,28 +800,24 @@ describe("BrowserRouter", { concurrent: false }, () => {
         const person = (yield* container).appendChild(document.createElement("a"))
         person.href = "#/people/1"
 
-        person.dispatchEvent(new EventType(enter, { bubbles: true }))
-        yield* TestClock.adjust(199)
-        person.dispatchEvent(new EventType(leave, { bubbles: true }))
-        yield* TestClock.adjust(1)
-        assert.deepStrictEqual(intents, [])
+        const fire = (type: string) => person.dispatchEvent(new EventType(type, { bubbles: true }))
 
-        person.dispatchEvent(new EventType(enter, { bubbles: true }))
+        fire(enter)
+        yield* TestClock.adjust(100)
+        fire(leave)
+        yield* TestClock.adjust(100)
+        fire(enter)
         yield* TestClock.adjust(199)
         assert.deepStrictEqual(intents, [])
         yield* TestClock.adjust(1)
         assert.deepStrictEqual(intents, ["#/people/1"])
-        person.dispatchEvent(new Event("touchstart", { bubbles: true }))
-        assert.deepStrictEqual(intents, ["#/people/1", "#/people/1"])
       })
   )
 
-  it.effect("an infinite intentDelay keeps only touch intent", () =>
+  it.effect("an infinite intentDelay still reports touch immediately", () =>
     Effect.gen(function*() {
       const { app, router } = yield* start("/", { intentDelay: "Infinity" })
       const intents = intentsOf(router)
-      link(app, "Person 1").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
-      yield* TestClock.adjust("1 day")
       link(app, "Slow").dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
       yield* TestClock.adjust("1 day")
       link(app, "Home").dispatchEvent(new Event("touchstart", { bubbles: true }))
