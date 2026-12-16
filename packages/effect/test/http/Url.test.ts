@@ -1,67 +1,63 @@
 import { describe, it } from "@effect/vitest"
-import { Cause, Redacted, Result } from "effect"
-
+import { Cause, Redacted } from "effect"
 import { Url, UrlParams } from "effect/http"
+import { Assert } from "effect/testing"
 import { vi } from "vitest"
-import {
-  assertFailure,
-  assertInstanceOf,
-  assertSuccess,
-  assertTrue,
-  deepStrictEqual,
-  strictEqual
-} from "../utils/assert.ts"
 
 describe("Url", () => {
   const testURL = new URL("https://example.com/test")
 
-  const expectUrl = (updatedUrl: URL, expected: string) => {
-    assertTrue(updatedUrl !== testURL)
-    assertTrue(updatedUrl.toString() !== testURL.toString())
-    strictEqual(updatedUrl.toString(), expected)
-  }
+  const expectUrl = Assert.helper((updatedUrl: URL, expected: string) => {
+    Assert.notStrictEquals(updatedUrl, testURL)
+    Assert.notStrictEquals(updatedUrl.href, testURL.href)
+    Assert.strictEquals(updatedUrl.href, expected)
+  })
 
   describe("make", () => {
     it("accepts absolute URLs in opaque-origin documents", () => {
       vi.stubGlobal("location", { origin: "null", pathname: "srcdoc", href: "about:srcdoc" })
       try {
-        assertSuccess(
-          Url.make("https://example.com/api", UrlParams.empty, undefined),
-          new URL("https://example.com/api")
-        )
+        const result = Url.make("https://example.com/api", UrlParams.empty, undefined)
+        Assert.isSuccess(result)
+        Assert.instanceOf(result.success, URL)
+        Assert.strictEquals(result.success.href, "https://example.com/api")
       } finally {
         vi.unstubAllGlobals()
       }
     })
 
     it("appends query parameters and hash", () => {
-      assertSuccess(
-        Url.make(
-          "https://example.com/test?existing=true",
-          UrlParams.fromInput([["foo", "bar"], ["foo", "baz"]]),
-          "section"
-        ),
-        new URL("https://example.com/test?existing=true&foo=bar&foo=baz#section")
+      const result = Url.make(
+        "https://example.com/test?existing=true",
+        UrlParams.fromInput([["foo", "bar"], ["foo", "baz"]]),
+        "section"
       )
+      Assert.isSuccess(result)
+      Assert.instanceOf(result.success, URL)
+      Assert.strictEquals(result.success.href, "https://example.com/test?existing=true&foo=bar&foo=baz#section")
     })
 
     it("fails when the URL cannot be constructed", () => {
       const result = Url.make("http://%", UrlParams.empty, undefined)
 
-      assertTrue(Result.isFailure(result))
-      assertInstanceOf(result.failure, Url.UrlError)
+      Assert.isFailure(result)
+      Assert.instanceOf(result.failure, Url.UrlError)
     })
   })
 
   describe("fromString", () => {
     it("parses absolute URLs", () => {
       const url = Url.fromString(testURL.toString())
-      assertSuccess(url, testURL)
+      Assert.isSuccess(url)
+      Assert.instanceOf(url.success, URL)
+      Assert.strictEquals(url.success.href, testURL.href)
     })
 
     it("resolves relative URLs against a base URL", () => {
       const error = Url.fromString("??")
-      assertFailure(error, new Cause.IllegalArgumentError("Invalid URL: \"??\""))
+      Assert.isFailure(error)
+      Assert.instanceOf(error.failure, Cause.IllegalArgumentError)
+      Assert.strictEquals(error.failure.message, "Invalid URL: \"??\"")
     })
   })
 
@@ -126,7 +122,7 @@ describe("Url", () => {
 
   it("urlParams", () => {
     const params = Url.urlParams(new URL("https://example.com?foo=bar&baz=qux"))
-    deepStrictEqual(params, UrlParams.fromInput([["foo", "bar"], ["baz", "qux"]]))
+    Assert.equals(params, UrlParams.fromInput([["foo", "bar"], ["baz", "qux"]]))
   })
 
   it("setUrlParams", () => {
