@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { HexColorPicker, QrDesigner } from "./QrDesigner.ts"
@@ -21,7 +22,7 @@ describe("QrDesigner", () => {
         })
         .type(HtmlLocator.label("Text"), "hello")
 
-      assert.deepStrictEqual(scene.get(qrCode).props, {
+      Assert.equals(scene.get(qrCode).props, {
         value: "hello",
         label: "QR code for hello",
         size: 256,
@@ -29,6 +30,6 @@ describe("QrDesigner", () => {
         background: "#fef3c7",
         radius: 0
       })
-      assert.strictEqual(scene.get(picker).props?.color, "#fef3c7")
+      Assert.strictEquals(scene.get(picker).props?.color, "#fef3c7")
     }))
 })

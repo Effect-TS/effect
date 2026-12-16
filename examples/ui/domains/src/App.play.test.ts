@@ -1,6 +1,6 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -32,13 +32,13 @@ it.layer(AppTest("/"), { buildPerTest: true })("App", (it) => {
         HtmlLocator.role("heading", { name: "Begin your search" })
       ).toExist()
       yield* play.type(searchBox, "effect")
-      assert.strictEqual(yield* currentUrl, "/?q=effect")
+      Assert.strictEquals(yield* currentUrl, "/?q=effect")
       yield* waitForSearch
       yield* play.expect(card("effect.com")).toExist()
       yield* play.expect(
         Locator.text("60 of 556 domains checked · Registration prices in USD")
       ).toExist()
-      assert.strictEqual(play.root.head().title, "effect | Domains | Foldkit")
+      Assert.strictEquals(play.root.head().title, "effect | Domains | Foldkit")
     }))
 })
 
@@ -53,11 +53,11 @@ it.layer(AppTest("/?q=effect"), { buildPerTest: true })(
         yield* play.expect(card("effect.com")).toExist()
         yield* router.navigate("/")
         yield* play.type(searchBox, "zeta")
-        assert.strictEqual(yield* currentUrl, "/?q=zeta")
+        Assert.strictEquals(yield* currentUrl, "/?q=zeta")
         yield* router.back
         yield* play.expect(searchBox).toHaveValue("effect")
         yield* play.expect(card("effect.com")).toExist()
-        assert.strictEqual(yield* currentUrl, "/?q=effect")
+        Assert.strictEquals(yield* currentUrl, "/?q=effect")
       }))
   }
 )

@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { Story } from "effect/ui/testing"
 import {
   CanvasArt,
@@ -42,11 +43,11 @@ describe("CanvasArt", () => {
             color: "#fff"
           })
         )
-      assert.deepStrictEqual(story.model.balls.map(({ id, x }) => [id, x]), [[
+      Assert.equals(story.model.balls.map(({ id, x }) => [id, x]), [[
         0,
         150
       ], [1, 1]])
-      assert.strictEqual(story.model.nextId, 2)
+      Assert.strictEquals(story.model.nextId, 2)
     }))
 
   it.effect("a frame moves each ball, bounces it off an edge, and clamps long deltas", () =>
@@ -59,7 +60,7 @@ describe("CanvasArt", () => {
           { id: 1, x: 589, y: 200, vx: 100, vy: 0, radius: 10, color: "#fff" }
         ]
       }).subscription(frames, CanvasArtMessage.TickedFrame({ delta: 20 }))
-      assert.deepStrictEqual(
+      Assert.equals(
         story.model.balls.map(({ vx, x, y }) => [x, y, vx]),
         [[
           101,
@@ -68,15 +69,15 @@ describe("CanvasArt", () => {
         ], [590, 200, -100]]
       )
       story.subscription(frames, CanvasArtMessage.TickedFrame({ delta: 5000 }))
-      assert.deepStrictEqual(story.model.balls.map(({ x }) => x), [103.5, 585])
+      Assert.equals(story.model.balls.map(({ x }) => x), [103.5, 585])
     }))
 
   it.effect("frames come only while it runs", () =>
     Effect.gen(function*() {
       const story = yield* Story.make(CanvasArt, {})
       story.given(empty)
-      assert.deepStrictEqual(story.subscriptions, [frames])
+      Assert.equals(story.subscriptions, [frames])
       story.send(CanvasArtMessage.ClickedTogglePlay())
-      assert.deepStrictEqual(story.subscriptions, [])
+      Assert.equals(story.subscriptions, [])
     }))
 })

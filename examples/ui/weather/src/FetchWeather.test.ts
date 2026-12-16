@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 import { FetchWeather, WeatherMessage } from "./Weather.ts"
 
 const geocoding = {
@@ -48,9 +49,9 @@ describe("FetchWeather", () => {
   it.effect("looks up a US zip code and its current forecast", () =>
     Effect.gen(function*() {
       const { message, urls } = yield* fetchWeather({})
-      assert.strictEqual(urls[0].searchParams.get("name"), "90210")
-      assert.strictEqual(urls[0].searchParams.get("countryCode"), "US")
-      assert.deepStrictEqual(
+      Assert.strictEquals(urls[0].searchParams.get("name"), "90210")
+      Assert.strictEquals(urls[0].searchParams.get("countryCode"), "US")
+      Assert.equals(
         message,
         WeatherMessage.SucceededFetchWeather({
           weather: {
@@ -70,7 +71,7 @@ describe("FetchWeather", () => {
       const { message } = yield* fetchWeather({
         geocoding: Response.json({ results: [] })
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         message,
         WeatherMessage.FailedFetchWeather({ error: "Location not found" })
       )
@@ -81,7 +82,7 @@ describe("FetchWeather", () => {
       const { message } = yield* fetchWeather({
         geocoding: Response.json({ results: [] }, { status: 429 })
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         message,
         WeatherMessage.FailedFetchWeather({
           error: "Failed to fetch weather data"

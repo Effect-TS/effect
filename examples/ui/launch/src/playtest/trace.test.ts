@@ -1,6 +1,7 @@
 import { all, declaration, test, withImports } from "#domain/Excerpt"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { readFileSync } from "node:fs"
 import { scenarios } from "./scenarios.ts"
 import type { Entry, Frame } from "./trace.ts"
@@ -49,8 +50,8 @@ describe("the Play test figure's traces", () => {
     for (const id of ["counter", "signIn", "snake"] as const) {
       const lines = listings[id].split("\n").map((line) => line.trim())
         .filter((line) => line.includes("yield*"))
-      assert.deepStrictEqual(lines, scenarios[id].sources, id)
-      assert.strictEqual(
+      Assert.equals(lines, scenarios[id].sources, id)
+      Assert.strictEquals(
         scenarios[id].notes.length,
         scenarios[id].sources.length,
         id
@@ -61,17 +62,17 @@ describe("the Play test figure's traces", () => {
   it.effect("pass every check of the real tests", () =>
     Effect.gen(function*() {
       const counter = yield* scenarios.counter.run
-      assert.deepStrictEqual(
+      Assert.equals(
         counter.map((frame) => frame.passed),
         [false, false, false, false, true, false, true]
       )
       const signIn = yield* scenarios.signIn.run
-      assert.deepStrictEqual(
+      Assert.equals(
         signIn.map((frame) => frame.passed),
         [false, false, false, false, false, true, true, true]
       )
       const snake = yield* scenarios.snake.run
-      assert.deepStrictEqual(
+      Assert.equals(
         snake.map((frame) => frame.passed),
         [
           false,
@@ -91,7 +92,7 @@ describe("the Play test figure's traces", () => {
   it.effect("record the count, the clock and the Command after each line", () =>
     Effect.gen(function*() {
       const frames = yield* scenarios.counter.run
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.map((frame) => [
           frame.clock,
           textOf(frame, "output"),
@@ -107,7 +108,7 @@ describe("the Play test figure's traces", () => {
           [1000, "0", []]
         ]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.map((frame) => [
           factOf(frame, "count"),
           factOf(frame, "clock"),
@@ -115,7 +116,7 @@ describe("the Play test figure's traces", () => {
         ]).at(3),
         ["1", "999 ms", "Running"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         frames[5].log.map(rowOf),
         [
           [0, "Message", "ClickedAdd"],
@@ -130,7 +131,7 @@ describe("the Play test figure's traces", () => {
   it.effect("mark the element each step's locator matched", () =>
     Effect.gen(function*() {
       const frames = yield* scenarios.counter.run
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.map((frame) =>
           frame.nodes.flatMap((node) =>
             node.target === null
@@ -153,7 +154,7 @@ describe("the Play test figure's traces", () => {
   it.effect("record the sign-in form, the request and where it lands", () =>
     Effect.gen(function*() {
       const frames = yield* scenarios.signIn.run
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.map((frame) => [
           factOf(frame, "clock"),
           factOf(frame, "url"),
@@ -204,7 +205,7 @@ describe("the Play test figure's traces", () => {
         ) => node.value)
       const button = (frame: Frame) =>
         frame.nodes.find((node) => node.tag === "button")?.isDisabled
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.slice(0, 3).map((
           frame
         ) => [fields(frame), button(frame)]),
@@ -219,7 +220,7 @@ describe("the Play test figure's traces", () => {
   it.effect("record the snake's board, the game's state and the page title", () =>
     Effect.gen(function*() {
       const frames = yield* scenarios.snake.run
-      assert.deepStrictEqual(
+      Assert.equals(
         frames.map((frame) => [
           factOf(frame, "clock"),
           factOf(frame, "state"),
@@ -252,10 +253,10 @@ describe("the Play test figure's traces", () => {
         count(frame, "medium"),
         count(frame, "accent")
       ]
-      assert.deepStrictEqual(board(frames[0]), [[[20, 400]], 1, 2, 1])
-      assert.deepStrictEqual(board(frames[5]), [[[20, 400]], 1, 3, 1])
+      Assert.equals(board(frames[0]), [[[20, 400]], 1, 2, 1])
+      Assert.equals(board(frames[5]), [[[20, 400]], 1, 3, 1])
       // Paused, it is where it was ten seconds earlier.
       const cells = (frame: Frame) => frame.nodes.flatMap((node) => node.cells)
-      assert.deepStrictEqual(cells(frames[9]), cells(frames[7]))
+      Assert.equals(cells(frames[9]), cells(frames[7]))
     }))
 })

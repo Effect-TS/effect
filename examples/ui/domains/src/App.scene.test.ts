@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { Component, Router } from "effect/ui"
 import { HtmlCommand } from "effect/ui/html"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
@@ -21,7 +22,7 @@ describe("App", () => {
     Effect.gen(function*() {
       const route = search()
       const scene = yield* HtmlScene.make(AppNoDeps, { route })
-      assert.deepStrictEqual(scene.queryInfo.map((info) => info.args), [
+      Assert.equals(scene.queryInfo.map((info) => info.args), [
         undefined,
         []
       ])
@@ -64,7 +65,7 @@ describe("App", () => {
       const scene = yield* HtmlScene.make(AppNoDeps, {
         route: search("not a domain!")
       })
-      assert.deepStrictEqual(scene.queryInfo.map((info) => info.args), [
+      Assert.equals(scene.queryInfo.map((info) => info.args), [
         undefined,
         []
       ])

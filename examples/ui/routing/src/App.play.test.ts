@@ -1,6 +1,6 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -63,7 +63,7 @@ it.layer(AppTest("/"), { buildPerTest: true })("App", (it) => {
             current
           )
         }
-        assert.strictEqual(play.root.head().title, title, url)
+        Assert.strictEquals(play.root.head().title, title, url)
       }
     }))
 
@@ -75,7 +75,7 @@ it.layer(AppTest("/"), { buildPerTest: true })("App", (it) => {
         yield* play.expect(heading("404 - Page Not Found")).toExist()
         yield* play.expect(Locator.text(`The path "${url}" was not found.`))
           .toExist()
-        assert.strictEqual(play.root.head().title, "NotFound | Routing", url)
+        Assert.strictEquals(play.root.head().title, "NotFound | Routing", url)
       }
     }))
 })
@@ -94,7 +94,7 @@ it.layer(AppTest("/people?searchText=manager"), { buildPerTest: true })(
 
         yield* play.type(searchInput, "designer")
         yield* play.click(searchButton)
-        assert.strictEqual(yield* currentUrl, "/people?searchText=designer")
+        Assert.strictEquals(yield* currentUrl, "/people?searchText=designer")
         yield* waitForSearch
         yield* play.expect(Locator.text("2 results for “designer”")).toExist()
         yield* play.expect(link("Carol Davis Manager")).toBeAbsent()
@@ -103,11 +103,11 @@ it.layer(AppTest("/people?searchText=manager"), { buildPerTest: true })(
         yield* router.back
         yield* play.expect(searchInput).toHaveValue("manager")
         yield* play.expect(link("Carol Davis Manager")).toExist()
-        assert.strictEqual(yield* currentUrl, "/people?searchText=manager")
+        Assert.strictEquals(yield* currentUrl, "/people?searchText=manager")
 
         yield* play.type(searchInput, "")
         yield* play.click(searchButton)
-        assert.strictEqual(yield* currentUrl, "/people")
+        Assert.strictEquals(yield* currentUrl, "/people")
         yield* waitForSearch
         yield* play.expect(
           Locator.text("Click on any person to view their details:")

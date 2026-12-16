@@ -1,6 +1,7 @@
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { SnakeGameMessage } from "snake/SnakeGameLogic"
 import { SnakeGame } from "./SnakeGame.ts"
 
@@ -12,21 +13,21 @@ describe("SnakeGame TUI", () => {
         height: 30
       })
 
-      expect(app.root.model()?.gameState).toBe("NotStarted")
-      expect(app.titles).toEqual(["Snake | 0 pts"])
-      expect(app.captureFrame()).toContain("Press SPACE to start")
+      Assert.strictEquals(app.root.model()?.gameState, "NotStarted")
+      Assert.equals(app.titles, ["Snake | 0 pts"])
+      Assert.includes(app.captureFrame(), "Press SPACE to start")
 
       yield* app.pressKey(" ")
-      expect(app.root.model()?.gameState).toBe("Playing")
+      Assert.strictEquals(app.root.model()?.gameState, "Playing")
 
       yield* app.pressArrow("down")
-      expect(app.root.model()?.nextDirection).toBe("Down")
+      Assert.strictEquals(app.root.model()?.nextDirection, "Down")
 
       app.root.send(SnakeGameMessage.TickedClock())
       yield* app.settle
-      expect(app.root.model()?.direction).toBe("Down")
+      Assert.strictEquals(app.root.model()?.direction, "Down")
 
       yield* app.pressKey("q")
-      expect(app.setup.renderer.isDestroyed).toBe(true)
+      Assert.strictEquals(app.setup.renderer.isDestroyed, true)
     }))
 })

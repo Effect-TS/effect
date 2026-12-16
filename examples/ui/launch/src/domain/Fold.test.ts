@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { before, bodies, none } from "./Fold.ts"
 
 const source = `const Def = Html.component({
@@ -40,7 +41,7 @@ const folded = (...names: ReadonlyArray<string>) =>
 
 describe("bodies", () => {
   it("folds what is between a declaration's first line and its closing line", () => {
-    expect(folded("init", "update", "view")).toEqual([
+    Assert.equals(folded("init", "update", "view"), [
       ["init", ["  count: 0"]],
       ["update", [
         "  // Every Message goes through here.",
@@ -53,29 +54,34 @@ describe("bodies", () => {
   })
 
   it("folds to the last line of a declaration that has no closing line", () => {
-    expect(folded("label")).toEqual([["label", ["  \"Count\""]]])
+    Assert.equals(folded("label"), [["label", ["  \"Count\""]]])
   })
 
   it("lists the folds from the top down, whatever order they are named in", () => {
-    expect(
-      bodies("view", "init")(source).map(({ label }) => label)
-    ).toEqual(["init", "view"])
+    Assert.equals(bodies("view", "init")(source).map(({ label }) => label), [
+      "init",
+      "view"
+    ])
   })
 
   it("rejects a name that nothing declares at the top level", () => {
-    expect(() => bodies("count")(source)).toThrow(
+    Assert.includes(
+      Assert.throws(() => bodies("count")(source), Error).message,
       "No top-level declaration named \"count\""
     )
-    expect(() => bodies("in")(source)).toThrow(
+    Assert.includes(
+      Assert.throws(() => bodies("in")(source), Error).message,
       "No top-level declaration named \"in\""
     )
   })
 
   it("rejects a declaration that fits on one line", () => {
-    expect(() => bodies("total")(source)).toThrow(
+    Assert.includes(
+      Assert.throws(() => bodies("total")(source), Error).message,
       "\"total\" has no body to fold"
     )
-    expect(() => bodies("Counter")(source)).toThrow(
+    Assert.includes(
+      Assert.throws(() => bodies("Counter")(source), Error).message,
       "\"Counter\" has no body to fold"
     )
   })
@@ -83,7 +89,7 @@ describe("bodies", () => {
 
 describe("none", () => {
   it("folds nothing", () => {
-    expect(none(source)).toEqual([])
+    Assert.equals(none(source), [])
   })
 })
 
@@ -91,21 +97,21 @@ describe("before", () => {
   it("folds every line before the matching prefix", () => {
     const snippet =
       `import { it } from "@effect/vitest"\n\nconst x = 1\n\nit.effect("runs", () => {})`
-    expect(before("it.effect(", "Imports and setup")(snippet))
-      .toEqual([
-        { label: "Imports and setup", start: 0, end: 4 }
-      ])
+    Assert.equals(before("it.effect(", "Imports and setup")(snippet), [
+      { label: "Imports and setup", start: 0, end: 4 }
+    ])
   })
 
   it("returns no folds when the prefix is on the first line", () => {
-    expect(
-      before("it.effect(", "Setup")(`it.effect("runs", () => {})`)
+    Assert.equals(
+      before("it.effect(", "Setup")(`it.effect("runs", () => {})`),
+      []
     )
-      .toEqual([])
   })
 
   it("rejects a prefix that does not appear", () => {
-    expect(() => before("it.effect(", "Setup")(source)).toThrow(
+    Assert.includes(
+      Assert.throws(() => before("it.effect(", "Setup")(source), Error).message,
       "No line starting with \"it.effect(\""
     )
   })

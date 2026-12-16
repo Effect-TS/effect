@@ -1,8 +1,9 @@
 import * as NativeMetro from "@effect/ui-native/node/NativeMetro"
+import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import * as Module from "node:module"
 import * as Path from "node:path"
-import { assert, it } from "vitest"
+import { it } from "vitest"
 
 const require = Module.createRequire(import.meta.url)
 const Babel = require("@babel/core")
@@ -21,10 +22,10 @@ it("runs the TextDecoder polyfill as Metro compiles it, before any require exist
   new Function("globalThis", code)(g)
   const decoder = new g.TextDecoder!()
   const bytes = new TextEncoder().encode("\uFEFFé€😀")
-  assert.strictEqual(
+  Assert.strictEquals(
     decoder.decode(bytes.subarray(0, 6), { stream: true }) +
       decoder.decode(bytes.subarray(6)),
     "é€😀"
   )
-  assert.strictEqual(decoder.decode(new Uint8Array([0x61, 0xc3])), "a\uFFFD")
+  Assert.strictEquals(decoder.decode(new Uint8Array([0x61, 0xc3])), "a\uFFFD")
 })

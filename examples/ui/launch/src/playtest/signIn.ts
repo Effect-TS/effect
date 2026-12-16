@@ -70,7 +70,7 @@ const steps: ReadonlyArray<Step<Play, Services>> = [
     run: (play) => play.expect(welcome).toExist()
   },
   {
-    source: "assert.deepStrictEqual(yield* storedSession, Option.some(alice))",
+    source: "Assert.equals(yield* storedSession, Option.some(alice))",
     checks: true,
     run: () =>
       Effect.flatMap(
@@ -79,7 +79,7 @@ const steps: ReadonlyArray<Step<Play, Services>> = [
       )
   },
   {
-    source: "assert.strictEqual(yield* currentUrl, \"/dashboard\")",
+    source: "Assert.strictEquals(yield* currentUrl, \"/dashboard\")",
     checks: true,
     run: () =>
       Effect.flatMap(

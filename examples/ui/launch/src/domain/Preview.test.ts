@@ -1,4 +1,5 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import * as Preview from "./Preview.ts"
 
 const code = (count: number) =>
@@ -20,14 +21,14 @@ describe("Preview", () => {
       "// The first line of code.",
       ...code(40)
     ]
-    assert.deepStrictEqual(Preview.of(lines), {
+    Assert.equals(Preview.of(lines), {
       start: 7,
       end: 7 + Preview.shown
     })
   })
 
   it("starts at the top of a file without imports", () => {
-    assert.deepStrictEqual(Preview.of(code(40)), {
+    Assert.equals(Preview.of(code(40)), {
       start: 0,
       end: Preview.shown
     })
@@ -39,19 +40,19 @@ describe("Preview", () => {
       "",
       ...code(Preview.shown + Preview.worthHiding - 1)
     ]
-    assert.strictEqual(Preview.of(short), undefined)
-    assert.deepStrictEqual(Preview.of(short, 1), {
+    Assert.strictEquals(Preview.of(short), undefined)
+    Assert.equals(Preview.of(short, 1), {
       start: 2,
       end: 2 + Preview.shown
     })
-    assert.notStrictEqual(
+    Assert.notStrictEquals(
       Preview.of([...short, "const last = 0"]),
       undefined
     )
   })
 
   it("has no preview for a file that fits in it", () => {
-    assert.strictEqual(Preview.of(code(Preview.shown), 1), undefined)
-    assert.strictEqual(Preview.of([], 1), undefined)
+    Assert.strictEquals(Preview.of(code(Preview.shown), 1), undefined)
+    Assert.strictEquals(Preview.of([], 1), undefined)
   })
 })

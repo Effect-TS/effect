@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { declaration, test, withImports } from "./Excerpt.ts"
 
 const source = `describe("Counter", () => {
@@ -20,13 +21,16 @@ const source = `describe("Counter", () => {
 
 describe("test", () => {
   it("takes one test whether or not it ends at its own indent", () => {
-    expect(test("adds")(source)).toBe(
+    Assert.strictEquals(
+      test("adds")(source),
       `it("adds", () => {\n  expect(1 + 1).toBe(2)\n})`
     )
-    expect(test("resets")(source)).toBe(
+    Assert.strictEquals(
+      test("resets")(source),
       `it.effect("resets", () =>\n  Effect.gen(function*() {\n    yield* reset\n  }))`
     )
-    expect(test("stops")(source)).toBe(
+    Assert.strictEquals(
+      test("stops")(source),
       `it.effect("stops", () =>\n  Effect.gen(function*() {\n    yield* stop\n  }))`
     )
   })
@@ -36,10 +40,11 @@ describe("declaration", () => {
   it("matches typed and untyped const declarations", () => {
     const typed =
       `const alice: User = {\n  name: "alice"\n}\n\nconst url = "/login"\n`
-    expect(declaration("alice")(typed)).toBe(
+    Assert.strictEquals(
+      declaration("alice")(typed),
       `const alice: User = {\n  name: "alice"\n}`
     )
-    expect(declaration("url")(typed)).toBe(`const url = "/login"`)
+    Assert.strictEquals(declaration("url")(typed), `const url = "/login"`)
   })
 })
 
@@ -55,7 +60,8 @@ describe("Counter", () => {
   })
 })
 `
-    expect(withImports(test("works"))(file)).toBe(
+    Assert.strictEquals(
+      withImports(test("works"))(file),
       `import { assert, it } from "@effect/vitest"
 import { Counter } from "./Counter.ts"
 
