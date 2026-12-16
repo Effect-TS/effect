@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from "@effect/vitest"
+import { afterEach, describe, expectTypeOf, it } from "@effect/vitest"
 import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Effect, type Layer, Option, Schema } from "effect"
 import { pipe } from "effect/Function"
@@ -205,30 +205,16 @@ describe("toSchemaStore", () => {
       Effect.provide(KeyValueStore.layerMemory)
     ))
 
-  it.effect("data-last", () =>
-    Effect.gen(function*() {
-      const schemaStore = pipe(yield* KeyValueStore.KeyValueStore, KeyValueStore.toSchemaStore(User))
-      yield* (schemaStore.set("foo", new User({ name: "foo", age: 42 })))
-      const value = yield* schemaStore.get("foo")
-
-      assertTrue(Option.isSome(value))
-      strictEqual(value.value.name, "foo")
-      strictEqual(value.value.age, 42)
-    }).pipe(
-      Effect.provide(KeyValueStore.layerMemory)
-    ))
-
-  it.effect("prefix", () =>
+  it.effect("composes with prefix", () =>
     Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
-      const schemaStore = KeyValueStore.toSchemaStore(store, User)
-      yield* (schemaStore.set("prefix/foo", new User({ name: "foo", age: 42 })))
-      const value = yield* schemaStore.get("prefix/foo")
+      const schemaStore = pipe(store, KeyValueStore.prefix("users/"), KeyValueStore.toSchemaStore(User))
+      expectTypeOf(schemaStore).toEqualTypeOf<KeyValueStore.SchemaStore<typeof User>>()
 
-      if (Option.isSome(value)) {
-        strictEqual(value.value.name, "foo")
-        strictEqual(value.value.age, 42)
-      }
+      const user = new User({ name: "foo", age: 42 })
+      yield* schemaStore.set("foo", user)
+      deepStrictEqual(yield* store.keys, ["users/foo"])
+      deepStrictEqual(yield* schemaStore.get("foo"), Option.some(user))
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))
