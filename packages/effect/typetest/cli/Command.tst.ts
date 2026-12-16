@@ -9,6 +9,32 @@ describe("Command", () => {
     class Lookup extends Context.Service<Lookup, number>()("Lookup") {}
     class Check extends Context.Service<Check, void>()("Check") {}
 
+    it("does not infer undefined from optional config keys", () => {
+      const make = (include: boolean) =>
+        Command.make("app", {
+          ...(include ? { name: Flag.String("name") } : {}),
+          count: Flag.Int("count")
+        }, () => Effect.void)
+      const run = Command.run(make(true), { version: "1" })
+      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment>()
+
+      const flags: { name?: Flag.Flag<string, Settings> } = {
+        name: Flag.String("name").pipe(Flag.withDefault(Settings))
+      }
+      const command = Command.make("app", flags)
+      const shared = Command.make("root").pipe(Command.withSharedFlags(flags))
+      expect<Command.Services<typeof command>>().type.toBe<Settings>()
+      expect<Command.Services<typeof shared>>().type.toBe<Settings>()
+    })
+
+    it("keeps parser and handler requirements distinct", () => {
+      const flags = { name: Flag.String("name").pipe(Flag.withDefault(Settings)) } satisfies Command.Command.Config
+      const command = Command.make("app", flags, () => Effect.asVoid(Lookup))
+      expect<Command.HandlerServices<typeof command>>().type.toBe<Lookup>()
+      expect<Command.ParserServices<typeof command>>().type.toBe<Settings>()
+      expect<Command.Services<typeof command>>().type.toBe<Settings | Lookup>()
+    })
+
     it("accumulates requirements and keeps them separate from handler providers", () => {
       const name = Flag.String("name").pipe(
         Flag.withDefault(Settings),

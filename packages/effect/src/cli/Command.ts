@@ -440,7 +440,33 @@ export type Error<C> = C extends Command<
   never
 
 /**
- * A utility type to extract the required services type from a `Command`.
+ * Extracts the services required by a command handler after applying handler providers.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type HandlerServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer R, infer _RP> ?
+  R
+  : never
+
+/**
+ * Extracts the additional services required to parse and validate a command's input.
+ *
+ * @stability unstable
+ * @category utility types
+ * @since 4.3.0
+ */
+export type ParserServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer _R, infer RP> ?
+  RP
+  : never
+
+/**
+ * Extracts the union of a command's handler and parser services, excluding
+ * the implicit CLI environment.
+ *
+ * @see {@link HandlerServices}
+ * @see {@link ParserServices}
  *
  * @stability unstable
  * @category utility types
@@ -563,7 +589,7 @@ export const isCommand = (u: unknown): u is Command.Any => Predicate.hasProperty
 
 type ConfigServices<A> = A extends Param.Param.Variance<infer _A, infer R> ? R
   : A extends ReadonlyArray<infer Item> ? ConfigServices<Item>
-  : A extends Command.Config ? { [K in keyof A]: ConfigServices<A[K]> }[keyof A]
+  : A extends Command.Config ? { [K in keyof A]-?: ConfigServices<A[K]> }[keyof A]
   : never
 
 /**
@@ -1346,10 +1372,6 @@ type ExtractSubcommand<T> = T extends Command.Any ? T
   : T extends Command.SubcommandGroup<infer Commands> ? Commands[number]
   : never
 type ExtractSubcommandErrors<T extends ReadonlyArray<Command.SubcommandEntry>> = Error<ExtractSubcommand<T[number]>>
-type HandlerServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer R, infer _RP> ? R
-  : never
-type ParserServices<C> = C extends Command<infer _Name, infer _Input, infer _CI, infer _E, infer _R, infer RP> ? RP
-  : never
 
 /**
  * Sets the description for a command.
@@ -1679,6 +1701,11 @@ const mapHandler = <Name extends string, Input, E, R, ContextInput, RParse, E2, 
 /**
  * Provides the handler of a command with the services produced by a layer
  * that optionally depends on the command-line input to be created.
+ *
+ * **Gotchas**
+ *
+ * Parsing and validation run before this layer is available. Provide their
+ * services to the effect returned by `Command.run` or `Command.runWith`.
  *
  * **Example** (Providing command services)
  *

@@ -78,8 +78,8 @@ export const getGlobalFlagsForCommandPath = <Name extends string, Input, E, R, C
   ])
 }
 
-const collectDeclaredGlobalFlags = <R>(command: Command.Any): ReadonlyArray<GlobalFlag.GlobalFlag<any, R>> => {
-  const collected: Array<GlobalFlag.GlobalFlag<any, R>> = []
+const collectDeclaredGlobalFlags = (command: Command.Any): ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> => {
+  const collected: Array<GlobalFlag.GlobalFlag<any, unknown>> = []
 
   const visit = (current: Command.Any): void => {
     const impl = toImpl(current)
@@ -133,13 +133,13 @@ const getInheritedFlagsForCommandPath = (
  * Returns all global flags declared in a command tree.
  * Built-ins are prepended and command declarations are deduplicated by identity.
  */
-export const getGlobalFlagsForCommandTree = <Name extends string, Input, E, R, ContextInput, RParse>(
-  command: Command<Name, Input, ContextInput, E, R, RParse>,
-  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>>
-): ReadonlyArray<GlobalFlag.GlobalFlag<any, RParse>> =>
+export const getGlobalFlagsForCommandTree = (
+  command: Command.Any,
+  builtIns: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>
+): ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> =>
   dedupeGlobalFlags([
     ...builtIns,
-    ...collectDeclaredGlobalFlags<RParse>(command)
+    ...collectDeclaredGlobalFlags(command)
   ])
 
 /**
