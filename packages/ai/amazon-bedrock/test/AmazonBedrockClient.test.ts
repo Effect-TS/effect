@@ -1,10 +1,10 @@
 import { AmazonBedrockClient } from "@effect/ai-amazon-bedrock"
-import { assert, describe, it } from "@effect/vitest"
-import { assertDefined } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { ConfigProvider, Effect, Layer, Redacted, Stream, Tracer } from "effect"
 import { AiError } from "effect/ai"
 import { Digest, Mac, SecureRandom } from "effect/crypto"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse, UrlParams } from "effect/http"
+import { Assert } from "effect/testing"
 import * as NodeCrypto from "node:crypto"
 import { concat, encodeFrame, encodeRawFrame, eventFrame, exceptionFrame, textReplyFrames } from "./utils.ts"
 
@@ -45,24 +45,24 @@ describe("AmazonBedrockClient", () => {
 
         const response = yield* converse.pipe(Effect.provide(staticKeys), Effect.provide(http.layer))
 
-        assert.strictEqual(response.stopReason, "end_turn")
+        Assert.strictEquals(response.stopReason, "end_turn")
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(request.method, "POST")
-        assert.strictEqual(
+        Assert.defined(request)
+        Assert.strictEquals(request.method, "POST")
+        Assert.strictEquals(
           request.url,
           `https://bedrock-runtime.us-east-1.amazonaws.com/model/${encodedModelId}/converse`
         )
         // The TestClock starts at the Unix epoch.
-        assert.strictEqual(request.headers["x-amz-date"], "19700101T000000Z")
+        Assert.strictEquals(request.headers["x-amz-date"], "19700101T000000Z")
         const signature = verifySigV4(request, secretAccessKey)
-        assert.strictEqual(signature.accessKeyId, accessKeyId)
-        assert.strictEqual(signature.date, "19700101")
-        assert.strictEqual(signature.region, "us-east-1")
-        assert.strictEqual(signature.service, "bedrock")
-        assert.include(signature.signedHeaders, "host")
-        assert.include(signature.signedHeaders, "x-amz-date")
-        assert.strictEqual(signature.actual, signature.expected)
+        Assert.strictEquals(signature.accessKeyId, accessKeyId)
+        Assert.strictEquals(signature.date, "19700101")
+        Assert.strictEquals(signature.region, "us-east-1")
+        Assert.strictEquals(signature.service, "bedrock")
+        Assert.contains(signature.signedHeaders, "host")
+        Assert.contains(signature.signedHeaders, "x-amz-date")
+        Assert.strictEquals(signature.actual, signature.expected)
       }))
 
     it.effect("signs the session token when one is configured", () =>
@@ -78,11 +78,11 @@ describe("AmazonBedrockClient", () => {
         yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer))
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(request.headers["x-amz-security-token"], "session-token")
+        Assert.defined(request)
+        Assert.strictEquals(request.headers["x-amz-security-token"], "session-token")
         const signature = verifySigV4(request, secretAccessKey)
-        assert.include(signature.signedHeaders, "x-amz-security-token")
-        assert.strictEqual(signature.actual, signature.expected)
+        Assert.contains(signature.signedHeaders, "x-amz-security-token")
+        Assert.strictEquals(signature.actual, signature.expected)
       }))
 
     it.effect("signs with the Digest and Mac services the caller provides", () =>
@@ -112,11 +112,11 @@ describe("AmazonBedrockClient", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const signature = verifySigV4(request, secretAccessKey)
-        assert.strictEqual(signature.actual, signature.expected)
-        assert.isAbove(calls.digest, 0)
-        assert.isAbove(calls.hmac, 0)
+        Assert.strictEquals(signature.actual, signature.expected)
+        Assert.greaterThan(calls.digest, 0)
+        Assert.greaterThan(calls.hmac, 0)
       }))
 
     it.effect("authenticates with an API key without calling Digest or Mac", () =>
@@ -132,8 +132,8 @@ describe("AmazonBedrockClient", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(request.headers["authorization"], "Bearer bedrock-api-key")
+        Assert.defined(request)
+        Assert.strictEquals(request.headers["authorization"], "Bearer bedrock-api-key")
       }))
 
     it.effect("sends a Bedrock API key as a bearer token and honours apiUrl", () =>
@@ -147,10 +147,10 @@ describe("AmazonBedrockClient", () => {
         yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer))
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(request.url, `https://bedrock.example.test/model/${encodedModelId}/converse`)
-        assert.strictEqual(request.headers["authorization"], "Bearer bedrock-api-key")
-        assert.notProperty(request.headers, "x-amz-date")
+        Assert.defined(request)
+        Assert.strictEquals(request.url, `https://bedrock.example.test/model/${encodedModelId}/converse`)
+        Assert.strictEquals(request.headers["authorization"], "Bearer bedrock-api-key")
+        Assert.notHasProperty(request.headers, "x-amz-date")
       }))
 
     it.effect("authenticates direct requests through the exposed client", () =>
@@ -163,14 +163,14 @@ describe("AmazonBedrockClient", () => {
         ).pipe(Effect.provide(staticKeys), Effect.provide(http.layer))
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(
+        Assert.defined(request)
+        Assert.strictEquals(
           request.url,
           `https://bedrock-runtime.us-east-1.amazonaws.com/model/${encodedModelId}/invoke`
         )
         const signature = verifySigV4(request, secretAccessKey)
-        assert.strictEqual(signature.accessKeyId, accessKeyId)
-        assert.strictEqual(signature.actual, signature.expected)
+        Assert.strictEquals(signature.accessKeyId, accessKeyId)
+        Assert.strictEquals(signature.actual, signature.expected)
       }))
 
     it.effect("signs the query of a direct request built from urlParams", () =>
@@ -183,10 +183,10 @@ describe("AmazonBedrockClient", () => {
         ).pipe(Effect.provide(staticKeys), Effect.provide(http.layer))
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(UrlParams.toString(request.urlParams), "maxResults=1")
+        Assert.defined(request)
+        Assert.strictEquals(UrlParams.toString(request.urlParams), "maxResults=1")
         const signature = verifySigV4(request, secretAccessKey)
-        assert.strictEqual(signature.actual, signature.expected)
+        Assert.strictEquals(signature.actual, signature.expected)
       }))
 
     it.effect("redacts the session token in the header tracing of a direct request", () =>
@@ -218,8 +218,8 @@ describe("AmazonBedrockClient", () => {
         )
 
         const span = spans.find((span) => span.attributes.get("http.request.method") === "GET")
-        assertDefined(span)
-        assert.strictEqual(span.attributes.get("http.request.header.x-amz-security-token"), "<redacted>")
+        Assert.defined(span)
+        Assert.strictEquals(span.attributes.get("http.request.header.x-amz-security-token"), "<redacted>")
       }))
 
     it.effect("resolves the credentials effect on every request", () =>
@@ -237,11 +237,11 @@ describe("AmazonBedrockClient", () => {
         yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer))
         yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer))
 
-        assert.deepStrictEqual(http.requests.map((request) => verifySigV4(request, secretAccessKey).accessKeyId), [
+        Assert.equals(http.requests.map((request) => verifySigV4(request, secretAccessKey).accessKeyId), [
           "AKIA1",
           "AKIA2"
         ])
-        assert.deepStrictEqual(http.requests.map((request) => request.headers["x-amz-security-token"]), [
+        Assert.equals(http.requests.map((request) => request.headers["x-amz-security-token"]), [
           "token-1",
           "token-2"
         ])
@@ -263,11 +263,11 @@ describe("AmazonBedrockClient", () => {
 
         const error = yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer), Effect.flip)
 
-        assert.strictEqual(error.reason._tag, "AuthenticationError")
+        Assert.strictEquals(error.reason._tag, "AuthenticationError")
         if (error.reason._tag !== "AuthenticationError") return
-        assert.strictEqual(error.reason.kind, "Unknown")
-        assert.strictEqual(error.reason.description, "vault is down")
-        assert.strictEqual(http.requests.length, 0)
+        Assert.strictEquals(error.reason.kind, "Unknown")
+        Assert.strictEquals(error.reason.description, "vault is down")
+        Assert.strictEquals(http.requests.length, 0)
       }))
 
     it.effect("fails with MissingKey when no credentials are configured", () =>
@@ -280,10 +280,10 @@ describe("AmazonBedrockClient", () => {
           Effect.flip
         )
 
-        assert.strictEqual(error.reason._tag, "AuthenticationError")
+        Assert.strictEquals(error.reason._tag, "AuthenticationError")
         if (error.reason._tag !== "AuthenticationError") return
-        assert.strictEqual(error.reason.kind, "MissingKey")
-        assert.strictEqual(http.requests.length, 0)
+        Assert.strictEquals(error.reason.kind, "MissingKey")
+        Assert.strictEquals(http.requests.length, 0)
       }))
 
     it.effect("omits request credentials from error context", () =>
@@ -300,14 +300,14 @@ describe("AmazonBedrockClient", () => {
 
         const error = yield* converse.pipe(Effect.provide(layer), Effect.provide(http.layer), Effect.flip)
 
-        assert.strictEqual(error.reason._tag, "InvalidRequestError")
+        Assert.strictEquals(error.reason._tag, "InvalidRequestError")
         if (error.reason._tag !== "InvalidRequestError") return
-        assert.isDefined(error.reason.http)
-        assert.strictEqual("request" in error.reason.http!, false)
+        Assert.defined(error.reason.http)
+        Assert.strictEquals("request" in error.reason.http!, false)
         const serialized = JSON.stringify(error)
-        assert.strictEqual(serialized.includes(accessKeyId), false)
-        assert.strictEqual(serialized.includes(secretAccessKey), false)
-        assert.strictEqual(serialized.includes("session-token"), false)
+        Assert.isFalse(serialized.includes(accessKeyId))
+        Assert.isFalse(serialized.includes(secretAccessKey))
+        Assert.isFalse(serialized.includes("session-token"))
       }))
   })
 
@@ -330,16 +330,16 @@ describe("AmazonBedrockClient", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(
+        Assert.defined(request)
+        Assert.strictEquals(
           request.url,
           `https://bedrock-runtime.eu-west-1.amazonaws.com/model/${encodedModelId}/converse`
         )
-        assert.strictEqual(request.headers["x-amz-security-token"], "session-token")
+        Assert.strictEquals(request.headers["x-amz-security-token"], "session-token")
         const signature = verifySigV4(request, secretAccessKey)
-        assert.strictEqual(signature.accessKeyId, accessKeyId)
-        assert.strictEqual(signature.region, "eu-west-1")
-        assert.strictEqual(signature.actual, signature.expected)
+        Assert.strictEquals(signature.accessKeyId, accessKeyId)
+        Assert.strictEquals(signature.region, "eu-west-1")
+        Assert.strictEquals(signature.actual, signature.expected)
       }))
 
     it.effect("reads a Bedrock API key from the environment", () =>
@@ -355,8 +355,8 @@ describe("AmazonBedrockClient", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(request.headers["authorization"], "Bearer bedrock-api-key")
+        Assert.defined(request)
+        Assert.strictEquals(request.headers["authorization"], "Bearer bedrock-api-key")
       }))
   })
 
@@ -393,13 +393,13 @@ describe("AmazonBedrockClient", () => {
 
           const error = yield* converse.pipe(Effect.provide(staticKeys), Effect.provide(http.layer), Effect.flip)
 
-          assert.strictEqual(error._tag, "AiError")
-          assert.strictEqual(error.reason._tag, testCase.reason)
+          Assert.strictEquals(error._tag, "AiError")
+          Assert.strictEquals(error.reason._tag, testCase.reason)
           if (testCase.kind !== undefined && error.reason._tag === "AuthenticationError") {
-            assert.strictEqual(error.reason.kind, testCase.kind)
+            Assert.strictEquals(error.reason.kind, testCase.kind)
           }
           if ("description" in error.reason) {
-            assert.include(error.reason.description ?? "", "provider message")
+            Assert.includes(error.reason.description ?? "", "provider message")
           }
         }))
     }
@@ -423,11 +423,11 @@ describe("AmazonBedrockClient", () => {
 
         const response = yield* converse.pipe(Effect.provide(staticKeys), Effect.provide(http.layer))
 
-        assert.deepStrictEqual(response.output.message.content[1] as unknown, {
+        Assert.equals(response.output.message.content[1] as unknown, {
           citationsContent: { content: [{ text: "cited" }] }
         })
         const raw: Record<string, unknown> = response
-        assert.deepStrictEqual(raw.additionalModelResponseFields, { stop_sequence: null })
+        Assert.equals(raw.additionalModelResponseFields, { stop_sequence: null })
       }))
   })
 
@@ -457,13 +457,13 @@ describe("AmazonBedrockClient", () => {
           Effect.provide(http.layer)
         )
 
-        assert.deepStrictEqual(events[1] as unknown, {
+        Assert.equals(events[1] as unknown, {
           messageStop: { stopReason: "stop_sequence", additionalModelResponseFields: { stop_sequence: "END" } }
         })
         const metadata = events[2]
-        assertDefined(metadata)
+        Assert.defined(metadata)
         const usage: Record<string, unknown> = "metadata" in metadata ? metadata.metadata.usage : {}
-        assert.deepStrictEqual(usage.cacheDetails, { tier: "default" })
+        Assert.equals(usage.cacheDetails, { tier: "default" })
       }))
 
     it.effect("preserves an event it does not model", () =>
@@ -485,12 +485,12 @@ describe("AmazonBedrockClient", () => {
           Effect.provide(http.layer)
         )
 
-        assert.deepStrictEqual(events.map((event) => Object.keys(event)[0]), [
+        Assert.equals(events.map((event) => Object.keys(event)[0]), [
           "messageStart",
           "someFutureEvent",
           "messageStop"
         ])
-        assert.deepStrictEqual(events[1] as unknown, { someFutureEvent: { detail: 1 } })
+        Assert.equals(events[1] as unknown, { someFutureEvent: { detail: 1 } })
       }))
 
     it.effect("decodes event frames split across chunks", () =>
@@ -509,12 +509,12 @@ describe("AmazonBedrockClient", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.strictEqual(
+        Assert.defined(request)
+        Assert.strictEquals(
           request.url,
           `https://bedrock-runtime.us-east-1.amazonaws.com/model/${encodedModelId}/converse-stream`
         )
-        assert.deepStrictEqual(Array.from(events).map((event) => Object.keys(event)[0]), [
+        Assert.equals(Array.from(events).map((event) => Object.keys(event)[0]), [
           "messageStart",
           "contentBlockDelta",
           "contentBlockStop",
@@ -522,7 +522,7 @@ describe("AmazonBedrockClient", () => {
           "metadata"
         ])
         const delta = Array.from(events)[1]
-        assert.deepStrictEqual(
+        Assert.equals(
           "contentBlockDelta" in delta ? delta.contentBlockDelta.delta : undefined,
           { text: "Hello" }
         )
@@ -546,7 +546,7 @@ describe("AmazonBedrockClient", () => {
           Effect.flip
         )
 
-        assert.strictEqual(error.reason._tag, "RateLimitError")
+        Assert.strictEquals(error.reason._tag, "RateLimitError")
       }))
 
     const malformed: ReadonlyArray<{ readonly label: string; readonly bytes: Uint8Array }> = [
@@ -591,8 +591,8 @@ describe("AmazonBedrockClient", () => {
             Effect.flip
           )
 
-          assert.strictEqual(error._tag, "AiError")
-          assert.strictEqual(error.reason._tag, "InvalidResponseError")
+          Assert.strictEquals(error._tag, "AiError")
+          Assert.strictEquals(error.reason._tag, "InvalidResponseError")
         }))
     }
   })

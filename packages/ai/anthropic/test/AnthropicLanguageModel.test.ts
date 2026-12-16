@@ -1,6 +1,5 @@
 import { AnthropicClient, AnthropicLanguageModel, AnthropicTool } from "@effect/ai-anthropic"
-import { assert, describe, it } from "@effect/vitest"
-import { assertDefined } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Option, Redacted, Schema, Stream, Tracer } from "effect"
 import {
   type AiError,
@@ -12,6 +11,7 @@ import {
   Toolkit
 } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("AnthropicLanguageModel", () => {
   describe("tool schema strictness", () => {
@@ -77,20 +77,20 @@ describe("AnthropicLanguageModel", () => {
             )
           )
 
-          assertDefined(capturedRequest)
+          Assert.defined(capturedRequest)
           const body = yield* getRequestBody(capturedRequest)
-          assert.strictEqual(body.tools[0].strict, testCase.strict)
+          Assert.strictEquals(body.tools[0].strict, testCase.strict)
           const schema = body.tools[0].input_schema
           if (testCase.strict === true) {
-            assert.deepStrictEqual(schema.required, ["id", "name", "nickname", "fields"])
+            Assert.equals(schema.required, ["id", "name", "nickname", "fields"])
             // Preserve the existing strict codec's null-to-omission normalization.
-            assert.deepStrictEqual(response.toolCalls[0]?.params, { id: "c1" })
+            Assert.equals(response.toolCalls[0]?.params, { id: "c1" })
           } else {
-            assert.deepStrictEqual(schema.required, ["id"])
-            assert.deepStrictEqual(schema.properties.name, { type: "string", minLength: 1, maxLength: 255 })
-            assert.strictEqual(schema.properties.fields.type, "object")
-            assert.deepStrictEqual(schema.properties.fields.additionalProperties, { type: "string" })
-            assert.deepStrictEqual(response.toolCalls.map((call) => call.params), [
+            Assert.equals(schema.required, ["id"])
+            Assert.equals(schema.properties.name, { type: "string", minLength: 1, maxLength: 255 })
+            Assert.strictEquals(schema.properties.fields.type, "object")
+            Assert.equals(schema.properties.fields.additionalProperties, { type: "string" })
+            Assert.equals(response.toolCalls.map((call) => call.params), [
               { id: "c1", nickname: null },
               { id: "c1", fields: { a: "x" } }
             ])
@@ -154,7 +154,7 @@ describe("AnthropicLanguageModel", () => {
                 )
               )
             )
-            assert.deepStrictEqual(parts.filter((part) => part.type === "tool-call").map((part) => part.params), inputs)
+            Assert.equals(parts.filter((part) => part.type === "tool-call").map((part) => part.params), inputs)
           })
       )
     }
@@ -219,14 +219,14 @@ describe("AnthropicLanguageModel", () => {
           Effect.withTracer(tracer)
         )
         const finish = parts.find((part) => part.type === "finish")
-        assertDefined(finish)
-        assert.deepStrictEqual(finish.usage.inputTokens, { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 })
+        Assert.defined(finish)
+        Assert.equals(finish.usage.inputTokens, { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 })
         const span = spans.find((span) => span.name === "LanguageModel.streamText")
-        assertDefined(span)
-        assert.strictEqual(span.attributes.get("gen_ai.usage.input_tokens"), 60)
-        assert.strictEqual(span.attributes.get("gen_ai.usage.cache_read.input_tokens"), 30)
-        assert.strictEqual(span.attributes.get("gen_ai.usage.cache_write.input_tokens"), 20)
-        assert.strictEqual(span.attributes.get("gen_ai.usage.output_tokens"), 5)
+        Assert.defined(span)
+        Assert.strictEquals(span.attributes.get("gen_ai.usage.input_tokens"), 60)
+        Assert.strictEquals(span.attributes.get("gen_ai.usage.cache_read.input_tokens"), 30)
+        Assert.strictEquals(span.attributes.get("gen_ai.usage.cache_write.input_tokens"), 20)
+        Assert.strictEquals(span.attributes.get("gen_ai.usage.output_tokens"), 5)
       }))
 
     it.effect("accepts minimal usage and preserves input and cache tokens omitted from message_delta", () =>
@@ -271,9 +271,9 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const finish = parts.find((part) => part.type === "finish")
-        assertDefined(finish)
-        assert.deepStrictEqual(finish.usage.inputTokens, { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 })
-        assert.strictEqual(finish.usage.outputTokens.total, 5)
+        Assert.defined(finish)
+        Assert.equals(finish.usage.inputTokens, { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 })
+        Assert.strictEquals(finish.usage.outputTokens.total, 5)
       }))
 
     for (
@@ -335,7 +335,7 @@ describe("AnthropicLanguageModel", () => {
             Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
             Effect.provide(layer)
           )
-          assert.isTrue(
+          Assert.isTrue(
             globalThis.Array.from(parts).some((part) => part.type === "text-delta" && part.delta === "Hello")
           )
         }))
@@ -397,7 +397,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(layer)
         )
-        assert.isTrue(
+        Assert.isTrue(
           globalThis.Array.from(parts).some((part) => part.type === "reasoning-delta" && part.delta === "Thinking...")
         )
       }))
@@ -499,13 +499,13 @@ describe("AnthropicLanguageModel", () => {
 
         const parts = globalThis.Array.from(partsChunk)
         const toolCall = parts.find((part) => part.type === "tool-call")
-        assert.isDefined(toolCall)
+        Assert.defined(toolCall)
         if (toolCall?.type !== "tool-call") {
           return
         }
 
-        assert.strictEqual(toolCall.name, "GlobTool")
-        assert.deepStrictEqual(toolCall.params, toolParams)
+        Assert.strictEquals(toolCall.name, "GlobTool")
+        Assert.equals(toolCall.params, toolParams)
       }))
 
     it.effect("streams undeclared tool calls when tool call validation is deferred", () =>
@@ -580,7 +580,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.deepStrictEqual(
+        Assert.equals(
           parts.filter((part) => part.type === "tool-call").map(({ name, params }) => ({ name, params })),
           [{ name: "Write", params: { path: "a" } }]
         )
@@ -667,14 +667,14 @@ describe("AnthropicLanguageModel", () => {
             Effect.exit
           )
 
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (!Exit.isFailure(exit)) {
             return yield* Effect.die(new Error("Expected malformed tool JSON to fail"))
           }
-          assert.isFalse(Cause.hasDies(exit.cause))
+          Assert.isFalse(Cause.hasDies(exit.cause))
           const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
-          assert.strictEqual(error._tag, "AiError")
-          assert.strictEqual(error.reason._tag, "ToolParameterValidationError")
+          Assert.strictEquals(error._tag, "AiError")
+          Assert.strictEquals(error.reason._tag, "ToolParameterValidationError")
         }))
     }
 
@@ -774,15 +774,15 @@ describe("AnthropicLanguageModel", () => {
 
         const parts = globalThis.Array.from(partsChunk)
         const toolResult = parts.find((part) => part.type === "tool-result")
-        assert.isDefined(toolResult)
+        Assert.defined(toolResult)
         if (toolResult?.type !== "tool-result") {
           return
         }
 
-        assert.strictEqual(toolResult.isFailure, true)
+        Assert.strictEquals(toolResult.isFailure, true)
         const failure = toolResult.result as AiError.AiError
-        assert.strictEqual(failure._tag, "AiError")
-        assert.strictEqual(failure.reason._tag, "ToolParameterValidationError")
+        Assert.strictEquals(failure._tag, "AiError")
+        Assert.strictEquals(failure.reason._tag, "ToolParameterValidationError")
       }))
 
     const codeExecutionCases = [
@@ -888,15 +888,15 @@ describe("AnthropicLanguageModel", () => {
           const parts = globalThis.Array.from(partsChunk)
 
           const delta = parts.find((part) => part.type === "tool-params-delta")
-          assert.isDefined(delta)
+          Assert.defined(delta)
           if (delta?.type === "tool-params-delta") {
-            assert.deepStrictEqual(JSON.parse(delta.delta), expectedParams)
+            Assert.equals(JSON.parse(delta.delta), expectedParams)
           }
 
           const toolCall = parts.find((part) => part.type === "tool-call")
-          assert.isDefined(toolCall)
+          Assert.defined(toolCall)
           if (toolCall?.type === "tool-call") {
-            assert.deepStrictEqual(toolCall.params, expectedParams)
+            Assert.equals(toolCall.params, expectedParams)
           }
         }))
     }
@@ -977,20 +977,20 @@ describe("AnthropicLanguageModel", () => {
 
         const parts = globalThis.Array.from(partsChunk)
         const metadata = parts.find((part) => part.type === "response-metadata")
-        assert.isDefined(metadata)
+        Assert.defined(metadata)
         if (metadata?.type !== "response-metadata") {
           return
         }
 
-        assert.strictEqual(metadata.modelId, "claude-not-a-known-model-id")
+        Assert.strictEquals(metadata.modelId, "claude-not-a-known-model-id")
 
         const text = parts.find((part) => part.type === "text-delta")
-        assert.isDefined(text)
+        Assert.defined(text)
         if (text?.type !== "text-delta") {
           return
         }
 
-        assert.strictEqual(text.delta, "Hello")
+        Assert.strictEquals(text.delta, "Hello")
       }))
 
     it.effect("emits response metadata for a fallback block", () =>
@@ -1052,8 +1052,8 @@ describe("AnthropicLanguageModel", () => {
         const metadata = globalThis.Array.from(parts).find((part) =>
           part.type === "response-metadata" && part.metadata.anthropic?.fallback !== undefined
         )
-        assert.strictEqual(metadata?.type === "response-metadata" ? metadata.modelId : undefined, "claude-opus-4-8")
-        assert.deepStrictEqual(
+        Assert.strictEquals(metadata?.type === "response-metadata" ? metadata.modelId : undefined, "claude-opus-4-8")
+        Assert.equals(
           metadata?.type === "response-metadata" ? metadata.metadata.anthropic?.fallback : undefined,
           fallback
         )
@@ -1097,8 +1097,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const finish = parts.find((part) => part.type === "finish")
-        assert.strictEqual(finish?.reason, "content-filter")
-        assert.deepStrictEqual(finish?.metadata.anthropic?.stopDetails, stopDetails)
+        Assert.strictEquals(finish?.reason, "content-filter")
+        Assert.equals(finish?.metadata.anthropic?.stopDetails, stopDetails)
       }))
   })
 
@@ -1142,7 +1142,7 @@ describe("AnthropicLanguageModel", () => {
             Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
             Effect.provide(layer)
           )
-          assert.isTrue(response.content.some((part) => part.type === "text" && part.text === "Hello"))
+          Assert.isTrue(response.content.some((part) => part.type === "text" && part.text === "Hello"))
         }))
     }
 
@@ -1170,7 +1170,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(layer)
         )
-        assert.deepStrictEqual(response.usage.inputTokens, { uncached: 3, total: 3, cacheRead: 0, cacheWrite: 0 })
+        Assert.equals(response.usage.inputTokens, { uncached: 3, total: 3, cacheRead: 0, cacheWrite: 0 })
       }))
 
     it.effect("decodes a web fetch result whose document omits citations", () =>
@@ -1222,8 +1222,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const result = response.content.find((part) => part.type === "tool-result")
-        assertDefined(result)
-        assert.strictEqual(result.isFailure, false)
+        Assert.defined(result)
+        Assert.strictEquals(result.isFailure, false)
       }))
 
     it.effect("decodes citations without a file_id", () =>
@@ -1272,8 +1272,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const source = response.content.find((part) => part.type === "source")
-        assertDefined(source)
-        assert.deepStrictEqual(source.metadata.anthropic, {
+        Assert.defined(source)
+        Assert.equals(source.metadata.anthropic, {
           source: "document",
           type: "char_location",
           citedText: "30 days",
@@ -1309,7 +1309,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const finish = response.content.find((part) => part.type === "finish")
-        assert.deepStrictEqual(finish?.type === "finish" ? finish.metadata.anthropic?.container : undefined, container)
+        Assert.equals(finish?.type === "finish" ? finish.metadata.anthropic?.container : undefined, container)
       }))
 
     it.effect("emits response metadata for a fallback block and keeps fallback usage iterations", () =>
@@ -1373,13 +1373,13 @@ describe("AnthropicLanguageModel", () => {
         const metadata = response.content.find((part) =>
           part.type === "response-metadata" && part.metadata.anthropic?.fallback !== undefined
         )
-        assert.strictEqual(metadata?.type === "response-metadata" ? metadata.modelId : undefined, "claude-opus-4-8")
-        assert.deepStrictEqual(
+        Assert.strictEquals(metadata?.type === "response-metadata" ? metadata.modelId : undefined, "claude-opus-4-8")
+        Assert.equals(
           metadata?.type === "response-metadata" ? metadata.metadata.anthropic?.fallback : undefined,
           fallback
         )
         const finish = response.content.find((part) => part.type === "finish")
-        assert.deepStrictEqual(
+        Assert.equals(
           finish?.type === "finish" ? finish.metadata.anthropic?.usage?.iterations : undefined,
           iterations
         )
@@ -1416,7 +1416,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(layer)
         )
-        assert.strictEqual(response.finishReason, "length")
+        Assert.strictEquals(response.finishReason, "length")
       }))
 
     it.effect("exposes refusal stop details on the finish part", () =>
@@ -1446,7 +1446,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
         const finish = response.content.find((part) => part.type === "finish")
-        assert.deepStrictEqual(finish?.metadata.anthropic?.stopDetails, stopDetails)
+        Assert.equals(finish?.metadata.anthropic?.stopDetails, stopDetails)
       }))
 
     it.effect("reports total input tokens and cache usage on the span", () =>
@@ -1490,13 +1490,13 @@ describe("AnthropicLanguageModel", () => {
           Effect.withTracer(tracer)
         )
         const span = spans.find((span) => span.name === "LanguageModel.generateText")
-        assertDefined(span)
+        Assert.defined(span)
         const attributes = span.attributes
-        assert.strictEqual(attributes.get("gen_ai.provider.name"), "anthropic")
-        assert.strictEqual(attributes.get("gen_ai.usage.input_tokens"), 60)
-        assert.strictEqual(attributes.get("gen_ai.usage.cache_read.input_tokens"), 30)
-        assert.strictEqual(attributes.get("gen_ai.usage.cache_write.input_tokens"), 20)
-        assert.strictEqual(attributes.get("gen_ai.usage.output_tokens"), 5)
+        Assert.strictEquals(attributes.get("gen_ai.provider.name"), "anthropic")
+        Assert.strictEquals(attributes.get("gen_ai.usage.input_tokens"), 60)
+        Assert.strictEquals(attributes.get("gen_ai.usage.cache_read.input_tokens"), 30)
+        Assert.strictEquals(attributes.get("gen_ai.usage.cache_write.input_tokens"), 20)
+        Assert.strictEquals(attributes.get("gen_ai.usage.output_tokens"), 5)
       }))
 
     it.effect("omits strictJsonSchema from the request while preserving tool strictness", () =>
@@ -1542,12 +1542,12 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         const body = yield* getRequestBody(capturedRequest)
-        assert.strictEqual(body.model, model)
-        assert.strictEqual(body.tools[0].name, "Search")
-        assert.strictEqual(body.tools[0].strict, false)
-        assert.notProperty(body, "strictJsonSchema")
+        Assert.strictEquals(body.model, model)
+        Assert.strictEquals(body.tools[0].name, "Search")
+        Assert.strictEquals(body.tools[0].strict, false)
+        Assert.notHasProperty(body, "strictJsonSchema")
       }))
 
     it.effect("passes tool call params with non-JSON types to the Toolkit", () =>
@@ -1598,8 +1598,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.strictEqual(approvalAt, 1767225600000)
-        assert.strictEqual(response.toolResults[0]?.result, 1767225600000)
+        Assert.strictEquals(approvalAt, 1767225600000)
+        Assert.strictEquals(response.toolResults[0]?.result, 1767225600000)
       }))
 
     it.effect("preserves string tool results", () =>
@@ -1661,7 +1661,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
@@ -1671,8 +1671,8 @@ describe("AnthropicLanguageModel", () => {
           .flatMap((message: any) => Array.isArray(message.content) ? message.content : [])
           .find((block: any) => block.type === "tool_result")
 
-        assert.isDefined(toolResult)
-        assert.strictEqual(toolResult.content, "PLAIN_TEXT_SENTINEL\n")
+        Assert.defined(toolResult)
+        Assert.strictEquals(toolResult.content, "PLAIN_TEXT_SENTINEL\n")
       }))
 
     const plaintext = "Café ✓"
@@ -1759,14 +1759,14 @@ describe("AnthropicLanguageModel", () => {
             Effect.provide(layer)
           )
 
-          assert.isDefined(capturedRequest)
+          Assert.defined(capturedRequest)
           const body = yield* getRequestBody(capturedRequest)
           const toolResult = body.messages
             .flatMap((message: any) => Array.isArray(message.content) ? message.content : [])
             .find((block: any) => block.type === "tool_result")
 
-          assert.strictEqual(toolResult.tool_use_id, "call_screenshot")
-          assert.deepStrictEqual(
+          Assert.strictEquals(toolResult.tool_use_id, "call_screenshot")
+          Assert.equals(
             Array.isArray(toolResult.content)
               ? toolResult.content.map(({ cache_control: _, ...block }: any) => block)
               : toolResult.content,
@@ -1815,9 +1815,9 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         const body = yield* getRequestBody(capturedRequest)
-        assert.strictEqual(body.messages[0].content[0].source.data, base64)
+        Assert.strictEquals(body.messages[0].content[0].source.data, base64)
       }))
 
     it.effect("encodes dynamic tools", () =>
@@ -1870,7 +1870,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
@@ -1878,13 +1878,13 @@ describe("AnthropicLanguageModel", () => {
         const body = yield* getRequestBody(capturedRequest)
         const dynamicTool = body.tools.find((tool: any) => tool.name === "DynamicTool")
 
-        assert.isDefined(dynamicTool)
+        Assert.defined(dynamicTool)
         if (dynamicTool === undefined) {
           return
         }
 
-        assert.strictEqual(dynamicTool.description, "A dynamic tool")
-        assert.deepStrictEqual(dynamicTool.input_schema, inputSchema)
+        Assert.strictEquals(dynamicTool.description, "A dynamic tool")
+        Assert.equals(dynamicTool.input_schema, inputSchema)
       }))
 
     it.effect("names the tool when its parameters are not an object schema", () =>
@@ -1900,9 +1900,9 @@ describe("AnthropicLanguageModel", () => {
           Effect.flip
         )
 
-        assert.strictEqual(error.reason._tag, "UnsupportedSchemaError")
-        assert.include(error.message, `"NoParams"`)
-        assert.include(error.message, "Tool.EmptyParams")
+        Assert.strictEquals(error.reason._tag, "UnsupportedSchemaError")
+        Assert.includes(error.message, `"NoParams"`)
+        Assert.includes(error.message, "Tool.EmptyParams")
       }))
 
     it.effect("sends recursive parameters for a non-strict tool and returns nested tool call params", () =>
@@ -1946,16 +1946,16 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         const body = yield* getRequestBody(capturedRequest)
-        assert.strictEqual(body.tools[0].strict, false)
+        Assert.strictEquals(body.tools[0].strict, false)
         const inputSchema = body.tools[0].input_schema
-        assert.strictEqual(inputSchema.type, "object")
-        assert.deepStrictEqual(inputSchema.properties.filter, { $ref: "#/$defs/Filter" })
-        assert.deepStrictEqual(inputSchema.$defs.Filter.properties.OR.items, { $ref: "#/$defs/Filter" })
-        assert.strictEqual(response.toolCalls.length, 1)
+        Assert.strictEquals(inputSchema.type, "object")
+        Assert.equals(inputSchema.properties.filter, { $ref: "#/$defs/Filter" })
+        Assert.equals(inputSchema.$defs.Filter.properties.OR.items, { $ref: "#/$defs/Filter" })
+        Assert.strictEquals(response.toolCalls.length, 1)
         // Encoded params hold the JSON encoding, where an omitted optional is `null`
-        assert.deepStrictEqual(response.toolCalls[0].params, params)
+        Assert.equals(response.toolCalls[0].params, params)
       }))
 
     it.effect("rejects recursive parameters for a strict tool", () =>
@@ -1971,8 +1971,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.flip
         )
 
-        assert.strictEqual(error.reason._tag, "UnsupportedSchemaError")
-        assert.include(error.message, "Recursive schemas are not supported")
+        Assert.strictEquals(error.reason._tag, "UnsupportedSchemaError")
+        Assert.includes(error.message, "Recursive schemas are not supported")
       }))
 
     it.effect("serializes provider-executed web_search parts from the assistant message", () =>
@@ -2046,30 +2046,30 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.isDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         if (capturedRequest === undefined) {
           return
         }
 
         const body = yield* getRequestBody(capturedRequest)
         const assistantMessage = body.messages.find((message: any) => message.role === "assistant")
-        assert.isDefined(assistantMessage)
+        Assert.defined(assistantMessage)
 
         const serverToolUse = assistantMessage.content.find((block: any) => block.type === "server_tool_use")
-        assert.isDefined(serverToolUse)
-        assert.strictEqual(serverToolUse.id, "srvtoolu_1")
-        assert.strictEqual(serverToolUse.name, "web_search")
+        Assert.defined(serverToolUse)
+        Assert.strictEquals(serverToolUse.id, "srvtoolu_1")
+        Assert.strictEquals(serverToolUse.name, "web_search")
 
         const searchResult = assistantMessage.content.find((block: any) => block.type === "web_search_tool_result")
-        assert.isDefined(searchResult)
-        assert.strictEqual(searchResult.tool_use_id, "srvtoolu_1")
+        Assert.defined(searchResult)
+        Assert.strictEquals(searchResult.tool_use_id, "srvtoolu_1")
 
         const clientToolResults = body.messages.flatMap((message: any) =>
           Array.isArray(message.content)
             ? message.content.filter((block: any) => block.type === "tool_result")
             : []
         )
-        assert.strictEqual(clientToolResults.length, 0)
+        Assert.strictEquals(clientToolResults.length, 0)
       }))
 
     it.effect("decodes plaintext files from base64 data URLs", () =>
@@ -2117,9 +2117,9 @@ describe("AnthropicLanguageModel", () => {
           )
         )
 
-        assertDefined(capturedRequest)
+        Assert.defined(capturedRequest)
         const body = yield* getRequestBody(capturedRequest)
-        assert.deepStrictEqual(body.messages[0].content[0], {
+        Assert.equals(body.messages[0].content[0], {
           type: "document",
           source: { type: "text", media_type: "text/plain", data: plaintext },
           title: "Policy",
@@ -2127,12 +2127,12 @@ describe("AnthropicLanguageModel", () => {
           citations: { enabled: true },
           cache_control: { type: "ephemeral" }
         })
-        assert.deepStrictEqual(body.messages[0].content[1].source, {
+        Assert.equals(body.messages[0].content[1].source, {
           type: "text",
           media_type: "text/plain",
           data: plaintext
         })
-        assert.deepStrictEqual(body.messages[0].content[2].source, {
+        Assert.equals(body.messages[0].content[2].source, {
           type: "text",
           media_type: "text/plain",
           data: "plain text"
@@ -2152,7 +2152,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provideService(HttpClient.HttpClient, makeHttpClient(() => Effect.die("unexpected request"))),
           Effect.flip
         )
-        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+        Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
       }))
 
     it.effect("encodes plaintext bytes as UTF-8 text", () =>
@@ -2205,7 +2205,7 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(client)
         )
 
-        assert.strictEqual(body.messages[0].content[0].source.data, "hello")
+        Assert.strictEquals(body.messages[0].content[0].source.data, "hello")
       }))
   })
 
@@ -2252,7 +2252,7 @@ describe("AnthropicLanguageModel", () => {
         Effect.ignore
       )
 
-      assert.isDefined(capturedRequest)
+      Assert.defined(capturedRequest)
       if (capturedRequest === undefined) {
         return yield* Effect.die(new Error("Expected a captured request"))
       }
@@ -2264,42 +2264,42 @@ describe("AnthropicLanguageModel", () => {
       Effect.gen(function*() {
         const body = yield* getRequest("claude-opus-4-6")
 
-        assert.strictEqual(body.max_tokens, 128000)
-        assert.strictEqual(body.output_config?.format?.type, "json_schema")
+        Assert.strictEquals(body.max_tokens, 128000)
+        Assert.strictEquals(body.output_config?.format?.type, "json_schema")
       }))
 
     it.effect("uses optimistic modern defaults for an unknown future model", () =>
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-6-0")
 
-        assert.strictEqual(body.max_tokens, 128000)
-        assert.strictEqual(body.output_config?.format?.type, "json_schema")
+        Assert.strictEquals(body.max_tokens, 128000)
+        Assert.strictEquals(body.output_config?.format?.type, "json_schema")
       }))
 
     it.effect("preserves frozen legacy model exceptions", () =>
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-4-20250514")
 
-        assert.strictEqual(body.max_tokens, 64000)
-        assert.isUndefined(body.output_config)
+        Assert.strictEquals(body.max_tokens, 64000)
+        Assert.isUndefined(body.output_config)
       }))
 
     it.effect("can disable structured outputs for a modern model", () =>
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-6-0", { structuredOutputs: false })
 
-        assert.strictEqual(body.max_tokens, 128000)
-        assert.isUndefined(body.output_config)
-        assert.notProperty(body, "structuredOutputs")
+        Assert.strictEquals(body.max_tokens, 128000)
+        Assert.isUndefined(body.output_config)
+        Assert.notHasProperty(body, "structuredOutputs")
       }))
 
     it.effect("can enable structured outputs for a legacy model", () =>
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-4-20250514", { structuredOutputs: true })
 
-        assert.strictEqual(body.max_tokens, 64000)
-        assert.strictEqual(body.output_config?.format?.type, "json_schema")
-        assert.notProperty(body, "structuredOutputs")
+        Assert.strictEquals(body.max_tokens, 64000)
+        Assert.strictEquals(body.output_config?.format?.type, "json_schema")
+        Assert.notHasProperty(body, "structuredOutputs")
       }))
 
     const summaryResponse = (request: HttpClientRequest.HttpClientRequest, content: ReadonlyArray<unknown>) =>
@@ -2330,8 +2330,8 @@ describe("AnthropicLanguageModel", () => {
             makeHttpClient((request) =>
               Effect.gen(function*() {
                 const body = yield* getRequestBody(request)
-                assert.deepStrictEqual(body.tools?.map((tool: { name: string }) => tool.name), ["summary"])
-                assert.deepStrictEqual(body.tool_choice, {
+                Assert.equals(body.tools?.map((tool: { name: string }) => tool.name), ["summary"])
+                Assert.equals(body.tool_choice, {
                   type: "tool",
                   name: "summary",
                   disable_parallel_tool_use: true
@@ -2354,8 +2354,8 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.deepStrictEqual(response.value, { title: "Rain" })
-        assert.strictEqual(response.finishReason, "stop")
+        Assert.equals(response.value, { title: "Rain" })
+        Assert.strictEquals(response.finishReason, "stop")
       }))
 
     it.effect("decodes native JSON alongside an ordinary tool call", () =>
@@ -2387,9 +2387,9 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.deepStrictEqual(response.value, { title: "Rain" })
-        assert.strictEqual(response.toolCalls[0]?.name, "Weather")
-        assert.strictEqual(response.finishReason, "tool-calls")
+        Assert.equals(response.value, { title: "Rain" })
+        Assert.strictEquals(response.toolCalls[0]?.name, "Weather")
+        Assert.strictEquals(response.finishReason, "tool-calls")
       }))
   })
 
@@ -2450,14 +2450,14 @@ describe("AnthropicLanguageModel", () => {
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-5-5", conversation)
 
-        assert.deepStrictEqual(body.system.map((block: any) => block.text), ["A"])
-        assert.deepStrictEqual(body.messages.map((message: any) => message.role), [
+        Assert.equals(body.system.map((block: any) => block.text), ["A"])
+        Assert.equals(body.messages.map((message: any) => message.role), [
           "user",
           "assistant",
           "user",
           "system"
         ])
-        assert.deepStrictEqual(body.messages.at(-1), {
+        Assert.equals(body.messages.at(-1), {
           role: "system",
           content: [{ type: "text", text: "B", cache_control: null }]
         })
@@ -2467,9 +2467,9 @@ describe("AnthropicLanguageModel", () => {
       Effect.gen(function*() {
         const body = yield* getRequest("claude-sonnet-5-5", conversation, { midConversationSystemMessages: false })
 
-        assert.deepStrictEqual(body.system.map((block: any) => block.text), ["A", "B"])
-        assert.deepStrictEqual(body.messages.map((message: any) => message.role), ["user", "assistant", "user"])
-        assert.notProperty(body, "midConversationSystemMessages")
+        Assert.equals(body.system.map((block: any) => block.text), ["A", "B"])
+        Assert.equals(body.messages.map((message: any) => message.role), ["user", "assistant", "user"])
+        Assert.notHasProperty(body, "midConversationSystemMessages")
       }))
 
     it.effect("sends every system message top-level in order when one cannot follow a user turn", () =>
@@ -2485,16 +2485,16 @@ describe("AnthropicLanguageModel", () => {
           ])
         )
 
-        assert.deepStrictEqual(body.system.map((block: any) => block.text), ["A", "B", "C"])
-        assert.deepStrictEqual(body.messages.map((message: any) => message.role), ["user", "assistant"])
+        Assert.equals(body.system.map((block: any) => block.text), ["A", "B", "C"])
+        Assert.equals(body.messages.map((message: any) => message.role), ["user", "assistant"])
       }))
 
     it.effect("reports support for the requested model", () =>
       Effect.gen(function*() {
         const model = yield* LanguageModel.LanguageModel
 
-        assert.isTrue(yield* model.supportsSystemMessagesInHistory!)
-        assert.isFalse(
+        Assert.isTrue(yield* model.supportsSystemMessagesInHistory!)
+        Assert.isFalse(
           yield* model.supportsSystemMessagesInHistory!.pipe(
             AnthropicLanguageModel.withConfigOverride({ model: "claude-sonnet-5" })
           )
@@ -2591,7 +2591,7 @@ describe("AnthropicLanguageModel", () => {
           { role: "user", content: "Thanks" }
         ])
 
-        assert.deepStrictEqual(content, [
+        Assert.equals(content, [
           { type: "text", text: "Answer", cache_control: oneHour },
           { type: "tool_use", id: "toolu_1", name: "lookup", input: {} },
           { type: "tool_use", id: "toolu_2", name: "lookup", input: {}, cache_control: oneHour },
@@ -2616,7 +2616,7 @@ describe("AnthropicLanguageModel", () => {
           { role: "user", content: "Thanks" }
         ])
 
-        assert.deepStrictEqual(content, [
+        Assert.equals(content, [
           { type: "text", text: "Answer", cache_control: ephemeral },
           { type: "thinking", thinking: "Thinking", signature: "sig" },
           { type: "redacted_thinking", data: "hidden" }
@@ -2643,7 +2643,7 @@ describe("AnthropicLanguageModel", () => {
           { role: "user", content: "Thanks" }
         ])
 
-        assert.deepStrictEqual(content, [
+        Assert.equals(content, [
           { type: "text", text: "Unmarked" },
           { type: "text", text: "Answer" },
           { type: "thinking", thinking: "Thinking", signature: "sig" },
@@ -2826,14 +2826,14 @@ describe("AnthropicLanguageModel", () => {
           const searchResult = firstParts
             .filter((part) => part.type === "tool-result")
             .find((part) => part.id === "srvtoolu_1")
-          assertDefined(searchResult)
-          assert.deepStrictEqual(searchResult.result, toolReferences)
+          Assert.defined(searchResult)
+          Assert.equals(searchResult.result, toolReferences)
 
           const encryptedResult = firstParts
             .filter((part) => part.type === "tool-result")
             .find((part) => part.id === "srvtoolu_8")
-          assertDefined(encryptedResult)
-          assert.isFalse(encryptedResult.isFailure)
+          Assert.defined(encryptedResult)
+          Assert.isFalse(encryptedResult.isFailure)
 
           yield* LanguageModel.generateText({
             prompt: Prompt.concat(prompt, Prompt.fromResponseParts(firstParts)),
@@ -2842,9 +2842,9 @@ describe("AnthropicLanguageModel", () => {
           })
 
           const body = yield* getRequestBody(requests[1])
-          assert.deepStrictEqual(body.messages.map((message: any) => message.role), ["user", "assistant", "user"])
-          assert.deepStrictEqual(body.messages[1].content, content)
-          assert.deepStrictEqual(body.messages[2].content.map((block: any) => block.tool_use_id), ["toolu_1"])
+          Assert.equals(body.messages.map((message: any) => message.role), ["user", "assistant", "user"])
+          Assert.equals(body.messages[1].content, content)
+          Assert.equals(body.messages[2].content.map((block: any) => block.tool_use_id), ["toolu_1"])
         }).pipe(
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(toolkitLayer),
@@ -2923,7 +2923,7 @@ describe("AnthropicLanguageModel", () => {
             ? (yield* LanguageModel.generateText({ prompt, toolkit })).content
             : globalThis.Array.from(yield* Stream.runCollect(LanguageModel.streamText({ prompt, toolkit })))
 
-          assert.deepStrictEqual(
+          Assert.equals(
             parts.filter((part) => part.type === "tool-result").map((part) => part.isFailure),
             [false, false, false, false, false, true, true]
           )
@@ -2934,10 +2934,10 @@ describe("AnthropicLanguageModel", () => {
           })
 
           const firstBody = yield* getRequestBody(requests[0])
-          assert.deepStrictEqual(firstBody.tools, [{ name: "code_execution", type: "code_execution_20250825" }])
+          Assert.equals(firstBody.tools, [{ name: "code_execution", type: "code_execution_20250825" }])
           const body = yield* getRequestBody(requests[1])
-          assert.deepStrictEqual(body.messages.map((message: any) => message.role), ["user", "assistant"])
-          assert.deepStrictEqual(body.messages[1].content, content)
+          Assert.equals(body.messages.map((message: any) => message.role), ["user", "assistant"])
+          Assert.equals(body.messages[1].content, content)
         }).pipe(
           Effect.provide(AnthropicLanguageModel.model("claude-sonnet-4-20250514")),
           Effect.provide(makeLayer(requests, content))
@@ -2962,7 +2962,7 @@ describe("AnthropicLanguageModel", () => {
         )
 
         const body = yield* getRequestBody(requests[0])
-        assert.deepStrictEqual(
+        Assert.equals(
           body.tools.map((tool: any) => [tool.name, tool.defer_loading]),
           [["ListContacts", true], ["Ping", undefined], ["tool_search_tool_regex", undefined]]
         )
@@ -3026,12 +3026,12 @@ describe("AnthropicLanguageModel", () => {
         )
 
         // Handler was resolved under the custom name and received the decoded command
-        assert.deepStrictEqual(receivedParams, { command: "view", path: "/memories" })
+        Assert.equals(receivedParams, { command: "view", path: "/memories" })
 
         const toolResult = response.toolResults[0]
-        assert.isDefined(toolResult)
-        assert.strictEqual(toolResult.name, "AnthropicMemory")
-        assert.strictEqual(toolResult.result, "memory listing")
+        Assert.defined(toolResult)
+        Assert.strictEquals(toolResult.name, "AnthropicMemory")
+        Assert.strictEquals(toolResult.result, "memory listing")
       }))
 
     it.effect("decodes the create command including file_text", () =>
@@ -3067,12 +3067,12 @@ describe("AnthropicLanguageModel", () => {
           Effect.provide(layer)
         )
 
-        assert.deepStrictEqual(receivedParams, {
+        Assert.equals(receivedParams, {
           command: "create",
           path: "/memories/notes.txt",
           file_text: "hello world"
         })
-        assert.strictEqual(response.toolResults[0]?.name, "AnthropicMemory")
+        Assert.strictEquals(response.toolResults[0]?.name, "AnthropicMemory")
       }))
   })
 
@@ -3080,14 +3080,14 @@ describe("AnthropicLanguageModel", () => {
     it("decodes insert_text for the insert command", () => {
       const input = { command: "insert", path: "notes.md", insert_line: 0, insert_text: "# Notes\n" } as const
       const tool = AnthropicTool.TextEditor_20250728({})
-      assert.deepStrictEqual(Schema.decodeUnknownSync(tool.parametersSchema)(input), input)
+      Assert.equals(Schema.decodeUnknownSync(tool.parametersSchema)(input), input)
     })
 
     it("decodes new_str for the legacy insert command", () => {
       const input = { command: "insert", path: "notes.md", insert_line: 0, new_str: "# Notes\n" } as const
       const tool = AnthropicTool.TextEditor_20250124({})
-      assert.deepStrictEqual(Schema.decodeUnknownSync(tool.parametersSchema)(input), input)
-      assert.deepStrictEqual(Schema.decodeUnknownSync(AnthropicTool.TextEditorInsertCommand)(input), input)
+      Assert.equals(Schema.decodeUnknownSync(tool.parametersSchema)(input), input)
+      Assert.equals(Schema.decodeUnknownSync(AnthropicTool.TextEditorInsertCommand)(input), input)
     })
   })
 
@@ -3138,7 +3138,7 @@ describe("AnthropicLanguageModel", () => {
         Effect.provide(layer)
       )
 
-      assertDefined(capturedRequest)
+      Assert.defined(capturedRequest)
       return { body: yield* getRequestBody(capturedRequest), response }
     })
 
@@ -3161,8 +3161,8 @@ describe("AnthropicLanguageModel", () => {
           toolChoice: { tool: "AnthropicMemory" }
         })
 
-        assert.deepStrictEqual(body.tool_choice, { type: "tool", name: "memory" })
-        assert.strictEqual(body.messages[1].content[0].name, "memory")
+        Assert.equals(body.tool_choice, { type: "tool", name: "memory" })
+        Assert.strictEquals(body.messages[1].content[0].name, "memory")
       }))
 
     it.effect("keeps provider tools selected by a oneOf tool choice", () =>
@@ -3172,7 +3172,7 @@ describe("AnthropicLanguageModel", () => {
           toolChoice: { oneOf: ["AnthropicMemory"] }
         })
 
-        assert.deepStrictEqual(body.tools.map((tool: any) => tool.name), ["memory"])
+        Assert.equals(body.tools.map((tool: any) => tool.name), ["memory"])
       }))
 
     it.effect("decodes ComputerUse_20241022 calls named computer", () =>
@@ -3181,7 +3181,7 @@ describe("AnthropicLanguageModel", () => {
           { type: "tool_use", id: "toolu_cu_1", name: "computer", input: { action: "screenshot" } }
         ])
 
-        assert.strictEqual(response.toolCalls[0]?.name, "AnthropicComputerUse")
+        Assert.strictEquals(response.toolCalls[0]?.name, "AnthropicComputerUse")
       }))
   })
 
@@ -3207,7 +3207,7 @@ describe("AnthropicLanguageModel", () => {
     for (const [name, tool] of clientTools) {
       it(name, () => {
         const codec = AnthropicStructuredOutput.toCodecAnthropic(tool.parametersSchema)
-        assert.isDefined(codec)
+        Assert.defined(codec)
       })
     }
   })

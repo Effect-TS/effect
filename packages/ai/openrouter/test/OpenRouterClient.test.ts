@@ -1,8 +1,9 @@
 import { OpenRouterClient } from "@effect/ai-openrouter"
 import * as Errors from "@effect/ai-openrouter/internal/errors"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Layer, Option, Redacted, type Schema } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("OpenRouterClient", () => {
   it.effect("rejects unserializable bigint decision state with a typed error before making an HTTP call", () =>
@@ -20,17 +21,17 @@ describe("OpenRouterClient", () => {
         }
       }).pipe(Effect.exit)
 
-      assert.deepStrictEqual(yield* MockHttpClient.requests, [])
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.equals(yield* MockHttpClient.requests, [])
+      Assert.isExitFailure(exit)
       if (!Exit.isFailure(exit)) {
         return yield* Effect.die(new Error("Expected serialization to fail"))
       }
-      assert.isFalse(Cause.hasDies(exit.cause))
+      Assert.isFalse(Cause.hasDies(exit.cause))
       const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
-      assert.strictEqual(error._tag, "AiError")
-      assert.strictEqual(error.module, "OpenRouterClient")
-      assert.strictEqual(error.method, "createDecisions")
-      assert.strictEqual(error.reason._tag, "InvalidRequestError")
+      Assert.strictEquals(error._tag, "AiError")
+      Assert.strictEquals(error.module, "OpenRouterClient")
+      Assert.strictEquals(error.method, "createDecisions")
+      Assert.strictEquals(error.reason._tag, "InvalidRequestError")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       body: {}
@@ -45,10 +46,10 @@ describe("OpenRouterClient", () => {
         messages: [{ role: "user", content: "hello" }]
       }).pipe(Effect.flip)
 
-      assert.strictEqual(result.reason._tag, "InvalidRequestError")
+      Assert.strictEquals(result.reason._tag, "InvalidRequestError")
       const requests = yield* MockHttpClient.requests
-      assert.include(requests[0]?.url, "/chat/completions")
-      assert.notInclude(JSON.stringify(result), "sk-test-key")
+      Assert.includes(requests[0]?.url, "/chat/completions")
+      Assert.notIncludes(JSON.stringify(result), "sk-test-key")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 400,
@@ -69,16 +70,16 @@ describe("OpenRouterClient", () => {
         messages: [{ role: "user", content: "hello" }]
       }).pipe(Effect.flip)
 
-      assert.strictEqual(result.reason._tag, "AuthenticationError")
+      Assert.strictEquals(result.reason._tag, "AuthenticationError")
       if (result.reason._tag !== "AuthenticationError") {
         return yield* Effect.die(new Error("Expected AuthenticationError"))
       }
-      assert.strictEqual(result.reason.kind, "InvalidKey")
-      assert.strictEqual(
+      Assert.strictEquals(result.reason.kind, "InvalidKey")
+      Assert.strictEquals(
         result.reason.description,
         "No auth credentials found (POST https://openrouter.ai/api/v1/chat/completions) [code: 401] [requestId: req_openrouter]"
       )
-      assert.include(result.reason.message, "No auth credentials found")
+      Assert.includes(result.reason.message, "No auth credentials found")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 401,
@@ -104,11 +105,11 @@ describe("OpenRouterClient", () => {
       http: { body }
     })
 
-    assert.strictEqual(reason._tag, "InvalidRequestError")
+    Assert.strictEquals(reason._tag, "InvalidRequestError")
     if (reason._tag !== "InvalidRequestError") {
       throw new Error("Expected InvalidRequestError")
     }
-    assert.strictEqual(
+    Assert.strictEquals(
       reason.description,
       `HTTP 400 (POST https://openrouter.ai/api/v1/chat/completions) Response: ${"a".repeat(200)}...`
     )
@@ -123,13 +124,13 @@ describe("OpenRouterClient", () => {
         messages: [{ role: "user", content: "hello" }]
       }).pipe(Effect.flip)
 
-      assert.strictEqual(result.reason._tag, "AuthenticationError")
+      Assert.strictEquals(result.reason._tag, "AuthenticationError")
       if (result.reason._tag !== "AuthenticationError") {
         return yield* Effect.die(new Error("Expected AuthenticationError"))
       }
-      assert.strictEqual(result.reason.kind, "InsufficientPermissions")
-      assert.include(result.reason.description ?? "", "Key does not have permission")
-      assert.include(result.reason.message, "Key does not have permission")
+      Assert.strictEquals(result.reason.kind, "InsufficientPermissions")
+      Assert.includes(result.reason.description ?? "", "Key does not have permission")
+      Assert.includes(result.reason.message, "Key does not have permission")
     }).pipe(Effect.provide(makeTestLayer({
       _tag: "Json",
       status: 403,

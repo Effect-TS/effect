@@ -1,10 +1,10 @@
 import { AmazonBedrockClient, AmazonBedrockLanguageModel } from "@effect/ai-amazon-bedrock"
 import { assert, describe, it } from "@effect/vitest"
-import { assertDefined } from "@effect/vitest/utils"
 import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { LanguageModel, Prompt, type Response as AiResponse, Tool, Toolkit } from "effect/ai"
 import { Digest, Mac, SecureRandom } from "effect/crypto"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 import { concat, eventFrame } from "./utils.ts"
 
 const model = "anthropic.claude-3-haiku-20240307-v1:0"
@@ -56,21 +56,21 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.isTrue(request.url.endsWith(`/model/${encodedModel}/converse`))
+        Assert.defined(request)
+        Assert.isTrue(request.url.endsWith(`/model/${encodedModel}/converse`))
         const body = yield* getRequestBody(request)
-        assert.notProperty(body, "modelId")
-        assert.deepStrictEqual(body.system, [{ text: "Be brief" }])
-        assert.deepStrictEqual(body.messages, [{ role: "user", content: [{ text: "Hello" }] }])
-        assert.deepStrictEqual(body.inferenceConfig, { maxTokens: 100, temperature: 0.5 })
-        assert.deepStrictEqual(body.additionalModelRequestFields, {
+        Assert.notHasProperty(body, "modelId")
+        Assert.equals(body.system, [{ text: "Be brief" }])
+        Assert.equals(body.messages, [{ role: "user", content: [{ text: "Hello" }] }])
+        Assert.equals(body.inferenceConfig, { maxTokens: 100, temperature: 0.5 })
+        Assert.equals(body.additionalModelRequestFields, {
           thinking: { type: "enabled", budget_tokens: 1024 }
         })
 
-        assert.strictEqual(response.text, "Hi")
-        assert.strictEqual(response.finishReason, "stop")
-        assert.deepStrictEqual(response.usage.inputTokens, { uncached: 7, total: 10, cacheRead: 2, cacheWrite: 1 })
-        assert.strictEqual(response.usage.outputTokens.total, 3)
+        Assert.strictEquals(response.text, "Hi")
+        Assert.strictEquals(response.finishReason, "stop")
+        Assert.equals(response.usage.inputTokens, { uncached: 7, total: 10, cacheRead: 2, cacheWrite: 1 })
+        Assert.strictEquals(response.usage.outputTokens.total, 3)
       }))
 
     const toolChoices: ReadonlyArray<{
@@ -101,15 +101,15 @@ describe("AmazonBedrockLanguageModel", () => {
           )
 
           const request = http.requests[0]
-          assertDefined(request)
+          Assert.defined(request)
           const body = yield* getRequestBody(request)
-          assert.strictEqual(body.toolConfig.tools.length, 1)
+          Assert.strictEquals(body.toolConfig.tools.length, 1)
           const toolSpec = body.toolConfig.tools[0].toolSpec
-          assert.strictEqual(toolSpec.name, "Weather")
-          assert.strictEqual(toolSpec.description, "Get the weather")
-          assert.strictEqual(toolSpec.inputSchema.json.properties.city.type, "string")
-          assert.include(toolSpec.inputSchema.json.required, "city")
-          assert.deepStrictEqual(body.toolConfig.toolChoice, expected)
+          Assert.strictEquals(toolSpec.name, "Weather")
+          Assert.strictEquals(toolSpec.description, "Get the weather")
+          Assert.strictEquals(toolSpec.inputSchema.json.properties.city.type, "string")
+          Assert.contains(toolSpec.inputSchema.json.required, "city")
+          Assert.equals(body.toolConfig.toolChoice, expected)
         }))
     }
 
@@ -130,9 +130,9 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.notProperty(body, "toolConfig")
+        Assert.notHasProperty(body, "toolConfig")
       }))
 
     it.effect("decodes tool use blocks as tool calls", () =>
@@ -156,12 +156,12 @@ describe("AmazonBedrockLanguageModel", () => {
           Effect.provide(http.layer)
         )
 
-        assert.strictEqual(response.text, "Let me check.")
-        assert.strictEqual(response.finishReason, "tool-calls")
-        assert.strictEqual(response.toolCalls.length, 1)
-        assert.strictEqual(response.toolCalls[0].id, "tooluse_1")
-        assert.strictEqual(response.toolCalls[0].name, "Weather")
-        assert.deepStrictEqual(response.toolCalls[0].params, { city: "SF" })
+        Assert.strictEquals(response.text, "Let me check.")
+        Assert.strictEquals(response.finishReason, "tool-calls")
+        Assert.strictEquals(response.toolCalls.length, 1)
+        Assert.strictEquals(response.toolCalls[0].id, "tooluse_1")
+        Assert.strictEquals(response.toolCalls[0].name, "Weather")
+        Assert.equals(response.toolCalls[0].params, { city: "SF" })
       }))
 
     it.effect("sends tool calls and results back as toolUse and toolResult blocks", () =>
@@ -244,9 +244,9 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.messages, [
+        Assert.equals(body.messages, [
           { role: "user", content: [{ text: "Weather in SF, LA, NY and DC?" }] },
           {
             role: "assistant",
@@ -313,9 +313,9 @@ describe("AmazonBedrockLanguageModel", () => {
           )
 
           const request = http.requests[0]
-          assertDefined(request)
+          Assert.defined(request)
           const body = yield* getRequestBody(request)
-          assert.deepStrictEqual(body.messages[2].content, [{
+          Assert.equals(body.messages[2].content, [{
             toolResult: { toolUseId: "tooluse_1", content: [{ text }] }
           }])
         }))
@@ -340,12 +340,12 @@ describe("AmazonBedrockLanguageModel", () => {
           Effect.provide(http.layer)
         )
 
-        assert.strictEqual(response.text, "Hi")
-        assert.strictEqual(response.reasoning.length, 2)
-        assert.strictEqual(response.reasoning[0].text, "Think")
-        assert.deepStrictEqual(response.reasoning[0].metadata["amazon-bedrock"], { signature: "sig" })
-        assert.strictEqual(response.reasoning[1].text, "")
-        assert.deepStrictEqual(response.reasoning[1].metadata["amazon-bedrock"], { redactedContent: "aGlkZGVu" })
+        Assert.strictEquals(response.text, "Hi")
+        Assert.strictEquals(response.reasoning.length, 2)
+        Assert.strictEquals(response.reasoning[0].text, "Think")
+        Assert.equals(response.reasoning[0].metadata["amazon-bedrock"], { signature: "sig" })
+        Assert.strictEquals(response.reasoning[1].text, "")
+        Assert.equals(response.reasoning[1].metadata["amazon-bedrock"], { redactedContent: "aGlkZGVu" })
 
         yield* LanguageModel.generateText({
           prompt: Prompt.make([
@@ -363,9 +363,9 @@ describe("AmazonBedrockLanguageModel", () => {
         }).pipe(Effect.provide(bedrock), Effect.provide(http.layer))
 
         const request = http.requests[1]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.messages[1], {
+        Assert.equals(body.messages[1], {
           role: "assistant",
           content: [
             { reasoningContent: { reasoningText: { text: "Think", signature: "sig" } } },
@@ -393,10 +393,10 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.system, [{ text: "Be brief" }, { cachePoint: { type: "default" } }])
-        assert.deepStrictEqual(body.messages[0].content, [{ text: "Hello" }, { cachePoint: { type: "default" } }])
+        Assert.equals(body.system, [{ text: "Be brief" }, { cachePoint: { type: "default" } }])
+        Assert.equals(body.messages[0].content, [{ text: "Hello" }, { cachePoint: { type: "default" } }])
       }))
 
     it.effect("encodes image and document file parts", () =>
@@ -426,9 +426,9 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.messages[0].content, [
+        Assert.equals(body.messages[0].content, [
           { image: { format: "png", source: { bytes: png } } },
           { document: { format: "pdf", name: "report", source: { bytes: "JVBERg==" } } },
           { text: "Summarize these" }
@@ -453,8 +453,8 @@ describe("AmazonBedrockLanguageModel", () => {
           Effect.flip
         )
 
-        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
-        assert.strictEqual(http.requests.length, 0)
+        Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+        Assert.strictEquals(http.requests.length, 0)
       }))
 
     const stopReasons: ReadonlyArray<readonly [string, AiResponse.FinishReason]> = [
@@ -480,7 +480,7 @@ describe("AmazonBedrockLanguageModel", () => {
             Effect.provide(http.layer)
           )
 
-          assert.strictEqual(response.finishReason, finishReason)
+          Assert.strictEquals(response.finishReason, finishReason)
         }))
     }
   })
@@ -509,14 +509,14 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.toolConfig.tools.map((tool: any) => tool.toolSpec.name), ["summary"])
-        assert.deepStrictEqual(body.toolConfig.toolChoice, { tool: { name: "summary" } })
-        assert.notProperty(body, "outputConfig")
+        Assert.equals(body.toolConfig.tools.map((tool: any) => tool.toolSpec.name), ["summary"])
+        Assert.equals(body.toolConfig.toolChoice, { tool: { name: "summary" } })
+        Assert.notHasProperty(body, "outputConfig")
 
-        assert.deepStrictEqual(response.value, { title: "Rain" })
-        assert.strictEqual(response.finishReason, "stop")
+        Assert.equals(response.value, { title: "Rain" })
+        Assert.strictEquals(response.finishReason, "stop")
       }))
 
     it.effect("uses native structured output when structuredOutputs is enabled", () =>
@@ -535,15 +535,15 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
+        Assert.defined(request)
         const body = yield* getRequestBody(request)
-        assert.notProperty(body, "toolConfig")
-        assert.strictEqual(body.outputConfig.textFormat.type, "json_schema")
+        Assert.notHasProperty(body, "toolConfig")
+        Assert.strictEquals(body.outputConfig.textFormat.type, "json_schema")
         const jsonSchema = body.outputConfig.textFormat.structure.jsonSchema
-        assert.strictEqual(jsonSchema.name, "summary")
-        assert.strictEqual(JSON.parse(jsonSchema.schema).properties.title.type, "string")
+        Assert.strictEquals(jsonSchema.name, "summary")
+        Assert.strictEquals(JSON.parse(jsonSchema.schema).properties.title.type, "string")
 
-        assert.deepStrictEqual(response.value, { title: "Rain" })
+        Assert.equals(response.value, { title: "Rain" })
       }))
   })
 
@@ -583,30 +583,30 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const request = http.requests[0]
-        assertDefined(request)
-        assert.isTrue(request.url.endsWith(`/model/${encodedModel}/converse-stream`))
+        Assert.defined(request)
+        Assert.isTrue(request.url.endsWith(`/model/${encodedModel}/converse-stream`))
 
         const text = parts.flatMap((part) => part.type === "text-delta" ? [part.delta] : []).join("")
-        assert.strictEqual(text, "Hello, world")
+        Assert.strictEquals(text, "Hello, world")
 
         const toolCall = parts.find((part) => part.type === "tool-call")
-        assertDefined(toolCall)
+        Assert.defined(toolCall)
         if (toolCall.type !== "tool-call") return
-        assert.strictEqual(toolCall.id, "tooluse_1")
-        assert.strictEqual(toolCall.name, "Weather")
-        assert.deepStrictEqual(toolCall.params, { city: "SF" })
+        Assert.strictEquals(toolCall.id, "tooluse_1")
+        Assert.strictEquals(toolCall.name, "Weather")
+        Assert.equals(toolCall.params, { city: "SF" })
 
         const finish = parts.find((part) => part.type === "finish")
-        assertDefined(finish)
+        Assert.defined(finish)
         if (finish.type !== "finish") return
-        assert.strictEqual(finish.reason, "tool-calls")
-        assert.deepStrictEqual(finish.usage.inputTokens, {
+        Assert.strictEquals(finish.reason, "tool-calls")
+        Assert.equals(finish.usage.inputTokens, {
           uncached: 10,
           total: 14,
           cacheRead: 4,
           cacheWrite: undefined
         })
-        assert.strictEqual(finish.usage.outputTokens.total, 5)
+        Assert.strictEquals(finish.usage.outputTokens.total, 5)
       }))
 
     it.effect("joins redacted reasoning streamed as several base64 chunks", () =>
@@ -672,11 +672,11 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const text = parts.flatMap((part) => part.type === "text-delta" ? [part.delta] : []).join("")
-        assert.strictEqual(text, "Hi")
+        Assert.strictEquals(text, "Hi")
         const finish = parts.find((part) => part.type === "finish")
-        assertDefined(finish)
+        Assert.defined(finish)
         if (finish.type !== "finish") return
-        assert.strictEqual(finish.reason, "stop")
+        Assert.strictEquals(finish.reason, "stop")
       }))
 
     it.effect("streams reasoning deltas with their signature", () =>
@@ -708,7 +708,7 @@ describe("AmazonBedrockLanguageModel", () => {
         )
 
         const reasoning = parts.flatMap((part) => part.type === "reasoning-delta" ? [part.delta] : []).join("")
-        assert.strictEqual(reasoning, "Think")
+        Assert.strictEquals(reasoning, "Think")
         const reasoningMetadata = parts.flatMap((part) =>
           part.type === "reasoning-start" || part.type === "reasoning-delta" || part.type === "reasoning-end"
             ? [part.metadata["amazon-bedrock"]]
@@ -716,7 +716,7 @@ describe("AmazonBedrockLanguageModel", () => {
         )
         assert.deepInclude(reasoningMetadata, { signature: "sig" })
         const text = parts.flatMap((part) => part.type === "text-delta" ? [part.delta] : []).join("")
-        assert.strictEqual(text, "Hi")
+        Assert.strictEquals(text, "Hi")
       }))
   })
 })

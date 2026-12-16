@@ -1,12 +1,13 @@
 import * as CloudflareClient from "@effect/ai-cloudflare/CloudflareClient"
 import * as CloudflareDecisionModel from "@effect/ai-cloudflare/CloudflareDecisionModel"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { Decision, DecisionModel, Model } from "effect/ai"
 import * as HttpClient from "effect/http/HttpClient"
 import type * as HttpClientError from "effect/http/HttpClientError"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
+import { Assert } from "effect/testing"
 
 const Triage = Decision.make({
   input: Schema.Struct({ message: Schema.String }),
@@ -86,23 +87,23 @@ describe("CloudflareDecisionModel", () => {
   it.effect("sends every decision as a question and maps the answers", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Triage, { input })
-      assert.strictEqual(yield* Model.ProviderName, "cloudflare")
-      assert.strictEqual(yield* Model.ModelName, "clef")
-      assert.strictEqual(result.answers.team.label, "technical")
-      assert.deepStrictEqual({ ...result.answers.team.probabilities }, { billing: 0.1, technical: 0.9 })
-      assert.strictEqual(result.answers.team.confidence, 0.9)
-      assert.strictEqual(result.answers.severity.label, "Critical")
-      assert.strictEqual(result.answers.severity.rating, 1.75)
-      assert.deepStrictEqual({ ...result.answers.severity.probabilities }, { Minor: 0.05, Major: 0.15, Critical: 0.8 })
-      assert.strictEqual(result.answers.urgent.probability, 0.99)
-      assert.strictEqual(result.usage.inputTokens, 120)
-      assert.strictEqual(result.usage.outputTokens, 0)
+      Assert.strictEquals(yield* Model.ProviderName, "cloudflare")
+      Assert.strictEquals(yield* Model.ModelName, "clef")
+      Assert.strictEquals(result.answers.team.label, "technical")
+      Assert.equals({ ...result.answers.team.probabilities }, { billing: 0.1, technical: 0.9 })
+      Assert.strictEquals(result.answers.team.confidence, 0.9)
+      Assert.strictEquals(result.answers.severity.label, "Critical")
+      Assert.strictEquals(result.answers.severity.rating, 1.75)
+      Assert.equals({ ...result.answers.severity.probabilities }, { Minor: 0.05, Major: 0.15, Critical: 0.8 })
+      Assert.strictEquals(result.answers.urgent.probability, 0.99)
+      Assert.strictEquals(result.usage.inputTokens, 120)
+      Assert.strictEquals(result.usage.outputTokens, 0)
     }).pipe(
       Effect.provide(CloudflareDecisionModel.model("clef")),
       Effect.provide(clientLayer(answers, (request) => {
-        assert.strictEqual(request.body._tag, "Uint8Array")
+        Assert.strictEquals(request.body._tag, "Uint8Array")
         if (request.body._tag === "Uint8Array") {
-          assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(request.body.body)), {
+          Assert.equals(JSON.parse(new TextDecoder().decode(request.body.body)), {
             model: "clef",
             state: input,
             questions: {
@@ -131,18 +132,18 @@ describe("CloudflareDecisionModel", () => {
     const model = "clef-next"
     return Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Triage, { input })
-      assert.strictEqual(yield* Model.ModelName, model)
-      assert.strictEqual(result.answers.urgent.probability, 0.99)
+      Assert.strictEquals(yield* Model.ModelName, model)
+      Assert.strictEquals(result.answers.urgent.probability, 0.99)
     }).pipe(
       Effect.provide(CloudflareDecisionModel.model(model)),
       Effect.provide(clientLayer(answers, (request) => {
-        assert.strictEqual(
+        Assert.strictEquals(
           request.url,
           `https://api.cloudflare.com/client/v4/accounts/test-account/ai/run/@cf/cloudflare/${model}`
         )
-        assert.strictEqual(request.body._tag, "Uint8Array")
+        Assert.strictEquals(request.body._tag, "Uint8Array")
         if (request.body._tag === "Uint8Array") {
-          assert.strictEqual(JSON.parse(new TextDecoder().decode(request.body.body)).model, model)
+          Assert.strictEquals(JSON.parse(new TextDecoder().decode(request.body.body)).model, model)
         }
       }, model))
     )
@@ -151,8 +152,8 @@ describe("CloudflareDecisionModel", () => {
   it.effect("accepts probabilities with four-decimal rounding drift", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Triage, { input })
-      assert.strictEqual(result.answers.severity.label, "Minor")
-      assert.closeTo(result.answers.severity.probabilities.Minor, 1 / 3, 1e-10)
+      Assert.strictEquals(result.answers.severity.label, "Minor")
+      Assert.closeTo(result.answers.severity.probabilities.Minor, 1 / 3, 1e-10)
     }).pipe(Effect.provide(layer({
       ...answers,
       severity: {
@@ -179,7 +180,7 @@ describe("CloudflareDecisionModel", () => {
     it.effect(`fails with InvalidOutputError for ${name}`, () =>
       Effect.gen(function*() {
         const error = yield* Effect.flip(DecisionModel.decide(Triage, { input }))
-        assert.strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }).pipe(Effect.provide(layer(invalid))))
   }
 
@@ -196,20 +197,20 @@ describe("CloudflareDecisionModel", () => {
     ]
     return Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Screenshots, { input: { ...input, shots } })
-      assert.strictEqual(result.answers.urgent.probability, 0.99)
+      Assert.strictEquals(result.answers.urgent.probability, 0.99)
     }).pipe(
       Effect.provide(CloudflareDecisionModel.layer({ model: "clef" })),
       Effect.provide(clientLayer(answers, (request) => {
-        assert.strictEqual(request.body._tag, "Uint8Array")
+        Assert.strictEquals(request.body._tag, "Uint8Array")
         if (request.body._tag === "Uint8Array") {
           const body = JSON.parse(new TextDecoder().decode(request.body.body))
           const [png, jpeg, webp] = JSON.parse(body.state.slice(body.state.indexOf("{"))).shots
-          assert.strictEqual(
+          Assert.strictEquals(
             body.state,
             `Image 1: ${png}\nImage 2: ${jpeg}\nImage 3: ${webp}\n\n` +
               JSON.stringify({ ...input, shots: [png, jpeg, webp] })
           )
-          assert.deepStrictEqual(body.images, [
+          Assert.equals(body.images, [
             { content_type: "image/png", base64: "iVBORw==" },
             { content_type: "image/jpeg", base64: "/9j/4AAQ" },
             dataUrl
@@ -226,8 +227,8 @@ describe("CloudflareDecisionModel", () => {
       const error = yield* Effect.flip(DecisionModel.decide(Photo, {
         input: { photo: { mediaType: "image/png", data: new URL("https://example.com/cat.png") } }
       }))
-      assert.strictEqual(error.reason._tag, "InvalidUserInputError")
-      assert.strictEqual(requests, 0)
+      Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(requests, 0)
     }).pipe(
       Effect.provide(CloudflareDecisionModel.layer({ model: "clef" })),
       Effect.provide(clientLayer(answers, () => {
@@ -239,8 +240,8 @@ describe("CloudflareDecisionModel", () => {
   it.effect("sends structured descriptions and maps score indices to labels", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Structured, { input: "Checkout is down" })
-      assert.strictEqual(result.answers.severity.label, "Critical")
-      assert.deepStrictEqual({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
+      Assert.strictEquals(result.answers.severity.label, "Critical")
+      Assert.equals({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
     }).pipe(
       Effect.provide(CloudflareDecisionModel.layer({ model: "clef" })),
       Effect.provide(clientLayer({
@@ -252,9 +253,9 @@ describe("CloudflareDecisionModel", () => {
           legend: { "0": "Minor", "1": { impact: "outage" } }
         }
       }, (request) => {
-        assert.strictEqual(request.body._tag, "Uint8Array")
+        Assert.strictEquals(request.body._tag, "Uint8Array")
         if (request.body._tag === "Uint8Array") {
-          assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(request.body.body)).questions, {
+          Assert.equals(JSON.parse(new TextDecoder().decode(request.body.body)).questions, {
             severity: { type: "score", instructions: ["How severe?"], criteria: ["Minor", { impact: "outage" }] }
           })
         }

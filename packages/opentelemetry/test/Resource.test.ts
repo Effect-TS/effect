@@ -1,7 +1,8 @@
 import * as Resource from "@effect/opentelemetry/Resource"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
+import { Assert } from "effect/testing"
 
 describe("Resource", () => {
   it("lets custom attributes override SDK defaults but not the service options", () => {
@@ -15,7 +16,7 @@ describe("Resource", () => {
         "telemetry.sdk.version": "custom-version"
       }
     })
-    assert.deepStrictEqual(attributes, {
+    Assert.equals(attributes, {
       "service.name": "test",
       "service.version": "service-version",
       "telemetry.sdk.name": "custom",
@@ -27,9 +28,9 @@ describe("Resource", () => {
   it.effect("preserves embedded equals signs and ignores empty attribute keys", () =>
     Effect.gen(function*() {
       const resource = yield* Resource.Resource
-      assert.strictEqual(resource.attributes["key"], "value")
-      assert.strictEqual(resource.attributes["encoded"], "abc=def==")
-      assert.strictEqual(resource.attributes[""], undefined)
+      Assert.strictEquals(resource.attributes["key"], "value")
+      Assert.strictEquals(resource.attributes["encoded"], "abc=def==")
+      Assert.strictEquals(resource.attributes[""], undefined)
     }).pipe(
       Effect.provide(Resource.layerFromEnv()),
       Effect.provideService(
@@ -45,10 +46,10 @@ describe("Resource", () => {
   it.effect("percent-decodes attribute keys and values once", () =>
     Effect.gen(function*() {
       const resource = yield* Resource.Resource
-      assert.strictEqual(resource.attributes["message"], "hello world")
-      assert.strictEqual(resource.attributes["list"], "one,two=three")
-      assert.strictEqual(resource.attributes["地域"], "東京")
-      assert.strictEqual(resource.attributes["percent"], "%20")
+      Assert.strictEquals(resource.attributes["message"], "hello world")
+      Assert.strictEquals(resource.attributes["list"], "one,two=three")
+      Assert.strictEquals(resource.attributes["地域"], "東京")
+      Assert.strictEquals(resource.attributes["percent"], "%20")
     }).pipe(
       Effect.provide(Resource.layerFromEnv()),
       Effect.provideService(
@@ -65,9 +66,9 @@ describe("Resource", () => {
   it.effect("keeps empty attribute values and skips entries without a separator", () =>
     Effect.gen(function*() {
       const resource = yield* Resource.Resource
-      assert.strictEqual(resource.attributes["empty"], "")
-      assert.strictEqual(resource.attributes["a"], "1")
-      assert.isFalse("novalue" in resource.attributes)
+      Assert.strictEquals(resource.attributes["empty"], "")
+      Assert.strictEquals(resource.attributes["a"], "1")
+      Assert.isFalse("novalue" in resource.attributes)
     }).pipe(
       Effect.provide(Resource.layerFromEnv()),
       Effect.provideService(
@@ -79,8 +80,8 @@ describe("Resource", () => {
   it.effect("accepts structured OTEL_RESOURCE_ATTRIBUTES", () =>
     Effect.gen(function*() {
       const resource = yield* Resource.Resource
-      assert.strictEqual(resource.attributes["team"], "platform")
-      assert.strictEqual(resource.attributes["service.version"], "1.0.0")
+      Assert.strictEquals(resource.attributes["team"], "platform")
+      Assert.strictEquals(resource.attributes["service.version"], "1.0.0")
     }).pipe(
       Effect.provide(Resource.layerFromEnv()),
       Effect.provideService(
@@ -92,10 +93,10 @@ describe("Resource", () => {
   it.effect("discards OTEL_RESOURCE_ATTRIBUTES with malformed percent-encoding", () =>
     Effect.gen(function*() {
       const resource = yield* Resource.Resource
-      assert.strictEqual(resource.attributes["valid"], undefined)
-      assert.strictEqual(resource.attributes["cpu"], undefined)
-      assert.strictEqual(resource.attributes["service.name"], "env-service")
-      assert.strictEqual(resource.attributes["team"], "explicit")
+      Assert.strictEquals(resource.attributes["valid"], undefined)
+      Assert.strictEquals(resource.attributes["cpu"], undefined)
+      Assert.strictEquals(resource.attributes["service.name"], "env-service")
+      Assert.strictEquals(resource.attributes["team"], "explicit")
     }).pipe(
       Effect.provide(Resource.layerFromEnv({ team: "explicit" })),
       Effect.provideService(

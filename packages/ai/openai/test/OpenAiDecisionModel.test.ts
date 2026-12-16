@@ -1,9 +1,10 @@
 import { OpenAiClient } from "@effect/ai-openai"
 import * as OpenAiDecisionModel from "@effect/ai-openai/OpenAiDecisionModel"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Result, Schema } from "effect"
 import { Decision, DecisionModel, Model } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 const Triage = Decision.make({
   input: Schema.Struct({ message: Schema.String }),
@@ -87,7 +88,7 @@ const layer = (body: unknown) =>
   OpenAiDecisionModel.layer({ model: "gpt-6-luna" }).pipe(Layer.provide(clientLayer(body)))
 
 const requestBody = (request: HttpClientRequest.HttpClientRequest) => {
-  assert.strictEqual(request.body._tag, "Uint8Array")
+  Assert.strictEquals(request.body._tag, "Uint8Array")
   return request.body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(request.body.body)) : undefined
 }
 
@@ -104,8 +105,8 @@ describe("OpenAiDecisionModel", () => {
     })
     return Effect.gen(function*() {
       const result = yield* DecisionModel.decide(definition, { input: "Checkout is down" })
-      assert.strictEqual(result.answers.severity.label, "Critical")
-      assert.deepStrictEqual({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
+      Assert.strictEquals(result.answers.severity.label, "Critical")
+      Assert.equals({ ...result.answers.severity.probabilities }, { Minor: 0.1, Critical: 0.9 })
     }).pipe(
       Effect.provide(OpenAiDecisionModel.layer({ model: "gpt-6-luna" })),
       Effect.provide(clientLayer(
@@ -121,7 +122,7 @@ describe("OpenAiDecisionModel", () => {
           }]
         }]),
         (request) => {
-          assert.deepStrictEqual(requestBody(request).questions, [{
+          Assert.equals(requestBody(request).questions, [{
             type: "score",
             name: "severity",
             instructions: "Severity?",
@@ -156,7 +157,7 @@ describe("OpenAiDecisionModel", () => {
     return DecisionModel.decide(definition, { input: "Checkout is down" }).pipe(
       Effect.provide(OpenAiDecisionModel.layer({ model: "gpt-6-luna" })),
       Effect.provide(clientLayer(response(answers), (request) => {
-        assert.deepStrictEqual(requestBody(request).questions, [
+        Assert.equals(requestBody(request).questions, [
           {
             type: "choice",
             name: "team",
@@ -189,24 +190,24 @@ describe("OpenAiDecisionModel", () => {
   it.effect("sends every decision as a named question and keys the answers by name", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Triage, { input })
-      assert.strictEqual(yield* Model.ProviderName, "openai")
-      assert.strictEqual(yield* Model.ModelName, "gpt-6-luna")
-      assert.strictEqual(result.answers.team.label, "technical")
-      assert.deepStrictEqual({ ...result.answers.team.probabilities }, { billing: 0.1, technical: 0.9 })
-      assert.strictEqual(result.answers.team.confidence, 0.9)
-      assert.strictEqual(result.answers.severity.label, "Critical")
-      assert.strictEqual(result.answers.severity.rating, 1.75)
-      assert.deepStrictEqual({ ...result.answers.severity.probabilities }, { Minor: 0.05, Major: 0.15, Critical: 0.8 })
-      assert.strictEqual(result.answers.severity.confidence, 0.8)
-      assert.strictEqual(result.answers.urgent.probability, 0.99)
-      assert.strictEqual(result.usage.inputTokens, 120)
-      assert.strictEqual(result.usage.outputTokens, 0)
+      Assert.strictEquals(yield* Model.ProviderName, "openai")
+      Assert.strictEquals(yield* Model.ModelName, "gpt-6-luna")
+      Assert.strictEquals(result.answers.team.label, "technical")
+      Assert.equals({ ...result.answers.team.probabilities }, { billing: 0.1, technical: 0.9 })
+      Assert.strictEquals(result.answers.team.confidence, 0.9)
+      Assert.strictEquals(result.answers.severity.label, "Critical")
+      Assert.strictEquals(result.answers.severity.rating, 1.75)
+      Assert.equals({ ...result.answers.severity.probabilities }, { Minor: 0.05, Major: 0.15, Critical: 0.8 })
+      Assert.strictEquals(result.answers.severity.confidence, 0.8)
+      Assert.strictEquals(result.answers.urgent.probability, 0.99)
+      Assert.strictEquals(result.usage.inputTokens, 120)
+      Assert.strictEquals(result.usage.outputTokens, 0)
     }).pipe(
       Effect.provide(OpenAiDecisionModel.model("gpt-6-luna")),
       Effect.provide(clientLayer(response([...answers].reverse()), (request) => {
-        assert.strictEqual(request.method, "POST")
-        assert.strictEqual(request.url, "https://api.openai.com/v1/decisions")
-        assert.deepStrictEqual(requestBody(request), {
+        Assert.strictEquals(request.method, "POST")
+        Assert.strictEquals(request.url, "https://api.openai.com/v1/decisions")
+        Assert.equals(requestBody(request), {
           model: "gpt-6-luna",
           input: JSON.stringify(input),
           questions: [
@@ -242,28 +243,28 @@ describe("OpenAiDecisionModel", () => {
   it.effect("sends string state unchanged without images and leaves omitted usage undefined", () =>
     Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Urgency, { input: "Checkout is down" })
-      assert.isUndefined(result.usage.inputTokens)
-      assert.isUndefined(result.usage.outputTokens)
+      Assert.isUndefined(result.usage.inputTokens)
+      Assert.isUndefined(result.usage.outputTokens)
     }).pipe(
       Effect.provide(OpenAiDecisionModel.layer({ model: "gpt-6-luna" })),
       Effect.provide(clientLayer(response([answers[2]], {}), (request) => {
-        assert.strictEqual(requestBody(request).input, "Checkout is down")
+        Assert.strictEquals(requestBody(request).input, "Checkout is down")
       }))
     ))
 
   it.effect("fails with InvalidOutputError when an answer is missing", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(DecisionModel.decide(Triage, { input }))
-      assert.strictEqual(error.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
     }).pipe(Effect.provide(layer(response(answers.slice(0, 2))))))
 
   it.effect("decide fails with ContentPolicyError when any answer is a refusal, even beside a missing answer", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(DecisionModel.decide(Triage, { input }))
-      assert.strictEqual(error.reason._tag, "ContentPolicyError")
+      Assert.strictEquals(error.reason._tag, "ContentPolicyError")
       if (error.reason._tag === "ContentPolicyError") {
-        assert.include(error.reason.description, "severity")
-        assert.notInclude(error.reason.description, "team")
+        Assert.includes(error.reason.description, "severity")
+        Assert.notIncludes(error.reason.description, "team")
       }
     }).pipe(Effect.provide(layer(response([
       { name: "severity", type: "refusal", refusal: "I can't help with that." },
@@ -273,9 +274,9 @@ describe("OpenAiDecisionModel", () => {
   it.effect("decideSettled reports a refusal and a mismatched score per decision", () =>
     Effect.gen(function*() {
       const { outcomes } = yield* DecisionModel.decideSettled(Triage, { input })
-      assert.isTrue(Result.isFailure(outcomes.team) && outcomes.team.failure.reason === "Invalid")
-      assert.isTrue(Result.isFailure(outcomes.severity) && outcomes.severity.failure.reason === "Refused")
-      assert.deepStrictEqual(outcomes.urgent, Result.succeed({ probability: 0.99 }))
+      Assert.isTrue(Result.isFailure(outcomes.team) && outcomes.team.failure.reason === "Invalid")
+      Assert.isTrue(Result.isFailure(outcomes.severity) && outcomes.severity.failure.reason === "Refused")
+      Assert.equals(outcomes.urgent, Result.succeed({ probability: 0.99 }))
     }).pipe(Effect.provide(layer(response([
       { ...answers[1], name: "team" },
       { name: "severity", type: "refusal", refusal: "I can't help with that." },
@@ -285,9 +286,9 @@ describe("OpenAiDecisionModel", () => {
   it.effect("a refusal outranks a later answer with the same name", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(DecisionModel.decide(Urgency, { input: "Checkout is down" }))
-      assert.strictEqual(error.reason._tag, "ContentPolicyError")
+      Assert.strictEquals(error.reason._tag, "ContentPolicyError")
       const { outcomes } = yield* DecisionModel.decideSettled(Urgency, { input: "Checkout is down" })
-      assert.isTrue(Result.isFailure(outcomes.urgent) && outcomes.urgent.failure.reason === "Refused")
+      Assert.isTrue(Result.isFailure(outcomes.urgent) && outcomes.urgent.failure.reason === "Refused")
     }).pipe(Effect.provide(layer(response([
       { name: "urgent", type: "refusal" },
       { name: "urgent", type: "predicate", probability: 0.99 }
@@ -302,17 +303,17 @@ describe("OpenAiDecisionModel", () => {
     ]
     return Effect.gen(function*() {
       const result = yield* DecisionModel.decide(Screenshots, { input: { message: "Checkout is down", shots } })
-      assert.strictEqual(result.answers.urgent.probability, 0.99)
+      Assert.strictEquals(result.answers.urgent.probability, 0.99)
     }).pipe(
       Effect.provide(OpenAiDecisionModel.layer({ model: "gpt-6-luna" })),
       Effect.provide(clientLayer(response([answers[2]]), (request) => {
         const body = requestBody(request)
-        assert.strictEqual(body.input.length, 1)
-        assert.strictEqual(body.input[0].role, "user")
+        Assert.strictEquals(body.input.length, 1)
+        Assert.strictEquals(body.input[0].role, "user")
         const content = body.input[0].content
         const state = JSON.parse(content[0].text)
         const [png, jpeg, webp] = state.shots
-        assert.deepStrictEqual(content, [
+        Assert.equals(content, [
           { type: "input_text", text: JSON.stringify({ message: "Checkout is down", shots: [png, jpeg, webp] }) },
           { type: "input_text", text: `Image ${png}:` },
           { type: "input_image", image_url: "data:image/png;base64,iVBORw==" },
@@ -334,8 +335,8 @@ describe("OpenAiDecisionModel", () => {
           shots: [{ mediaType: "image/png", data: new URL("https://example.com/cat.png") }]
         }
       }))
-      assert.strictEqual(error.reason._tag, "InvalidUserInputError")
-      assert.strictEqual(requests, 0)
+      Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(requests, 0)
     }).pipe(
       Effect.provide(OpenAiDecisionModel.layer({ model: "gpt-6-luna" })),
       Effect.provide(clientLayer(response([answers[2]]), () => {

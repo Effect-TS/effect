@@ -1,11 +1,12 @@
 import * as Envelope from "@effect/chat-teams/internal/envelope"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import type * as ChatUi from "effect/chat/ChatUi"
 import { Digest, Mac, SecureRandom } from "effect/crypto"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
+import { Assert } from "effect/testing"
 
 const layer = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto).pipe(
   Layer.provideMerge(SecureRandom.layerWebCrypto)
@@ -22,18 +23,18 @@ describe("envelope", () => {
     Effect.gen(function*() {
       const envelope = yield* Envelope.make({ ...options, keys: [k1] })
       const token = yield* envelope.signButton(conversation, { id: "approve", value: "42" })
-      assert.isTrue(Option.isNone(yield* envelope.verifyButton(token, { conversationId: "19:other@thread.tacv2" })))
+      Assert.isNone(yield* envelope.verifyButton(token, { conversationId: "19:other@thread.tacv2" }))
 
       const [header, payload, signature] = token.split(".")
       const tampered = `${header}.${payload}.${signature.slice(0, -2)}${signature.endsWith("AA") ? "BA" : "AA"}`
-      assert.isTrue(Option.isNone(yield* envelope.verifyButton(tampered, { conversationId: conversation })))
+      Assert.isNone(yield* envelope.verifyButton(tampered, { conversationId: conversation }))
 
       const other = yield* Envelope.make({ ...options, keys: [k2] })
       const unknownKid = yield* other.signButton(conversation, { id: "approve" })
-      assert.isTrue(Option.isNone(yield* envelope.verifyButton(unknownKid, { conversationId: conversation })))
+      Assert.isNone(yield* envelope.verifyButton(unknownKid, { conversationId: conversation }))
 
       const rotated = yield* Envelope.make({ ...options, keys: [k2, k1] })
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* rotated.verifyButton(token, { conversationId: conversation }),
         Option.some({ id: "approve", value: "42" })
       )
@@ -54,16 +55,13 @@ describe("envelope", () => {
       }
       const opened = `${conversation};messageid=123`
       const token = yield* envelope.signDialog({ conversationId: opened, userId: "u1", messageId: "123", modal })
-      assert.isTrue(Option.isNone(yield* envelope.verifyDialog(token, { conversationId: opened, userId: "u2" })))
+      Assert.isNone(yield* envelope.verifyDialog(token, { conversationId: opened, userId: "u2" }))
       // The same channel, another reply chain: refused, so a submit keeps the click's origin.
       const moved = `${conversation};messageid=456`
-      assert.isTrue(Option.isNone(yield* envelope.verifyDialog(token, { conversationId: moved, userId: "u1" })))
+      Assert.isNone(yield* envelope.verifyDialog(token, { conversationId: moved, userId: "u1" }))
       const verified = yield* envelope.verifyDialog(token, { conversationId: opened, userId: "u1" })
-      assert.deepStrictEqual(verified, Option.some({ conversationId: opened, messageId: "123", modal }))
-      assert.deepStrictEqual(
-        Envelope.validateSubmission(modal, { effect: token, env: "prod", note: "" }),
-        Option.some({ env: "prod" })
-      )
-      assert.isTrue(Option.isNone(Envelope.validateSubmission(modal, { env: "staging" })))
+      Assert.equals(verified, Option.some({ conversationId: opened, messageId: "123", modal }))
+      Assert.some(Envelope.validateSubmission(modal, { effect: token, env: "prod", note: "" }), { env: "prod" })
+      Assert.isNone(Envelope.validateSubmission(modal, { env: "staging" }))
     }).pipe(Effect.provide(layer)))
 })

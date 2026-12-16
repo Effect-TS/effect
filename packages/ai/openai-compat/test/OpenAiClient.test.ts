@@ -1,8 +1,9 @@
 import { OpenAiClient } from "@effect/ai-openai-compat"
 import * as Errors from "@effect/ai-openai-compat/internal/errors"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Effect, Layer, Redacted, type Schema, Stream } from "effect"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("OpenAiClient", () => {
   describe("request behavior", () => {
@@ -19,14 +20,14 @@ describe("OpenAiClient", () => {
         const request = requests[0]
         const body = yield* getRequestBody(request)
 
-        assert.isTrue(request.url.endsWith("/chat/completions"))
-        assert.isTrue(request.url.startsWith("https://compat.example.test/v1"))
-        assert.strictEqual(request.headers["authorization"], "Bearer sk-test-key")
-        assert.strictEqual(request.headers["openai-organization"], "org_123")
-        assert.strictEqual(request.headers["openai-project"], "proj_456")
+        Assert.isTrue(request.url.endsWith("/chat/completions"))
+        Assert.isTrue(request.url.startsWith("https://compat.example.test/v1"))
+        Assert.strictEquals(request.headers["authorization"], "Bearer sk-test-key")
+        Assert.strictEquals(request.headers["openai-organization"], "org_123")
+        Assert.strictEquals(request.headers["openai-project"], "proj_456")
 
-        assert.strictEqual(body.messages[0]?.role, "user")
-        assert.strictEqual(body.messages[0]?.content, "hello")
+        Assert.strictEquals(body.messages[0]?.role, "user")
+        Assert.strictEquals(body.messages[0]?.content, "hello")
       }).pipe(Effect.provide(makeTestLayer())))
 
     it.effect("passes custom chat-completions request properties through", () =>
@@ -44,7 +45,7 @@ describe("OpenAiClient", () => {
         const requests = yield* MockHttpClient.requests
         const request = requests[0]
         const body = yield* getRequestBody(request)
-        assert.deepStrictEqual(body.provider_feature, {
+        Assert.equals(body.provider_feature, {
           enabled: true
         })
       }).pipe(Effect.provide(makeTestLayer())))
@@ -61,10 +62,10 @@ describe("OpenAiClient", () => {
         const requests = yield* MockHttpClient.requests
         const request = requests[0]
 
-        assert.isTrue(request.url.endsWith("/embeddings"))
-        assert.strictEqual(embedding.model, "my-custom-embedding-model")
-        assert.strictEqual(embedding.data[0]?.index, 0)
-        assert.strictEqual(typeof embedding.data[0]?.embedding, "string")
+        Assert.isTrue(request.url.endsWith("/embeddings"))
+        Assert.strictEquals(embedding.model, "my-custom-embedding-model")
+        Assert.strictEquals(embedding.data[0]?.index, 0)
+        Assert.strictEquals(typeof embedding.data[0]?.embedding, "string")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         body: {
@@ -98,13 +99,13 @@ describe("OpenAiClient", () => {
         const requests = yield* MockHttpClient.requests
         const request = requests[0]
         const body = yield* getRequestBody(request)
-        assert.strictEqual(body.stream, true)
-        assert.strictEqual(body.stream_options.include_usage, true)
-        assert.isTrue(request.url.endsWith("/chat/completions"))
+        Assert.strictEquals(body.stream, true)
+        Assert.strictEquals(body.stream_options.include_usage, true)
+        Assert.isTrue(request.url.endsWith("/chat/completions"))
 
-        assert.propertyVal(events[0], "id", "chatcmpl_test_1")
-        assert.propertyVal(events[1], "id", "chatcmpl_test_1")
-        assert.strictEqual(events[2], "[DONE]")
+        Assert.propertyEquals(events[0], "id", "chatcmpl_test_1")
+        Assert.propertyEquals(events[1], "id", "chatcmpl_test_1")
+        Assert.strictEquals(events[2], "[DONE]")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Sse",
         events: [
@@ -153,15 +154,15 @@ describe("OpenAiClient", () => {
           Effect.flatMap(([_, stream]) => Stream.runCollect(stream))
         )
 
-        assert.deepStrictEqual(events[0], {
+        Assert.equals(events[0], {
           _tag: "UnknownChatCompletionEvent",
           data: {
             type: "provider.chat.completion.delta",
             provider_payload: { content: "provider-specific" }
           }
         })
-        assert.propertyVal(events[1], "id", "chatcmpl_test_2")
-        assert.strictEqual(events[2], "[DONE]")
+        Assert.propertyEquals(events[1], "id", "chatcmpl_test_2")
+        Assert.strictEquals(events[2], "[DONE]")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Sse",
         events: [
@@ -195,9 +196,9 @@ describe("OpenAiClient", () => {
           Effect.flatMap(([_, stream]) => Stream.runCollect(stream))
         )
 
-        assert.strictEqual(events.length, 2)
-        assert.propertyVal(events[0], "id", "chatcmpl_test_3")
-        assert.strictEqual(events[1], "[DONE]")
+        Assert.strictEquals(events.length, 2)
+        Assert.propertyEquals(events[0], "id", "chatcmpl_test_3")
+        Assert.strictEquals(events[1], "[DONE]")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "RawSse",
         body: [
@@ -253,7 +254,7 @@ describe("OpenAiClient", () => {
         const request = requests[0]
         const body = yield* getRequestBody(request)
 
-        assert.deepStrictEqual(body.tool_choice, {
+        Assert.equals(body.tool_choice, {
           type: "function",
           function: { name: "TestTool" }
         })
@@ -301,10 +302,10 @@ describe("OpenAiClient", () => {
           message.tool_calls?.[0]?.function?.name === "apply_patch"
         )
 
-        assert.isDefined(patchMessage)
+        Assert.defined(patchMessage)
 
-        assert.strictEqual(patchMessage.tool_calls[0].id, "patch_call_1")
-        assert.deepStrictEqual(JSON.parse(patchMessage.tool_calls[0].function.arguments), {
+        Assert.strictEquals(patchMessage.tool_calls[0].id, "patch_call_1")
+        Assert.equals(JSON.parse(patchMessage.tool_calls[0].function.arguments), {
           call_id: "patch_call_1",
           operation: {
             type: "delete_file",
@@ -314,8 +315,8 @@ describe("OpenAiClient", () => {
 
         const toolMessages = body.messages.filter((message: any) => message.role === "tool")
         const patchOutput = toolMessages.find((message: any) => message.tool_call_id === "patch_call_1")
-        assert.isDefined(patchOutput)
-        assert.strictEqual(patchOutput.content, "deleted")
+        Assert.defined(patchOutput)
+        Assert.strictEquals(patchOutput.content, "deleted")
       }).pipe(Effect.provide(makeTestLayer())))
 
     it.effect("redacts OpenAI-specific headers in AI error context", () =>
@@ -327,11 +328,11 @@ describe("OpenAiClient", () => {
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(result.reason._tag, "InvalidRequestError")
+        Assert.strictEquals(result.reason._tag, "InvalidRequestError")
         const output = JSON.stringify(result)
-        assert.notInclude(output, "sk-test-key")
-        assert.notInclude(output, "org_123")
-        assert.notInclude(output, "proj_456")
+        Assert.notIncludes(output, "sk-test-key")
+        Assert.notIncludes(output, "org_123")
+        Assert.notIncludes(output, "proj_456")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 400,
@@ -355,9 +356,9 @@ describe("OpenAiClient", () => {
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(error._tag, "AiError")
-        assert.strictEqual(error.method, "createResponse")
-        assert.strictEqual(error.reason._tag, "InvalidRequestError")
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals(error.method, "createResponse")
+        Assert.strictEquals(error.reason._tag, "InvalidRequestError")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 400,
@@ -379,16 +380,16 @@ describe("OpenAiClient", () => {
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(error.reason._tag, "AuthenticationError")
+        Assert.strictEquals(error.reason._tag, "AuthenticationError")
         if (error.reason._tag !== "AuthenticationError") {
           return yield* Effect.die(new Error("Expected AuthenticationError"))
         }
-        assert.strictEqual(error.reason.kind, "InvalidKey")
-        assert.strictEqual(
+        Assert.strictEquals(error.reason.kind, "InvalidKey")
+        Assert.strictEquals(
           error.reason.description,
           "Incorrect API key provided (POST https://compat.example.test/v1/chat/completions) [code: invalid_api_key] [requestId: req_openai_compat]"
         )
-        assert.include(error.reason.message, "Incorrect API key provided")
+        Assert.includes(error.reason.message, "Incorrect API key provided")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 401,
@@ -415,11 +416,11 @@ describe("OpenAiClient", () => {
         http: { body }
       })
 
-      assert.strictEqual(reason._tag, "InvalidRequestError")
+      Assert.strictEquals(reason._tag, "InvalidRequestError")
       if (reason._tag !== "InvalidRequestError") {
         throw new Error("Expected InvalidRequestError")
       }
-      assert.strictEqual(
+      Assert.strictEquals(
         reason.description,
         `HTTP 400 (POST https://compat.example.test/v1/chat/completions) Response: ${"a".repeat(200)}...`
       )
@@ -434,13 +435,13 @@ describe("OpenAiClient", () => {
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(error.reason._tag, "AuthenticationError")
+        Assert.strictEquals(error.reason._tag, "AuthenticationError")
         if (error.reason._tag !== "AuthenticationError") {
           return yield* Effect.die(new Error("Expected AuthenticationError"))
         }
-        assert.strictEqual(error.reason.kind, "InsufficientPermissions")
-        assert.include(error.reason.description ?? "", "Country, region, or territory not supported")
-        assert.include(error.reason.message, "Country, region, or territory not supported")
+        Assert.strictEquals(error.reason.kind, "InsufficientPermissions")
+        Assert.includes(error.reason.description ?? "", "Country, region, or territory not supported")
+        Assert.includes(error.reason.message, "Country, region, or territory not supported")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 403,
@@ -462,9 +463,9 @@ describe("OpenAiClient", () => {
           messages: [{ role: "user", content: "hello" }]
         }).pipe(Effect.flip)
 
-        assert.strictEqual(error._tag, "AiError")
-        assert.strictEqual(error.method, "createResponse")
-        assert.strictEqual(error.reason._tag, "QuotaExhaustedError")
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals(error.method, "createResponse")
+        Assert.strictEquals(error.reason._tag, "QuotaExhaustedError")
       }).pipe(Effect.provide(makeTestLayer({
         _tag: "Json",
         status: 429,

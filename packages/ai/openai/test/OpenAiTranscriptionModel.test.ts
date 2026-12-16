@@ -1,10 +1,10 @@
 import { OpenAiClient, OpenAiTranscriptionModel } from "@effect/ai-openai"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Duration, Effect, Fiber, Layer, Redacted, Stream } from "effect"
 import { TranscriptionModel } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import * as Socket from "effect/socket/Socket"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 describe("OpenAiTranscriptionModel", () => {
   it.effect.each([
@@ -30,36 +30,36 @@ describe("OpenAiTranscriptionModel", () => {
           }))
         )
 
-        assert.isDefined(request)
+        Assert.defined(request)
         if (request === undefined) return
-        assert.strictEqual(request.url, "https://api.openai.com/v1/audio/transcriptions")
+        Assert.strictEquals(request.url, "https://api.openai.com/v1/audio/transcriptions")
         const body = request.body
-        assert(body._tag === "FormData")
+        Assert.ok(body._tag === "FormData")
         const file = body.formData.get("file")
-        assert(file instanceof File)
-        assert.strictEqual(file.name, `audio.${extension}`)
-        assert.deepStrictEqual(
+        Assert.ok(file instanceof File)
+        Assert.strictEquals(file.name, `audio.${extension}`)
+        Assert.equals(
           new Uint8Array(yield* Effect.promise(() => file.arrayBuffer())),
           new Uint8Array([1, 2, 3])
         )
         body.formData.delete("file")
-        assert.deepStrictEqual(Array.from(body.formData), [
+        Assert.equals(Array.from(body.formData), [
           ["model", "whisper-1"],
           ["response_format", "verbose_json"],
           ["timestamp_granularities[]", "segment"],
           ["language", "en"]
         ])
 
-        assert.strictEqual(response.text, verboseJsonResponse.text)
-        assert.strictEqual(response.language, "english")
-        assert.deepStrictEqual(response.duration, Duration.seconds(verboseJsonResponse.duration))
-        assert.deepStrictEqual(response.segments, [{
+        Assert.strictEquals(response.text, verboseJsonResponse.text)
+        Assert.strictEquals(response.language, "english")
+        Assert.equals(response.duration, Duration.seconds(verboseJsonResponse.duration))
+        Assert.equals(response.segments, [{
           text: verboseJsonResponse.segments[0].text,
           start: Duration.zero,
           end: Duration.seconds(verboseJsonResponse.segments[0].end)
         }])
-        assert.deepStrictEqual(response.usage.audioDuration, Duration.seconds(9))
-        assert.deepStrictEqual(response.metadata.openai?.segments?.[0].no_speech_prob, 0.00985)
+        Assert.equals(response.usage.audioDuration, Duration.seconds(9))
+        Assert.equals(response.metadata.openai?.segments?.[0].no_speech_prob, 0.00985)
       })
   )
 
@@ -72,7 +72,7 @@ describe("OpenAiTranscriptionModel", () => {
         Effect.provide(OpenAiTranscriptionModel.layer({ model: "whisper-1" })),
         Effect.provide(makeClient(() => Effect.die("unexpected request")))
       )
-      assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
     }))
 
   describe("transcribeLive", () => {
@@ -100,7 +100,7 @@ describe("OpenAiTranscriptionModel", () => {
 
         const start = Duration.millis(320)
         const end = Duration.millis(1840)
-        assert.deepStrictEqual(updates, [
+        Assert.equals(updates, [
           { _tag: "SegmentUpdate", id: "item_003", text: "Hello,", final: false, start, end },
           { _tag: "SegmentUpdate", id: "item_003", text: "Hello, how are", final: false, start, end },
           // The completed transcript replaces the concatenated deltas.
@@ -108,10 +108,10 @@ describe("OpenAiTranscriptionModel", () => {
         ])
 
         const socket = server.sockets[0]
-        assert.strictEqual(socket.url, "wss://api.openai.com/v1/realtime?intent=transcription")
-        assert.strictEqual(socket.headers.authorization, "Bearer sk-test-key")
-        assert.isTrue(socket.closed)
-        assert.deepStrictEqual(socket.sent, [
+        Assert.strictEquals(socket.url, "wss://api.openai.com/v1/realtime?intent=transcription")
+        Assert.strictEquals(socket.headers.authorization, "Bearer sk-test-key")
+        Assert.isTrue(socket.closed)
+        Assert.equals(socket.sent, [
           {
             type: "session.update",
             session: {
@@ -147,8 +147,8 @@ describe("OpenAiTranscriptionModel", () => {
           Effect.provide(makeClient(() => Effect.die("unexpected request"))),
           Effect.provideService(Socket.WebSocketConstructor, server.connect)
         )
-        assert.strictEqual(error.reason._tag, "NetworkError")
-        assert.isTrue(error.isRetryable)
+        Assert.strictEquals(error.reason._tag, "NetworkError")
+        Assert.isTrue(error.isRetryable)
       }))
 
     it.effect("fails for an audio format the session cannot take", () =>
@@ -164,8 +164,8 @@ describe("OpenAiTranscriptionModel", () => {
           Effect.provide(makeClient(() => Effect.die("unexpected request"))),
           Effect.provideService(Socket.WebSocketConstructor, server.connect)
         )
-        assert.strictEqual(error.reason._tag, "InvalidUserInputError")
-        assert.strictEqual(server.sockets.length, 0)
+        Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+        Assert.strictEquals(server.sockets.length, 0)
       }))
 
     it.effect("waits for a turn announced after the clear is acknowledged", () =>
@@ -179,7 +179,7 @@ describe("OpenAiTranscriptionModel", () => {
         socket.receive(committed)
         yield* TestClock.adjust("10 seconds")
         socket.receive(completed)
-        assert.deepStrictEqual(yield* Fiber.join(fiber), [
+        Assert.equals(yield* Fiber.join(fiber), [
           { _tag: "SegmentUpdate", id: "item_003", text: "Hello, how are you?", final: true }
         ])
       }))
@@ -203,7 +203,7 @@ describe("OpenAiTranscriptionModel", () => {
           if (frame.type === "input_audio_buffer.clear") socket.receive(cleared)
         })
         const error = yield* Effect.flip(runLive(server))
-        assert.strictEqual(error.reason._tag, "InternalProviderError")
+        Assert.strictEquals(error.reason._tag, "InternalProviderError")
       }))
 
     it.effect("fails at the flush deadline while the session keeps sending without a final", () =>
@@ -225,14 +225,14 @@ describe("OpenAiTranscriptionModel", () => {
             delta: " still"
           })
         }
-        assert.isUndefined(fiber.pollUnsafe())
-        assert.isFalse(socket.closed)
+        Assert.isUndefined(fiber.pollUnsafe())
+        Assert.isFalse(socket.closed)
 
         yield* TestClock.adjust("1 second")
         const error = yield* Effect.flip(Fiber.join(fiber))
-        assert.strictEqual(error.reason._tag, "NetworkError")
-        assert.isTrue(error.isRetryable)
-        assert.isTrue(socket.closed)
+        Assert.strictEquals(error.reason._tag, "NetworkError")
+        Assert.isTrue(error.isRetryable)
+        Assert.isTrue(socket.closed)
       }))
   })
 })

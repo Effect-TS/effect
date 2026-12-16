@@ -1,6 +1,7 @@
 import { OpenAiTelemetry } from "@effect/ai-openai-compat"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 
 describe("OpenAiTelemetry", () => {
   it.effect("writes current OpenAI GenAI attribute keys", () =>
@@ -14,7 +15,7 @@ describe("OpenAiTelemetry", () => {
         }
       })
       const attributes = Object.fromEntries(span.attributes)
-      assert.deepStrictEqual(attributes, {
+      Assert.equals(attributes, {
         "gen_ai.provider.name": "openai",
         "openai.request.service_tier": "auto",
         "openai.response.service_tier": "default",

@@ -1,5 +1,5 @@
 import * as DiscordChat from "@effect/chat-discord/DiscordChat"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as DiscordConfig from "dfx/DiscordConfig"
 import { DiscordWS, type MessageSend, type OpenOpts, Reconnect } from "dfx/DiscordGateway/DiscordWS"
 import { MesssagingLive } from "dfx/DiscordGateway/Messaging"
@@ -15,6 +15,7 @@ import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Redacted from "effect/Redacted"
 import * as Socket from "effect/socket/Socket"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { discordLayer, events, makeFake } from "./utils.ts"
 
@@ -51,7 +52,7 @@ const message = (s: number) => ({ op: 0, t: created.t, s, d: created.d })
 /** Lets the shard's fibers run until `done`. */
 const until = Effect.fnUntraced(function*(done: () => boolean) {
   for (let i = 0; i < 1000 && !done(); i++) yield* Effect.yieldNow
-  assert.isTrue(done(), "the shard did not get there")
+  Assert.isTrue(done(), "the shard did not get there")
 })
 
 /**
@@ -126,13 +127,13 @@ describe("layerDispatchHook", () => {
         const first = yield* host(storage, handle)
         yield* first.receive(hello)
         yield* until(() => first.sent(2).length === 1)
-        assert.strictEqual(first.sent(6).length, 0)
+        Assert.strictEquals(first.sent(6).length, 0)
         yield* first.receive(ready)
         yield* first.receive(message(2))
         yield* until(() => stored(storage)?.sequence === 2)
-        assert.deepStrictEqual(seen, [{ id: created.d.id, storedSequence: 1 }])
+        Assert.equals(seen, [{ id: created.d.id, storedSequence: 1 }])
       }))
-      assert.deepStrictEqual(stored(storage), {
+      Assert.equals(stored(storage), {
         sessionId: "session-1",
         resumeUrl: "wss://resume.example",
         sequence: 2
@@ -141,8 +142,8 @@ describe("layerDispatchHook", () => {
         const second = yield* host(storage, handle)
         yield* second.receive(hello)
         yield* until(() => second.sent(6).length === 1)
-        assert.deepStrictEqual(second.sent(6), [{ token: "token", session_id: "session-1", seq: 2 }])
-        assert.strictEqual(second.sent(2).length, 0)
+        Assert.equals(second.sent(6), [{ token: "token", session_id: "session-1", seq: 2 }])
+        Assert.strictEquals(second.sent(2).length, 0)
       }))
     })
   })
@@ -158,19 +159,19 @@ describe("layerDispatchHook", () => {
       yield* until(() => stored(storage)?.sequence === 1)
       yield* gateway.receive(message(2))
       yield* until(() => gateway.reconnects() === 1)
-      assert.strictEqual(attempts, 1)
-      assert.strictEqual(stored(storage)?.sequence, 1)
+      Assert.strictEquals(attempts, 1)
+      Assert.strictEquals(stored(storage)?.sequence, 1)
       // dfx waits a second after the first failure before it resumes.
       yield* gateway.reopened
       yield* gateway.receive(hello)
       yield* TestClock.adjust("1 second")
       yield* until(() => gateway.sent(6).length === 1)
-      assert.deepStrictEqual(gateway.sent(6), [{ token: "token", session_id: "session-1", seq: 1 }])
+      Assert.equals(gateway.sent(6), [{ token: "token", session_id: "session-1", seq: 1 }])
       // Discord replays what came after sequence 1.
       yield* gateway.receive(message(2))
       yield* until(() => stored(storage)?.sequence === 2)
-      assert.strictEqual(attempts, 2)
-      assert.strictEqual(gateway.reconnects(), 1)
+      Assert.strictEquals(attempts, 2)
+      Assert.strictEquals(gateway.reconnects(), 1)
     }))
   })
 
@@ -185,8 +186,8 @@ describe("layerDispatchHook", () => {
       yield* gateway.receive(message(2))
       yield* gateway.receive(message(3))
       yield* until(() => stored(storage)?.sequence === 3)
-      assert.strictEqual(handled, 2)
-      assert.strictEqual(gateway.reconnects(), 0)
+      Assert.strictEquals(handled, 2)
+      Assert.strictEquals(gateway.reconnects(), 0)
     }))
   })
 })

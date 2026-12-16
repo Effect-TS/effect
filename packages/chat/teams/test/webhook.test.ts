@@ -5,7 +5,7 @@
 import { modalMetadataLength } from "@effect/chat-teams/internal/adapter"
 import * as Envelope from "@effect/chat-teams/internal/envelope"
 import * as TeamsChat from "@effect/chat-teams/TeamsChat"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import type { ChatError } from "effect/chat/ChatError"
 import type * as ChatEvent from "effect/chat/ChatEvent"
@@ -27,6 +27,7 @@ import { Jwk, Jwt } from "effect/jose"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 
 const appId = "00000000-0000-0000-0000-0000000000a1"
 const tenantId = "00000000-0000-0000-0000-0000000000b2"
@@ -144,53 +145,53 @@ describe("layerWebhook", () => {
     Effect.gen(function*() {
       for (const readFirst of [false, true]) {
         const { events, send, token } = yield* setup({ maxBodyBytes: 100, readFirst })
-        assert.strictEqual(yield* send(activity(), `Bearer ${yield* token()}`), 413, `readFirst: ${readFirst}`)
-        assert.strictEqual(events.length, 0)
+        Assert.strictEquals(yield* send(activity(), `Bearer ${yield* token()}`), 413, `readFirst: ${readFirst}`)
+        Assert.strictEquals(events.length, 0)
       }
     }).pipe(Effect.provide(crypto)))
 
   it.effect("answers 403 without a valid token, and for a token bound to another serviceUrl", () =>
     Effect.gen(function*() {
       const { events, send, token } = yield* setup()
-      assert.strictEqual(yield* send(activity()), 403)
-      assert.strictEqual(yield* send(activity(), "Bearer not.a.token"), 403)
+      Assert.strictEquals(yield* send(activity()), 403)
+      Assert.strictEquals(yield* send(activity(), "Bearer not.a.token"), 403)
       const other = yield* token("https://smba.trafficmanager.net/amer/")
-      assert.strictEqual(yield* send(activity(), `Bearer ${other}`), 403)
+      Assert.strictEquals(yield* send(activity(), `Bearer ${other}`), 403)
       const wrongTenant = activity({ conversation: { id: "a:direct", conversationType: "personal", tenantId: "x" } })
-      assert.strictEqual(yield* send(wrongTenant, `Bearer ${yield* token()}`), 403)
-      assert.strictEqual(events.length, 0)
+      Assert.strictEquals(yield* send(wrongTenant, `Bearer ${yield* token()}`), 403)
+      Assert.strictEquals(events.length, 0)
     }).pipe(Effect.provide(crypto)))
 
   it.effect("hands a verified message to the ChatHandler, and drops a targeted one", () =>
     Effect.gen(function*() {
       const { events, send, token } = yield* setup()
       const bearer = `Bearer ${yield* token()}`
-      assert.strictEqual(yield* send(activity(), bearer), 200)
-      assert.strictEqual(
+      Assert.strictEquals(yield* send(activity(), bearer), 200)
+      Assert.strictEquals(
         yield* send(activity({ id: "1800000000002", recipient: { id: `28:${appId}`, isTargeted: true } }), bearer),
         200
       )
-      assert.strictEqual(events.length, 1)
-      assert.strictEqual(events[0]._tag, "MessageCreated")
+      Assert.strictEquals(events.length, 1)
+      Assert.strictEquals(events[0]._tag, "MessageCreated")
     }).pipe(Effect.provide(crypto)))
 
   it.effect("fetches the metadata and the key set with redirects off", () =>
     Effect.gen(function*() {
       const { fetched, send, token } = yield* setup()
-      assert.strictEqual(yield* send(activity(), `Bearer ${yield* token()}`), 200)
+      Assert.strictEquals(yield* send(activity(), `Bearer ${yield* token()}`), 200)
       const discovery = fetched.filter((request) => request.url.startsWith("https://login.botframework.com/"))
-      assert.deepStrictEqual(discovery.map((request) => request.url), [
+      Assert.equals(discovery.map((request) => request.url), [
         "https://login.botframework.com/v1/.well-known/openidconfiguration",
         keysUrl
       ])
-      assert.isTrue(discovery.every((request) => request.redirect === "manual"))
+      Assert.isTrue(discovery.every((request) => request.redirect === "manual"))
     }).pipe(Effect.provide(crypto)))
 
   it.effect("answers 503 for metadata whose jwks_uri is not a URL", () =>
     Effect.gen(function*() {
       const { events, send, token } = yield* setup({ jwksUri: "not a URL" })
-      assert.strictEqual(yield* send(activity(), `Bearer ${yield* token()}`), 503)
-      assert.strictEqual(events.length, 0)
+      Assert.strictEquals(yield* send(activity(), `Bearer ${yield* token()}`), 503)
+      Assert.strictEquals(events.length, 0)
     }).pipe(Effect.provide(crypto)))
 })
 
@@ -254,22 +255,22 @@ describe("dialogs through layerWebhook", () => {
         elements: [{ _tag: "Text", text: "x".repeat(length) }, ...modal.elements]
       })
       const big = yield* open(withText(3_500))
-      assert.isUndefined(big.dialog)
-      assert.strictEqual(big.refusals[0]?.reason._tag, "TooLarge")
+      Assert.isUndefined(big.dialog)
+      Assert.strictEquals(big.refusals[0]?.reason._tag, "TooLarge")
 
       const small = yield* open(withText(1_000))
-      assert.isString(small.dialog)
-      assert.isAtMost(small.dialog!.length, modalMetadataLength)
-      assert.strictEqual(small.refusals.length, 0)
+      Assert.isString(small.dialog)
+      Assert.lessThanOrEqualTo(small.dialog!.length, modalMetadataLength)
+      Assert.strictEquals(small.refusals.length, 0)
     }).pipe(Effect.provide(crypto)))
 
   it.effect("a submit keeps the thread and message of the click", () =>
     Effect.gen(function*() {
       const { submit, submits } = yield* open(modal)
       yield* submit({ constructor: "a", note: "b" })
-      assert.strictEqual(submits.length, 1)
-      assert.deepStrictEqual(submits[0].thread, TeamsChat.thread(channel))
-      assert.strictEqual(submits[0].messageId, "123")
+      Assert.strictEquals(submits.length, 1)
+      Assert.equals(submits[0].thread, TeamsChat.thread(channel))
+      Assert.strictEquals(submits[0].messageId, "123")
     }).pipe(Effect.provide(crypto)))
 
   it.effect("an error reply keeps what the user entered, and reads no inherited key", () =>
@@ -278,8 +279,8 @@ describe("dialogs through layerWebhook", () => {
       const reply = yield* submit({ constructor: "edited", note: "b" })
       const body: ReadonlyArray<any> = reply.task.value.card.content.body
       const inputs = body.filter((element) => element.type === "Input.Text")
-      assert.deepStrictEqual(inputs.map((input) => input.value), ["edited", "b"])
+      Assert.equals(inputs.map((input) => input.value), ["edited", "b"])
       const texts = body.filter((element) => element.type === "TextBlock").map((element) => element.text)
-      assert.deepStrictEqual(texts, ["Too short"])
+      Assert.equals(texts, ["Too short"])
     }).pipe(Effect.provide(crypto)))
 })

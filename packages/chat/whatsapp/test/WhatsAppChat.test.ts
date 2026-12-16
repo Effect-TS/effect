@@ -2,7 +2,7 @@ import { handleRequest, handleVerification, makeVerifier } from "@effect/chat-wh
 import * as WhatsAppChat from "@effect/chat-whatsapp/WhatsAppChat"
 import type { WhatsAppUpdate } from "@effect/chat-whatsapp/WhatsAppUpdate"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Chat from "effect/chat/Chat"
 import type { File } from "effect/chat/ChatAdapter"
@@ -20,6 +20,7 @@ import * as Fiber from "effect/Fiber"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as Redacted from "effect/Redacted"
 import * as Scheduler from "effect/Scheduler"
+import { Assert } from "effect/testing"
 import {
   bsuid,
   graphError,
@@ -67,14 +68,14 @@ describe("post", () => {
       yield* run(graph, post({ markdown: "**hi** [docs](https://e.com)" }))
       yield* run(graph, post({ markdown: "hi" }, WhatsAppChat.thread({ phoneNumberId, user: phone })))
       const [first, second] = graph.sent()
-      assert.deepStrictEqual(first, {
+      Assert.equals(first, {
         messaging_product: "whatsapp",
         recipient_type: "individual",
         recipient: bsuid,
         type: "text",
         text: { body: "*hi* docs (https://e.com)", preview_url: false }
       })
-      assert.strictEqual(second.to, phone)
+      Assert.strictEquals(second.to, phone)
     }))
 
   it.effect("lays out reply buttons, a link button, a list and appended links", () =>
@@ -94,7 +95,7 @@ describe("post", () => {
         })
       )
       const [reply, cta, list] = graph.sent().map((body) => body.interactive)
-      assert.deepStrictEqual(reply, {
+      Assert.equals(reply, {
         type: "button",
         body: { text: "Yes, No" },
         action: {
@@ -104,11 +105,11 @@ describe("post", () => {
           ]
         }
       })
-      assert.deepStrictEqual(cta.action, {
+      Assert.equals(cta.action, {
         name: "cta_url",
         parameters: { display_text: "Docs", url: "https://e.com" }
       })
-      assert.deepStrictEqual(list, {
+      Assert.equals(list, {
         type: "list",
         body: { text: "x\n\nDocs: https://e.com" },
         action: {
@@ -181,9 +182,9 @@ describe("post", () => {
       ]
       for (const [effect, tag, detail] of refusals) {
         const reason = yield* failure(graph, effect)
-        assert.deepStrictEqual([reason._tag, reason.detail], [tag, detail])
+        Assert.equals([reason._tag, reason.detail], [tag, detail])
       }
-      assert.deepStrictEqual(graph.calls, [])
+      Assert.equals(graph.calls, [])
     }))
 
   it.effect("names the messaging account on every send when one is configured", () =>
@@ -194,7 +195,7 @@ describe("post", () => {
         const whatsapp = yield* WhatsAppChat.WhatsAppChat
         yield* whatsapp.sendTemplate(thread, { name: "hello", language: "en_US" })
       }).pipe(Effect.provide(whatsappLayer(graph, { messagingAccountId: "ma-1" })))
-      assert.deepStrictEqual(graph.sent().map((body) => body.messaging_account_id), ["ma-1", "ma-1"])
+      Assert.equals(graph.sent().map((body) => body.messaging_account_id), ["ma-1", "ma-1"])
     }))
 
   it.effect("uploads a file as the header of reply buttons, and Markdown as text/plain", () =>
@@ -205,9 +206,9 @@ describe("post", () => {
         post({ markdown: "notes", actions: [button("a", "Ok")], files: [file("a.md", "text/markdown")] })
       )
       const [upload, send] = graph.calls
-      assert.strictEqual(upload.body.type, "text/plain")
-      assert.strictEqual(upload.body.file.name, "a.md")
-      assert.deepStrictEqual(send.body.interactive.header, {
+      Assert.strictEquals(upload.body.type, "text/plain")
+      Assert.strictEquals(upload.body.file.name, "a.md")
+      Assert.equals(send.body.interactive.header, {
         type: "document",
         document: { id: "media-1", filename: "a.md" }
       })
@@ -225,7 +226,7 @@ describe("post", () => {
           minWriteInterval: Duration.zero
         })
       )
-      assert.deepStrictEqual(graph.sent().map((body) => body.text.body), ["Report (not attached)"])
+      Assert.equals(graph.sent().map((body) => body.text.body), ["Report (not attached)"])
     }))
 
   it.effect("maps 131047 to Forbidden outside the window", () =>
@@ -233,7 +234,7 @@ describe("post", () => {
       const graph = makeGraph()
       graph.next.set(phoneNumberId + "/messages", graphError(131047))
       const reason = yield* failure(graph, post({ markdown: "x" }))
-      assert.deepStrictEqual([reason._tag, reason.detail], ["Forbidden", WhatsAppChat.outsideWindow])
+      Assert.equals([reason._tag, reason.detail], ["Forbidden", WhatsAppChat.outsideWindow])
     }))
 })
 
@@ -309,8 +310,8 @@ describe("webhook", () => {
 
   it.effect("checks the signature and answers Meta's subscription check", () =>
     Effect.gen(function*() {
-      assert.strictEqual((yield* deliver(text, { signature: "sha256=00" })).status, 401)
-      assert.strictEqual((yield* deliver(text)).status, 200)
+      Assert.strictEquals((yield* deliver(text, { signature: "sha256=00" })).status, 401)
+      Assert.strictEquals((yield* deliver(text)).status, 200)
       const check = (token: string) =>
         handleVerification(
           HttpServerRequest.fromWeb(
@@ -318,14 +319,14 @@ describe("webhook", () => {
           ),
           Redacted.make("verify")
         ).status
-      assert.deepStrictEqual([check("verify"), check("other")], [200, 403])
+      Assert.equals([check("verify"), check("other")], [200, 403])
     }))
 
   it.effect("answers 413 past the body limit, also for a body read earlier", () =>
     Effect.gen(function*() {
       for (const readFirst of [false, true]) {
         const result = yield* deliver(text, { maxBodySize: ByteSize.bytes(100), readFirst })
-        assert.deepStrictEqual([result.status, result.seen], [413, []], `readFirst: ${readFirst}`)
+        Assert.equals([result.status, result.seen], [413, []], `readFirst: ${readFirst}`)
       }
     }))
 
@@ -345,9 +346,9 @@ describe("webhook", () => {
         recipient_user_id: bsuid
       }]
       const ok = yield* deliver(batch)
-      assert.deepStrictEqual([ok.status, ok.seen], [200, ["MessageCreated", "ReactionAdded", "Status", "Alias"]])
+      Assert.equals([ok.status, ok.seen], [200, ["MessageCreated", "ReactionAdded", "Status", "Alias"]])
       const refused = yield* deliver(batch, { refuse: (event) => event._tag === "MessageCreated" })
-      assert.deepStrictEqual([refused.status, refused.seen], [503, []])
+      Assert.equals([refused.status, refused.seen], [503, []])
     }))
 
   it.live("answers 503 at the deadline without waiting for a slow finalizer", () =>
@@ -357,8 +358,8 @@ describe("webhook", () => {
         handle: () => Effect.never.pipe(Effect.ensuring(Effect.sleep("5 seconds"))),
         deadline: Duration.millis(50)
       })
-      assert.strictEqual(result.status, 503)
-      assert.isBelow(Date.now() - start, 2000)
+      Assert.strictEquals(result.status, 503)
+      Assert.lessThan(Date.now() - start, 2000)
     }))
 
   it.live("interrupts the worker when the request is cancelled at any step", () =>
@@ -384,7 +385,7 @@ describe("webhook", () => {
         const fiber = yield* Effect.forkChild(request, { startImmediately: true })
         yield* Fiber.interrupt(fiber)
         yield* Effect.sleep("20 millis")
-        assert.isFalse(started && !stopped, `MaxOpsBeforeYield ${budget}`)
+        Assert.isFalse(started && !stopped, `MaxOpsBeforeYield ${budget}`)
       }
     }))
 
@@ -403,19 +404,19 @@ describe("webhook", () => {
         onRefused: (error) => Effect.andThen(Deferred.succeed(refusal, error), Effect.never),
         deadline: Duration.millis(500)
       })
-      assert.deepStrictEqual([result.status, result.seen], [200, ["SelectChanged"]])
+      Assert.equals([result.status, result.seen], [200, ["SelectChanged"]])
       const [event] = result.clicks
-      assert.deepStrictEqual(event._tag === "SelectChanged" && [event.id, event.value, event.messageId], [
+      Assert.equals(event._tag === "SelectChanged" && [event.id, event.value, event.messageId], [
         "env",
         "p\u241Fq",
         "wamid.out1"
       ])
       // The key is the webhook message's id, not the clicked card's.
-      assert.strictEqual(
+      Assert.strictEquals(
         WhatsAppChat.deliveryKey(event),
         `${phoneNumberId}/${click.entry[0].changes[0].value.messages[0].id}`
       )
-      assert.strictEqual((yield* Deferred.await(refusal)).reason._tag, "Unsupported")
+      Assert.strictEquals((yield* Deferred.await(refusal)).reason._tag, "Unsupported")
     }))
 })
 
@@ -430,7 +431,7 @@ describe("normalize", () => {
     delete value.messages[0].from
     delete value.messages[0].from_user_id
     const [update] = WhatsAppChat.normalize(envelope, { phoneNumberId })
-    assert.deepStrictEqual(
+    Assert.equals(
       update._tag === "UserIdChanged" && [update.thread.id, update.userId, WhatsAppChat.updateKey(update)],
       [
         `${phoneNumberId}/u/US.99`,
@@ -447,7 +448,7 @@ describe("keys", () => {
       statuses({ id: "wamid.a/b", status: "delivered", recipient_id: phone, recipient_user_id: bsuid }),
       { phoneNumberId }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       updates.map((update) =>
         update._tag === "Status" || update._tag === "Alias" ? WhatsAppChat.updateKey(update) : ""
       ),

@@ -1,14 +1,15 @@
 import { OpenAiClient, OpenAiEmbeddingModel } from "@effect/ai-openai"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
 import { EmbeddingModel } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("OpenAiEmbeddingModel", () => {
   it.effect("model provides dimensions service", () =>
     Effect.gen(function*() {
       const dimensions = yield* EmbeddingModel.Dimensions
-      assert.strictEqual(dimensions, 1536)
+      Assert.strictEquals(dimensions, 1536)
     }).pipe(
       Effect.provide(OpenAiEmbeddingModel.model("text-embedding-3-small", { dimensions: 1536 })),
       Effect.provideService(OpenAiClient.OpenAiClient, noopOpenAiClient)
@@ -47,17 +48,17 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.deepStrictEqual(response.embeddings.map((embedding) => embedding.vector), [[10, 11], [20, 21]])
-      assert.strictEqual(response.usage.inputTokens, 7)
+      Assert.equals(response.embeddings.map((embedding) => embedding.vector), [[10, 11], [20, 21]])
+      Assert.strictEquals(response.usage.inputTokens, 7)
 
-      assert.isDefined(capturedRequest)
+      Assert.defined(capturedRequest)
       if (capturedRequest === undefined) {
         return
       }
 
       const requestBody = yield* getRequestBody(capturedRequest)
-      assert.strictEqual(requestBody.model, "text-embedding-3-small")
-      assert.deepStrictEqual(requestBody.input, ["first", "second"])
+      Assert.strictEquals(requestBody.model, "text-embedding-3-small")
+      Assert.equals(requestBody.input, ["first", "second"])
     }))
 
   it.effect("merges config and applies withConfigOverride precedence", () =>
@@ -101,16 +102,16 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.isDefined(capturedRequest)
+      Assert.defined(capturedRequest)
       if (capturedRequest === undefined) {
         return
       }
 
       const requestBody = yield* getRequestBody(capturedRequest)
-      assert.strictEqual(requestBody.model, "override-model")
-      assert.strictEqual(requestBody.dimensions, 1024)
-      assert.strictEqual(requestBody.user, "request-user")
-      assert.deepStrictEqual(requestBody.input, ["hello"])
+      Assert.strictEquals(requestBody.model, "override-model")
+      Assert.strictEquals(requestBody.dimensions, 1024)
+      Assert.strictEquals(requestBody.user, "request-user")
+      Assert.equals(requestBody.input, ["hello"])
     }))
 
   it.effect("concurrent embed calls batch by their withConfigOverride", () =>
@@ -150,8 +151,8 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.deepStrictEqual(responses.map((response) => response.vector), [[1, 1], [1, 1, 1], [1, 1]])
-      assert.deepStrictEqual(requests, [["a", "c"], ["b"]])
+      Assert.equals(responses.map((response) => response.vector), [[1, 1], [1, 1, 1], [1, 1]])
+      Assert.equals(requests, [["a", "c"], ["b"]])
     }))
 
   it.effect("fails with InvalidOutputError when provider returns duplicate indices", () =>
@@ -184,8 +185,8 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.strictEqual(error._tag, "AiError")
-      assert.strictEqual(error.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error._tag, "AiError")
+      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("fails with InvalidOutputError when provider returns out-of-range indices", () =>
@@ -218,8 +219,8 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.strictEqual(error._tag, "AiError")
-      assert.strictEqual(error.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error._tag, "AiError")
+      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("fails with InvalidOutputError when provider returns wrong embedding count", () =>
@@ -249,8 +250,8 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.strictEqual(error._tag, "AiError")
-      assert.strictEqual(error.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error._tag, "AiError")
+      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
     }))
 
   it.effect("fails with InvalidOutputError when provider returns base64 embeddings", () =>
@@ -280,8 +281,8 @@ describe("OpenAiEmbeddingModel", () => {
         Effect.provide(clientLayer)
       )
 
-      assert.strictEqual(error._tag, "AiError")
-      assert.strictEqual(error.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error._tag, "AiError")
+      Assert.strictEquals(error.reason._tag, "InvalidOutputError")
     }))
 })
 

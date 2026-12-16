@@ -1,5 +1,5 @@
 import * as Download from "@effect/chat-teams/internal/download"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import type { ChatError } from "effect/chat/ChatError"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -8,6 +8,7 @@ import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Redacted from "effect/Redacted"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 interface Sent {
   readonly url: string
@@ -49,8 +50,8 @@ describe("download", () => {
     Effect.gen(function*() {
       const { http, sent } = serve(() => new Response("hello"))
       const bytes = yield* Stream.mkUint8Array(Download.download(`connector:${connectorUrl}`, options(http)))
-      assert.strictEqual(new TextDecoder().decode(bytes), "hello")
-      assert.deepStrictEqual(sent, [{ url: connectorUrl, authorization: "Bearer secret", redirect: "manual" }])
+      Assert.strictEquals(new TextDecoder().decode(bytes), "hello")
+      Assert.equals(sent, [{ url: connectorUrl, authorization: "Bearer secret", redirect: "manual" }])
     }))
 
   it.effect("sends the token on the first hop only, and never to an untrusted URL", () =>
@@ -62,8 +63,8 @@ describe("download", () => {
         })
       )
       const redirected = yield* reasonOf(Download.download(`connector:${connectorUrl}`, options(http)))
-      assert.deepStrictEqual([redirected._tag, redirected.detail], ["Forbidden", "untrusted_url"])
-      assert.deepStrictEqual(sent.map((request) => [request.url, request.authorization]), [
+      Assert.equals([redirected._tag, redirected.detail], ["Forbidden", "untrusted_url"])
+      Assert.equals(sent.map((request) => [request.url, request.authorization]), [
         [connectorUrl, "Bearer secret"],
         ["https://cdn.example.com/file", undefined]
       ])
@@ -71,15 +72,15 @@ describe("download", () => {
       // A redirect host named as the first hop.
       const id = "connector:https://cdn.example.com/v3/attachments/a/views/original"
       const first = yield* reasonOf(Download.download(id, options(http)))
-      assert.deepStrictEqual([first._tag, first.detail], ["Forbidden", "untrusted_url"])
-      assert.strictEqual(sent.length, 2)
+      Assert.equals([first._tag, first.detail], ["Forbidden", "untrusted_url"])
+      Assert.strictEquals(sent.length, 2)
     }))
 
   it.effect("fails TooLarge past maxBytes", () =>
     Effect.gen(function*() {
       const { http } = serve(() => new Response(new Uint8Array(16)))
       const reason = yield* reasonOf(Download.download(`connector:${connectorUrl}`, options(http, 8)))
-      assert.strictEqual(reason._tag, "TooLarge")
+      Assert.strictEquals(reason._tag, "TooLarge")
     }))
 })
 
@@ -97,11 +98,11 @@ describe("classify", () => {
       name: "report.pdf",
       content: { downloadUrl: `https://${host}/download.aspx?tempauth=x` }
     })
-    assert.deepStrictEqual(Download.classify(attachment("contoso.sharepoint.com"), context), {
+    Assert.equals(Download.classify(attachment("contoso.sharepoint.com"), context), {
       id: "preauth:https://contoso.sharepoint.com/download.aspx?tempauth=x",
       name: "report.pdf"
     })
-    assert.deepStrictEqual(Download.classify(attachment("evilsharepoint.com"), context), {
+    Assert.equals(Download.classify(attachment("evilsharepoint.com"), context), {
       id: "url:https://evilsharepoint.com/personal/a/report.pdf",
       name: "report.pdf"
     })

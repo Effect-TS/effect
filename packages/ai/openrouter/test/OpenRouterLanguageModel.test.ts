@@ -1,9 +1,9 @@
 import { Generated, OpenRouterClient, OpenRouterLanguageModel } from "@effect/ai-openrouter"
-import { assert, describe, it } from "@effect/vitest"
-import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Array, Context, Effect, Layer, Redacted, Ref, Schema, SchemaGetter, Stream } from "effect"
 import { type AiError, LanguageModel, Model, Prompt, Tool, Toolkit } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("OpenRouterLanguageModel", () => {
   describe("finish reason inference", () => {
@@ -25,8 +25,8 @@ describe("OpenRouterLanguageModel", () => {
     it.effect("generate executes tool calls with a null finish reason", () =>
       Effect.gen(function*() {
         const response = yield* LanguageModel.generateText({ prompt: "Use the tool", toolkit })
-        strictEqual(response.finishReason, "tool-calls")
-        deepStrictEqual(response.content.filter((part) => part.type === "tool-result").map((part) => part.result), [1])
+        Assert.strictEquals(response.finishReason, "tool-calls")
+        Assert.equals(response.content.filter((part) => part.type === "tool-result").map((part) => part.result), [1])
       }).pipe(
         Effect.provide(OpenRouterLanguageModel.model(metadata.model)),
         Effect.provide(toolLayer),
@@ -44,8 +44,8 @@ describe("OpenRouterLanguageModel", () => {
     it.effect("stream executes complete tool calls without a finish reason", () =>
       Effect.gen(function*() {
         const parts = yield* LanguageModel.streamText({ prompt: "Use the tool", toolkit }).pipe(Stream.runCollect)
-        deepStrictEqual(parts.filter((part) => part.type === "finish").map((part) => part.reason), ["tool-calls"])
-        deepStrictEqual(parts.filter((part) => part.type === "tool-result").map((part) => part.result), [1])
+        Assert.equals(parts.filter((part) => part.type === "finish").map((part) => part.reason), ["tool-calls"])
+        Assert.equals(parts.filter((part) => part.type === "tool-result").map((part) => part.result), [1])
       }).pipe(
         Effect.provide(OpenRouterLanguageModel.model(metadata.model)),
         Effect.provide(toolLayer),
@@ -112,7 +112,7 @@ describe("OpenRouterLanguageModel", () => {
           ]))
         )
         // Either rejecting the response or leaving the partial call interrupted is safe.
-        assert.notInclude(executed, undefined)
+        Assert.notContains(executed, undefined)
       }))
   })
 
@@ -132,7 +132,7 @@ describe("OpenRouterLanguageModel", () => {
 
           const requests = yield* MockHttpClient.requests
           const body = yield* getRequestBody(requests[0])
-          strictEqual(body.response_format.json_schema.strict, strict)
+          Assert.strictEquals(body.response_format.json_schema.strict, strict)
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             choices: [{
@@ -153,8 +153,8 @@ describe("OpenRouterLanguageModel", () => {
 
         const requests = yield* MockHttpClient.requests
         const body = yield* getRequestBody(requests[0])
-        strictEqual(body.response_format.json_schema.strict, false)
-        assert.notProperty(body, "strictJsonSchema")
+        Assert.strictEquals(body.response_format.json_schema.strict, false)
+        Assert.notHasProperty(body, "strictJsonSchema")
       }).pipe(Effect.provide(makeTestLayer({
         body: {
           choices: [{
@@ -180,9 +180,9 @@ describe("OpenRouterLanguageModel", () => {
 
         const requests = yield* MockHttpClient.requests
         const body = yield* getRequestBody(requests[0])
-        strictEqual(body.stream, true)
-        strictEqual(body.tools[0].function.strict, false)
-        assert.notProperty(body, "strictJsonSchema")
+        Assert.strictEquals(body.stream, true)
+        Assert.strictEquals(body.tools[0].function.strict, false)
+        Assert.notHasProperty(body, "strictJsonSchema")
       }).pipe(Effect.provide(makeStreamTestLayer([]))))
   })
 
@@ -195,7 +195,7 @@ describe("OpenRouterLanguageModel", () => {
     const toolkit = Toolkit.make(TagsTool)
     const handlers = toolkit.toLayer({
       TagsTool: (params) => {
-        deepStrictEqual(params, { tags: { a: 1 } })
+        Assert.equals(params, { tags: { a: 1 } })
         return Effect.succeed(JSON.stringify(params.tags))
       }
     })
@@ -210,15 +210,15 @@ describe("OpenRouterLanguageModel", () => {
 
         const requests = yield* MockHttpClient.requests
         const body = yield* getRequestBody(requests[0])
-        strictEqual(body.tools[0].function.parameters.properties.tags.type, "array")
-        strictEqual(response.toolResults.length, 2)
+        Assert.strictEquals(body.tools[0].function.parameters.properties.tags.type, "array")
+        Assert.strictEquals(response.toolResults.length, 2)
         const success = response.toolResults.find((part) => part.id === "call-1")!
         const invalid = response.toolResults.find((part) => part.id === "call-2")!
-        deepStrictEqual([success.isFailure, success.result], [false, "{\"a\":1}"])
-        strictEqual(invalid.isFailure, true)
+        Assert.equals([success.isFailure, success.result], [false, "{\"a\":1}"])
+        Assert.strictEquals(invalid.isFailure, true)
         const failure = invalid.result as AiError.AiError
-        strictEqual(failure._tag, "AiError")
-        strictEqual(failure.reason._tag, "ToolParameterValidationError")
+        Assert.strictEquals(failure._tag, "AiError")
+        Assert.strictEquals(failure.reason._tag, "ToolParameterValidationError")
       }).pipe(Effect.provide(makeTestLayer({
         body: {
           choices: [{
@@ -257,7 +257,7 @@ describe("OpenRouterLanguageModel", () => {
           disableToolCallResolution: true
         }).pipe(Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini")))
 
-        deepStrictEqual(response.toolCalls.map((part) => part.params), [{ n: "1" }])
+        Assert.equals(response.toolCalls.map((part) => part.params), [{ n: "1" }])
       }).pipe(Effect.provide(makeTestLayer({
         body: {
           choices: [{
@@ -287,19 +287,19 @@ describe("OpenRouterLanguageModel", () => {
           Effect.provide(OpenRouterLanguageModel.model("google/gemini-2.5-flash")),
           Effect.provide(toolkit.toLayer({
             StrictTool: (params) => {
-              deepStrictEqual(params, { query: "search" })
+              Assert.equals(params, { query: "search" })
               return Effect.succeed("ok")
             }
           }))
         )
-        deepStrictEqual(response.toolResults.map((part) => [part.isFailure, part.result]), [[false, "ok"]])
+        Assert.equals(response.toolResults.map((part) => [part.isFailure, part.result]), [[false, "ok"]])
 
         const requests = yield* MockHttpClient.requests
         const body = yield* getRequestBody(requests[0])
         const { parameters, strict } = body.tools[0].function
-        strictEqual(strict, true)
-        strictEqual(parameters.additionalProperties, false)
-        deepStrictEqual(parameters.required, ["query", "limit"])
+        Assert.strictEquals(strict, true)
+        Assert.strictEquals(parameters.additionalProperties, false)
+        Assert.equals(parameters.required, ["query", "limit"])
       }).pipe(Effect.provide(makeTestLayer({
         body: {
           choices: [{
@@ -321,7 +321,7 @@ describe("OpenRouterLanguageModel", () => {
 
   it.effect("model provides openrouter provider metadata", () =>
     Effect.gen(function*() {
-      strictEqual(yield* Model.ProviderName, "openrouter")
+      Assert.strictEquals(yield* Model.ProviderName, "openrouter")
     }).pipe(
       Effect.provide(OpenRouterLanguageModel.model("google/gemini-2.5-flash")),
       Effect.provide(makeTestLayer())
@@ -360,7 +360,7 @@ describe("OpenRouterLanguageModel", () => {
             }
           }))
         )
-        deepStrictEqual(response.toolCalls.map(({ id, name, params }) => ({ id, name, params })), [
+        Assert.equals(response.toolCalls.map(({ id, name, params }) => ({ id, name, params })), [
           { id: "response-1_tool_0", name: "ProbeTool", params: { a: 1 } },
           { id: "response-1_tool_1", name: "ProbeTool", params: { a: 2 } },
           { id: "provided-id", name: "ProbeTool", params: { a: 3 } }
@@ -389,7 +389,7 @@ describe("OpenRouterLanguageModel", () => {
             const body = yield* getRequestBody(requests[0])
 
             const userMessage = body.messages.find((message: any) => message.role === "user")
-            deepStrictEqual(userMessage.content, [{
+            Assert.equals(userMessage.content, [{
               type: "input_audio",
               input_audio: {
                 data: "SUQzBA==",
@@ -416,7 +416,7 @@ describe("OpenRouterLanguageModel", () => {
             const body = yield* getRequestBody(requests[0])
 
             const userMessage = body.messages.find((message: any) => message.role === "user")
-            deepStrictEqual(userMessage.content, [{
+            Assert.equals(userMessage.content, [{
               type: "input_audio",
               input_audio: {
                 data: "UklGRg==",
@@ -454,7 +454,7 @@ describe("OpenRouterLanguageModel", () => {
             const body = yield* getRequestBody(requests[0])
 
             const userMessage = body.messages.find((message: any) => message.role === "user")
-            deepStrictEqual(
+            Assert.equals(
               userMessage.content.map((item: any) => item.input_audio.format),
               mediaTypes.map(([, format]) => format)
             )
@@ -477,8 +477,8 @@ describe("OpenRouterLanguageModel", () => {
               Effect.flip
             )
 
-            strictEqual(error.reason._tag, "InvalidUserInputError")
-            assert.include(error.message, "audio/webm")
+            Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
+            Assert.includes(error.message, "audio/webm")
           }).pipe(Effect.provide(makeTestLayer())))
 
         it.effect("fails on audio URLs", () =>
@@ -498,7 +498,7 @@ describe("OpenRouterLanguageModel", () => {
               Effect.flip
             )
 
-            strictEqual(error.reason._tag, "InvalidUserInputError")
+            Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
           }).pipe(Effect.provide(makeTestLayer())))
 
         it.effect("converts non-audio files to file blocks", () =>
@@ -522,7 +522,7 @@ describe("OpenRouterLanguageModel", () => {
             const body = yield* getRequestBody(requests[0])
 
             const userMessage = body.messages.find((message: any) => message.role === "user")
-            deepStrictEqual(userMessage.content, [{
+            Assert.equals(userMessage.content, [{
               type: "file",
               file: {
                 filename: "document.pdf",
@@ -550,7 +550,7 @@ describe("OpenRouterLanguageModel", () => {
           const body = yield* getRequestBody(requests[0])
 
           const userMessage = body.messages.find((message: any) => message.role === "user")
-          deepStrictEqual(userMessage.content, [
+          Assert.equals(userMessage.content, [
             { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
             { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
             { type: "image_url", image_url: { url: "https://example.com/image.png" } },
@@ -593,8 +593,8 @@ describe("OpenRouterLanguageModel", () => {
           const body = yield* getRequestBody(requests[0])
           const toolResult = body.messages.find((message: any) => message.role === "tool")
 
-          assert.isDefined(toolResult)
-          strictEqual(toolResult.content, "PLAIN_TEXT_SENTINEL\n")
+          Assert.defined(toolResult)
+          Assert.strictEquals(toolResult.content, "PLAIN_TEXT_SENTINEL\n")
         }).pipe(Effect.provide(makeTestLayer())))
 
       const modelOutputCases = [
@@ -658,7 +658,7 @@ describe("OpenRouterLanguageModel", () => {
             const body = yield* getRequestBody(requests[0])
             const toolResult = body.messages.find((message: any) => message.role === "tool")
 
-            deepStrictEqual(toolResult?.content, content)
+            Assert.equals(toolResult?.content, content)
           }).pipe(Effect.provide(makeTestLayer())))
       }
 
@@ -688,7 +688,7 @@ describe("OpenRouterLanguageModel", () => {
             const requests = yield* MockHttpClient.requests
             const body = yield* getRequestBody(requests[0])
             const toolResult = body.messages.find((message: any) => message.role === "tool")
-            strictEqual(toolResult.tool_call_id, "call_void")
+            Assert.strictEquals(toolResult.tool_call_id, "call_void")
           }).pipe(Effect.provide(makeTestLayer())))
 
         for (const partLevel of [false, true]) {
@@ -738,20 +738,20 @@ describe("OpenRouterLanguageModel", () => {
                 const requests = yield* MockHttpClient.requests
                 const body = yield* getRequestBody(requests[0])
                 const assistant = body.messages.find((message: any) => message.role === "assistant")
-                deepStrictEqual(assistant.content, [
+                Assert.equals(assistant.content, [
                   partLevel
                     ? { type: "text", text: "First", cache_control: oneHour }
                     : { type: "text", text: "First" },
                   { type: "text", text: "Second" },
                   { type: "text", text: "Last", cache_control: partLevel ? oneHour : ephemeral }
                 ])
-                strictEqual(assistant.reasoning, "Thinking")
-                deepStrictEqual(assistant.tool_calls, [
+                Assert.strictEquals(assistant.reasoning, "Thinking")
+                Assert.equals(assistant.tool_calls, [
                   { id: "a", type: "function", function: { name: "lookup", arguments: "{}" } },
                   { id: "b", type: "function", function: { name: "lookup", arguments: "{}" } },
                   { id: "c", type: "function", function: { name: "lookup", arguments: "{}" } }
                 ])
-                deepStrictEqual(body.messages.filter((message: any) => message.role === "tool"), [
+                Assert.equals(body.messages.filter((message: any) => message.role === "tool"), [
                   {
                     role: "tool",
                     tool_call_id: "a",
@@ -796,9 +796,9 @@ describe("OpenRouterLanguageModel", () => {
           const tool = body.tools?.find((entry: any) =>
             entry.type === "function" && entry.function.name === "DynamicTool"
           )
-          assert.isDefined(tool)
-          strictEqual(tool.function.description, "A dynamic tool")
-          deepStrictEqual(tool.function.parameters, inputSchema)
+          Assert.defined(tool)
+          Assert.strictEquals(tool.function.description, "A dynamic tool")
+          Assert.equals(tool.function.parameters, inputSchema)
         }).pipe(Effect.provide(makeTestLayer())))
 
       it.effect("preserves JSON content schemas for non-strict tools on default models", () =>
@@ -815,7 +815,7 @@ describe("OpenRouterLanguageModel", () => {
 
           const requests = yield* MockHttpClient.requests
           const body = yield* getRequestBody(requests[0])
-          deepStrictEqual(body.tools[0].function.parameters.properties.payload, {
+          Assert.equals(body.tools[0].function.parameters.properties.payload, {
             type: "string",
             contentMediaType: "application/json",
             contentSchema: { type: "boolean" }
@@ -840,7 +840,7 @@ describe("OpenRouterLanguageModel", () => {
           const requests = yield* MockHttpClient.requests
           const body = yield* getRequestBody(requests[0])
 
-          deepStrictEqual(body.tools[0].function.parameters, {
+          Assert.equals(body.tools[0].function.parameters, {
             anyOf: [
               { $ref: "#/$defs/Query" },
               { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: true }
@@ -864,9 +864,9 @@ describe("OpenRouterLanguageModel", () => {
             disableToolCallResolution: true
           }).pipe(Effect.provide(OpenRouterLanguageModel.model("google/gemini-2.5-flash")), Effect.flip)
 
-          strictEqual(error.reason._tag, "UnsupportedSchemaError")
-          assert.include(error.message, `"NoParams"`)
-          assert.include(error.message, "Tool.EmptyParams")
+          Assert.strictEquals(error.reason._tag, "UnsupportedSchemaError")
+          Assert.includes(error.message, `"NoParams"`)
+          Assert.includes(error.message, "Tool.EmptyParams")
         }).pipe(Effect.provide(makeTestLayer())))
     })
 
@@ -877,7 +877,7 @@ describe("OpenRouterLanguageModel", () => {
         )
 
         const finishPart = result.content.find((part) => part.type === "finish")
-        deepStrictEqual({
+        Assert.equals({
           text: result.text,
           finishReason: result.finishReason,
           refusal: finishPart?.metadata.openrouter?.refusal
@@ -903,12 +903,12 @@ describe("OpenRouterLanguageModel", () => {
             Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini"))
           )
 
-          deepStrictEqual(
+          Assert.equals(
             result.usage.inputTokens,
             { uncached: 70, total: 100, cacheRead: 30, cacheWrite: 0 },
             "subset input usage"
           )
-          deepStrictEqual(result.usage.outputTokens, { total: 50, text: 30, reasoning: 20 }, "subset output usage")
+          Assert.equals(result.usage.outputTokens, { total: 50, text: 30, reasoning: 20 }, "subset output usage")
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             usage: {
@@ -927,12 +927,12 @@ describe("OpenRouterLanguageModel", () => {
             Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini"))
           )
 
-          deepStrictEqual(
+          Assert.equals(
             result.usage.inputTokens,
             { uncached: 0, total: 100, cacheRead: 100, cacheWrite: 0 },
             "input usage at equality"
           )
-          deepStrictEqual(result.usage.outputTokens, { total: 20, text: 0, reasoning: 20 }, "output usage at equality")
+          Assert.equals(result.usage.outputTokens, { total: 20, text: 0, reasoning: 20 }, "output usage at equality")
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             usage: {
@@ -951,7 +951,7 @@ describe("OpenRouterLanguageModel", () => {
             Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini"))
           )
 
-          deepStrictEqual(result.usage.outputTokens, { total: 30, text: 10, reasoning: 20 }, "disjoint reasoning usage")
+          Assert.equals(result.usage.outputTokens, { total: 30, text: 10, reasoning: 20 }, "disjoint reasoning usage")
         }).pipe(Effect.provide(makeTestLayer({
           body: {
             usage: {
@@ -969,7 +969,7 @@ describe("OpenRouterLanguageModel", () => {
             Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini"))
           )
 
-          deepStrictEqual(
+          Assert.equals(
             result.usage.inputTokens,
             { uncached: 100, total: 400, cacheRead: 300, cacheWrite: 0 },
             "disjoint cached usage"
@@ -1004,7 +1004,7 @@ describe("OpenRouterLanguageModel", () => {
           ]))
         )
 
-        strictEqual(parts.find((part) => part.type === "finish")?.metadata.openrouter?.provider, "OpenAI")
+        Assert.strictEquals(parts.find((part) => part.type === "finish")?.metadata.openrouter?.provider, "OpenAI")
       }))
 
     describe("usage", () => {
@@ -1029,7 +1029,7 @@ describe("OpenRouterLanguageModel", () => {
           )
 
           const finishPart = parts.find((part) => part.type === "finish")
-          deepStrictEqual(
+          Assert.equals(
             finishPart?.usage.outputTokens,
             { total: 30, text: 10, reasoning: 20 },
             "streamed disjoint reasoning usage"
@@ -1065,9 +1065,9 @@ describe("OpenRouterLanguageModel", () => {
         )
 
         const source = globalThis.Array.from(parts).find((part) => part.type === "source")
-        assert.isDefined(source)
+        Assert.defined(source)
         if (source?.type === "source") {
-          assert.deepStrictEqual(source.metadata, {
+          Assert.equals(source.metadata, {
             openrouter: { startIndex: 2, endIndex: 9 }
           })
         }
@@ -1103,7 +1103,7 @@ describe("OpenRouterLanguageModel", () => {
         )
 
         const reasoningEnd = parts.find((part) => part.type === "reasoning-end")
-        deepStrictEqual(reasoningEnd?.metadata, { openrouter: { reasoningDetails } })
+        Assert.equals(reasoningEnd?.metadata, { openrouter: { reasoningDetails } })
       }))
 
     it.effect("keeps streamed reasoning in one part when content deltas are empty", () =>
@@ -1137,7 +1137,7 @@ describe("OpenRouterLanguageModel", () => {
           ]))
         )
 
-        deepStrictEqual(
+        Assert.equals(
           parts.flatMap((part) =>
             part.type.startsWith("reasoning-") || part.type.startsWith("text-")
               ? ["delta" in part ? `${part.type}:${part.delta}` : part.type]
@@ -1187,7 +1187,7 @@ describe("OpenRouterLanguageModel", () => {
         )
 
         const finishPart = parts.find((part) => part.type === "finish")
-        deepStrictEqual({
+        Assert.equals({
           textParts: parts.filter((part) => part.type.startsWith("text-")).map((part) => part.type),
           reason: finishPart?.reason,
           refusal: finishPart?.metadata.openrouter?.refusal
@@ -1251,7 +1251,7 @@ describe("OpenRouterLanguageModel", () => {
             }
           ]))
         )
-        deepStrictEqual(
+        Assert.equals(
           parts.filter((part) => part.type === "tool-call").map(({ id, name, params }) => ({ id, name, params })),
           [
             { id: "call-1", name: "ProbeTool", params: { a: 1 } },
@@ -1275,7 +1275,7 @@ describe("OpenRouterLanguageModel", () => {
           Effect.provide(OpenRouterLanguageModel.model("openai/gpt-4o-mini")),
           Effect.provide(toolkit.toLayer({
             ProbeTool: (params) => {
-              deepStrictEqual(params, { tags: { a: 1 } })
+              Assert.equals(params, { tags: { a: 1 } })
               return Effect.succeed("ok")
             }
           })),
@@ -1321,13 +1321,13 @@ describe("OpenRouterLanguageModel", () => {
           ]))
         )
 
-        deepStrictEqual(
+        Assert.equals(
           globalThis.Array.from(parts)
             .filter((part) => part.type === "tool-params-delta")
             .map((part) => part.delta),
           ["{\"tags\":[{\"0\":\"a\",", "\"1\":1}]}"]
         )
-        deepStrictEqual(
+        Assert.equals(
           parts.filter((part) => part.type === "tool-result").map((part) => [part.isFailure, part.result]),
           [[false, "ok"]]
         )
@@ -1378,7 +1378,7 @@ describe("OpenRouterLanguageModel", () => {
           ]))
         )
 
-        strictEqual(error.reason._tag, "ToolParameterValidationError")
+        Assert.strictEquals(error.reason._tag, "ToolParameterValidationError")
       }))
 
     it.effect("ignores an empty fragment after a tool call completes", () =>
@@ -1413,7 +1413,7 @@ describe("OpenRouterLanguageModel", () => {
           }))))
         )
 
-        deepStrictEqual(
+        Assert.equals(
           parts.filter((part) => part.type === "tool-call").map((part) => [part.id, part.params]),
           [["call-1", { a: 1 }]]
         )

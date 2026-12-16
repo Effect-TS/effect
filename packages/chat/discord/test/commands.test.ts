@@ -4,12 +4,13 @@
  * `fixtures/recorded/commands.json`.
  */
 import * as DiscordChat from "@effect/chat-discord/DiscordChat"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Chat from "effect/chat/Chat"
 import * as ChatInteraction from "effect/chat/ChatInteraction"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { botUserId, discordLayer, errorResponse, type Fake, makeFake, recordedCommands as recorded } from "./utils.ts"
 
@@ -80,7 +81,7 @@ describe("recorded slash commands", () => {
           Effect.provideService(ChatInteraction.Handler, handler),
           Effect.provide(discordLayer(fake))
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           fake.called("createInteractionResponse").map(([id, token, options]) => [id, token, options.payload]),
           [[payload.id, "<redacted>", callback]],
           what
@@ -101,7 +102,7 @@ describe("recorded slash commands", () => {
       yield* TestClock.setTime(issued + 4_000)
       const edited = makeFake({ updateOriginalWebhookMessage: () => Effect.succeed(recorded.followUp.response.body) })
       yield* followUp(edited)
-      assert.deepStrictEqual(
+      Assert.equals(
         edited.called("updateOriginalWebhookMessage").map(([applicationId, token, options]) => [
           applicationId,
           token,
@@ -119,10 +120,10 @@ describe("recorded slash commands", () => {
       const mapped = yield* Effect.flip(followUp(spent))
       yield* TestClock.setTime(issued + Duration.toMillis(Duration.minutes(15)) + 30_000)
       const refused = yield* Effect.flip(followUp(spent))
-      assert.deepStrictEqual([mapped, refused].map((error) => [error.op, error.reason._tag, error.reason.detail]), [
+      Assert.equals([mapped, refused].map((error) => [error.op, error.reason._tag, error.reason.detail]), [
         ["followUp", "NotFound", "interaction_expired"],
         ["followUp", "NotFound", "interaction_expired"]
       ])
-      assert.strictEqual(spent.called("updateOriginalWebhookMessage").length, 1)
+      Assert.strictEquals(spent.called("updateOriginalWebhookMessage").length, 1)
     }))
 })

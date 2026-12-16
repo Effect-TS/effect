@@ -1,5 +1,6 @@
 import { fits, render } from "@effect/chat-whatsapp/internal/text"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import * as fc from "fast-check"
 
 const cases: ReadonlyArray<readonly [string, string]> = [
@@ -43,7 +44,7 @@ const longer = (input: string) => {
 
 describe("render", () => {
   it("renders each construct", () => {
-    for (const [input, expected] of cases) assert.strictEqual(render(input), expected, input)
+    for (const [input, expected] of cases) Assert.strictEquals(render(input), expected, input)
   })
 
   it("never grows Markdown, in code points, UTF-16 units or UTF-8 bytes", () => {
@@ -98,7 +99,7 @@ describe("render", () => {
       ...numbers.flatMap((n) => ["&#" + n, "&#x" + n.toString(16)])
     ]
     for (const reference of references) {
-      for (const input of [reference, reference + ";"]) assert.strictEqual(longer(input), undefined, input)
+      for (const input of [reference, reference + ";"]) Assert.strictEquals(longer(input), undefined, input)
     }
   })
 })

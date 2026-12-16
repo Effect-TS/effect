@@ -1,10 +1,11 @@
 import { Generated, OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai"
 import * as OpenAiSchema from "@effect/ai-openai/OpenAiSchema"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { LanguageModel } from "effect/ai"
 import * as Sse from "effect/encoding/Sse"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 const makeResponse = (overrides: Record<string, unknown> = {}) => ({
   id: "resp_123",
@@ -26,7 +27,7 @@ describe("OpenAiSchema", () => {
         action: { type: "search", sources: [{ type: "api", name: "oai-weather" }] }
       } as const
 
-      assert.deepStrictEqual(Schema.decodeUnknownSync(Generated.InputItem)(item), item)
+      Assert.equals(Schema.decodeUnknownSync(Generated.InputItem)(item), item)
     })
 
     it.each([
@@ -42,8 +43,8 @@ describe("OpenAiSchema", () => {
         action: { type: "search", sources: [source] }
       }
 
-      assert.throws(() => Schema.decodeUnknownSync(Generated.WebSearchToolCall)(item))
-      assert.throws(() => Schema.decodeUnknownSync(Generated.InputItem)(item))
+      Assert.throws(() => Schema.decodeUnknownSync(Generated.WebSearchToolCall)(item))
+      Assert.throws(() => Schema.decodeUnknownSync(Generated.InputItem)(item))
     })
   })
 
@@ -52,7 +53,7 @@ describe("OpenAiSchema", () => {
       reasoning: { effort: "max" }
     })
 
-    assert.strictEqual(decoded.reasoning?.effort, "max")
+    Assert.strictEquals(decoded.reasoning?.effort, "max")
   })
 
   it("accepts safety and prompt cache retention request options", () => {
@@ -61,7 +62,7 @@ describe("OpenAiSchema", () => {
       prompt_cache_retention: "24h"
     })
 
-    assert.deepStrictEqual(decoded, {
+    Assert.equals(decoded, {
       safety_identifier: "user-hash-123",
       prompt_cache_retention: "24h"
     })
@@ -122,11 +123,11 @@ describe("OpenAiSchema", () => {
       }
     })
 
-    assert.strictEqual(decoded.id, "resp_123")
-    assert.strictEqual(decoded.output.length, 3)
-    assert.strictEqual(decoded.output[0].type, "message")
+    Assert.strictEquals(decoded.id, "resp_123")
+    Assert.strictEquals(decoded.output.length, 3)
+    Assert.strictEquals(decoded.output[0].type, "message")
     if (decoded.output[0].type === "message") {
-      assert.strictEqual(decoded.output[0].content[0].type, "output_text")
+      Assert.strictEquals(decoded.output[0].content[0].type, "output_text")
     }
   })
 
@@ -142,9 +143,9 @@ describe("OpenAiSchema", () => {
         }]
       })
 
-      assert.strictEqual(decoded.output[0].type, "image_generation_call")
+      Assert.strictEquals(decoded.output[0].type, "image_generation_call")
       if (decoded.output[0].type === "image_generation_call") {
-        assert.strictEqual(decoded.output[0].status, status)
+        Assert.strictEquals(decoded.output[0].status, status)
       }
     }
   })
@@ -271,7 +272,7 @@ describe("OpenAiSchema", () => {
 
     for (const event of events) {
       const decoded = Schema.decodeUnknownSync(OpenAiSchema.ResponseStreamEvent)(event)
-      assert.strictEqual(decoded.type, event.type)
+      Assert.strictEquals(decoded.type, event.type)
     }
   })
 
@@ -307,11 +308,11 @@ describe("OpenAiSchema", () => {
       )
 
       const decoded = globalThis.Array.from(events)
-      assert.strictEqual(decoded.length, 4)
-      assert.strictEqual(decoded[1].type, "keepalive")
-      assert.strictEqual(decoded[2].type, "provider.future_event")
+      Assert.strictEquals(decoded.length, 4)
+      Assert.strictEquals(decoded[1].type, "keepalive")
+      Assert.strictEquals(decoded[2].type, "provider.future_event")
       if (decoded[1].type === "keepalive") {
-        assert.strictEqual(decoded[1].sequence_number, 2)
+        Assert.strictEquals(decoded[1].sequence_number, 2)
       }
     }))
 
@@ -322,7 +323,7 @@ describe("OpenAiSchema", () => {
         sequence_number: 1
       }).pipe(Effect.flip)
 
-      assert.isDefined(malformed)
+      Assert.defined(malformed)
     }))
 
   it("decodes the error event whether the payload is flat or nested under `error`", () => {
@@ -333,7 +334,7 @@ describe("OpenAiSchema", () => {
       param: null,
       sequence_number: 1
     })
-    assert.deepStrictEqual(flat, {
+    Assert.equals(flat, {
       type: "error",
       code: "ERR",
       message: "boom",
@@ -351,7 +352,7 @@ describe("OpenAiSchema", () => {
       },
       sequence_number: 2
     })
-    assert.deepStrictEqual(nested, {
+    Assert.equals(nested, {
       type: "error",
       code: "credit_balance_exhausted",
       message: "You have no credits remaining.",
@@ -369,7 +370,7 @@ describe("OpenAiSchema", () => {
       sequence_number: 3,
       status: 429
     })
-    assert.deepStrictEqual(nestedWithStatus, {
+    Assert.equals(nestedWithStatus, {
       type: "error",
       code: "rate_limited",
       message: "Too many requests.",
@@ -388,7 +389,7 @@ describe("OpenAiSchema", () => {
       ]
       for (const event of malformed) {
         const failure = yield* Schema.decodeUnknownEffect(OpenAiSchema.ResponseStreamEvent)(event).pipe(Effect.flip)
-        assert.isDefined(failure)
+        Assert.defined(failure)
       }
     }))
 
@@ -419,8 +420,8 @@ describe("OpenAiSchema", () => {
       )
 
       const decoded = globalThis.Array.from(events)
-      assert.strictEqual(decoded.length, 2)
-      assert.deepStrictEqual(decoded[1], {
+      Assert.strictEquals(decoded.length, 2)
+      Assert.equals(decoded[1], {
         type: "error",
         code: "credit_balance_exhausted",
         message: "You have no credits remaining.",
@@ -443,8 +444,8 @@ describe("OpenAiSchema", () => {
       usage: { prompt_tokens: 2, total_tokens: 2 }
     })
 
-    assert.strictEqual(numeric.data[0].embedding[0], 0.1)
-    assert.strictEqual(base64.data[0].embedding, "AQID")
+    Assert.strictEquals(numeric.data[0].embedding[0], 0.1)
+    Assert.strictEquals(base64.data[0].embedding, "AQID")
   })
 
   it.effect("exposes the response.failed error payload", () => {
@@ -487,10 +488,10 @@ describe("OpenAiSchema", () => {
         Effect.sync(() => {
           const error = Array.from(parts).find((part) => part.type === "error")
           const finish = Array.from(parts).find((part) => part.type === "finish")
-          assert.isDefined(error)
-          assert.deepStrictEqual(error.error, { code: "server_error", message: "provider exploded" })
-          assert.isDefined(finish)
-          assert.strictEqual(finish.reason, "error")
+          Assert.defined(error)
+          Assert.equals(error.error, { code: "server_error", message: "provider exploded" })
+          Assert.defined(finish)
+          Assert.strictEquals(finish.reason, "error")
         })
       ),
       Effect.provide(OpenAiLanguageModel.model("gpt-4o-mini")),

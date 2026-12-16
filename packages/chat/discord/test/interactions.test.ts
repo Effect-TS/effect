@@ -1,5 +1,5 @@
 import * as DiscordChat from "@effect/chat-discord/DiscordChat"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as DiscordConfig from "dfx/DiscordConfig"
 import { DiscordRESTLive } from "dfx/DiscordREST"
 import { MemoryRateLimitStoreLive } from "dfx/RateLimit"
@@ -14,6 +14,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { botUserId, discordLayer, type Fake, guild, makeFake, recordedCommands, scratch, tim } from "./utils.ts"
 
@@ -49,7 +50,7 @@ describe("normalizeInteraction", () => {
     const { member: _, ...direct } = click({ custom_id: "go\u241Fa\u241Fb", component_type: 2 })
     for (const raw of [click({ custom_id: "go\u241Fa\u241Fb", component_type: 2 }), { ...direct, user: { id: tim } }]) {
       const clicked = some(raw)
-      assert.deepStrictEqual(
+      Assert.equals(
         clicked,
         ChatInteraction.ButtonClicked.make({
           id: "go",
@@ -72,8 +73,8 @@ describe("normalizeInteraction", () => {
       { type: 18, component: { type: 3, custom_id: "none", values: [] } },
       { type: 1, components: [{ type: 4, custom_id: "old", value: "row" }] }
     ]))
-    assert(submitted._tag === "ModalSubmitted")
-    assert.deepStrictEqual(submitted.values, { name: "Tim", size: "l", old: "row" })
+    Assert.ok(submitted._tag === "ModalSubmitted")
+    Assert.equals(submitted.values, { name: "Tim", size: "l", old: "row" })
   })
 
   it("a submit keeps an input whose id is __proto__ as its own field", () => {
@@ -81,9 +82,9 @@ describe("normalizeInteraction", () => {
       { type: 18, component: { type: 4, custom_id: "__proto__", value: "answered" } },
       { type: 18, component: { type: 4, custom_id: "name", value: "Tim" } }
     ]))
-    assert(submitted._tag === "ModalSubmitted")
-    assert.isTrue(Object.hasOwn(submitted.values, "__proto__"))
-    assert.deepStrictEqual(Object.entries(submitted.values), [["__proto__", "answered"], ["name", "Tim"]])
+    Assert.ok(submitted._tag === "ModalSubmitted")
+    Assert.isTrue(Object.hasOwn(submitted.values, "__proto__"))
+    Assert.equals(Object.entries(submitted.values), [["__proto__", "answered"], ["name", "Tim"]])
   })
 
   it("anything not from an element the adapter built, or a command it can't express, is None", () => {
@@ -100,7 +101,7 @@ describe("normalizeInteraction", () => {
         noMessage
       ]
     ) {
-      assert.isTrue(Option.isNone(DiscordChat.normalizeInteraction(raw)))
+      Assert.isNone(DiscordChat.normalizeInteraction(raw))
     }
   })
 })
@@ -138,13 +139,13 @@ describe("interaction", () => {
       const fiber = yield* Effect.forkChild(deliver(fake, click({ custom_id: "go", component_type: 2 }), late))
       yield* TestClock.adjust("2 seconds")
       yield* Fiber.join(fiber)
-      assert.deepStrictEqual(payloads(fake), [])
+      Assert.equals(payloads(fake), [])
       const longer = yield* Effect.forkChild(
         deliver(fake, click({ custom_id: "go", component_type: 2 }), late, { deadline: Duration.seconds(5) })
       )
       yield* TestClock.adjust("3 seconds")
       yield* Fiber.join(longer)
-      assert.deepStrictEqual(payloads(fake), [{ type: 6 }])
+      Assert.equals(payloads(fake), [{ type: 6 }])
     }))
 
   it.effect("withPostOptions does not reach a command's answer, which notifies nobody", () =>
@@ -160,7 +161,7 @@ describe("interaction", () => {
         ),
         { suppressEmbeds: false, notify: { everyone: true } }
       )
-      assert.deepStrictEqual(payloads(fake), [{
+      Assert.equals(payloads(fake), [{
         type: 4,
         data: { content: "Hi", allowed_mentions: { parse: [], replied_user: false, roles: [], users: [] }, flags: 4 }
       }])
@@ -173,7 +174,7 @@ it("commandRequests gives a CHAT_INPUT command per definition, with one STRING o
     ChatInteraction.button("go", { label: "Go" }),
     ChatInteraction.command("note", { description: "Add a note", argument: { name: "text", description: "The note" } })
   )
-  assert.deepStrictEqual(DiscordChat.commandRequests(group), [
+  Assert.equals(DiscordChat.commandRequests(group), [
     { type: 1, name: "summarize", description: "Summarize this thread" },
     {
       type: 1,
@@ -219,8 +220,8 @@ it.effect("followUp sends one HTTP request through dfx's layers on a 429 just be
     ))
     yield* TestClock.adjust(Duration.seconds(10))
     const error = yield* Fiber.join(fiber)
-    assert.deepStrictEqual([error.op, error.reason._tag], ["followUp", "RateLimited"])
-    assert.deepStrictEqual(attempts, [{
+    Assert.equals([error.op, error.reason._tag], ["followUp", "RateLimited"])
+    Assert.equals(attempts, [{
       url: `https://discord.test/api/webhooks/${botUserId}/token/messages/@original`,
       authorized: false,
       at: Duration.toMillis(Duration.minutes(15)) - 300

@@ -5,7 +5,7 @@
 import { handleRequest, makeVerifier } from "@effect/chat-slack/internal/webhook"
 import * as SlackChat from "@effect/chat-slack/SlackChat"
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import type * as ChatEvent from "effect/chat/ChatEvent"
 import { dedupeKey } from "effect/chat/ChatEvent"
@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
+import { Assert } from "effect/testing"
 import * as fs from "node:fs"
 import { appId, botUserId, channel, checkOptions, team } from "./utils.ts"
 
@@ -67,7 +68,7 @@ const deliver = Effect.fnUntraced(function*(delivery: Delivery) {
     deadline: Duration.seconds(2),
     maxBodySize: ByteSize.mebibytes(1)
   })
-  assert.strictEqual(response.status, 200)
+  Assert.strictEquals(response.status, 200)
   return events
 })
 
@@ -75,9 +76,9 @@ const deliver = Effect.fnUntraced(function*(delivery: Delivery) {
 const deliveries = (name: string) => Effect.forEach(captured(name), deliver)
 
 const created = (events: ReadonlyArray<ChatEvent.ChatEvent>): ChatEvent.MessageCreated => {
-  assert.strictEqual(events.length, 1)
+  Assert.strictEquals(events.length, 1)
   const event = events[0]
-  assert(event._tag === "MessageCreated")
+  Assert.ok(event._tag === "MessageCreated")
   return event
 }
 
@@ -98,7 +99,7 @@ describe("captured Events API deliveries", () => {
       for (const name of cases) {
         for (const delivery of captured(name)) {
           const events = yield* deliver(delivery)
-          assert.deepStrictEqual(events, SlackChat.normalize(JSON.parse(delivery.body), context), name)
+          Assert.equals(events, SlackChat.normalize(JSON.parse(delivery.body), context), name)
           for (const event of events) yield* checkEvent(event, checkOptions)
         }
       }
@@ -108,17 +109,17 @@ describe("captured Events API deliveries", () => {
     Effect.gen(function*() {
       const root = created((yield* deliveries("thread-root"))[0]).message.id
       const reply = created((yield* deliveries("thread-reply"))[0])
-      assert.deepStrictEqual(partsOf(reply.thread), { team, channel, threadTs: root })
+      Assert.equals(partsOf(reply.thread), { team, channel, threadTs: root })
       // Slack sent a message_changed for the broadcast before the broadcast itself.
       const [, broadcast] = yield* deliveries("thread-broadcast")
-      assert.deepStrictEqual(partsOf(created(broadcast).thread), { team, channel, threadTs: root })
+      Assert.equals(partsOf(created(broadcast).thread), { team, channel, threadTs: root })
     }))
 
   it.live("a mention only in code, a Block Kit section or an attachment is not reported", () =>
     Effect.gen(function*() {
       for (const name of ["code-only-mention", "block-kit-mention", "attachment-mention"]) {
         const event = created((yield* deliveries(name))[0])
-        assert.deepStrictEqual(event.message.mentions, [], name)
+        Assert.equals(event.message.mentions, [], name)
       }
     }))
 })
@@ -133,7 +134,7 @@ const pairsOf = (name: string) => {
     const message = bodies.filter((body) =>
       body.event.type === "message" && body.event.ts === mention.event.ts && body.event.hidden === undefined
     )
-    assert.strictEqual(message.length, 1, name)
+    Assert.strictEquals(message.length, 1, name)
     return [[message[0], mention] as const]
   })
 }
@@ -146,20 +147,20 @@ describe("captured deliveries for messages a person typed", () => {
         for (const [message, mention] of pairsOf(name)) {
           const fromMessage = created(SlackChat.normalize(message, context))
           const fromMention = created(SlackChat.normalize(mention, context))
-          assert.strictEqual(dedupeKey(fromMessage), dedupeKey(fromMention), name)
-          assert.isTrue(sameMessage(fromMessage.message, fromMention.message), name)
+          Assert.strictEquals(dedupeKey(fromMessage), dedupeKey(fromMention), name)
+          Assert.isTrue(sameMessage(fromMessage.message, fromMention.message), name)
           const { raw: _a, ...left } = fromMessage.message
           const { raw: _b, ...right } = fromMention.message
-          assert.deepStrictEqual(left, right, name)
-          assert.deepStrictEqual(fromMessage.thread, fromMention.thread, name)
-          assert.deepStrictEqual(
+          Assert.equals(left, right, name)
+          Assert.equals(fromMessage.thread, fromMention.thread, name)
+          Assert.equals(
             mentions(fromMessage),
             selfMention(String(message.event.subtype) === "me_message" ? "|janitor2" : "")
           )
           found.push(name)
         }
       }
-      assert.deepStrictEqual(found.sort(), [
+      Assert.equals(found.sort(), [
         "human-edit-keeps-mention",
         "human-edit-removes-mention",
         "human-file-mention",
@@ -172,22 +173,22 @@ describe("captured deliveries for messages a person typed", () => {
   it.live("an edit gives nothing, including the app_mention Slack sends when it adds a mention", () =>
     Effect.gen(function*() {
       const [original, changed, mention] = yield* deliveries("human-edit-adds-mention")
-      assert.deepStrictEqual(created(original).message.mentions, [])
-      assert.deepStrictEqual(changed, [])
-      assert.deepStrictEqual(mention, [])
+      Assert.equals(created(original).message.mentions, [])
+      Assert.equals(changed, [])
+      Assert.equals(mention, [])
     }))
 
   it.live("reactions, with a skin tone and a custom emoji", () =>
     Effect.gen(function*() {
       const root = created((yield* deliveries("human-plain"))[0]).message.id
       const reactions = (yield* deliveries("human-reactions")).map((events) => {
-        assert.strictEqual(events.length, 1)
+        Assert.strictEquals(events.length, 1)
         const event = events[0]
-        assert(event._tag === "ReactionAdded" || event._tag === "ReactionRemoved")
-        assert.strictEqual(event.messageId, root)
+        Assert.ok(event._tag === "ReactionAdded" || event._tag === "ReactionRemoved")
+        Assert.strictEquals(event.messageId, root)
         return event
       })
-      assert.deepStrictEqual(reactions.map((event) => [event._tag, event.emoji]), [
+      Assert.equals(reactions.map((event) => [event._tag, event.emoji]), [
         ["ReactionAdded", "👍"],
         ["ReactionRemoved", "👍"],
         ["ReactionAdded", "👍🏼"],
@@ -195,7 +196,7 @@ describe("captured deliveries for messages a person typed", () => {
         ["ReactionAdded", "custom:effect"],
         ["ReactionRemoved", "custom:effect"]
       ])
-      assert.strictEqual(new Set(reactions.map(dedupeKey)).size, 6)
+      Assert.strictEquals(new Set(reactions.map(dedupeKey)).size, 6)
     }))
 })
 
@@ -205,11 +206,11 @@ describe("captured deliveries for stops", () => {
       const results = yield* deliveries("stop-stream")
       const root = created(results[0]).message.id
       const stream = created(results[2])
-      assert.strictEqual(stream.message.text, "")
+      Assert.strictEquals(stream.message.text, "")
       const stops = results.flat().filter((event) => event._tag === "StopRequested")
-      assert.deepStrictEqual(stops.map((event) => event.messageIds), [[stream.message.id], [], []])
-      for (const stop of stops) assert.deepStrictEqual(partsOf(stop.thread), { team, channel, threadTs: root })
+      Assert.equals(stops.map((event) => event.messageIds), [[stream.message.id], [], []])
+      for (const stop of stops) Assert.equals(partsOf(stop.thread), { team, channel, threadTs: root })
       // Each click is its own request.
-      assert.strictEqual(new Set(stops.map(dedupeKey)).size, 3)
+      Assert.strictEquals(new Set(stops.map(dedupeKey)).size, 3)
     }))
 })

@@ -1,7 +1,8 @@
 import * as Length from "@effect/chat-teams/internal/length"
 import * as Render from "@effect/chat-teams/internal/render"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import type * as ChatUi from "effect/chat/ChatUi"
+import { Assert } from "effect/testing"
 
 describe("render", () => {
   it("measure bounds each serialised form", () => {
@@ -23,20 +24,20 @@ describe("render", () => {
     ]
     for (const [markdown, actions, opensDialog] of cards) {
       const card = Render.cardActivity(markdown, actions, (button) => "t".repeat(tokenLength(button)), opensDialog)
-      assert.isAtMost(JSON.stringify(card).length, measure(markdown, actions) + Length.R, markdown)
+      Assert.lessThanOrEqualTo(JSON.stringify(card).length, measure(markdown, actions) + Length.R, markdown)
     }
     const dollars = "$".repeat(10_000) + "\\$"
-    assert.isAtMost(JSON.stringify(Render.textActivity(dollars)).length, measure(dollars) + Length.R)
+    Assert.lessThanOrEqualTo(JSON.stringify(Render.textActivity(dollars)).length, measure(dollars) + Length.R)
   })
 
   it("removes only the opening fence indentation from code", () => {
     const [block] = Render.blocks("  ```\n    x\n  ```")
-    assert.propertyVal(block, "codeSnippet", "  x")
+    Assert.propertyEquals(block, "codeSnippet", "  x")
   })
 
   it("escapes each dollar outside code, so Teams reads no math", () => {
     const markdown = "$x$ \\$y \\\\$z `$c$`\n```\n$$\n```\n$"
     const sent = "\\$x\\$ \\$y \\\\\\$z `$c$`\n```\n$$\n```\n\\$"
-    assert.strictEqual(Render.textActivity(markdown).text, sent)
+    Assert.strictEquals(Render.textActivity(markdown).text, sent)
   })
 })

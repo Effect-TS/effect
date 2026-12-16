@@ -1,8 +1,8 @@
 import { blocksCost } from "@effect/chat-slack/internal/emoji"
 import { emojiData } from "@effect/chat-slack/internal/emojiData"
 import * as SlackChat from "@effect/chat-slack/SlackChat"
-import { assert, describe, it } from "@effect/vitest"
-import * as Option from "effect/Option"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 
 const decode = (hex: string): string => String.fromCodePoint(...hex.split("-").map((point) => parseInt(point, 16)))
 
@@ -27,9 +27,9 @@ const sequences: ReadonlyArray<string> = emojiData.split("\n").flatMap((line) =>
 
 describe("emoji", () => {
   it("gives a single tone, or the same tone twice where upstream keys only by two", () => {
-    assert.deepStrictEqual(SlackChat.emojiFromName("handshake::skin-tone-3"), Option.some("🤝🏼"))
-    assert.deepStrictEqual(SlackChat.emojiFromName("people_holding_hands::skin-tone-4"), Option.some("🧑🏽‍🤝‍🧑🏽"))
-    assert.isTrue(Option.isNone(SlackChat.emojiFromName("people_holding_hands::skin-tone-1")))
+    Assert.some(SlackChat.emojiFromName("handshake::skin-tone-3"), "🤝🏼")
+    Assert.some(SlackChat.emojiFromName("people_holding_hands::skin-tone-4"), "🧑🏽‍🤝‍🧑🏽")
+    Assert.isNone(SlackChat.emojiFromName("people_holding_hands::skin-tone-1"))
   })
 
   // Also the guard for optimised String.prototype.codePointAt, which returned
@@ -71,7 +71,7 @@ describe("emoji", () => {
       const cut = random(text.length + 1)
       const a = text.slice(0, cut)
       const b = text.slice(cut)
-      assert.isAtMost(blocksCost(text), blocksCost(a) + blocksCost(b), JSON.stringify([a, b]))
+      Assert.lessThanOrEqualTo(blocksCost(text), blocksCost(a) + blocksCost(b), JSON.stringify([a, b]))
     }
   })
 })

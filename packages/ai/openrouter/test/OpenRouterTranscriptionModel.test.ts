@@ -1,8 +1,9 @@
 import { OpenRouterClient, OpenRouterTranscriptionModel } from "@effect/ai-openrouter"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Duration, Effect, Layer, Redacted } from "effect"
 import { TranscriptionModel } from "effect/ai"
 import { HttpClient, type HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("OpenRouterTranscriptionModel", () => {
   it.effect.each([
@@ -15,8 +16,8 @@ describe("OpenRouterTranscriptionModel", () => {
         language: "en"
       }, { response_format: "verbose_json", diarize: true })
 
-      assert.strictEqual(request.url, "https://openrouter.ai/api/v1/audio/transcriptions")
-      assert.deepStrictEqual(request.body, {
+      Assert.strictEquals(request.url, "https://openrouter.ai/api/v1/audio/transcriptions")
+      Assert.equals(request.body, {
         model: "openai/whisper-large-v3",
         response_format: "verbose_json",
         diarize: true,
@@ -24,16 +25,16 @@ describe("OpenRouterTranscriptionModel", () => {
         input_audio: { data: "AQID", format: extension }
       })
 
-      assert.strictEqual(response.text, sttResponse.text)
-      assert.strictEqual(response.language, "en")
-      assert.deepStrictEqual(response.duration, Duration.seconds(sttResponse.duration))
-      assert.deepStrictEqual(response.segments, [{
+      Assert.strictEquals(response.text, sttResponse.text)
+      Assert.strictEquals(response.language, "en")
+      Assert.equals(response.duration, Duration.seconds(sttResponse.duration))
+      Assert.equals(response.segments, [{
         text: "Hello, how are you?",
         start: Duration.zero,
         end: Duration.seconds(sttResponse.segments[0].end)
       }])
-      assert.deepStrictEqual(response.usage.audioDuration, Duration.seconds(sttResponse.usage.seconds))
-      assert.deepStrictEqual(response.metadata.openrouter, {
+      Assert.equals(response.usage.audioDuration, Duration.seconds(sttResponse.usage.seconds))
+      Assert.equals(response.metadata.openrouter, {
         cost: 0.000508,
         confidence: 0.94,
         segments: [{ id: 0, start: 0, end: 1.9, text: "Hello, how are you?", speaker: 0, speaker_label: "A" }],
@@ -46,7 +47,7 @@ describe("OpenRouterTranscriptionModel", () => {
       const { request } = yield* transcribe({
         audio: { mediaType: "audio/wav", data: new URL("https://example.com/meeting.wav") }
       })
-      assert.deepStrictEqual(request.body.input_audio, { url: "https://example.com/meeting.wav", format: "wav" })
+      Assert.equals(request.body.input_audio, { url: "https://example.com/meeting.wav", format: "wav" })
     }))
 })
 
