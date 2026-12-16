@@ -787,16 +787,46 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
-  it.effect("waits intentDelay before reporting hover intent", () =>
+  it.effect.each([
+    { enter: "mouseover", leave: "mouseout", EventType: MouseEvent },
+    { enter: "focusin", leave: "focusout", EventType: FocusEvent }
+  ])(
+    "layerHash waits for intentDelay on $enter and cancels on $leave",
+    ({ enter, leave, EventType }) =>
+      Effect.gen(function*() {
+        window.history.replaceState(null, "", "/#/")
+        const context = yield* Layer.build(BrowserRouter.layerHash({ routes: AppRoute, intentDelay: "200 millis" }))
+        const intents = intentsOf(Context.get(context, Router.Router))
+        const person = (yield* container).appendChild(document.createElement("a"))
+        person.href = "#/people/1"
+
+        person.dispatchEvent(new EventType(enter, { bubbles: true }))
+        yield* TestClock.adjust(199)
+        person.dispatchEvent(new EventType(leave, { bubbles: true }))
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(intents, [])
+
+        person.dispatchEvent(new EventType(enter, { bubbles: true }))
+        yield* TestClock.adjust(199)
+        assert.deepStrictEqual(intents, [])
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(intents, ["#/people/1"])
+        person.dispatchEvent(new Event("touchstart", { bubbles: true }))
+        assert.deepStrictEqual(intents, ["#/people/1", "#/people/1"])
+      })
+  )
+
+  it.effect("an infinite intentDelay keeps only touch intent", () =>
     Effect.gen(function*() {
-      const { app, router } = yield* start("/", { intentDelay: "500 millis" })
+      const { app, router } = yield* start("/", { intentDelay: "Infinity" })
       const intents = intentsOf(router)
       link(app, "Person 1").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }))
-      yield* TestClock.adjust("499 millis")
-      expect(intents).toEqual([])
-      yield* TestClock.adjust("1 millis")
-      expect(intents).toEqual(["/people/1"])
-    }).pipe(Effect.scoped))
+      yield* TestClock.adjust("1 day")
+      link(app, "Slow").dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+      yield* TestClock.adjust("1 day")
+      link(app, "Home").dispatchEvent(new Event("touchstart", { bubbles: true }))
+      assert.deepStrictEqual(intents, ["/"])
+    }))
 
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
     Effect.gen(function*() {

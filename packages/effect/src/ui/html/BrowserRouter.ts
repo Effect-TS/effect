@@ -113,7 +113,7 @@
  * @since 4.2.0
  */
 import * as Context from "../../Context.ts"
-import * as Duration from "../../Duration.ts"
+import type * as Duration from "../../Duration.ts"
 import * as Effect from "../../Effect.ts"
 import type * as Fiber from "../../Fiber.ts"
 import * as Layer from "../../Layer.ts"
@@ -154,7 +154,7 @@ const withKey = (state: unknown, key: string): unknown => ({ ...(state as object
 const newKey = () => Math.random().toString(36).slice(2)
 
 /**
- * The options of `layer`.
+ * Options for `layer` and `layerHash`.
  *
  * @stability experimental
  * @category models
@@ -169,6 +169,12 @@ export interface Options {
    * as with an i18n prefix like `/en`.
    */
   readonly base?: string | ((segment: string) => boolean) | undefined
+  /**
+   * How long a link must stay hovered or focused before the router reports
+   * intent to `Router.prefetch`. Defaults to 50 ms. Set to `"Infinity"` to
+   * disable hover and focus intent. Touch always reports intent immediately.
+   */
+  readonly intentDelay?: Duration.Input | undefined
   /** Scroll to the top, a `#hash` or the saved position after a navigation or reload. Defaults to `true`. */
   readonly scroll?: boolean | undefined
   /** Announce each navigation in a live region. Defaults to `true`. */
@@ -183,11 +189,6 @@ export interface Options {
    * cancelled `beforeunload` refuses to close the window without asking.
    */
   readonly warnOnUnload?: boolean | undefined
-  /**
-   * How long hover or focus stays on a link before its intent is reported to
-   * `Router.prefetch` declarations. Defaults to 50 ms. Touch reports at once.
-   */
-  readonly intentDelay?: Duration.Input | undefined
   /** The window to run in. Defaults to the global `window`. */
   readonly window?: Window | undefined
 }
@@ -257,10 +258,10 @@ const make = (
     yield* Effect.addFinalizer(() => Effect.sync(() => claimed.delete(document)))
 
     const { routes } = options
+    const intentDelay = options.intentDelay ?? "50 millis"
     const scroll = options.scroll !== false
     const announce = options.announce !== false
     const focus = options.focus !== false
-    const intentDelay = Duration.fromInputUnsafe(options.intentDelay ?? "50 millis")
     const location = window.location
     const history = window.history
     const view = window as Window & typeof globalThis
@@ -717,8 +718,7 @@ const make = (
     }
 
     // --- intent ------------------------------------------------------------
-    // Hover and focus count after `intentDelay` on the Effect Clock, touch at once. Moving between elements
-    // inside one anchor neither cancels nor restarts the wait.
+    // Moving between elements inside one anchor neither cancels nor restarts the wait.
     const intentContext = yield* Effect.context<never>()
     let intended: Element | undefined
     let waiting: Fiber.Fiber<void> | undefined
