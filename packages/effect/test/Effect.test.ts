@@ -399,51 +399,39 @@ describe("Effect", () => {
     assert.strictEqual(result, 1)
   })
 
-  const runAcquireUseReleaseInterrupt = Effect.fnUntraced(function*(uninterruptible: boolean) {
+  const assertInterruptedAtGate = Effect.fnUntraced(function*(
+    run: (wait: Effect.Effect<void>) => Effect.Effect<unknown>
+  ) {
     const gate = yield* Deferred.make<void>()
-    let acquire = false
-    let use = false
-    const released: Array<number> = []
-    const program = Effect.acquireUseRelease(
-      Deferred.await(gate).pipe(
-        Effect.andThen(Effect.sync(() => {
-          acquire = true
-          return 123
-        }))
-      ),
-      (resource) =>
-        Effect.sync(() => {
-          use = true
-          return resource
-        }),
-      (resource) =>
-        Effect.sync(() => {
-          released.push(resource)
-        })
-    )
-    const fiber = yield* (uninterruptible ? Effect.uninterruptible(program) : program).pipe(
-      Effect.forkChild({ startImmediately: true })
-    )
+    const fiber = yield* Effect.forkChild(run(Deferred.await(gate)), { startImmediately: true })
     fiber.interruptUnsafe()
     yield* Deferred.succeed(gate, undefined)
-    const result = yield* Fiber.await(fiber)
-    assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-    assert.isTrue(acquire)
-    assert.deepStrictEqual(released, [123])
-    return { use }
+    assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.failCause(Cause.interrupt()))
   })
 
-  it.effect("acquireUseRelease interrupt", () =>
-    Effect.gen(function*() {
-      const { use } = yield* runAcquireUseReleaseInterrupt(false)
-      assert.isFalse(use)
-    }))
-
-  it.effect("acquireUseRelease uninterruptible", () =>
-    Effect.gen(function*() {
-      const { use } = yield* runAcquireUseReleaseInterrupt(true)
-      assert.isTrue(use)
-    }))
+  for (const mode of ["interrupt", "uninterruptible"] as const) {
+    it.effect(`acquireUseRelease ${mode}`, () =>
+      Effect.gen(function*() {
+        let used = false
+        const released: Array<number> = []
+        yield* assertInterruptedAtGate((wait) => {
+          const program = Effect.acquireUseRelease(
+            Effect.as(wait, 123),
+            () =>
+              Effect.sync(() => {
+                used = true
+              }),
+            (resource) =>
+              Effect.sync(() => {
+                released.push(resource)
+              })
+          )
+          return mode === "uninterruptible" ? Effect.uninterruptible(program) : program
+        })
+        assert.strictEqual(used, mode === "uninterruptible")
+        assert.deepStrictEqual(released, [123])
+      }))
+  }
 
   it.effect("acquireUseRelease runs release when use throws", () =>
     Effect.gen(function*() {
@@ -1575,23 +1563,17 @@ describe("Effect", () => {
   describe("acquireRelease", () => {
     it.effect("releases on interrupt", () =>
       Effect.gen(function*() {
-        const gate = yield* Deferred.make<void>()
-        let release = false
-        const fiber = yield* Effect.acquireRelease(
-          Deferred.await(gate).pipe(Effect.as("foo")),
-          () =>
-            Effect.sync(() => {
-              release = true
-            })
-        ).pipe(
-          Effect.scoped,
-          Effect.forkChild({ startImmediately: true })
+        let released = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireRelease(
+            wait,
+            () =>
+              Effect.sync(() => {
+                released = true
+              })
+          ).pipe(Effect.scoped)
         )
-        fiber.interruptUnsafe()
-        yield* Deferred.succeed(gate, undefined)
-        const result = yield* Fiber.await(fiber)
-        assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-        assert.strictEqual(release, true)
+        assert.isTrue(released)
       }))
 
     it.effect("supports release dependencies", () =>
@@ -2832,26 +2814,18 @@ describe("Effect", () => {
 
     it.effect("acquireUseRelease use inherits interrupt status", () =>
       Effect.gen(function*() {
-        const gate = yield* Deferred.make<void>()
-        let ref = false
-        const fiber = yield* Effect.acquireUseRelease(
-          Effect.succeed(123),
-          () =>
-            Deferred.await(gate).pipe(
-              Effect.andThen(Effect.sync(() => {
-                ref = true
-              }))
-            ),
-          () => Effect.void
-        ).pipe(
-          Effect.uninterruptible,
-          Effect.forkChild({ startImmediately: true })
+        let used = false
+        yield* assertInterruptedAtGate((wait) =>
+          Effect.acquireUseRelease(
+            Effect.void,
+            () =>
+              Effect.map(wait, () => {
+                used = true
+              }),
+            () => Effect.void
+          ).pipe(Effect.uninterruptible)
         )
-        fiber.interruptUnsafe()
-        yield* Deferred.succeed(gate, undefined)
-        const result = yield* Fiber.await(fiber)
-        assert.deepStrictEqual(result, Exit.failCause(Cause.interrupt()))
-        assert.isTrue(ref)
+        assert.isTrue(used)
       }))
 
     it.effect("acquireUseRelease release runs when use is interrupted", () =>
