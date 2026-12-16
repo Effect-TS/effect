@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Accordion, AccordionItem } from "effect/ui/kit"
@@ -109,36 +110,36 @@ describe("AccordionDocument", { concurrent: false }, () => {
           initial: ["a"]
         }, app)
         yield* tick
-        assert.deepStrictEqual(open(), ["a"])
-        assert.strictEqual(
+        Assert.equals(open(), ["a"])
+        Assert.strictEquals(
           byId("panel-a").getAttribute("aria-labelledby"),
           "trigger-a"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-a").getAttribute("aria-controls"),
           "panel-a"
         )
 
         yield* press("b")
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-b").getAttribute("aria-expanded"),
           "true"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-a").getAttribute("aria-expanded"),
           "false"
         )
-        assert.isTrue(byId("item-b").hasAttribute("data-open"))
+        Assert.isTrue(byId("item-b").hasAttribute("data-open"))
 
         yield* press("b")
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-b").getAttribute("aria-expanded"),
           "false"
         )
 
         yield* press("c")
-        assert.isTrue((byId("trigger-c") as HTMLButtonElement).disabled)
-        assert.deepStrictEqual(handle.model()!.log, [
+        Assert.isTrue((byId("trigger-c") as HTMLButtonElement).disabled)
+        Assert.equals(handle.model()!.log, [
           "Toggled [b] trigger-press",
           "ToggledItem b true",
           "Toggled [] trigger-press",
@@ -156,20 +157,20 @@ describe("AccordionDocument", { concurrent: false }, () => {
         yield* tick
         yield* press("a")
         yield* press("b")
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-a").getAttribute("aria-expanded"),
           "true"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-b").getAttribute("aria-expanded"),
           "true"
         )
         yield* press("a")
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-a").getAttribute("aria-expanded"),
           "false"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("trigger-b").getAttribute("aria-expanded"),
           "true"
         )
@@ -184,13 +185,13 @@ describe("AccordionDocument", { concurrent: false }, () => {
         }, app)
         yield* tick
         yield* press("a")
-        assert.isTrue((byId("trigger-a") as HTMLButtonElement).disabled)
-        assert.isTrue(byId("root").hasAttribute("data-disabled"))
-        assert.strictEqual(
+        Assert.isTrue((byId("trigger-a") as HTMLButtonElement).disabled)
+        Assert.isTrue(byId("root").hasAttribute("data-disabled"))
+        Assert.strictEquals(
           byId("trigger-a").getAttribute("aria-expanded"),
           "false"
         )
-        assert.deepStrictEqual(handle.model()!.log, [])
+        Assert.equals(handle.model()!.log, [])
       }))
     }))
 
@@ -212,22 +213,22 @@ describe("AccordionDocument", { concurrent: false }, () => {
             byId("trigger-" + value).getAttribute("data-index")
           ]
         })
-      assert.deepStrictEqual(indexes(), [["a", "0", "0"], ["b", "1", "1"], [
+      Assert.equals(indexes(), [["a", "0", "0"], ["b", "1", "1"], [
         "c",
         "2",
         "2"
       ]])
-      assert.strictEqual(byId("panel-b").getAttribute("data-index"), "1")
+      Assert.strictEquals(byId("panel-b").getAttribute("data-index"), "1")
 
       byId("reverse").click()
       yield* tick
-      assert.deepStrictEqual(indexes(), [["c", "0", "0"], ["b", "1", "1"], [
+      Assert.equals(indexes(), [["c", "0", "0"], ["b", "1", "1"], [
         "a",
         "2",
         "2"
       ]])
-      assert.strictEqual(byId("panel-b").getAttribute("data-index"), "1")
-      assert.strictEqual(
+      Assert.strictEquals(byId("panel-b").getAttribute("data-index"), "1")
+      Assert.strictEquals(
         byId("panel-b").getAttribute("aria-labelledby"),
         "trigger-b"
       )
@@ -243,28 +244,28 @@ describe("AccordionDocument", { concurrent: false }, () => {
       }, app)
       yield* tick
       const wrapper = byId("wrapper-a")
-      assert.strictEqual(byId("trigger-a").parentElement, wrapper)
-      assert.strictEqual(
+      Assert.strictEquals(byId("trigger-a").parentElement, wrapper)
+      Assert.strictEquals(
         byId("trigger-a").getAttribute("aria-controls"),
         "panel-a"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         byId("panel-a").getAttribute("aria-labelledby"),
         "trigger-a"
       )
-      assert.isFalse(wrapper.hasAttribute("aria-controls"))
-      assert.isFalse(wrapper.hasAttribute("aria-expanded"))
+      Assert.isFalse(wrapper.hasAttribute("aria-controls"))
+      Assert.isFalse(wrapper.hasAttribute("aria-expanded"))
 
       yield* press("b")
-      assert.strictEqual(
+      Assert.strictEquals(
         byId("trigger-b").getAttribute("aria-controls"),
         "panel-b"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         byId("panel-b").getAttribute("aria-labelledby"),
         "trigger-b"
       )
-      assert.isFalse(byId("wrapper-b").hasAttribute("aria-controls"))
-      assert.isFalse(byId("trigger-a").hasAttribute("aria-controls"))
+      Assert.isFalse(byId("wrapper-b").hasAttribute("aria-controls"))
+      Assert.isFalse(byId("trigger-a").hasAttribute("aria-controls"))
     }).pipe(Effect.scoped))
 })

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, type Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -94,15 +95,15 @@ describe("Popover", () => {
         { open: false, sideOffset: 8 },
         standIn
       )
-      assert.isUndefined(scene.query(portal))
+      Assert.isUndefined(scene.query(portal))
       assert.deepInclude(scene.get(off).attrs, {
         "data-disabled": "",
         disabled: ""
       })
-      assert.isUndefined(scene.get(off).attrs?.["aria-disabled"])
-      assert.isUndefined(scene.get(press).attrs?.["data-pressed"])
-      assert.isUndefined(scene.get(press).attrs?.disabled)
-      assert.isUndefined(scene.get(press).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(off).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(press).attrs?.["data-pressed"])
+      Assert.isUndefined(scene.get(press).attrs?.disabled)
+      Assert.isUndefined(scene.get(press).attrs?.["aria-disabled"])
       scene.childEmit(Dialog, { _tag: "RequestedOpen", triggerId: "press" })
         .emitted(opened("press", "trigger-press"))
       scene.props({ open: true, sideOffset: 8 })
@@ -110,14 +111,14 @@ describe("Popover", () => {
         "aria-expanded": "true",
         "data-pressed": ""
       })
-      assert.strictEqual(scene.get(hover).attrs?.["aria-expanded"], "false")
+      Assert.strictEquals(scene.get(hover).attrs?.["aria-expanded"], "false")
       assert.deepInclude(declared(scene.get(portal).attrs?.style), {
         "z-index": "2",
         position: "absolute",
         inset: "0 auto auto 0"
       })
-      assert.strictEqual(scene.get(popup).attrs?.role, "dialog")
-      assert.isUndefined(scene.get(popup).attrs?.["aria-modal"])
+      Assert.strictEquals(scene.get(popup).attrs?.role, "dialog")
+      Assert.isUndefined(scene.get(popup).attrs?.["aria-modal"])
       assert.deepInclude(scene.get(positioner).attrs, {
         role: "presentation",
         "data-side": "bottom",
@@ -125,7 +126,7 @@ describe("Popover", () => {
         "data-open": "",
         style: "color:red;position:absolute;inset:auto;margin:0;--available-width:100vw;--available-height:100vh"
       })
-      assert.notInclude(scene.get(backdrop).attrs?.style, "pointer-events")
+      Assert.notIncludes(scene.get(backdrop).attrs!.style!, "pointer-events")
       scene.mounted(Positioning.TrackPosition, top)
       assert.deepInclude(scene.get(positioner).attrs, {
         "data-side": "top",
@@ -146,8 +147,8 @@ describe("Popover", () => {
         dismissed("trigger-press")
       )
       scene.props({ open: true, positionMethod: "fixed" })
-      assert.notInclude(scene.get(portal).attrs?.style, "position:absolute")
-      assert.include(scene.get(positioner).attrs?.style, "position:fixed")
+      Assert.notIncludes(scene.get(portal).attrs!.style!, "position:absolute")
+      Assert.includes(scene.get(positioner).attrs?.style ?? "", "position:fixed")
     }))
 
   it.effect("opens after the mouse rests on a hover trigger, and closes once the pointer has left", () =>
@@ -157,29 +158,29 @@ describe("Popover", () => {
         { open: false, modal: true },
         standIn
       )
-      assert.throws(() => scene.fire(off, "pointerenter"))
+      Assert.throws(() => scene.fire(off, "pointerenter"))
       scene.fire(hover, "pointerenter")
       const [opening] = scene.current.pending
-      assert.deepStrictEqual(opening?.command.args, {
+      Assert.equals(opening?.command.args, {
         delay: 300,
         drawn: "hover"
       })
       scene.resolve(opening!.command, completed("CompletedWaitBeforeOpening"))
         .emitted(opened("hover", "trigger-hover"))
       scene.props({ open: true, modal: true })
-      assert.isUndefined(scene.get(hover).attrs?.["data-pressed"])
-      assert.include(scene.get(backdrop).attrs?.style, "pointer-events:none")
+      Assert.isUndefined(scene.get(hover).attrs?.["data-pressed"])
+      Assert.includes(scene.get(backdrop).attrs?.style ?? "", "pointer-events:none")
       running(scene).childEmit(Dialog, {
         _tag: "RequestedClose",
         reason: "focus-out"
       })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.fire(hover, "pointerleave")
       scene.fire(positioner, "pointerenter")
       scene.fire(positioner, "pointerleave")
       const closing = scene.current.pending.find((entry) => entry.command.name === "WaitBeforeClosing")
-      assert.deepStrictEqual(closing?.command.args, { delay: 50 })
+      Assert.equals(closing?.command.args, { delay: 50 })
       scene.resolve(closing!.command, completed("CompletedWaitBeforeClosing"))
         .emitted(dismissed("trigger-hover"))
       const patience = scene.current.pending.find((entry) => entry.command.name === "WaitBeforeClosingOnPress")
@@ -200,7 +201,7 @@ describe("Popover", () => {
           y: 20
         }
       )
-      assert.deepStrictEqual(scene.current.pending, [])
+      Assert.equals(scene.current.pending, [])
       scene.fire(hover, "pointerleave", { x: 0, y: 0 }).fire(
         hover,
         "pointerenter",
@@ -209,7 +210,7 @@ describe("Popover", () => {
           y: 20
         }
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.current.pending[0]?.command.name,
         "WaitBeforeOpening"
       )
@@ -233,9 +234,9 @@ describe("Popover", () => {
       running(scene).childEmit(Dialog, pressedTrigger).emitted(
         opened("hover", "trigger-press")
       )
-      assert.strictEqual(scene.get(hover).attrs?.["data-pressed"], "")
+      Assert.strictEquals(scene.get(hover).attrs?.["data-pressed"], "")
       scene.fire(hover, "pointerleave")
-      assert.isUndefined(
+      Assert.isUndefined(
         scene.current.pending.find((entry) => entry.command.name === "WaitBeforeClosing")
       )
       scene.childEmit(Dialog, pressedTrigger).emitted(
@@ -270,7 +271,7 @@ describe("Popover", () => {
         opened("hover", "trigger-hover")
       )
       scene.props({ open: true, triggerId: "hover" })
-      assert.strictEqual(scene.get(hover).attrs?.["aria-expanded"], "true")
+      Assert.strictEquals(scene.get(hover).attrs?.["aria-expanded"], "true")
       running(scene).childEmit(Dialog, {
         _tag: "RequestedOpen",
         triggerId: "press"
@@ -280,7 +281,7 @@ describe("Popover", () => {
       scene.childEmit(Dialog, { _tag: "RequestedClose", reason: "escape-key" })
         .emitted(dismissed("escape-key"))
       scene.props({ open: false, keepMounted: true })
-      assert.strictEqual(scene.get(popup).attrs?.["data-instant"], "dismiss")
+      Assert.strictEquals(scene.get(popup).attrs?.["data-instant"], "dismiss")
       scene.childEmit(Dialog, { _tag: "Settled", open: false }).emitted({
         _tag: "Settled",
         open: false
@@ -299,9 +300,9 @@ describe("Popover", () => {
         }),
         []
       )
-    assert.strictEqual(detached(true).attrs.disabled, "")
-    assert.isUndefined(detached(true).attrs["aria-disabled"])
-    assert.isUndefined(detached(false).attrs.disabled)
-    assert.isUndefined(detached(false).attrs["aria-disabled"])
+    Assert.strictEquals(detached(true).attrs.disabled, "")
+    Assert.isUndefined(detached(true).attrs["aria-disabled"])
+    Assert.isUndefined(detached(false).attrs.disabled)
+    Assert.isUndefined(detached(false).attrs["aria-disabled"])
   })
 })

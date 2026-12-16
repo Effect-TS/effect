@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Command, Component, Head, Query, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
@@ -121,14 +122,14 @@ describe("Definition.logic", () => {
     Effect.gen(function*() {
       const story = yield* Story.make(CartLogic, { lines: [tea] })
       story.send(CartMessage.ChangedQuantity({ sku: "tea", quantity: 9 }))
-      assert.strictEqual(story.model.lines[0].quantity, 3)
+      Assert.strictEquals(story.model.lines[0].quantity, 3)
       story.send(CartMessage.RequestedPlace())
         .resolve(
           PlaceOrder,
           CartMessage.FailedPlaceOrder({ reason: "Sold out" })
         )
-      assert.strictEqual(story.model.error, "Sold out")
-      assert.deepStrictEqual(Story.head(story.current), [
+      Assert.strictEquals(story.model.error, "Sold out")
+      Assert.equals(Story.head(story.current), [
         Head.title("Cart (1)")
       ])
     }))
@@ -142,13 +143,13 @@ describe("Definition.logic", () => {
       yield* play.expect(Locator.text("Help text")).toBeAbsent()
       yield* play.click("Place")
       yield* play.expect(Locator.text("Sold out")).toBeFocused()
-      assert.deepStrictEqual(play.root.model(), {
+      Assert.equals(play.root.model(), {
         lines: [tea],
         placing: false,
         error: "Sold out",
         helpOpen: false
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         WebCart.definition.restore &&
           WebCart.definition.restore(play.root.model(), { lines: [tea] }),
         { lines: [tea], placing: false, error: null, helpOpen: false }
@@ -215,7 +216,7 @@ describe("Definition.logic", () => {
       yield* TestHost.settle
       Locator.fire(root.get(Locator.text("Ada 1")), "click")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "Ada 1saved: Ada 1")
+      Assert.strictEquals(root.text(), "Ada 1saved: Ada 1")
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(TestHost.layer(), GetName.layer))
@@ -242,9 +243,9 @@ describe("Definition.logic", () => {
       })
       const story = yield* Story.make(Filter, { filter: "a", matches: 0 })
       story.props({ filter: "b", matches: 1 })
-      assert.strictEqual(story.model, "logic")
+      Assert.strictEquals(story.model, "logic")
       story.props({ filter: "b", matches: 2 })
-      assert.strictEqual(story.model, "host")
+      Assert.strictEquals(story.model, "host")
     }))
 
   it.effect("a host's update function runs after the logic's, and the host keeps only its declared fields", () =>
@@ -275,14 +276,14 @@ describe("Definition.logic", () => {
         view: (h) => h.p("")
       })
       const story = yield* Story.make(Note, {})
-      assert.deepStrictEqual(story.model, {
+      Assert.equals(story.model, {
         saves: 0,
         draft: "",
         open: false,
         selection: undefined
       })
       story.send(NoteMessage.Saved())
-      assert.deepStrictEqual(story.model, {
+      Assert.equals(story.model, {
         saves: 1,
         open: true,
         selection: undefined
@@ -315,9 +316,9 @@ describe("Definition.logic", () => {
         view: (h) => h.p("")
       })
       const story = yield* Story.make(Host, {})
-      assert.deepStrictEqual(story.model, { count: 0, open: false })
+      Assert.equals(story.model, { count: 0, open: false })
       story.send(Legacy.make({}))
-      assert.deepStrictEqual(story.model, { count: 1, open: false })
+      Assert.equals(story.model, { count: 1, open: false })
 
       class Totals extends Schema.Class<Totals>("Totals")({ n: Schema.Number }) {
         total() {
@@ -332,7 +333,7 @@ describe("Definition.logic", () => {
         init: () => new Totals({ n: 0 }),
         update: { Closed: ($) => $.model }
       })
-      assert.throws(() =>
+      Assert.throws(() =>
         Html.component(TotalsLogic, {
           model: Schema.Struct({ open: Schema.Boolean })
         }).make({
@@ -349,7 +350,7 @@ describe("Definition.logic", () => {
         init: () => ({ count: 0 }),
         update: { Closed: ($) => $.model }
       })
-      assert.throws(() =>
+      Assert.throws(() =>
         Html.component(CountsLogic, {
           model: Schema.Struct({ open: Schema.Boolean })
         }).make({
@@ -374,8 +375,8 @@ describe("Definition.logic", () => {
       )
     }).make({ init: () => ({ open: true }), view: (h) => h.p("") })
     const is = Schema.is(Host.definition.model)
-    assert.isTrue(is({ n: 0, open: true }))
-    assert.isFalse(is({ n: -1, open: true }))
-    assert.isFalse(is({ n: 0, open: false }))
+    Assert.isTrue(is({ n: 0, open: true }))
+    Assert.isFalse(is({ n: -1, open: true }))
+    Assert.isFalse(is({ n: 0, open: false }))
   })
 })

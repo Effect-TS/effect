@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it } from "@effect/vitest"
 import { Deferred, Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
@@ -121,34 +122,34 @@ describe("Html.customElement", () => {
       yield* BrowserHost.mountEffect(App, {}, app)
       yield* tick
       const first = picker(app)!
-      expect(first.color).toBe("#000")
-      expect(first.getAttribute("aria-label")).toBe("Color")
-      expect(first.hasAttribute("color")).toBe(false)
+      Assert.strictEquals(first.color, "#000")
+      Assert.strictEquals(first.getAttribute("aria-label"), "Color")
+      Assert.isFalse(first.hasAttribute("color"))
 
       send(first, "color-changed", { detail: { value: "#f00" }, bubbles: true })
       yield* tick
-      expect(first.color).toBe("#f00")
+      Assert.strictEquals(first.color, "#f00")
 
       const toggle = app.querySelector("button")!
       toggle.click()
       yield* tick
-      expect(picker(app)).toBeNull()
+      Assert.isNull(picker(app))
       toggle.click()
       yield* tick
       const second = picker(app)!
-      expect(second.color).toBe("#f00")
+      Assert.strictEquals(second.color, "#f00")
 
       send(second, "color-changed", {
         detail: { value: "#0f0" },
         bubbles: true
       })
       yield* tick
-      expect(second.color).toBe("#0f0")
-      expect(app.querySelector("output")!.textContent).toBe("")
+      Assert.strictEquals(second.color, "#0f0")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "")
 
       yield* Deferred.succeed(gate, undefined)
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("#f00,#0f0")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "#f00,#0f0")
     }).pipe(Effect.scoped))
 
   it.effect("SSR omits properties, hydration adopts the element, events decode details, a native input keeps its payload, and value stays plain", () =>
@@ -156,32 +157,30 @@ describe("Html.customElement", () => {
       const error = vi.spyOn(console, "error").mockImplementation(() => {})
       yield* Effect.addFinalizer(() => Effect.sync(() => error.mockRestore()))
       const rendered = yield* HtmlServer.renderToHtml(Swatch, {})
-      expect(rendered.html).toContain(
-        `<test-picker class="swatch"></test-picker>`
-      )
+      Assert.includes(rendered.html, `<test-picker class="swatch"></test-picker>`)
       const app = yield* container
       app.innerHTML = rendered.html
       const server = picker(app)!
       yield* HtmlHydrate.hydrateEffect(Swatch, {}, app, rendered.state)
       yield* tick
-      expect(picker(app)).toBe(server)
-      expect(server.color).toBe("#000")
-      expect(server.value).toEqual([1, 2])
+      Assert.strictEquals(picker(app), server)
+      Assert.strictEquals(server.color, "#000")
+      Assert.equals(server.value, [1, 2])
       server.value = [3]
 
       const field = app.querySelector("input")!
       field.value = "#abc"
       send(field, "input", { bubbles: true })
       yield* tick
-      expect(server.color).toBe("#abc")
+      Assert.strictEquals(server.color, "#abc")
 
       send(server, "color-changed", { detail: { value: 1 }, bubbles: true })
       send(server, "cleared", { bubbles: true })
       send(server, "submit", { detail: { color: "#def" }, bubbles: true })
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("#def 1")
-      expect(server.color).toBe("#def")
-      expect(server.value).toEqual([3])
+      Assert.strictEquals(app.querySelector("output")!.textContent, "#def 1")
+      Assert.strictEquals(server.color, "#def")
+      Assert.equals(server.value, [3])
       expect(error).toHaveBeenCalledOnce()
     }).pipe(Effect.scoped))
 
@@ -210,19 +209,19 @@ describe("Html.customElement", () => {
       const inner = app.querySelector("#inner")!
       send(inner, "cleared", {})
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("0")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "0")
       send(outer, "cleared", {})
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("1")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "1")
       send(inner, "cleared", { bubbles: true })
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("2")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "2")
       send(app.querySelector("span")!, "color-changed", {
         detail: { value: "#fff" },
         bubbles: true
       })
       yield* tick
-      expect(app.querySelector("output")!.textContent).toBe("3")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "3")
     }).pipe(Effect.scoped))
 
   it.effect("preventDefault \"always\" keeps a self-committing element on the Model's value", () =>
@@ -268,24 +267,24 @@ describe("Html.customElement", () => {
       const toggle = app.querySelector("test-toggle") as TestToggle
 
       // Accepted: cancelled, then written back.
-      expect(toggle.request(true)).toBe(true)
-      expect(toggle.pressed).toBe(false)
+      Assert.isTrue(toggle.request(true))
+      Assert.strictEquals(toggle.pressed, false)
       yield* tick
-      expect(toggle.pressed).toBe(true)
+      Assert.strictEquals(toggle.pressed, true)
 
       // Declined: stays pressed.
-      expect(toggle.request(false)).toBe(true)
+      Assert.isTrue(toggle.request(false))
       yield* tick
-      expect(toggle.pressed).toBe(true)
+      Assert.strictEquals(toggle.pressed, true)
 
       // Reset from outside.
       app.querySelector("button")!.click()
       yield* tick
-      expect(toggle.pressed).toBe(false)
+      Assert.strictEquals(toggle.pressed, false)
     }).pipe(Effect.scoped))
 
   it("throws for a tag that isn't a custom element name", () => {
-    expect(() => Html.customElement({ tag: "picker" })).toThrow()
+    Assert.throws(() => Html.customElement({ tag: "picker" }))
   })
 
   it.effect("HtmlPlay.fireElement sends a declared event, and custom element value stays plain across edits and re-renders", () =>

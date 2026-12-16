@@ -1,4 +1,5 @@
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { Locator } from "effect/ui/testing"
 
 const el = (
@@ -19,10 +20,10 @@ describe("Locator", () => {
       el("li", { id: "c", class: "rows" }),
       el("li", { id: "d", class: "row\u00a0selected" })
     )
-    expect(ids(tree, Locator.className("row"))).toEqual(["a", "b"])
-    expect(ids(tree, Locator.className(""))).toEqual([])
-    expect(ids(tree, Locator.attr("class", "row"))).toEqual(["a"])
-    expect(Locator.className("row").description).toBe(".row")
+    Assert.equals(ids(tree, Locator.className("row")), ["a", "b"])
+    Assert.equals(ids(tree, Locator.className("")), [])
+    Assert.equals(ids(tree, Locator.attr("class", "row")), ["a"])
+    Assert.strictEquals(Locator.className("row").description, ".row")
   })
 
   it("attr matches a RegExp value and only own attributes", () => {
@@ -33,9 +34,9 @@ describe("Locator", () => {
       el("li", { id: "item-row-2" })
     )
     const locator = Locator.attr("id", /^row-/)
-    expect(ids(tree, locator)).toEqual(["row-1"])
-    expect(locator.description).toBe("[id=/^row-/]")
-    expect(Locator.all(tree, Locator.attr("constructor"))).toEqual([])
+    Assert.equals(ids(tree, locator), ["row-1"])
+    Assert.strictEquals(locator.description, "[id=/^row-/]")
+    Assert.equals(Locator.all(tree, Locator.attr("constructor")), [])
   })
 
   it("and with not translates li.row:not(.selected) button", () => {
@@ -52,9 +53,8 @@ describe("Locator", () => {
       Locator.className("row"),
       Locator.not(Locator.className("selected"))
     )
-    expect(ids(tree, Locator.inside(unselectedRow, Locator.tag("button"))))
-      .toEqual(["b"])
-    expect(unselectedRow.description).toBe("<li> and .row and not .selected")
+    Assert.equals(ids(tree, Locator.inside(unselectedRow, Locator.tag("button"))), ["b"])
+    Assert.strictEquals(unselectedRow.description, "<li> and .row and not .selected")
   })
 
   it("locators pipe through and, not and inside, made ones included", () => {
@@ -73,7 +73,7 @@ describe("Locator", () => {
       Locator.and(Locator.not(Locator.className("selected"))),
       Locator.inside(mine)
     )
-    expect(ids(tree, button)).toEqual(["a"])
-    expect(ids(tree, mine.pipe(Locator.not))).toEqual(["a", "b"])
+    Assert.equals(ids(tree, button), ["a"])
+    Assert.equals(ids(tree, mine.pipe(Locator.not)), ["a", "b"])
   })
 })

@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Option, Redacted, Request, RequestResolver, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { Locator, Scene, type Steps, Story, TestHost } from "effect/ui/testing"
 
@@ -115,7 +115,7 @@ const makeApp = (options?: {
         },
         onChange: (results, changes) => {
           // The opened array is the collection at the query's keys.
-          assert.strictEqual(
+          Assert.strictEquals(
             results.length,
             new Set(results.map((entry) => entry.args.id)).size
           )
@@ -268,13 +268,13 @@ describe("Keyed query fields", () => {
           tag: "a",
           ids: ["1", "2", "3"]
         })
-        assert.strictEqual(root.text(), "a: 1=… 2=… 3=…")
+        Assert.strictEquals(root.text(), "a: 1=… 2=… 3=…")
         yield* load
-        assert.strictEqual(root.text(), "a: 1=Ann 2=Bea 3=Cy")
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.strictEquals(root.text(), "a: 1=Ann 2=Bea 3=Cy")
+        Assert.equals(updates(app.order), [
           "update a [1:Ann,2:Bea,3:Cy]"
         ])
-        assert.deepStrictEqual(
+        Assert.equals(
           root.fetches().map((fetch) => [fetch.logKey, fetch.trigger]),
           [
             ["{\"id\":\"1\"}", "watch"],
@@ -282,18 +282,18 @@ describe("Keyed query fields", () => {
             ["{\"id\":\"3\"}", "watch"]
           ]
         )
-        assert.deepStrictEqual(app.db.batches, [3])
-        assert.strictEqual(root.entry(app.GetUser, { id: "2" })?.watchers, 1)
+        Assert.equals(app.db.batches, [3])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "2" })?.watchers, 1)
         // The result's write is logged, then the Update of its onChange message, which points at it.
         const written = root.log().filter((entry) =>
           entry._tag === "QueryChanged" ||
           (entry._tag === "Update" && entry.source._tag === "Query")
         )
-        assert.deepStrictEqual(written.map((entry) => entry._tag), [
+        Assert.equals(written.map((entry) => entry._tag), [
           "QueryChanged",
           "Update"
         ])
-        assert.deepStrictEqual((written[1] as MessageLog.Update).source, {
+        Assert.equals((written[1] as MessageLog.Update).source, {
           _tag: "Query",
           name: "users",
           seq: written[0].seq
@@ -312,8 +312,8 @@ describe("Keyed query fields", () => {
           ids: ["1", "9", "3"]
         })
         yield* load
-        assert.strictEqual(root.text(), "a: 1=Ann 9=failed 3=Cy")
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.strictEquals(root.text(), "a: 1=Ann 9=failed 3=Cy")
+        Assert.equals(updates(app.order), [
           "update a [1:Ann,9:failed,3:Cy]"
         ])
       })
@@ -331,11 +331,11 @@ describe("Keyed query fields", () => {
         const before = root.frames().length
         yield* Effect.sync(() => root.send(app.ListMessage.Set({ boards: ["a:1,2", "b:2,1,2"] })))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update b [2:Bea,1:Ann]"])
-        assert.deepStrictEqual(root.frames().slice(before), [
+        Assert.equals(updates(app.order), ["update b [2:Bea,1:Ann]"])
+        Assert.equals(root.frames().slice(before), [
           "a: 1=Ann 2=Beab: 2=Bea 1=Ann"
         ])
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -350,7 +350,7 @@ describe("Keyed query fields", () => {
         app.order.length = 0
         root.send(app.ListMessage.Set({ boards: ["a:1,2", "b:2,1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.includes(" b")),
           [
             "update b [2:Bea,1:Ann]",
@@ -420,7 +420,7 @@ describe("Keyed query fields", () => {
         order.length = 0
         root.send(PageMessage.Show({ ids: ["1", "3"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["update [3]", "view Ann Cy"])
+        Assert.equals(order, ["update [3]", "view Ann Cy"])
       })
     )
   })
@@ -438,13 +438,13 @@ describe("Keyed query fields", () => {
         // a leaves as b arrives, so the end of the pass fetches both keys.
         root.send(app.ListMessage.Set({ boards: ["b:1,2"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update b [1:Ann,2:Bea]",
           "view b 1=Ann 2=Bea",
           "update b [1:Ann…,2:Bea…]",
           "view b 1=Ann… 2=Bea…"
         ])
-        assert.deepStrictEqual(root.frames().slice(before), [
+        Assert.equals(root.frames().slice(before), [
           "b: 1=Ann… 2=Bea…"
         ])
       })
@@ -465,8 +465,8 @@ describe("Keyed query fields", () => {
         root.send(app.BoardMessage.Show({ ids: ["1", "2"] }))
         root.send(app.BoardMessage.Show({ ids: ["1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update a []"])
-        assert.deepStrictEqual(boardIds(app, root), ["1"])
+        Assert.equals(updates(app.order), ["update a []"])
+        Assert.equals(boardIds(app, root), ["1"])
       })
     )
   })
@@ -485,12 +485,12 @@ describe("Keyed query fields", () => {
         root.send(app.BoardMessage.Show({ ids: ["1", "2"] }))
         root.send(app.BoardMessage.Rename({ id: "1", name: "Al" }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.equals(updates(app.order), [
           "update a Rename",
           "update a [1:Al]"
         ])
-        assert.deepStrictEqual(boardIds(app, root), ["1", "2"])
-        assert.strictEqual(root.text(), "a: 1=Al~ 2=Bea")
+        Assert.equals(boardIds(app, root), ["1", "2"])
+        Assert.strictEquals(root.text(), "a: 1=Al~ 2=Bea")
       })
     )
   })
@@ -510,13 +510,13 @@ describe("Keyed query fields", () => {
         root.send(app.BoardMessage.Show({ ids: ["1", "2"] }))
         root.send(app.BoardMessage.Rename({ id: "2", name: "Bo" }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.equals(updates(app.order), [
           "update a Rename",
           "update a Rename",
           "update a [1:Al,2:Bo]"
         ])
-        assert.deepStrictEqual(boardIds(app, root), ["1", "2"])
-        assert.strictEqual(root.text(), "a: 1=Al~ 2=Bo~")
+        Assert.equals(boardIds(app, root), ["1", "2"])
+        Assert.strictEquals(root.text(), "a: 1=Al~ 2=Bo~")
       })
     )
   })
@@ -534,12 +534,12 @@ describe("Keyed query fields", () => {
         app.order.length = 0
         root.send(app.BoardMessage.Show({ ids: ["1", "2"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a []",
           "update a []",
           "view a 1=Ann"
         ])
-        assert.deepStrictEqual(boardIds(app, root), ["1"])
+        Assert.equals(boardIds(app, root), ["1"])
       })
     )
   })
@@ -554,14 +554,14 @@ describe("Keyed query fields", () => {
           ids: ["1", "2"]
         })
         // The first Model: its watch and its view share one run.
-        assert.strictEqual(app.queryRuns(), 1)
+        Assert.strictEquals(app.queryRuns(), 1)
         yield* load
         // The message's Model: one more.
-        assert.strictEqual(app.queryRuns(), 2)
+        Assert.strictEquals(app.queryRuns(), 2)
         root.send(app.BoardMessage.Show({ ids: ["2"] }))
         yield* TestHost.settle
         // `Show`'s Model, then the prune message's.
-        assert.strictEqual(app.queryRuns(), 4)
+        Assert.strictEquals(app.queryRuns(), 4)
       })
     )
   })
@@ -579,10 +579,10 @@ describe("Keyed query fields", () => {
         app.order.length = 0
         root.send(app.BoardMessage.Show({ ids: ["1", "3"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update a []"])
-        assert.deepStrictEqual(boardIds(app, root), ["1", "3"])
-        assert.strictEqual(root.entry(app.GetUser, { id: "2" })?.watchers, 0)
-        assert.strictEqual(root.text(), "a: 1=Ann 3=Cy")
+        Assert.equals(updates(app.order), ["update a []"])
+        Assert.equals(boardIds(app, root), ["1", "3"])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "2" })?.watchers, 0)
+        Assert.strictEquals(root.text(), "a: 1=Ann 3=Cy")
       })
     )
   })
@@ -600,20 +600,20 @@ describe("Keyed query fields", () => {
         app.order.length = 0
         root.send(app.BoardMessage.Show({ ids: ["1", "3"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update a []"])
+        Assert.equals(updates(app.order), ["update a []"])
         // The result no longer holds key 2, so a reorder of the rest prunes nothing.
-        assert.deepStrictEqual(boardIds(app, root), ["1", "3"])
-        assert.strictEqual(root.text(), "a: 1=Ann 3=Cy")
+        Assert.equals(boardIds(app, root), ["1", "3"])
+        Assert.strictEquals(root.text(), "a: 1=Ann 3=Cy")
         root.send(app.BoardMessage.Show({ ids: ["3", "1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update a []"])
+        Assert.equals(updates(app.order), ["update a []"])
         root.send(app.BoardMessage.Show({ ids: ["1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.equals(updates(app.order), [
           "update a []",
           "update a []"
         ])
-        assert.deepStrictEqual(boardIds(app, root), ["1"])
+        Assert.equals(boardIds(app, root), ["1"])
       })
     )
   })
@@ -631,9 +631,9 @@ describe("Keyed query fields", () => {
         app.order.length = 0
         root.send(app.BoardMessage.Show({ ids: ["3", "1", "2", "1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), [])
-        assert.strictEqual(root.text(), "a: 3=Cy 1=Ann 2=Bea")
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.equals(updates(app.order), [])
+        Assert.strictEquals(root.text(), "a: 3=Cy 1=Ann 2=Bea")
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
       })
     )
   })
@@ -654,15 +654,15 @@ describe("Keyed query fields", () => {
         // 3 is still cached: warm.
         root.send(app.BoardMessage.Show({ ids: ["1", "2", "3"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), ["update a [3:Cy]"])
+        Assert.equals(updates(app.order), ["update a [3:Cy]"])
         app.order.length = 0
         app.db.names.set("4", "Di")
         root.send(app.BoardMessage.Show({ ids: ["1", "2", "3", "4"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(updates(app.order), [])
-        assert.strictEqual(root.text(), "a: 1=Ann 2=Bea 3=Cy 4=…")
+        Assert.equals(updates(app.order), [])
+        Assert.strictEquals(root.text(), "a: 1=Ann 2=Bea 3=Cy 4=…")
         yield* load
-        assert.deepStrictEqual(updates(app.order), ["update a [4:Di]"])
+        Assert.equals(updates(app.order), ["update a [4:Di]"])
       })
     )
   })
@@ -682,7 +682,7 @@ describe("Keyed query fields", () => {
         app.db.names.set("3", "Cy2")
         yield* TestClock.adjust("5 seconds")
         yield* load
-        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.trigger), [
+        Assert.equals(root.fetches().map((fetch) => fetch.trigger), [
           "watch",
           "watch",
           "watch",
@@ -690,11 +690,11 @@ describe("Keyed query fields", () => {
           "interval",
           "interval"
         ])
-        assert.strictEqual(root.text(), "a: 1=Ann2 2=Bea 3=Cy2")
+        Assert.strictEquals(root.text(), "a: 1=Ann2 2=Bea 3=Cy2")
         // Each key's timer is its own clock wake: its refetch is its own batch, and its waiting value
         // and its result are their own flushes and messages. Only results that land in one flush share one.
-        assert.deepStrictEqual(app.db.batches, [3, 1, 1, 1])
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.equals(app.db.batches, [3, 1, 1, 1])
+        Assert.equals(updates(app.order), [
           "update a [1:Ann…]",
           "update a [2:Bea…]",
           "update a [3:Cy…]",
@@ -717,17 +717,17 @@ describe("Keyed query fields", () => {
         })
         yield* TestHost.settle
         yield* TestClock.adjust("10 millis")
-        assert.strictEqual(root.text(), "a: 1=… 2=… 9=…")
-        assert.deepStrictEqual(app.db.batches, [])
+        Assert.strictEquals(root.text(), "a: 1=… 2=… 9=…")
+        Assert.equals(app.db.batches, [])
         yield* TestClock.adjust("40 millis")
         // The window has closed: one runAll of three is running.
-        assert.deepStrictEqual(app.db.batches, [])
+        Assert.equals(app.db.batches, [])
         yield* load
-        assert.deepStrictEqual(app.db.batches, [3])
+        Assert.equals(app.db.batches, [3])
         // Three FetchStarted for one request.
-        assert.strictEqual(root.fetches().length, 3)
-        assert.strictEqual(root.text(), "a: 1=Ann 2=Bea 9=failed")
-        assert.deepStrictEqual(updates(app.order), [
+        Assert.strictEquals(root.fetches().length, 3)
+        Assert.strictEquals(root.text(), "a: 1=Ann 2=Bea 9=failed")
+        Assert.equals(updates(app.order), [
           "update a [1:Ann,2:Bea,9:failed]"
         ])
       })
@@ -750,7 +750,7 @@ describe("Keyed query fields", () => {
           "click"
         )
         yield* TestHost.settle
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a Rename",
           "update a [1:Boba]",
           "update b [1:Boba]",
@@ -758,7 +758,7 @@ describe("Keyed query fields", () => {
           "view b 2=Bea 1=Boba~"
         ])
         // One frame, with both fields patched.
-        assert.deepStrictEqual(root.frames().slice(before), [
+        Assert.equals(root.frames().slice(before), [
           "a: 1=Boba~ 2=Beab: 2=Bea 1=Boba~"
         ])
       })
@@ -785,7 +785,7 @@ describe("Keyed query fields", () => {
           "click"
         )
         yield* TestHost.settle
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a Rename",
           "update b Rename",
           "update a [1:Bobb]",
@@ -793,7 +793,7 @@ describe("Keyed query fields", () => {
           "view a 1=Bobb~ 2=Bea",
           "view b 2=Bea 1=Bobb~"
         ])
-        assert.deepStrictEqual(root.frames().slice(before), [
+        Assert.equals(root.frames().slice(before), [
           "a: 1=Bobb~ 2=Beab: 2=Bea 1=Bobb~"
         ])
       })
@@ -839,9 +839,9 @@ describe("Keyed query fields", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Mixed, {})
         yield* load
-        assert.deepStrictEqual(app.db.batches, [3])
-        assert.deepStrictEqual(changed, [["1", "2", "3"]])
-        assert.strictEqual(root.text(), "yyy+")
+        Assert.equals(app.db.batches, [3])
+        Assert.equals(changed, [["1", "2", "3"]])
+        Assert.strictEquals(root.text(), "yyy+")
       })
     )
   })
@@ -856,10 +856,10 @@ describe("Keyed query fields", () => {
         })
         yield* load.pipe(Effect.catchTag("ChildFailed", () => Effect.void))
         yield* TestHost.expectFailure("/List/Board[a]")
-        assert.deepStrictEqual(app.db.batches, [3])
-        assert.strictEqual(root.text(), "b: 1=Ann 2=Bea")
+        Assert.equals(app.db.batches, [3])
+        Assert.strictEquals(root.text(), "b: 1=Ann 2=Bea")
         const failed = root.log().find((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-        assert.deepStrictEqual([failed?.path, failed?.in, failed?.name], [
+        Assert.equals([failed?.path, failed?.in, failed?.name], [
           "/List/Board[a]",
           "subscription",
           `~query/users:${JSON.stringify(JSON.stringify({ id: "boom" }))}`
@@ -875,9 +875,9 @@ describe("Keyed query fields", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Board, { tag: "a", ids: [] })
         yield* load
-        assert.strictEqual(root.text(), "a: ")
-        assert.deepStrictEqual(root.fetches(), [])
-        assert.deepStrictEqual(updates(app.order), [])
+        Assert.strictEquals(root.text(), "a: ")
+        Assert.equals(root.fetches(), [])
+        Assert.equals(updates(app.order), [])
       })
     )
   })
@@ -913,9 +913,9 @@ describe("Keyed query fields", () => {
       app.layer,
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Probe, {})
-        assert.strictEqual(root.text(), "… true")
+        Assert.strictEquals(root.text(), "… true")
         yield* load
-        assert.strictEqual(root.text(), "Ann true")
+        Assert.strictEquals(root.text(), "Ann true")
       })
     )
   })
@@ -934,22 +934,22 @@ describe("Keyed results", () => {
         yield* load
         const result = resultOf(root.log(), "/Board", "users")
         const encoded = tuples(app.Board, "users", result)
-        assert.deepStrictEqual(encoded, [
+        Assert.equals(encoded, [
           ["{\"id\":\"1\"}", 0, { id: "1", name: "Ann" }, 10, false],
           ["{\"id\":\"9\"}", 1, ["missing"], null]
         ])
         // The log's Wire writes the same tuples, each ending with [waiting, more] for a replayed update.
         const changed = [...root.log()].reverse().find((entry) => entry._tag === "QueryChanged")!
-        assert.deepStrictEqual(
+        Assert.equals(
           (MessageLog.makeEncoder().encode(changed) as {
             readonly result?: unknown
           }).result,
           encoded.map((tuple) => [...tuple, [false, null]])
         )
         const decode = Schema.decodeUnknownExit(resultCodec(app.Board, "users"))
-        assert.isTrue(Exit.isSuccess(decode(encoded)))
-        assert.isTrue(Exit.isFailure(decode([encoded[0], encoded[0]])))
-        assert.isTrue(Exit.isFailure(decode([[]])))
+        Assert.isExitSuccess(decode(encoded))
+        Assert.isExitFailure(decode([encoded[0], encoded[0]]))
+        Assert.isExitFailure(decode([[]]))
       })
     )
   })
@@ -967,24 +967,24 @@ describe("Keyed results", () => {
         update: ($: { readonly model: unknown }) => $.model,
         view: () => null as never
       } as any)
-    assert.throws(
-      () => make({ query: app.GetUser, queryMany: app.GetUser, args: () => [] }),
+    Assert.match(
+      Assert.throws(() => make({ query: app.GetUser, queryMany: app.GetUser, args: () => [] }), Error).message,
       /Bad: queries.users must have exactly one of query and queryMany/
     )
-    assert.throws(
-      () => make({ queryMany: {}, args: () => [] }),
+    Assert.match(
+      Assert.throws(() => make({ queryMany: {}, args: () => [] }), Error).message,
       /Bad: queries.users has a queryMany that isn't a Query/
     )
-    assert.throws(
-      () => make({ queryMany: app.GetUser }),
+    Assert.match(
+      Assert.throws(() => make({ queryMany: app.GetUser }), Error).message,
       /Bad: queries.users must have an args function/
     )
-    assert.throws(
-      () => make({ queryMany: app.GetUser, args: () => [], onChange: 1 }),
+    Assert.match(
+      Assert.throws(() => make({ queryMany: app.GetUser, args: () => [], onChange: 1 }), Error).message,
       /Bad: queries.users has an onChange that isn't a function/
     )
-    assert.throws(
-      () => make({ queryMany: app.GetUser, args: () => [], restore: true }),
+    Assert.match(
+      Assert.throws(() => make({ queryMany: app.GetUser, args: () => [], restore: true }), Error).message,
       /Bad: queries.users has a restore that isn't false/
     )
   })
@@ -1024,10 +1024,10 @@ describe("Keyed results", () => {
         yield* TestHost.settle.pipe(
           Effect.catchTag("ChildFailed", () => Effect.void)
         )
-        assert.strictEqual(root.text(), "host")
+        Assert.strictEquals(root.text(), "host")
         const [failed] = yield* TestHost.expectFailure("/Host/Bad[bad]")
-        assert.strictEqual(failed.in, "subscription")
-        assert.include(
+        Assert.strictEquals(failed.in, "subscription")
+        Assert.includes(
           TestHost.formatLog(root.log()),
           "is a queryMany query, and its args must return an array"
         )
@@ -1088,21 +1088,21 @@ describe("Keyed redaction", () => {
           tokens: [Redacted.make("tok-1"), Redacted.make("tok-2")]
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "secret-of-tok-1 secret-of-tok-2")
+        Assert.strictEquals(root.text(), "secret-of-tok-1 secret-of-tok-2")
         // The result as page state and history state hold it.
         const state = JSON.stringify(
           tuples(Page, "accounts", resultOf(root.log(), "/Page", "accounts"))
         )
-        assert.include(state, "tok-2")
-        assert.include(state, "secret-of-tok-2")
+        Assert.includes(state, "tok-2")
+        Assert.includes(state, "secret-of-tok-2")
         const wire = JSON.stringify(
           root.log().map((entry) => MessageLog.makeEncoder().encode(entry))
         )
-        assert.notInclude(wire, "tok-")
-        assert.notInclude(wire, "secret-of")
-        assert.include(wire, "FetchStarted")
-        assert.include(wire, "QueryChanged")
-        assert.notInclude(TestHost.formatLog(root.log()), "tok-")
+        Assert.notIncludes(wire, "tok-")
+        Assert.notIncludes(wire, "secret-of")
+        Assert.includes(wire, "FetchStarted")
+        Assert.includes(wire, "QueryChanged")
+        Assert.notIncludes(TestHost.formatLog(root.log()), "tok-")
       })
     )
   })
@@ -1142,21 +1142,21 @@ describe("Story keyed steps", () => {
         .loadFailed("users", { id: "1" }, "gone", { waiting: true })
       const [ann] = tuples(app.Board, "users", story.results?.users)
       // The failure keeps the key's last Success.
-      assert.deepStrictEqual(ann, ["{\"id\":\"1\"}", 1, ["gone"], [{
+      Assert.equals(ann, ["{\"id\":\"1\"}", 1, ["gone"], [{
         id: "1",
         name: "Ann"
       }, 0]])
       story.send(app.BoardMessage.Show({ ids: ["2"] }))
-      assert.deepStrictEqual(heldIds(app.Board, story.results?.users), ["2"])
-      assert.deepStrictEqual(updates(app.order), [
+      Assert.equals(heldIds(app.Board, story.results?.users), ["2"])
+      Assert.equals(updates(app.order), [
         "update a [1:Ann,2:failed]",
         "update a [2:Bea]",
         "update a [1:failed]",
         "update a []"
       ])
       const started = Story.start(app.Board, { tag: "a", ids: ["1"] })
-      assert.throws(
-        () => started.loaded("users", { id: "5" }, { id: "5", name: "E" }),
+      Assert.match(
+        Assert.throws(() => started.loaded("users", { id: "5" }, { id: "5", name: "E" }), Error).message,
         /doesn't return the args/
       )
     }))
@@ -1178,8 +1178,8 @@ describe("Story keyed steps", () => {
         .send(app.BoardMessage.Show({ ids: ["3", "1"] }))
         .loaded("users", { id: "1" }, { id: "1", name: "Al" })
         .send(app.BoardMessage.Show({ ids: ["1"] }))
-      assert.deepStrictEqual(heldIds(app.Board, story.results?.users), ["1"])
-      assert.deepStrictEqual(updates(app.order), [
+      Assert.equals(heldIds(app.Board, story.results?.users), ["1"])
+      Assert.equals(updates(app.order), [
         "update a [1:Ann,2:Bea,3:Cy]",
         "update a []",
         "update a [1:Al]",
@@ -1245,11 +1245,11 @@ describe("Keyed selection repaired by the prune handler", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Selection, {})
         yield* load
-        assert.strictEqual(root.text(), "Bea")
+        Assert.strictEquals(root.text(), "Bea")
         root.send(Message.Show({ ids: ["1"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "Ann")
-        assert.isUndefined(root.log().find((entry) => entry._tag === "Failed"))
+        Assert.strictEquals(root.text(), "Ann")
+        Assert.isUndefined(root.log().find((entry) => entry._tag === "Failed"))
       })
     )
   })
@@ -1271,7 +1271,7 @@ describe("Keyed selection repaired by the prune handler", () => {
       const story = yield* Story.make(Selection, {})
       story.pipe(loadBoth)
         .send(Message.Show({ ids: ["1"] }))
-      assert.deepStrictEqual(heldIds(Selection, story.results?.users), ["1"])
+      Assert.equals(heldIds(Selection, story.results?.users), ["1"])
     }))
 })
 
@@ -1290,8 +1290,8 @@ describe("Story keyed rounds", () => {
           { args: { id: "3" }, value: { id: "3", name: "Cy" } }
         ])
         .send(app.BoardMessage.Show({ ids: ["1", "2"] }))
-      assert.deepStrictEqual(heldIds(app.Board, story.results?.users), ["1"])
-      assert.deepStrictEqual(updates(app.order), [
+      Assert.equals(heldIds(app.Board, story.results?.users), ["1"])
+      Assert.equals(updates(app.order), [
         "update a [1:Ann,2:Bea,3:Cy]",
         "update a []",
         "update a []"
@@ -1303,17 +1303,17 @@ describe("Story keyed rounds", () => {
     // Each prune's update drops one more id, so 103 held keys take more than 100 rounds to settle.
     const ids = Array.from({ length: 103 }, (_, i) => String(i))
     const story = Story.start(app.Board, { tag: "a", ids })
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         story
           .loadedMany(
             "users",
             ids.map((id) => ({ args: { id }, value: { id, name: id } }))
           )
-          .send(app.BoardMessage.Show({ ids: ids.slice(0, -1) })),
+          .send(app.BoardMessage.Show({ ids: ids.slice(0, -1) })), Error).message,
       /Board's query "users" was still pruned after 100 rounds .* without limit/
     )
-    assert.strictEqual(updates(app.order).length, 101)
+    Assert.strictEquals(updates(app.order).length, 101)
   })
 })
 
@@ -1366,7 +1366,7 @@ describe("Keyed history restore", () => {
       yield* load
       root.send(Message.ShowAndGo({ ids: ["1"] }))
       yield* TestHost.settle
-      assert.deepStrictEqual(base.entries(), ["/", "/next"])
+      Assert.equals(base.entries(), ["/", "/next"])
       const home = written.filter((entry) => entry.url === "/")
       const left = home[home.length - 1]?.state as
         | {
@@ -1381,11 +1381,11 @@ describe("Keyed history restore", () => {
         }
         | undefined
       const saved = left?.["effect/ui"].snapshot["/Page"]
-      assert.deepStrictEqual(saved?.model, { ids: ["1"] })
-      assert.deepStrictEqual(saved?.queries.users.map((tuple) => tuple[0]), [
+      Assert.equals(saved?.model, { ids: ["1"] })
+      Assert.equals(saved?.queries.users.map((tuple) => tuple[0]), [
         "{\"id\":\"1\"}"
       ])
-      assert.strictEqual(root.text(), "1")
+      Assert.strictEquals(root.text(), "1")
     }).pipe(
       Effect.provide(
         Layer.merge(Router.make({ routes: PageRoute, history }), app.layer)
@@ -1472,7 +1472,7 @@ describe("Keyed history restore", () => {
             "click"
           )
           yield* TestHost.settle
-          assert.isTrue(root.text().includes("1=Boba~"))
+          Assert.isTrue(root.text().includes("1=Boba~"))
           Locator.fire(root.get(Locator.text("Home", { exact: true })), "click")
           yield* TestHost.settle
         })
@@ -1488,16 +1488,16 @@ describe("Keyed history restore", () => {
           const log = root.log()
           const mounted = log.findIndex((entry) => entry._tag === "Mounted" && entry.path === "/Shell/Board[board]")
           const restored = log[mounted] as MessageLog.Mounted
-          assert.isTrue(restored.adopted)
+          Assert.isTrue(restored.adopted)
           // Mounted holds the restored results.
-          assert.deepStrictEqual(heldIds(app.Board, restored.queries?.users), [
+          Assert.equals(heldIds(app.Board, restored.queries?.users), [
             "2"
           ])
           // Key 2 is seeded stale and shows while it refetches; key 1 starts from loading.
-          assert.isTrue(root.text().includes("a: 1=… 2=Bea…"))
+          Assert.isTrue(root.text().includes("a: 1=… 2=Bea…"))
           yield* load
-          assert.isTrue(root.text().includes("a: 1=Ann 2=Bea"))
-          assert.strictEqual(app.db.calls - calls, 2)
+          Assert.isTrue(root.text().includes("a: 1=Ann 2=Bea"))
+          Assert.strictEquals(app.db.calls - calls, 2)
         })
       )
     })

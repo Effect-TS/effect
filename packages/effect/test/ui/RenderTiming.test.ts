@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ConfigProvider, Deferred, Effect, Layer, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, type MessageLog, Query } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -98,7 +98,7 @@ describe("render timing", () => {
         // The fetch ends, and its result is written, in the clock's wake: before the flush when none ran.
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "1/1")
+        Assert.strictEquals(root.text(), "1/1")
       }).pipe(
         Effect.provide(GetName.layer),
         Effect.provide(TestHost.layer({ flush: "last" }))
@@ -144,7 +144,7 @@ describe("render timing", () => {
       yield* TestHost.settle
       Locator.fire(root.get(Locator.tag("button")), "click")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.fetches().map((fetch) => fetch.logKey), [
+      Assert.equals(root.fetches().map((fetch) => fetch.logKey), [
         "{\"n\":0}",
         "{\"n\":1}",
         "{\"n\":2}"
@@ -164,11 +164,11 @@ describe("render timing", () => {
       root.send(app.ParentMessage.make({ _tag: "Inc" }))
       Locator.fire(root.get(Locator.tag("button")), "click")
       // The parent rendered for the child's update. The child's own view waits.
-      assert.deepStrictEqual(app.views, ["parent 1"])
-      assert.strictEqual(root.text(), "0/-1")
+      Assert.equals(app.views, ["parent 1"])
+      Assert.strictEquals(root.text(), "0/-1")
       yield* TestHost.settle
-      assert.deepStrictEqual(app.views, ["parent 1", "child 1/1"])
-      assert.strictEqual(root.text(), "1/1")
+      Assert.equals(app.views, ["parent 1", "child 1/1"])
+      Assert.strictEquals(root.text(), "1/1")
     })))
 
   it.effect("a message to an instance with nothing dirty above it renders nothing early", () =>
@@ -180,9 +180,9 @@ describe("render timing", () => {
       Locator.fire(root.get(Locator.tag("button")), "click")
       root.send(app.ParentMessage.make({ _tag: "Inc" }))
       root.send(app.ParentMessage.make({ _tag: "Inc" }))
-      assert.deepStrictEqual(app.views, [])
+      Assert.equals(app.views, [])
       yield* TestHost.settle
-      assert.deepStrictEqual(app.views, ["parent 2", "child 2/0"])
+      Assert.equals(app.views, ["parent 2", "child 2/0"])
     })))
 })
 
@@ -200,9 +200,9 @@ describe("causedBy", () => {
       const root = yield* TestHost.mount(app.Parent, {})
       yield* TestHost.settle
       const log = root.log()
-      assert.strictEqual(log[0]!._tag, "SessionStarted")
-      assert.strictEqual(log[0]!.causedBy, undefined)
-      assert.deepStrictEqual(
+      Assert.strictEquals(log[0]!._tag, "SessionStarted")
+      Assert.strictEquals(log[0]!.causedBy, undefined)
+      Assert.equals(
         log.slice(1).map((entry) => entry.causedBy),
         log.slice(1).map(() => log[0]!.seq)
       )
@@ -218,8 +218,8 @@ describe("causedBy", () => {
       yield* TestHost.settle
       const log = root.log()
       const changed = log.filter((entry) => entry._tag === "PropsChanged")
-      assert.strictEqual(changed.length, 1)
-      assert.strictEqual(
+      Assert.strictEquals(changed.length, 1)
+      Assert.strictEquals(
         changed[0]!.causedBy,
         seqOf(log, "Update", "/Parent", 1).seq
       )
@@ -276,14 +276,14 @@ describe("causedBy", () => {
       yield* TestHost.settle
       const log = root.log()
       const updates = log.filter((entry) => entry._tag === "Update")
-      assert.deepStrictEqual(updates.map((entry) => entry.causedBy), [
+      Assert.equals(updates.map((entry) => entry.causedBy), [
         undefined,
         undefined,
         undefined
       ])
       const interrupted = log.filter((entry) => entry._tag === "CommandInterrupted")
-      assert.strictEqual(interrupted.length, 1)
-      assert.strictEqual(interrupted[0]!.causedBy, updates[2]!.seq)
+      Assert.strictEquals(interrupted.length, 1)
+      Assert.strictEquals(interrupted[0]!.causedBy, updates[2]!.seq)
     })))
 })
 
@@ -300,9 +300,9 @@ describe("TestHost.formatTimeline", () => {
       root.send(app.ParentMessage.make({ _tag: "Hide" }))
       Locator.fire(button, "click")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "gone")
+      Assert.strictEquals(root.text(), "gone")
       const first = root.log()[from]!.seq
-      assert.strictEqual(
+      Assert.strictEquals(
         TestHost.formatTimeline(root.log().slice(from)),
         [
           `#${first} /Parent Update Inc (dispatch)`,
@@ -320,7 +320,7 @@ describe("TestHost.formatTimeline", () => {
       const root = yield* TestHost.mount(app.Parent, {})
       yield* TestHost.settle
       const log = root.log()
-      assert.strictEqual(
+      Assert.strictEquals(
         TestHost.formatTimeline(log.slice(1, 3)),
         [
           `#${log[1]!.seq} /Parent Mounted (after #${log[0]!.seq})`,
@@ -361,7 +361,7 @@ describe("TestHost.layer flush", () => {
       count = 0
       Locator.fire(root.get(Locator.tag("button")), "click")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "2")
+      Assert.strictEquals(root.text(), "2")
       return count
     }).pipe(Effect.provide(host))
   }
@@ -372,27 +372,27 @@ describe("TestHost.layer flush", () => {
 
   it.effect("first renders before the scheduler's other tasks, and last after them", () =>
     Effect.gen(function*() {
-      assert.strictEqual(yield* views(TestHost.layer({ flush: "first" })), 2)
-      assert.strictEqual(yield* views(TestHost.layer({ flush: "last" })), 1)
+      Assert.strictEquals(yield* views(TestHost.layer({ flush: "first" })), 2)
+      Assert.strictEquals(yield* views(TestHost.layer({ flush: "last" })), 1)
     }))
 
   it.effect("a seed gives the same order every time", () =>
     Effect.gen(function*() {
       const host = TestHost.layer({ flush: { seed: 1 } })
-      assert.strictEqual(yield* views(host), yield* views(host))
+      Assert.strictEquals(yield* views(host), yield* views(host))
     }))
 
   it.effect("EFFECT_UI_TEST_FLUSH sets it when the option is unset", () =>
     Effect.gen(function*() {
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* views(TestHost.layer().pipe(Layer.provide(env("first")))),
         2
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* views(TestHost.layer().pipe(Layer.provide(env("last")))),
         1
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* views(
           TestHost.layer({ flush: "first" }).pipe(Layer.provide(env("last")))
         ),

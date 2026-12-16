@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Tracer } from "effect"
 import { HttpClient, HttpClientResponse, HttpTraceContext } from "effect/http"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, Query, UiSchema } from "effect/ui"
 import { Story, TestHost } from "effect/ui/testing"
 
@@ -103,16 +103,16 @@ describe("tracing", () => {
         yield* TestHost.settle
         const watched = spans.length
         const app = spans[0]
-        assert.deepStrictEqual(
+        Assert.equals(
           spans.filter((span) => Option.isNone(span.parent)).map((span) => span.name),
           ["app", "shop/GetCart", "shop/GetStock"]
         )
         root.send(Message.Check())
         yield* TestHost.settle
         const preflight = spans[watched]
-        assert.strictEqual(preflight.name, "shop/Preflight")
+        Assert.strictEquals(preflight.name, "shop/Preflight")
         // Nothing stays open while the dialog waits.
-        assert.isTrue(
+        Assert.isTrue(
           spans.every((span) => span === app || span.status._tag === "Ended")
         )
         yield* TestClock.adjust("1 minute")
@@ -130,7 +130,7 @@ describe("tracing", () => {
             onSome: (parent) => byId.get(parent.spanId)?.name
           })
         const flow = spans.slice(watched, settled)
-        assert.deepStrictEqual(
+        Assert.equals(
           flow.map((span) => [span.name, parentName(span)]),
           [
             ["shop/Preflight", undefined],
@@ -147,17 +147,17 @@ describe("tracing", () => {
             ["db /stock", "GET"]
           ]
         )
-        assert.isTrue(flow.every((span) => span.traceId === preflight.traceId))
+        Assert.isTrue(flow.every((span) => span.traceId === preflight.traceId))
         const unrelated = spans[settled]
-        assert.notStrictEqual(unrelated.traceId, preflight.traceId)
+        Assert.notStrictEquals(unrelated.traceId, preflight.traceId)
 
         // The idle gap is between the runs, not inside either.
         const release = flow[3]
         const ended = (span: Tracer.Span) => span.status._tag === "Ended" ? span.status.endTime : -1n
         const minute = 60_000_000_000n
-        assert.isTrue(ended(preflight) - preflight.status.startTime < minute)
-        assert.isTrue(ended(release) - release.status.startTime < minute)
-        assert.isTrue(release.status.startTime - ended(preflight) >= minute)
+        Assert.isTrue(ended(preflight) - preflight.status.startTime < minute)
+        Assert.isTrue(ended(release) - release.status.startTime < minute)
+        Assert.isTrue(release.status.startTime - ended(preflight) >= minute)
 
         // The log tells DevTools the same tree.
         const logged = root.log().flatMap((entry) =>
@@ -167,7 +167,7 @@ describe("tracing", () => {
             ? [[entry.query, entry.traceId, entry.parentSpanId]]
             : []
         )
-        assert.deepStrictEqual(logged, [
+        Assert.equals(logged, [
           ["shop/Preflight", preflight.traceId, undefined],
           ["shop/Release", preflight.traceId, preflight.spanId],
           ["shop/GetCart", preflight.traceId, release.spanId],
@@ -214,10 +214,10 @@ describe("tracing", () => {
     const span = first.current.model.confirming!
     const checked = first.resolve(Preflight, undefined)
     const other = checked.current.model.confirming!
-    assert.notStrictEqual(other.traceId, span.traceId)
-    assert.notStrictEqual(other.spanId, span.spanId)
+    Assert.notStrictEquals(other.traceId, span.traceId)
+    Assert.notStrictEquals(other.spanId, span.spanId)
     const confirmed = checked.send(Message.Confirm())
-    assert.deepStrictEqual(
+    Assert.equals(
       confirmed.current.pending.map(({ command }) => command.parentSpan),
       [other]
     )
@@ -229,7 +229,7 @@ describe("tracing", () => {
       const span = yield* Preflight.make().pipe(
         Command.map((_, span) => span)
       ).effect
-      assert.isUndefined(
+      Assert.isUndefined(
         Release.make().pipe(Command.withParentSpan(span)).parentSpan
       )
     }).pipe(

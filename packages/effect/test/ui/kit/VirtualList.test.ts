@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { VirtualList, VirtualListEvents, type VirtualListProps } from "effect/ui/kit"
@@ -96,35 +97,35 @@ describe("VirtualList", () => {
       )
       scene.expectMount(tracked(scene))
 
-      assert.deepStrictEqual(indices(scene), span(0, 3))
-      assert.strictEqual(latest.count, 1000)
-      assert.strictEqual(latest.atEnd, false)
-      assert.strictEqual(scene.get(listLoc).attrs?.role, "list")
-      assert.strictEqual(
+      Assert.equals(indices(scene), span(0, 3))
+      Assert.strictEquals(latest.count, 1000)
+      Assert.strictEquals(latest.atEnd, false)
+      Assert.strictEquals(scene.get(listLoc).attrs?.role, "list")
+      Assert.strictEquals(
         scene.get(listLoc).attrs?.style,
         "color:red;padding-block-start:0px;padding-block-end:19920px;overflow-anchor:none"
       )
       const viewportId = scene.get(Locator.attr("class", "viewport")).attrs
         ?.["data-virtual-list-viewport"]
-      assert.isString(viewportId)
-      assert.notStrictEqual(viewportId, "wrong")
-      assert.strictEqual(
+      Assert.isString(viewportId)
+      Assert.notStrictEquals(viewportId, "wrong")
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "viewport")).attrs?.tabindex,
         "-1"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "viewport")).attrs?.style,
         "overflow-anchor:none"
       )
       const first = scene.all(itemLoc)[0]!
-      assert.strictEqual(first.attrs?.role, "listitem")
-      assert.strictEqual(first.attrs?.["aria-posinset"], "1")
-      assert.strictEqual(first.attrs?.["aria-setsize"], "1000")
-      assert.strictEqual(first.attrs?.["data-index"], "0")
-      assert.strictEqual(first.attrs?.["data-key"], undefined)
-      assert.strictEqual(first.attrs?.["data-virtual-list-item"], viewportId)
+      Assert.strictEquals(first.attrs?.role, "listitem")
+      Assert.strictEquals(first.attrs?.["aria-posinset"], "1")
+      Assert.strictEquals(first.attrs?.["aria-setsize"], "1000")
+      Assert.strictEquals(first.attrs?.["data-index"], "0")
+      Assert.strictEquals(first.attrs?.["data-key"], undefined)
+      Assert.strictEquals(first.attrs?.["data-virtual-list-item"], viewportId)
       scene.props({ ...base, keys: ["row-0"] })
-      assert.strictEqual(scene.all(itemLoc)[0]!.attrs?.["data-key"], "row-0")
+      Assert.strictEquals(scene.all(itemLoc)[0]!.attrs?.["data-key"], "row-0")
     }))
 
   it.effect("keeps a role the consumer sets", () =>
@@ -146,8 +147,8 @@ describe("VirtualList", () => {
         }
       )
       scene.expectMount(tracked(scene))
-      assert.strictEqual(scene.get(listLoc).attrs?.role, "feed")
-      assert.strictEqual(scene.get(itemLoc).attrs?.role, "article")
+      Assert.strictEquals(scene.get(listLoc).attrs?.role, "feed")
+      Assert.strictEquals(scene.get(itemLoc).attrs?.role, "article")
     }))
 
   it.effect("gives a role=\"row\" item a row index in place of a set position", () =>
@@ -174,10 +175,10 @@ describe("VirtualList", () => {
       )
       scene.expectMount(tracked(scene))
       const row = scene.get(itemLoc).attrs
-      assert.strictEqual(row?.["aria-rowindex"], "2")
-      assert.strictEqual(row?.["aria-posinset"], undefined)
-      assert.strictEqual(row?.["aria-setsize"], undefined)
-      assert.strictEqual(
+      Assert.strictEquals(row?.["aria-rowindex"], "2")
+      Assert.strictEquals(row?.["aria-posinset"], undefined)
+      Assert.strictEquals(row?.["aria-setsize"], undefined)
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "grid")).attrs?.["aria-rowcount"],
         "1001"
       )
@@ -188,19 +189,19 @@ describe("VirtualList", () => {
       const scene = yield* Scene.make(VirtualList, base, makeStandIn())
 
       scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
-      assert.deepStrictEqual(indices(scene), span(0, 7))
+      Assert.equals(indices(scene), span(0, 7))
 
       scene.mounted(tracked(scene), moved(1000)).emitted(
         scrolled(50, 54, { offset: 1000 })
       )
-      assert.deepStrictEqual(indices(scene), span(47, 57))
-      assert.strictEqual(
+      Assert.equals(indices(scene), span(47, 57))
+      Assert.strictEquals(
         scene.get(listLoc).attrs?.style,
         "color:red;padding-block-start:940px;padding-block-end:18840px;overflow-anchor:none"
       )
 
       scene.mounted(tracked(scene), moved(1010, 90))
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       // The host's anchor holds through a scroll event that doesn't move.
       const anchor = { index: 51, key: null, offset: 7 }
@@ -222,22 +223,22 @@ describe("VirtualList", () => {
       scene.mounted(tracked(scene), moved(1000)).emitted(
         scrolled(50, 54, { offset: 1000 })
       )
-      assert.deepStrictEqual(indices(scene), span(50, 54))
+      Assert.equals(indices(scene), span(50, 54))
 
       scene.mounted(tracked(scene), moved(960)).emitted(
         scrolled(48, 52, { offset: 960 })
       )
-      assert.deepStrictEqual(indices(scene), span(46, 52))
+      Assert.equals(indices(scene), span(46, 52))
 
       scene.mounted(tracked(scene), moved(1060)).emitted(
         scrolled(53, 57, { offset: 1060 })
       )
-      assert.deepStrictEqual(indices(scene), span(53, 62))
+      Assert.equals(indices(scene), span(53, 62))
 
       scene.mounted(tracked(scene), moved(5000)).emitted(
         scrolled(250, 254, { offset: 5000 })
       )
-      assert.deepStrictEqual(indices(scene), span(250, 254))
+      Assert.equals(indices(scene), span(250, 254))
     }))
 
   it.effect("keeps measured sizes and estimates the rest from their average", () =>
@@ -262,8 +263,8 @@ describe("VirtualList", () => {
           }))
         })
       ).emitted(scrolled(0, 2))
-      assert.deepStrictEqual(indices(scene), span(0, 2))
-      assert.include(
+      Assert.equals(indices(scene), span(0, 2))
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-end:39880px"
       )
@@ -293,7 +294,7 @@ describe("VirtualList", () => {
         })
       )
         .emitted(scrolled(0, 14))
-      assert.deepStrictEqual(indices(scene), span(0, 14))
+      Assert.equals(indices(scene), span(0, 14))
 
       scene.mounted(
         tracked(scene),
@@ -304,16 +305,16 @@ describe("VirtualList", () => {
         })
       )
         .emitted(scrolled(0, 11))
-      assert.deepStrictEqual(indices(scene), span(0, 11))
-      assert.include(
+      Assert.equals(indices(scene), span(0, 11))
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-end:9900px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.attr("data-index", "0")).attrs?.style,
         "box-sizing:border-box;block-size:20px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.attr("data-index", "1")).attrs?.style,
         "box-sizing:border-box;block-size:20px"
       )
@@ -333,24 +334,24 @@ describe("VirtualList", () => {
       scene.mounted(tracked(scene), moved(19910, 90, { atEnd: true })).emitted(
         scrolled(995, 999, { atEnd: true, offset: 19910, height: 90 })
       )
-      assert.strictEqual(latest.atEnd, true)
-      assert.deepStrictEqual(indices(scene), span(995, 999))
+      Assert.strictEquals(latest.atEnd, true)
+      Assert.equals(indices(scene), span(995, 999))
       scene.mounted(tracked(scene), moved(19909.5, 90, { atEnd: true }))
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.mounted(tracked(scene), moved(19900, 90)).emitted(
         scrolled(995, 999, { offset: 19900, height: 90 })
       )
-      assert.strictEqual(latest.atEnd, false)
+      Assert.strictEquals(latest.atEnd, false)
 
       scene.mounted(tracked(scene), moved(0, 90)).emitted(
         scrolled(0, 4, { height: 90 })
       )
-      assert.strictEqual(latest.atStart, true)
+      Assert.strictEquals(latest.atStart, true)
       scene.mounted(tracked(scene), moved(2, 90, { atStart: false })).emitted(
         scrolled(0, 4, { atStart: false, offset: 2, height: 90 })
       )
-      assert.strictEqual(latest.atStart, false)
-      assert.deepStrictEqual(indices(scene), span(0, 4))
+      Assert.strictEquals(latest.atStart, false)
+      Assert.equals(indices(scene), span(0, 4))
     }))
 
   it.effect("places a short list at the end of its viewport", () =>
@@ -361,7 +362,7 @@ describe("VirtualList", () => {
         contentAlignment: "end"
       }, makeStandIn())
       scene.mounted(tracked(scene), moved(0, 100)).emitted(scrolled(0, 1))
-      assert.include(
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-start:60px"
       )
@@ -378,7 +379,7 @@ describe("VirtualList", () => {
       scene.mounted(tracked(scene), moved(60, 60)).emitted(
         scrolled(1, 3, { offset: 60, height: 60, firstOffset: 10 })
       )
-      assert.include(
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-start:50px;padding-block-end:40px"
       )
@@ -392,13 +393,13 @@ describe("VirtualList", () => {
         firstPosition: 201
       }, makeStandIn())
       scene.expectMount(tracked(scene))
-      assert.strictEqual(scene.all(itemLoc)[0]!.attrs?.["aria-posinset"], "201")
-      assert.strictEqual(
+      Assert.strictEquals(scene.all(itemLoc)[0]!.attrs?.["aria-posinset"], "201")
+      Assert.strictEquals(
         scene.all(itemLoc)[0]!.attrs?.["aria-setsize"],
         "10000"
       )
       scene.props({ ...base, setSize: -1 })
-      assert.strictEqual(scene.all(itemLoc)[0]!.attrs?.["aria-setsize"], "-1")
+      Assert.strictEquals(scene.all(itemLoc)[0]!.attrs?.["aria-setsize"], "-1")
     }))
 
   it.effect("writes the size of each item it doesn't measure", () =>
@@ -410,7 +411,7 @@ describe("VirtualList", () => {
         measure: false
       }, makeStandIn())
       scene.expectMount(tracked(scene))
-      assert.deepStrictEqual(
+      Assert.equals(
         scene.all(itemLoc).map((node) => node.attrs?.style),
         [
           "box-sizing:border-box;block-size:40px",
@@ -428,12 +429,12 @@ describe("VirtualList", () => {
         makeStandIn()
       )
       scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 4))
-      assert.include(
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-start:400px"
       )
       scene.props(base)
-      assert.include(
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-start:0px"
       )
@@ -449,12 +450,12 @@ describe("VirtualList", () => {
       scene.mounted(tracked(scene), moved(1000)).emitted(
         scrolled(50, 54, { offset: 1000 })
       )
-      assert.deepStrictEqual(indices(scene), [40, ...span(47, 57)])
-      assert.include(
+      Assert.equals(indices(scene), [40, ...span(47, 57)])
+      Assert.includes(
         scene.get(listLoc).attrs?.style ?? "",
         "padding-block-start:800px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.all(itemLoc)[1]!.attrs?.style,
         "margin-block-start:120px"
       )
@@ -486,17 +487,17 @@ describe("VirtualList", () => {
         (scene.get(listLoc).children ?? []).map((
           node
         ) => [node.attrs?.style ?? "", node.attrs?.["aria-rowindex"]])
-      assert.deepStrictEqual(rows(), [["", "2"], ["height:19980px", undefined]])
+      Assert.equals(rows(), [["", "2"], ["height:19980px", undefined]])
       scene.mounted(tracked(scene), moved(1000)).emitted(
         scrolled(50, 54, { offset: 1000 })
       )
-      assert.deepStrictEqual(rows(), [
+      Assert.equals(rows(), [
         ["height:1000px", undefined],
         ...span(50, 54).map((index) => ["", String(index + 2)]),
         ["height:18900px", undefined]
       ])
-      assert.strictEqual(scene.get(listLoc).attrs?.role, undefined)
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(listLoc).attrs?.role, undefined)
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "table")).attrs?.["aria-rowcount"],
         "1001"
       )
@@ -509,18 +510,18 @@ describe("VirtualList", () => {
         { ...base, layout: "absolute", overscan: 0, initialCount: 2 },
         makeStandIn()
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.all(itemLoc)[1]!.attrs?.style,
         "position:absolute;inset-inline:0;top:0;transform:translateY(20px)"
       )
       scene.mounted(tracked(scene), moved(1000)).emitted(
         scrolled(50, 54, { offset: 1000 })
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(listLoc).attrs?.style,
         "color:red;position:relative;padding-block-start:0px;padding-block-end:20000px;overflow-anchor:none"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.all(itemLoc)[0]!.attrs?.style,
         "position:absolute;inset-inline:0;top:0;transform:translateY(1000px)"
       )
@@ -549,13 +550,13 @@ describe("VirtualList", () => {
         .emitted(
           scrolled(50, 55, { offset: 1005, length: 20000, scrolling: true })
         )
-      assert.strictEqual(latest.scrolling, true)
+      Assert.strictEquals(latest.scrolling, true)
       quiet.mounted(tracked(quiet), at(1010, true))
-      assert.deepStrictEqual(quiet.current.emitted, [])
+      Assert.equals(quiet.current.emitted, [])
       quiet.mounted(tracked(quiet), at(1015, false)).emitted(
         scrolled(50, 55, { offset: 1015, length: 20000 })
       )
-      assert.strictEqual(latest.scrolling, false)
+      Assert.strictEquals(latest.scrolling, false)
 
       const scene = yield* Scene.make(VirtualList, {
         ...base,
@@ -572,7 +573,7 @@ describe("VirtualList", () => {
         scrolled(50, 55, { offset: 1010, length: 20000, scrolling: true })
       )
       scene.mounted(tracked(scene), at(1010, true))
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it.effect("has one item per key, whatever the count", () =>
@@ -585,10 +586,10 @@ describe("VirtualList", () => {
         makeStandIn((p) => (latest = p))
       )
       scene.mounted(tracked(scene), moved(0)).emitted(scrolled(0, 2))
-      assert.deepStrictEqual(indices(scene), [0, 1, 2])
+      Assert.equals(indices(scene), [0, 1, 2])
       scene.props({ keys, itemSize: 20, count: 1000 })
-      assert.deepStrictEqual(indices(scene), [0, 1, 2])
-      assert.strictEqual(latest.count, 3)
+      Assert.equals(indices(scene), [0, 1, 2])
+      Assert.strictEquals(latest.count, 3)
     }))
 
   it.effect("drops what it measured when the dataset changes", () =>
@@ -611,7 +612,7 @@ describe("VirtualList", () => {
         })
       ).emitted(scrolled(0, 2))
       scene.props({ ...props, dataset: "b" })
-      assert.deepStrictEqual(indices(scene), span(0, 4))
+      Assert.equals(indices(scene), span(0, 4))
       scene.mounted(
         tracked(scene),
         sent("MeasuredItems", {
@@ -626,9 +627,9 @@ describe("VirtualList", () => {
           }))
         })
       )
-      assert.deepStrictEqual(indices(scene), span(0, 2))
+      Assert.equals(indices(scene), span(0, 2))
       scene.props({ ...base, overscan: 0 })
-      assert.deepStrictEqual(indices(scene), span(0, 4))
+      Assert.equals(indices(scene), span(0, 4))
     }))
 
   it.effect("rejects tags the parts don't take", () =>
@@ -647,7 +648,7 @@ describe("VirtualList", () => {
         const exit = yield* Effect.exit(
           Scene.make(VirtualList, base, { elements: Html, view: render })
         )
-        assert.strictEqual(exit._tag, "Failure")
+        Assert.strictEquals(exit._tag, "Failure")
       }
     }))
 })

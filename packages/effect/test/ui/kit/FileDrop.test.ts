@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, Layer, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, UiSchema, View } from "effect/ui"
 import { Html, HtmlFiles } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay, HtmlScene, TestFiles } from "effect/ui/html/testing"
@@ -31,36 +32,36 @@ describe("FileDrop", () => {
       const scene = yield* HtmlScene.make(FileDrop, {}, standIn)
 
       scene.fire(zone, "dragenter")
-      assert.strictEqual(scene.get(zone).attrs?.["data-drag-over"], "")
+      Assert.strictEquals(scene.get(zone).attrs?.["data-drag-over"], "")
       scene.expect(Locator.text("Release to drop")).toExist()
 
       scene.fire(zone, "dragleave")
-      assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
+      Assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
       scene.expect(Locator.text("Drop files")).toExist()
 
       scene.fire(zone, "dragenter")
         .drop(zone, { files: [photo] })
         .emitted({ _tag: "Picked", files: [photo] })
-      assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
+      Assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
 
       scene.fire(zone, "dragenter")
         .props({ disabled: true })
-      assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
-      assert.strictEqual(scene.get(zone).attrs?.["data-disabled"], "")
-      assert.strictEqual(scene.get(trigger).attrs?.["data-disabled"], "")
+      Assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
+      Assert.strictEquals(scene.get(zone).attrs?.["data-disabled"], "")
+      Assert.strictEquals(scene.get(trigger).attrs?.["data-disabled"], "")
       scene.expect(trigger).toBeDisabled()
 
       scene.drop(zone, { files: [photo] })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.fire(zone, "dragleave")
         .props({ disabled: false })
-      assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
+      Assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
 
       scene.props({ disabled: true })
         .fire(zone, "dragenter")
         .props({ disabled: false })
-      assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
+      Assert.isUndefined(scene.get(zone).attrs?.["data-drag-over"])
     }))
 
   it.effect("classifies dropped files by multiple, accept and maxSize, emitting Picked before Rejected", () =>
@@ -132,11 +133,11 @@ describe("FileDrop", () => {
           HtmlFiles.Pick.make({ accept: ["image/*"], multiple: true })
         )
         .resolve(HtmlFiles.Pick, { opened: true, files: [] })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.click(trigger)
         .resolve(HtmlFiles.Pick, { opened: false, files: [png] })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.click(trigger)
         .resolve(HtmlFiles.Pick, { opened: true, files: [png, pdf] })
@@ -151,17 +152,14 @@ describe("FileDrop", () => {
       model: { dragOver: false },
       props: {}
     })
-    assert.strictEqual(View.build(parts.root(h.section), []).tag, "section")
-    assert.strictEqual(
+    Assert.strictEquals(View.build(parts.root(h.section), []).tag, "section")
+    Assert.strictEquals(
       View.build(parts.root(parts.trigger(h.button)), []).tag,
       "button"
     )
-    assert.throws(
-      () => parts.trigger(h.div as any),
-      /a part for <button> was given <div>/
-    )
+    Assert.match(Assert.throws(() => parts.trigger(h.div as any), Error).message, /a part for <button> was given <div>/)
 
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(
         parts.root(
           h.div.class("dropzone").attrs({
@@ -174,7 +172,7 @@ describe("FileDrop", () => {
       ).attrs,
       { class: "dropzone", "aria-label": "Attachments" }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(
         parts.trigger(
           h.button.class("pick").attrs({
@@ -256,14 +254,14 @@ describe("FileDrop", () => {
       yield* play.expect(Locator.attr("data-testid", "names")).toHaveText(
         "a.png"
       )
-      assert.strictEqual(play.root.get(control).attrs?.["aria-invalid"], "true")
+      Assert.strictEquals(play.root.get(control).attrs?.["aria-invalid"], "true")
 
       yield* play.click(control)
       yield* TestFiles.choose([file("b.png", "image/png")])
       yield* play.expect(Locator.attr("data-testid", "names")).toHaveText(
         "a.png,b.png"
       )
-      assert.isUndefined(play.root.get(control).attrs?.["aria-invalid"])
+      Assert.isUndefined(play.root.get(control).attrs?.["aria-invalid"])
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestFiles.layer)),
       Effect.scoped

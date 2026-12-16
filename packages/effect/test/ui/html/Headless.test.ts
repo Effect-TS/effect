@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { HtmlLocator, ssr } from "effect/ui/html/testing"
@@ -344,11 +345,11 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
         )
       const output = () => app.querySelector("output")!.textContent
       yield* press("Bare", "a")
-      assert.strictEqual(output(), "container a | ")
+      Assert.strictEquals(output(), "container a | ")
       yield* press("Shadowing", "b")
-      assert.strictEqual(output(), "container a | ")
+      Assert.strictEquals(output(), "container a | ")
       yield* press("Composed", "c")
-      assert.strictEqual(output(), "container a, focused c | consumer c")
+      Assert.strictEquals(output(), "container a, focused c | consumer c")
     }).pipe(Effect.scoped))
 
   it.effect("the Dialog opens as a modal, and cancelling it closes it and tells the consumer", () =>
@@ -357,17 +358,17 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const root = yield* BrowserHost.mountEffect(Confirm, {}, app)
       yield* tick
       const dialog = app.querySelector("dialog")!
-      assert.strictEqual(
+      Assert.strictEquals(
         dialog.getAttribute("aria-labelledby"),
         app.querySelector("h2")!.id
       )
       HtmlLocator.click(app.querySelector("button")!)
       yield* tick
-      assert.isTrue(dialog.open)
+      Assert.isTrue(dialog.open)
       dialog.dispatchEvent(new Event("cancel", { cancelable: true }))
       yield* tick
-      assert.isFalse(dialog.open)
-      assert.strictEqual(root.model(), 1)
+      Assert.isFalse(dialog.open)
+      Assert.strictEquals(root.model(), 1)
     }).pipe(Effect.scoped))
 
   it.effect("ssr() adopts a headless child, and defers one whose closure threw on the server", () =>
@@ -417,15 +418,15 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
         })
       // ssr() fails if the client rebuilds a node the server rendered outside a deferred instance.
       const result = yield* ssr(failing, {})
-      assert.deepStrictEqual(result.state["~deferred"], ["/Shell/Menu[flaky]"])
-      assert.include(result.html, "menu down")
-      assert.include(result.adopted, "/Shell/Menu[ok]")
-      assert.notInclude(result.adopted, "/Shell/Menu[flaky]")
+      Assert.equals(result.state["~deferred"], ["/Shell/Menu[flaky]"])
+      Assert.includes(result.html, "menu down")
+      Assert.contains(result.adopted, "/Shell/Menu[ok]")
+      Assert.notContains(result.adopted, "/Shell/Menu[flaky]")
       const trigger = result.container.querySelector("button")!
       const popup = result.container.querySelector("[role=menu]")!
-      assert.strictEqual(trigger.getAttribute("aria-controls"), popup.id)
-      assert.include(result.html, `id="${popup.id}"`)
-      assert.strictEqual(
+      Assert.strictEquals(trigger.getAttribute("aria-controls"), popup.id)
+      Assert.includes(result.html, `id="${popup.id}"`)
+      Assert.strictEquals(
         result.container.querySelectorAll("button")[1]!.textContent,
         "More"
       )
@@ -443,10 +444,10 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const event = new MouseEvent("click", { bubbles: true, cancelable: true })
       copy.dispatchEvent(event)
       yield* tick
-      assert.deepStrictEqual(root.model(), ["picked c", "closed", "clicked c"])
+      Assert.equals(root.model(), ["picked c", "closed", "clicked c"])
       // Only the Dialog's layer asked for it, and its handler returned a message.
-      assert.isTrue(event.defaultPrevented)
-      assert.strictEqual(
+      Assert.isTrue(event.defaultPrevented)
+      Assert.strictEquals(
         app.querySelector("output")!.textContent,
         "picked c, closed, clicked c"
       )
@@ -461,14 +462,14 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const settle = Effect.andThen(Effect.sync(stub.run), tick)
       const trigger = app.querySelector("button")!
       const input = app.querySelector("input")!
-      assert.strictEqual(trigger.getAttribute("class"), "btn")
-      assert.strictEqual(trigger.getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(trigger.getAttribute("class"), "btn")
+      Assert.strictEquals(trigger.getAttribute("aria-expanded"), "false")
 
       HtmlLocator.click(trigger)
       yield* tick
       yield* settle
-      assert.strictEqual(trigger.getAttribute("aria-expanded"), "true")
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(trigger.getAttribute("aria-expanded"), "true")
+      Assert.strictEquals(document.activeElement, input)
 
       input.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -479,13 +480,13 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       )
       yield* tick
       yield* settle
-      assert.strictEqual(trigger.getAttribute("aria-expanded"), "false")
-      assert.strictEqual(document.activeElement, trigger)
+      Assert.strictEquals(trigger.getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(document.activeElement, trigger)
 
       root.send(ToolbarMessage.Focus())
       yield* tick
-      assert.deepStrictEqual(root.model(), ["focused true"])
-      assert.strictEqual(document.activeElement, input)
+      Assert.equals(root.model(), ["focused true"])
+      Assert.strictEquals(document.activeElement, input)
     }).pipe(Effect.scoped))
 
   it.effect("a part's mount runs while the part is applied to an element that stays", () =>
@@ -495,22 +496,22 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const root = yield* BrowserHost.mountEffect(Tip, {}, app)
       yield* tick
       const button = app.querySelector("button")!
-      assert.deepStrictEqual(mounts, ["start target"])
+      Assert.equals(mounts, ["start target"])
       // The mount's message went to Anchor, whose part it is.
-      assert.strictEqual(app.querySelector("output")!.textContent, "1")
-      assert.isTrue(button.hasAttribute("data-anchored"))
+      Assert.strictEquals(app.querySelector("output")!.textContent, "1")
+      Assert.isTrue(button.hasAttribute("data-anchored"))
 
       root.send("toggle")
       yield* tick
-      assert.strictEqual(app.querySelector("button"), button)
-      assert.isFalse(button.hasAttribute("data-anchored"))
-      assert.deepStrictEqual(mounts, ["start target", "stop"])
+      Assert.strictEquals(app.querySelector("button"), button)
+      Assert.isFalse(button.hasAttribute("data-anchored"))
+      Assert.equals(mounts, ["start target", "stop"])
 
       root.send("toggle")
       yield* tick
-      assert.strictEqual(app.querySelector("button"), button)
-      assert.deepStrictEqual(mounts, ["start target", "stop", "start target"])
-      assert.strictEqual(app.querySelector("output")!.textContent, "2")
+      Assert.strictEquals(app.querySelector("button"), button)
+      Assert.equals(mounts, ["start target", "stop", "start target"])
+      Assert.strictEquals(app.querySelector("output")!.textContent, "2")
     }).pipe(Effect.scoped))
 
   it.effect("dropping an element's own mount stops it while a part's mount stays", () =>
@@ -519,25 +520,25 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const app = yield* container
       const root = yield* BrowserHost.mountEffect(Mixed, {}, app)
       yield* tick
-      assert.deepStrictEqual(mounts.splice(0), ["own start"])
+      Assert.equals(mounts.splice(0), ["own start"])
 
       // A plain own mount gives way to a part's mount alone.
       root.send("next")
       yield* tick
-      assert.deepStrictEqual(mounts.splice(0), ["own stop", "start target"])
+      Assert.equals(mounts.splice(0), ["own stop", "start target"])
 
       root.send("next")
       yield* tick
-      assert.deepStrictEqual(mounts.splice(0), ["own start"])
+      Assert.equals(mounts.splice(0), ["own start"])
 
       // Both mounts, then only the part's.
       root.send("next")
       yield* tick
-      assert.deepStrictEqual(mounts.splice(0), ["own stop"])
+      Assert.equals(mounts.splice(0), ["own stop"])
 
       root.send("next")
       yield* tick
-      assert.deepStrictEqual(mounts, ["stop"])
+      Assert.equals(mounts, ["stop"])
     }).pipe(Effect.scoped))
 
   it.effect("a server render is adopted, ids match, and a headless child that failed is built fresh", () =>
@@ -545,8 +546,8 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       flaky.throws = true
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
       flaky.throws = false
-      assert.deepStrictEqual(rendered.state["~deferred"], ["/Page/Menu[flaky]"])
-      assert.include(rendered.html, "menu down")
+      Assert.equals(rendered.state["~deferred"], ["/Page/Menu[flaky]"])
+      Assert.includes(rendered.html, "menu down")
 
       const app = yield* container
       app.innerHTML = rendered.html
@@ -558,7 +559,7 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
         popup.id,
         ...rows.map((row) => row.id)
       ]
-      assert.strictEqual(serverIds[0], serverIds[1])
+      Assert.strictEquals(serverIds[0], serverIds[1])
 
       const stub = yield* popoverStub
       const root = yield* HtmlHydrate.hydrateEffect(
@@ -570,10 +571,10 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       yield* root.adopted
       yield* tick
       // Adopted: the same nodes, with the ids the server wrote.
-      assert.strictEqual(app.querySelector("button"), trigger)
-      assert.strictEqual(app.querySelector("[role=menu]"), popup)
-      assert.deepStrictEqual(Array.from(app.querySelectorAll("li")), rows)
-      assert.deepStrictEqual(
+      Assert.strictEquals(app.querySelector("button"), trigger)
+      Assert.strictEquals(app.querySelector("[role=menu]"), popup)
+      Assert.equals(Array.from(app.querySelectorAll("li")), rows)
+      Assert.equals(
         [
           trigger.getAttribute("aria-controls"),
           popup.id,
@@ -584,11 +585,11 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       // And live: the part's handler reaches the Menu.
       HtmlLocator.click(trigger)
       yield* tick
-      assert.strictEqual(trigger.getAttribute("aria-expanded"), "true")
-      assert.isTrue(stub.showing.has(popup))
+      Assert.strictEquals(trigger.getAttribute("aria-expanded"), "true")
+      Assert.isTrue(stub.showing.has(popup))
       // The one that failed on the server was deferred, and the client built it.
-      assert.notInclude(app.textContent, "menu down")
-      assert.strictEqual(app.querySelectorAll("button")[1]!.textContent, "More")
+      Assert.notIncludes(app.textContent, "menu down")
+      Assert.strictEquals(app.querySelectorAll("button")[1]!.textContent, "More")
     }).pipe(Effect.scoped))
 
   it.effect("a layer's preventDefault false leaves another layer's prevention in place", () =>
@@ -628,7 +629,7 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(App, {}, app)
       const event = new MouseEvent("click", { bubbles: true, cancelable: true })
       app.querySelector("button")!.dispatchEvent(event)
-      assert.isTrue(event.defaultPrevented)
+      Assert.isTrue(event.defaultPrevented)
     }).pipe(Effect.scoped))
 
   it.effect("the author's own preventDefault holds on an element a part decorated", () =>
@@ -666,7 +667,7 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(App, {}, app)
       const event = new MouseEvent("click", { bubbles: true, cancelable: true })
       app.querySelector("button")!.dispatchEvent(event)
-      assert.isTrue(event.defaultPrevented)
+      Assert.isTrue(event.defaultPrevented)
     }).pipe(Effect.scoped))
 
   it.effect("synchronous focusout during removal of a headless part does not throw or invoke the closed owner", () =>
@@ -709,7 +710,7 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       const button = main.querySelector("button")!
       const focusout = () => button.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
       focusout()
-      assert.strictEqual(calls, 1)
+      Assert.strictEquals(calls, 1)
       let thrown: unknown
       const removeChild = main.removeChild.bind(main)
       main.removeChild = ((child: Node) => {
@@ -722,8 +723,8 @@ describe("headless components on BrowserHost", { concurrent: false }, () => {
       }) as typeof main.removeChild
       root.send("hide")
       yield* tick
-      assert.isUndefined(thrown)
-      assert.strictEqual(calls, 1)
-      assert.strictEqual(main.textContent, "gone")
+      Assert.isUndefined(thrown)
+      Assert.strictEquals(calls, 1)
+      Assert.strictEquals(main.textContent, "gone")
     }).pipe(Effect.scoped))
 })

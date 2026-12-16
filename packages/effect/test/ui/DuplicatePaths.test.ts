@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Component, type MessageLog, UiSchema } from "effect/ui"
 import { Locator, Scene, TestHost } from "effect/ui/testing"
 
@@ -68,7 +69,7 @@ const makePage = (layout: "siblings" | "nested") => {
 
 const failure = (log: ReadonlyArray<MessageLog.Entry>) => {
   const failed = log.filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-  assert.strictEqual(failed.length, 1)
+  Assert.strictEquals(failed.length, 1)
   return failed[0]
 }
 
@@ -80,16 +81,16 @@ describe("duplicate child paths", () => {
           keys: ["a", "b", "a"]
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "failed")
+        Assert.strictEquals(root.text(), "failed")
         const failed = failure(root.log())
-        assert.strictEqual(failed.path, "/Page/List[l]")
-        assert.strictEqual(failed.in, "view")
-        assert.include(
+        Assert.strictEquals(failed.path, "/Page/List[l]")
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Page/List[l] renders two children at Row[a]"
         )
         // No row of the failed list stays mounted.
-        assert.deepStrictEqual(
+        Assert.equals(
           root.log().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path),
           ["/Page", "/Page/List[l]"]
         )
@@ -103,14 +104,14 @@ describe("duplicate child paths", () => {
           fallback: (_, h) => h.text("crashed")
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "ab")
+        Assert.strictEquals(root.text(), "ab")
         root.send(ListMessage.Set({ keys: ["a", "b", "b"] }))
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
-        assert.strictEqual(root.text(), "crashed")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
+        Assert.strictEquals(root.text(), "crashed")
         const failed = failure(root.log())
-        assert.strictEqual(failed.in, "view")
-        assert.include(
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/List renders two children at Row[b]"
         )
@@ -150,8 +151,8 @@ describe("duplicate child paths", () => {
         yield* TestHost.settle
         root.send(ListMessage.Set({ keys }))
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
-        assert.include(
+        Assert.strictEquals(crashed._tag, "RootCrashed")
+        Assert.includes(
           Cause.pretty(failure(root.log()).cause),
           "/List renders two children at Row[a]"
         )
@@ -177,7 +178,7 @@ describe("duplicate child paths", () => {
       })
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(
+      Assert.equals(
         root.log().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path),
         [
           "/Page",
@@ -190,14 +191,11 @@ describe("duplicate child paths", () => {
 
   it("fail a Scene step whose view renders two children at one path", () => {
     const steps = Scene.start(makeList("nested"), { keys: ["a"] })
-    assert.lengthOf(Scene.children(steps.current.view()), 1)
+    Assert.strictEquals((Scene.children(steps.current.view())).length, 1)
     // Nothing in the view sends `Set`, so the scene starts from the Model it makes.
-    assert.throws(
-      () => steps.given(["a", "a"]),
-      /\/List renders two children at Row\[a\]/
-    )
-    assert.throws(
-      () => Scene.start(makeList("siblings"), { keys: ["b", "b"] }),
+    Assert.match(Assert.throws(() => steps.given(["a", "a"]), Error).message, /\/List renders two children at Row\[a\]/)
+    Assert.match(
+      Assert.throws(() => Scene.start(makeList("siblings"), { keys: ["b", "b"] }), Error).message,
       /\/List renders two children at Row\[b\]/
     )
   })
@@ -298,13 +296,13 @@ describe("duplicate child paths", () => {
         provideHost(Effect.gen(function*() {
           const root = yield* TestHost.mount(Root, props)
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "parent-failed")
+          Assert.strictEquals(root.text(), "parent-failed")
           const failed = root.log().filter((
             entry
           ): entry is MessageLog.Failed => entry._tag === "Failed" && entry.path === "/Root/Parent[p]")
-          assert.lengthOf(failed, 1)
-          assert.strictEqual(failed[0].in, "view")
-          assert.include(
+          Assert.strictEquals(failed.length, 1)
+          Assert.strictEquals(failed[0].in, "view")
+          Assert.includes(
             Cause.pretty(failed[0].cause),
             `/Root/Parent[p] ${error}`
           )
@@ -319,11 +317,11 @@ describe("duplicate child paths", () => {
           second: ["c", "d"]
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "abcd")
+        Assert.strictEquals(root.text(), "abcd")
         root.send(ParentMessage.Bump())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "abcd")
-        assert.isFalse(
+        Assert.strictEquals(root.text(), "abcd")
+        Assert.isFalse(
           root.log().some((entry) => entry._tag === "Failed" && entry.path === "/Parent")
         )
       })))
@@ -364,16 +362,16 @@ describe("duplicate child paths", () => {
         })
         yield* TestHost.settle
         Locator.fire(root.get(Locator.text("faulty", { exact: true })), "click")
-        assert.strictEqual(
+        Assert.strictEquals(
           (yield* Effect.flip(TestHost.settle))._tag,
           "RootCrashed"
         )
-        assert.strictEqual(root.text(), "page-failed")
+        Assert.strictEquals(root.text(), "page-failed")
         const failed = root.log().filter((entry): entry is MessageLog.Failed =>
           entry._tag === "Failed" && entry.path === "/Page"
         )
-        assert.lengthOf(failed, 1)
-        assert.include(
+        Assert.strictEquals(failed.length, 1)
+        Assert.includes(
           Cause.pretty(failed[0].cause),
           "renders two children at Row[a], in the fallback of Faulty[f]"
         )
@@ -385,17 +383,17 @@ describe("duplicate child paths", () => {
         first: ["a"],
         second: []
       }).current.view()
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           Scene.fallback(
             view,
             Broken,
             "b",
             AsyncResult.failure(Cause.fail("broken"))
-          ),
+          ), Error).message,
         /Scene\.fallback renders two children at Row\[a\], in the fallback of Broken\[b\]/
       )
-      assert.isDefined(
+      Assert.defined(
         Scene.fallback(
           Scene.start(Parent, { siblings: ["a"], first: ["b"], second: [] })
             .current.view(),
@@ -488,14 +486,14 @@ describe("duplicate child paths", () => {
       provideHost(Effect.gen(function*() {
         const root = yield* TestHost.mount(Parent, { nested: ["a"] })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "faulty")
+        Assert.strictEquals(root.text(), "faulty")
         Locator.fire(root.get(Locator.text("faulty", { exact: true })), "click")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a")
+        Assert.strictEquals(root.text(), "a")
         root.send(ParentMessage.Bump())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a")
-        assert.isFalse(
+        Assert.strictEquals(root.text(), "a")
+        Assert.isFalse(
           root.log().some((entry) => entry._tag === "Failed" && entry.path === "/Parent")
         )
       })))
@@ -506,11 +504,11 @@ describe("duplicate child paths", () => {
         yield* TestHost.settle
         Locator.fire(root.get(Locator.text("faulty", { exact: true })), "click")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "parent-failed")
+        Assert.strictEquals(root.text(), "parent-failed")
         const failed = parentFailures(root)
-        assert.lengthOf(failed, 1)
-        assert.strictEqual(failed[0].in, "view")
-        assert.include(
+        Assert.strictEquals(failed.length, 1)
+        Assert.strictEquals(failed[0].in, "view")
+        Assert.includes(
           Cause.pretty(failed[0].cause),
           "/Root/Parent[p] renders two children at Row[a], in the fallback of Row[a]"
         )
@@ -541,8 +539,8 @@ describe("a child without a key", () => {
       })
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "rowlabel")
-      assert.deepStrictEqual(
+      Assert.strictEquals(root.text(), "rowlabel")
+      Assert.equals(
         root.log().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path),
         ["/Page", "/Page/Row[]", "/Page/Label[]"]
       )
@@ -564,11 +562,11 @@ describe("a child without a key", () => {
         fallback: (_, h) => h.text("crashed")
       })
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "a")
+      Assert.strictEquals(root.text(), "a")
       root.send(ListMessage.Set({ keys: ["a", "b"] }))
       yield* Effect.flip(TestHost.settle)
-      assert.strictEqual(root.text(), "crashed")
-      assert.include(
+      Assert.strictEquals(root.text(), "crashed")
+      Assert.includes(
         Cause.pretty(failure(root.log()).cause),
         "/List renders two children at Row[]. A child without a key must be the only Row where it is rendered: " +
           "give each Row its own `key`"

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
 import { Dialog, DialogTrigger, PreviewCard, ToastProvider, Tooltip } from "effect/ui/kit"
@@ -548,7 +549,7 @@ const back = (
   cancelable = true
 ) => {
   const watchers = live()
-  assert.strictEqual(watchers.length, 1)
+  Assert.strictEquals(watchers.length, 1)
   return watchers[0]!.request(cancelable)
 }
 
@@ -564,7 +565,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
           const { log } = yield* mountPage({ modal, siblings: true, b: true })
           click(byId("b-field"))
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [], String(modal))
+          Assert.equals(dismissals(log()), [], String(modal))
           // A press outside both is the upper dialog's alone.
           click(
             modal === true
@@ -572,7 +573,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
               : byId("page")
           )
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose b outside-press"
           ], String(modal))
         }))
@@ -586,19 +587,19 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("open-b").click()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.equals(dismissals(log()), [])
+      Assert.strictEquals(document.activeElement?.id, "b-field")
       // One Escape closes B, which gives focus back to its trigger, outside A.
       escape()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose b escape-key"])
-      assert.strictEqual(document.activeElement?.id, "trigger-b")
-      assert.strictEqual(app.querySelectorAll("[data-dialog-portal]").length, 1)
+      Assert.equals(dismissals(log()), ["RequestedClose b escape-key"])
+      Assert.strictEquals(document.activeElement?.id, "trigger-b")
+      Assert.strictEquals(app.querySelectorAll("[data-dialog-portal]").length, 1)
       // Focus the user moves out of A still closes it.
       byId("page").focus()
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose b escape-key",
         "RequestedClose a focus-out"
       ])
@@ -616,10 +617,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
         b: true
       })
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.equals(dismissals(log()), [])
+      Assert.strictEquals(document.activeElement?.id, "b-field")
       // The lower one doesn't take focus after the browser gave it to the upper one.
-      assert.notInclude(focused.slice(focused.indexOf("b-field")), "first")
+      Assert.notContains(focused.slice(focused.indexOf("b-field")), "first")
     }))
 
   it.effect("a press on another of the dialog's triggers is no press outside, and focus goes back to the latest", () =>
@@ -628,13 +629,13 @@ describe("Dialog in a document", { concurrent: false }, () => {
       press(byId("tb"))
       byId("tb").click()
       yield* tick
-      assert.deepStrictEqual(opens(log()), ["RequestedOpen a tb null"])
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(opens(log()), ["RequestedOpen a tb null"])
+      Assert.equals(dismissals(log()), [])
       byId("first").focus()
       escape()
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "tb")
+      Assert.strictEquals(document.activeElement?.id, "tb")
     }))
 
   it.effect("a touch-opened dialog honors marked initial focus and can skip return focus", () =>
@@ -645,16 +646,16 @@ describe("Dialog in a document", { concurrent: false }, () => {
         marked: true,
         finalFocus: false
       })
-      assert.strictEqual(document.activeElement?.id, "second")
+      Assert.strictEquals(document.activeElement?.id, "second")
       escape()
       yield* tick
-      assert.isNotNull(app.querySelector("[data-dialog-portal]"))
-      assert.strictEqual(document.activeElement, document.body)
+      Assert.notNull(app.querySelector("[data-dialog-portal]"))
+      Assert.strictEquals(document.activeElement, document.body)
       finish()
       yield* tick
       yield* tick
-      assert.isNull(app.querySelector("[data-dialog-portal]"))
-      assert.strictEqual(document.activeElement, document.body)
+      Assert.isNull(app.querySelector("[data-dialog-portal]"))
+      Assert.strictEquals(document.activeElement, document.body)
     }))
 
   it.effect("a refused Escape keeps the dialog open as often as it's pressed, but not an input method's", () =>
@@ -670,12 +671,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
       escape()
       yield* tick
-      assert.deepStrictEqual(
+      Assert.equals(
         dismissals(log()),
         Array(4).fill("RequestedClose a escape-key")
       )
-      assert.isTrue(dialog.matches(":popover-open"))
-      assert.strictEqual(document.activeElement?.id, "second")
+      Assert.isTrue(dialog.matches(":popover-open"))
+      Assert.strictEquals(document.activeElement?.id, "second")
     }))
 
   it.effect("a looping animation inside the dialog doesn't hold its close", () =>
@@ -691,9 +692,9 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("page").focus()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose a focus-out"])
-      assert.isNull(app.querySelector("[data-dialog-portal]"))
-      assert.include(log(), "Settled a false")
+      Assert.equals(dismissals(log()), ["RequestedClose a focus-out"])
+      Assert.isNull(app.querySelector("[data-dialog-portal]"))
+      Assert.contains(log(), "Settled a false")
     }))
 
   it.effect("a detached trigger reports how it was pressed, points at the dialog, and gets focus back", () =>
@@ -704,7 +705,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
         a: false
       })
       const trigger = byId("detached")
-      assert.isNull(trigger.getAttribute("aria-controls"))
+      Assert.isNull(trigger.getAttribute("aria-controls"))
       press(trigger, "touch")
       trigger.dispatchEvent(
         new PointerEvent("click", {
@@ -715,22 +716,22 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
       yield* tick
       yield* tick
-      assert.deepStrictEqual(opens(log()), ["RequestedOpen a detached touch"])
-      assert.strictEqual(trigger.getAttribute("aria-controls"), "settings")
-      assert.strictEqual(document.querySelector(".popup-a")?.id, "settings")
-      assert.strictEqual(
+      Assert.equals(opens(log()), ["RequestedOpen a detached touch"])
+      Assert.strictEquals(trigger.getAttribute("aria-controls"), "settings")
+      Assert.strictEquals(document.querySelector(".popup-a")?.id, "settings")
+      Assert.strictEquals(
         document.activeElement,
         document.querySelector(".popup-a")
       )
       press(trigger)
       yield* tick
       // A press on the trigger is the trigger's, not one outside.
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       escape()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose a escape-key"])
-      assert.strictEqual(document.activeElement?.id, "detached")
+      Assert.equals(dismissals(log()), ["RequestedClose a escape-key"])
+      Assert.strictEquals(document.activeElement?.id, "detached")
     }))
 
   it.effect("a modal keeps the page's document shortcuts from firing, Escape included, until it closes", () =>
@@ -748,10 +749,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       key("Escape", byId("inside"))
       yield* tick
       yield* tick
-      assert.deepStrictEqual(root.model()!.log, ["RequestedClose escape-key"])
+      Assert.equals(root.model()!.log, ["RequestedClose escape-key"])
       key("?", document.body)
       yield* tick
-      assert.deepStrictEqual(root.model()!.log, [
+      Assert.equals(root.model()!.log, [
         "RequestedClose escape-key",
         "?"
       ])
@@ -769,12 +770,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       escape({}, byId("hinted"))
       yield* tick
       yield* tick
-      assert.deepStrictEqual(root.model(), { open: true, hint: false })
-      assert.strictEqual(document.activeElement?.id, "hinted")
+      Assert.equals(root.model(), { open: true, hint: false })
+      Assert.strictEquals(document.activeElement?.id, "hinted")
       escape({}, byId("hinted"))
       yield* tick
       yield* tick
-      assert.isFalse(root.model()!.open)
+      Assert.isFalse(root.model()!.open)
     }))
 
   it.effect("a trap-focus modal leaves Tab from a preview card open outside it to the browser", () =>
@@ -784,8 +785,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(Hinted, { card: true }, app)
       yield* tick
       byId("card-link").focus()
-      assert.isFalse(tab())
-      assert.strictEqual(document.activeElement?.id, "card-link")
+      Assert.isFalse(tab())
+      Assert.strictEquals(document.activeElement?.id, "card-link")
     }))
 
   it.effect("a modal makes the page inert but not a live region, and locks its scroll against touch drags too, until its close starts", () =>
@@ -794,7 +795,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const { app, log } = yield* mountPage({ toast: true, refuse: true })
       const dialog = app.querySelector("[data-dialog-portal]")!
       const inert = () => ["page", "shut", "trigger"].map((id) => byId(id).getAttribute("inert"))
-      assert.deepStrictEqual(inert(), ["", "", ""])
+      Assert.equals(inert(), ["", "", ""])
       for (
         const element of [
           byId("toast"),
@@ -803,23 +804,23 @@ describe("Dialog in a document", { concurrent: false }, () => {
           dialog.parentElement!
         ]
       ) {
-        assert.isNull(element.closest("[inert],[aria-hidden=true]"))
+        Assert.isNull(element.closest("[inert],[aria-hidden=true]"))
       }
-      assert.strictEqual(document.body.style.overflowY, "hidden")
-      assert.isNull(layerOf(dialog).getAttribute("inert"))
-      assert.isFalse(drag(layerOf(dialog)))
-      assert.isTrue(drag(layerOf(dialog), 2))
-      assert.isTrue(drag(byId("first")))
+      Assert.strictEquals(document.body.style.overflowY, "hidden")
+      Assert.isNull(layerOf(dialog).getAttribute("inert"))
+      Assert.isFalse(drag(layerOf(dialog)))
+      Assert.isTrue(drag(layerOf(dialog), 2))
+      Assert.isTrue(drag(byId("first")))
       escape()
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose a escape-key"])
-      assert.deepStrictEqual(inert(), ["", "", ""])
+      Assert.equals(dismissals(log()), ["RequestedClose a escape-key"])
+      Assert.equals(inert(), ["", "", ""])
       byId("shut").click()
       yield* tick
-      assert.isTrue(dialog.isConnected)
-      assert.deepStrictEqual(inert(), [null, null, null])
-      assert.strictEqual(document.body.style.overflowY, "")
-      assert.strictEqual(layerOf(dialog).getAttribute("inert"), "")
+      Assert.isTrue(dialog.isConnected)
+      Assert.equals(inert(), [null, null, null])
+      Assert.strictEquals(document.body.style.overflowY, "")
+      Assert.strictEquals(layerOf(dialog).getAttribute("inert"), "")
     }))
 
   it.effect("a modal in a shadow root hides its neighbours there and on the page, but not its host or a status region, and Tab moves through it", () =>
@@ -832,16 +833,16 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const status = shadow.appendChild(document.createElement("div"))
       status.setAttribute("role", "status")
       yield* mountPage({}, shadow.appendChild(document.createElement("div")))
-      assert.deepStrictEqual(
+      Assert.equals(
         [host, neighbour, sibling, status, shadow.getElementById("page")!]
           .map((element) => element.getAttribute("inert")),
         [null, "", "", null, ""]
       )
-      assert.strictEqual(shadow.activeElement?.id, "first")
-      assert.isFalse(tab())
+      Assert.strictEquals(shadow.activeElement?.id, "first")
+      Assert.isFalse(tab())
       shadow.getElementById("second")!.focus()
-      assert.isTrue(tab())
-      assert.strictEqual(shadow.activeElement?.id, "first")
+      Assert.isTrue(tab())
+      Assert.strictEquals(shadow.activeElement?.id, "first")
     }))
 
   it.effect("a modal makes what the page adds behind it inert, but not a live region or the inspector, and takes focus back from what inert misses", () =>
@@ -873,47 +874,47 @@ describe("Dialog in a document", { concurrent: false }, () => {
       )
       const { app } = yield* mountPage({})
       // inert doesn't apply to SVG, so it is hidden and its focus taken back.
-      assert.strictEqual(svg.getAttribute("aria-hidden"), "true")
+      Assert.strictEquals(svg.getAttribute("aria-hidden"), "true")
       svg.focus()
-      assert.strictEqual(document.activeElement?.id, "first")
+      Assert.strictEquals(document.activeElement?.id, "first")
       app.tabIndex = -1
       app.focus()
-      assert.strictEqual(document.activeElement?.id, "first")
+      Assert.strictEquals(document.activeElement?.id, "first")
       // A popover is inert like the rest of the page, but the DevTools
       // inspector, raised above the modal, stays usable.
-      assert.strictEqual(popover.getAttribute("inert"), "")
+      Assert.strictEquals(popover.getAttribute("inert"), "")
       document.body.append(late, inspector)
       yield* tick
-      assert.deepStrictEqual(
+      Assert.equals(
         [late, ...late.children, inspector].map((node) =>
           node.getAttribute("inert") ?? node.getAttribute("aria-hidden")
         ),
         [null, "", null, null]
       )
       button.focus()
-      assert.strictEqual(document.activeElement, button)
+      Assert.strictEquals(document.activeElement, button)
       // A live region added to an inert host, and a marked element moved into
       // the popup, leave the inert page.
-      assert.strictEqual(host.getAttribute("inert"), "")
+      Assert.strictEquals(host.getAttribute("inert"), "")
       const region = host.appendChild(document.createElement("div"))
       region.setAttribute("role", "status")
       const moved = late.firstElementChild!
       document.querySelector(".popup-a")!.append(moved)
       yield* tick
-      assert.isNull(host.getAttribute("inert"))
-      assert.isNull(moved.getAttribute("inert"))
+      Assert.isNull(host.getAttribute("inert"))
+      Assert.isNull(moved.getAttribute("inert"))
       // So does a role that comes or goes on an element already there.
       region.removeAttribute("role")
       yield* tick
-      assert.strictEqual(host.getAttribute("inert"), "")
+      Assert.strictEquals(host.getAttribute("inert"), "")
       region.setAttribute("role", "alert")
       yield* tick
-      assert.isNull(host.getAttribute("inert"))
+      Assert.isNull(host.getAttribute("inert"))
       byId("shut").click()
       yield* tick
-      assert.isNull(late.querySelector("[inert]"))
-      assert.isNull(svg.getAttribute("aria-hidden"))
-      assert.isNull(popover.getAttribute("inert"))
+      Assert.isNull(late.querySelector("[inert]"))
+      Assert.isNull(svg.getAttribute("aria-hidden"))
+      Assert.isNull(popover.getAttribute("inert"))
     }))
 
   it.effect("a modal in a shadow root leaves a field slotted into its popup usable", () =>
@@ -928,10 +929,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       slot.name = "field"
       shadow.querySelector(".popup-a")!.append(slot)
       yield* tick
-      assert.isNull(field.getAttribute("inert"))
+      Assert.isNull(field.getAttribute("inert"))
       field.focus()
       yield* tick
-      assert.strictEqual(document.activeElement, field)
+      Assert.strictEquals(document.activeElement, field)
     }))
 
   it.effect("a non-modal dialog opened from a modal stays usable while the page stays inert", () =>
@@ -939,8 +940,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* mountPage({ siblings: true, nestedModal: false })
       byId("open-b").click()
       yield* tick
-      assert.isNull(byId("b-field").closest("[inert],[aria-hidden=true]"))
-      assert.strictEqual(byId("page").getAttribute("inert"), "")
+      Assert.isNull(byId("b-field").closest("[inert],[aria-hidden=true]"))
+      Assert.strictEquals(byId("page").getAttribute("inert"), "")
     }))
 
   it.effect("a trap-focus dialog in a shadow root inside a modal only hides the modal's content", () =>
@@ -954,28 +955,28 @@ describe("Dialog in a document", { concurrent: false }, () => {
         { modal: "trap-focus" },
         shadow.appendChild(document.createElement("div"))
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         shadow.getElementById("page")!.getAttribute("aria-hidden"),
         "true"
       )
-      assert.isNull(shadow.getElementById("page")!.closest("[inert]"))
-      assert.strictEqual(byId("first").getAttribute("aria-hidden"), "true")
-      assert.strictEqual(byId("page").getAttribute("inert"), "")
+      Assert.isNull(shadow.getElementById("page")!.closest("[inert]"))
+      Assert.strictEquals(byId("first").getAttribute("aria-hidden"), "true")
+      Assert.strictEquals(byId("page").getAttribute("inert"), "")
     }))
 
   it.effect("trap-focus hides the page but leaves its scroll and focus alone", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ modal: "trap-focus" })
-      assert.strictEqual(byId("page").getAttribute("aria-hidden"), "true")
-      assert.isNull(byId("page").getAttribute("inert"))
-      assert.strictEqual(document.body.style.overflowY, "")
+      Assert.strictEquals(byId("page").getAttribute("aria-hidden"), "true")
+      Assert.isNull(byId("page").getAttribute("inert"))
+      Assert.strictEquals(document.body.style.overflowY, "")
       byId("page").focus()
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "page")
-      assert.isFalse(tab())
+      Assert.strictEquals(document.activeElement?.id, "page")
+      Assert.isFalse(tab())
       byId("first").focus()
-      assert.isFalse(tab())
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.isFalse(tab())
+      Assert.equals(dismissals(log()), [])
     }))
 
   it.effect("a modal takes a click on its layer as outside, and not a press on the toasts above it", () =>
@@ -985,7 +986,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       click(byId("toast"))
       press(layer)
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       press(byId("first"))
       layer.dispatchEvent(
         new PointerEvent("click", {
@@ -1010,13 +1011,13 @@ describe("Dialog in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       escape({}, byId("toast"))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       click(layer)
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
     }))
@@ -1034,12 +1035,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       click(root.appendChild(document.createElement("button")))
       click(byId("late"))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       send(Message.ShowedToasts())
       yield* tick
       press(byId("toast"))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
     }))
@@ -1051,7 +1052,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       click(byId("toast"))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
     }))
@@ -1059,11 +1060,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
   it.effect("focus skips what Tab doesn't reach, and a focused element removed gives focus to the popup", () =>
     Effect.gen(function*() {
       const { app } = yield* mountPage({ skips: true })
-      assert.strictEqual(document.activeElement?.id, "r2")
+      Assert.strictEquals(document.activeElement?.id, "r2")
       byId("second").focus()
       byId("second").remove()
       yield* tick
-      assert.strictEqual(document.activeElement, app.querySelector(".popup-a"))
+      Assert.strictEquals(document.activeElement, app.querySelector(".popup-a"))
     }))
 
   it.effect("Tab from static content moves natively, and a stop at the popup's far edge wraps", () =>
@@ -1081,19 +1082,19 @@ describe("Dialog in a document", { concurrent: false }, () => {
       wrapper.focus()
       // Simulate the caret left by a click in Firefox.
       document.getSelection()!.collapse(wrapper.firstChild, 1)
-      assert.isFalse(tab(true))
-      assert.strictEqual(document.getSelection()!.rangeCount, 0)
+      Assert.isFalse(tab(true))
+      Assert.strictEquals(document.getSelection()!.rangeCount, 0)
       const start = popup.firstElementChild as HTMLElement
-      assert.strictEqual(start.tabIndex, 0)
+      Assert.strictEquals(start.tabIndex, 0)
       start.focus()
-      assert.strictEqual(document.activeElement, second)
+      Assert.strictEquals(document.activeElement, second)
 
       wrapper.focus()
-      assert.isFalse(tab())
+      Assert.isFalse(tab())
       const end = popup.lastElementChild as HTMLElement
-      assert.strictEqual(end.tabIndex, 0)
+      Assert.strictEquals(end.tabIndex, 0)
       end.focus()
-      assert.strictEqual(document.activeElement, first)
+      Assert.strictEquals(document.activeElement, first)
     }))
 
   it.effect("Tab reaches editing hosts, media controls and a details without a summary, skipping a details with a summary or what a closed details hides", () =>
@@ -1115,8 +1116,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
         popup.insertAdjacentHTML("beforeend", html)
         const last = popup.lastElementChild as HTMLElement
         last.focus()
-        assert.strictEqual(tab(), wraps, html)
-        if (wraps) assert.strictEqual(document.activeElement?.id, "first", html)
+        Assert.strictEquals(tab(), wraps, html)
+        if (wraps) Assert.strictEquals(document.activeElement?.id, "first", html)
         last.remove()
       }
       // When script can't focus the disclosure, the wrap leaves the move to the browser.
@@ -1124,34 +1125,34 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const details = popup.appendChild(document.createElement("details"))
       details.appendChild(document.createElement("button")).id = "inner"
       byId("first").focus()
-      assert.isFalse(tab(true))
-      assert.strictEqual(
+      Assert.isFalse(tab(true))
+      Assert.strictEquals(
         document.activeElement?.previousElementSibling,
         details
       )
       details.open = true
       details.prepend(byId("first"), byId("second"))
       byId("inner").focus()
-      assert.isFalse(tab())
-      assert.strictEqual(document.activeElement?.nextElementSibling, details)
+      Assert.isFalse(tab())
+      Assert.strictEquals(document.activeElement?.nextElementSibling, details)
     }))
 
   it.effect("a kept-mounted modal keeps its popup element as it opens, closes and reopens", () =>
     Effect.gen(function*() {
       const { app, log } = yield* mountPage({ a: false, keepMounted: true })
       const popup = app.querySelector(".popup-a")
-      assert.isNotNull(popup)
+      Assert.notNull(popup)
       byId("trigger").click()
       yield* tick
-      assert.strictEqual(app.querySelector(".popup-a"), popup)
+      Assert.strictEquals(app.querySelector(".popup-a"), popup)
       click(layerOf(app.querySelector("[data-dialog-portal]")!))
       yield* tick
       yield* tick
-      assert.include(log(), "Settled a false")
-      assert.strictEqual(app.querySelector(".popup-a"), popup)
+      Assert.contains(log(), "Settled a false")
+      Assert.strictEquals(app.querySelector(".popup-a"), popup)
       byId("reopen").click()
       yield* tick
-      assert.strictEqual(app.querySelector(".popup-a"), popup)
+      Assert.strictEquals(app.querySelector(".popup-a"), popup)
     }))
 
   it.effect("a touch outside dismisses on its press, and its click reaches the page unless the dialog is modal", () =>
@@ -1169,7 +1170,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
             "touch"
           )
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose a outside-press"
           ], String(modal))
           page.dispatchEvent(
@@ -1186,9 +1187,9 @@ describe("Dialog in a document", { concurrent: false }, () => {
             })
           )
           const tapped = modal === true ? 0 : 1
-          assert.strictEqual(clicks, tapped, String(modal))
+          Assert.strictEquals(clicks, tapped, String(modal))
           click(page)
-          assert.strictEqual(clicks, tapped + 1, String(modal))
+          Assert.strictEquals(clicks, tapped + 1, String(modal))
         }))
       }
     }))
@@ -1199,7 +1200,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage({ backdrop: true, refuse: true })
       click(byId("backdrop"))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
     }))
@@ -1212,7 +1213,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       page.addEventListener("click", () => clicks++)
       press(byId("backdrop"), "touch")
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
       page.dispatchEvent(
@@ -1225,7 +1226,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
           pointerType: "touch"
         })
       )
-      assert.strictEqual(clicks, 0)
+      Assert.strictEquals(clicks, 0)
     }))
 
   it.effect("drawn in place, it isn't modal and opens without moving focus", () =>
@@ -1241,19 +1242,19 @@ describe("Dialog in a document", { concurrent: false }, () => {
       send(Message.RequestedOpen({ which: "a", triggerId: null, method: null }))
       yield* tick
       const dialog = app.querySelector<HTMLElement>("[data-dialog-portal]")!
-      assert.isFalse(dialog.hidden)
-      assert.isFalse(dialog.hasAttribute("popover"))
-      assert.strictEqual(document.activeElement, page)
-      assert.isNull(page.closest("[aria-hidden]"))
-      assert.strictEqual(document.body.style.overflowY, "")
+      Assert.isFalse(dialog.hidden)
+      Assert.isFalse(dialog.hasAttribute("popover"))
+      Assert.strictEquals(document.activeElement, page)
+      Assert.isNull(page.closest("[aria-hidden]"))
+      Assert.strictEquals(document.body.style.overflowY, "")
       let clicks = 0
       page.addEventListener("click", () => clicks++)
       click(page, "touch")
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
-      assert.strictEqual(clicks, 1)
+      Assert.strictEquals(clicks, 1)
     }))
 
   it.effect("a close before the first frame still exits and settles", () =>
@@ -1261,12 +1262,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const { app, log } = yield* mountPage({ a: false })
       byId("trigger").click()
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)))
-      assert.isNotNull(app.querySelector("[data-dialog-portal]"))
+      Assert.notNull(app.querySelector("[data-dialog-portal]"))
       byId("shut").click()
       yield* tick
       yield* tick
-      assert.isNull(app.querySelector("[data-dialog-portal]"))
-      assert.include(log(), "Settled a false")
+      Assert.isNull(app.querySelector("[data-dialog-portal]"))
+      Assert.contains(log(), "Settled a false")
     }))
 
   for (const nestedModal of [true, "trap-focus"] as const) {
@@ -1277,11 +1278,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
         const [name, value] = nestedModal === true
           ? ["inert", ""]
           : ["aria-hidden", "true"]
-        assert.isNotNull(byId("trigger-b").closest(`[${name}="${value}"]`))
-        assert.strictEqual(byId("first").getAttribute(name), value)
-        assert.strictEqual(byId("page").getAttribute("inert"), "")
-        assert.isNull(byId("b-field").closest("[inert],[aria-hidden]"))
-        assert.strictEqual(document.activeElement?.id, "b-field")
+        Assert.notNull(byId("trigger-b").closest(`[${name}="${value}"]`))
+        Assert.strictEquals(byId("first").getAttribute(name), value)
+        Assert.strictEquals(byId("page").getAttribute("inert"), "")
+        Assert.isNull(byId("b-field").closest("[inert],[aria-hidden]"))
+        Assert.strictEquals(document.activeElement?.id, "b-field")
       }))
   }
 
@@ -1293,12 +1294,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       byId("trigger-b").click()
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.strictEquals(document.activeElement?.id, "b-field")
       finish()
       yield* tick
       yield* tick
-      assert.include(log(), "Settled a false")
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.contains(log(), "Settled a false")
+      Assert.strictEquals(document.activeElement?.id, "b-field")
     }))
 
   it.effect("a dialog reopened during its exit takes focus back from the page and finishes entering", () =>
@@ -1308,17 +1309,17 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const popup = app.querySelector(".popup-a")!
       byId("shut").click()
       yield* tick
-      assert.strictEqual(popup.getAttribute("inert"), "")
+      Assert.strictEquals(popup.getAttribute("inert"), "")
       byId("page").focus()
       byId("reopen").click()
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "first")
-      assert.isNull(popup.getAttribute("inert"))
-      assert.strictEqual(popup.getAttribute("data-open"), "")
-      assert.isNull(popup.getAttribute("data-starting-style"))
-      assert.strictEqual(byId("page").getAttribute("inert"), "")
-      assert.strictEqual(
+      Assert.strictEquals(document.activeElement?.id, "first")
+      Assert.isNull(popup.getAttribute("inert"))
+      Assert.strictEquals(popup.getAttribute("data-open"), "")
+      Assert.isNull(popup.getAttribute("data-starting-style"))
+      Assert.strictEquals(byId("page").getAttribute("inert"), "")
+      Assert.strictEquals(
         log().filter((line) => line === "Settled a true").length,
         2
       )
@@ -1332,10 +1333,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       byId("reopen").click()
       yield* tick
-      assert.isNull(byId("b-field").closest("[inert],[aria-hidden=true]"))
+      Assert.isNull(byId("b-field").closest("[inert],[aria-hidden=true]"))
       escape()
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose b escape-key"])
+      Assert.equals(dismissals(log()), ["RequestedClose b escape-key"])
     }))
 
   it.effect("a dialog closed before its first frame and reopened during the exit finishes entering", () =>
@@ -1349,10 +1350,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("reopen").click()
       yield* tick
       yield* tick
-      assert.isNull(
+      Assert.isNull(
         app.querySelector(".popup-a")!.getAttribute("data-starting-style")
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         log().filter((line) => line.startsWith("Settled")),
         ["Settled a true"]
       )
@@ -1403,10 +1404,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
         { marked: true },
         shadow.appendChild(document.createElement("div"))
       )
-      assert.strictEqual(document.activeElement, projected)
+      Assert.strictEquals(document.activeElement, projected)
       for (const f of queued.splice(0)) f(performance.now())
       yield* tick
-      assert.strictEqual(document.activeElement, projected)
+      Assert.strictEquals(document.activeElement, projected)
     }))
 
   it.effect("initialFocus: false takes back the focus the browser gives an autofocus field as the portal shows", () =>
@@ -1421,7 +1422,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("trigger").click()
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "trigger")
+      Assert.strictEquals(document.activeElement?.id, "trigger")
     }))
 
   it.effect("a modal open without initial focus focuses its popup, then its first field once initialFocus allows it", () =>
@@ -1431,11 +1432,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("trigger").click()
       yield* tick
       yield* tick
-      assert.isTrue(document.activeElement?.classList.contains("popup-a"))
+      Assert.isTrue(document.activeElement?.classList.contains("popup-a"))
       send(Message.AllowedFocus())
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "first")
+      Assert.strictEquals(document.activeElement?.id, "first")
     }))
 
   it.effect("a press that ends inside the popup isn't outside, though its click lands around it", () =>
@@ -1454,10 +1455,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       click(viewport)
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
     }))
@@ -1470,11 +1471,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
         byId("page").getAttribute("inert"),
         document.body.style.overflowY
       ]
-      assert.deepStrictEqual(state(), ["", "hidden"])
+      Assert.equals(state(), ["", "hidden"])
       byId("switch").click()
       yield* tick
-      assert.deepStrictEqual(state(), [null, ""])
-      assert.strictEqual(byId("first"), field)
+      Assert.equals(state(), [null, ""])
+      Assert.strictEquals(byId("first"), field)
       // happy-dom shows a classic scrollbar: `innerWidth` exceeds `clientWidth`.
       const styles: Array<string | null> = []
       const observer = new MutationObserver((records) => records.forEach((record) => styles.push(record.oldValue)))
@@ -1487,9 +1488,9 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       yield* tick
       observer.disconnect()
-      assert.deepStrictEqual(state(), ["", "hidden"])
-      assert.notMatch(styles.join(), /overflow-y: scroll/)
-      assert.strictEqual(document.activeElement, field)
+      Assert.equals(state(), ["", "hidden"])
+      Assert.notMatch(styles.join(), /overflow-y: scroll/)
+      Assert.strictEquals(document.activeElement, field)
     }))
 
   it.effect("a nested dialog gives its finalFocus focus as its close starts, and its exit ending takes none back", () =>
@@ -1498,14 +1499,14 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage({ nested: true, b: true })
       escape()
       yield* tick
-      assert.notInclude(log(), "Settled b false")
-      assert.strictEqual(document.activeElement?.id, "final-b")
+      Assert.notContains(log(), "Settled b false")
+      Assert.strictEquals(document.activeElement?.id, "final-b")
       byId("first").focus()
       finish()
       yield* tick
       yield* tick
-      assert.include(log(), "Settled b false")
-      assert.strictEqual(document.activeElement?.id, "first")
+      Assert.contains(log(), "Settled b false")
+      Assert.strictEquals(document.activeElement?.id, "first")
     }))
 
   it.effect("keyboard open, Tab wrap and Escape ask for a focus ring as the popup goes inert, while an external close leaves it to the browser", () =>
@@ -1514,23 +1515,23 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const { calls } = yield* focusVisibility
       const { app, log } = yield* mountPage({ openMethod: "keyboard" })
       const popup = app.querySelector(".popup-a")!
-      assert.deepStrictEqual(calls.at(-1), ["first", true])
-      assert.isNull(popup.getAttribute("inert"))
+      Assert.equals(calls.at(-1), ["first", true])
+      Assert.isNull(popup.getAttribute("inert"))
       byId("second").focus()
-      assert.isTrue(tab())
-      assert.deepStrictEqual(calls.at(-1), ["first", true])
+      Assert.isTrue(tab())
+      Assert.equals(calls.at(-1), ["first", true])
       escape()
       yield* tick
-      assert.notInclude(log(), "Settled a false")
-      assert.isTrue(popup.isConnected)
-      assert.strictEqual(popup.getAttribute("inert"), "")
-      assert.strictEqual(document.activeElement?.id, "trigger")
-      assert.deepStrictEqual(calls.at(-1), ["trigger", true])
+      Assert.notContains(log(), "Settled a false")
+      Assert.isTrue(popup.isConnected)
+      Assert.strictEquals(popup.getAttribute("inert"), "")
+      Assert.strictEquals(document.activeElement?.id, "trigger")
+      Assert.equals(calls.at(-1), ["trigger", true])
       byId("reopen").click()
       yield* tick
       byId("shut").click()
       yield* tick
-      assert.deepStrictEqual(calls.at(-1), ["trigger", undefined])
+      Assert.equals(calls.at(-1), ["trigger", undefined])
     }))
 
   it.effect("focus leaving or a press that focuses the page keeps focus where it went as the close starts", () =>
@@ -1549,12 +1550,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
           }
           yield* tick
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             modal
               ? "RequestedClose a outside-press"
               : "RequestedClose a focus-out"
           ])
-          assert.strictEqual(document.activeElement?.id, "page", String(modal))
+          Assert.strictEquals(document.activeElement?.id, "page", String(modal))
         }))
       }
     }))
@@ -1568,10 +1569,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
           const page = byId("page")
           press(page, "touch")
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose a outside-press"
           ])
-          assert.notStrictEqual(
+          Assert.notStrictEquals(
             document.activeElement?.id,
             "trigger",
             String(focuses)
@@ -1584,7 +1585,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
             })
           )
           yield* tick
-          assert.strictEqual(
+          Assert.strictEquals(
             document.activeElement?.id,
             focuses ? "page" : "trigger",
             String(focuses)
@@ -1604,11 +1605,11 @@ describe("Dialog in a document", { concurrent: false }, () => {
       click(byId("trigger-b"))
       yield* tick
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a outside-press"
       ])
-      assert.deepStrictEqual(opens(log()), ["RequestedOpen b trigger-b null"])
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.equals(opens(log()), ["RequestedOpen b trigger-b null"])
+      Assert.strictEquals(document.activeElement?.id, "b-field")
     }))
 
   it.effect("a dialog unmounted while open gives focus back, though its parent dialog took focus as it went", () =>
@@ -1618,14 +1619,14 @@ describe("Dialog in a document", { concurrent: false }, () => {
         byId("page").focus()
         byId("trigger").click()
         yield* tick
-        assert.strictEqual(document.activeElement?.id, "first")
+        Assert.strictEquals(document.activeElement?.id, "first")
         send(Message.Removed())
         yield* tick
-        assert.isNull(document.querySelector(".popup-a"))
-        assert.strictEqual(document.activeElement?.id, "page")
+        Assert.isNull(document.querySelector(".popup-a"))
+        Assert.strictEquals(document.activeElement?.id, "page")
       }))
       const { app, send } = yield* mountPage({ nested: true, b: true })
-      assert.strictEqual(document.activeElement?.id, "b-field")
+      Assert.strictEquals(document.activeElement?.id, "b-field")
       const parent = app.querySelector<HTMLElement>(".popup-a")!
       const recovery = new MutationObserver(() => {
         if (byId("b-field") === null) parent.focus()
@@ -1634,8 +1635,8 @@ describe("Dialog in a document", { concurrent: false }, () => {
       send(Message.Removed())
       yield* tick
       recovery.disconnect()
-      assert.isNull(byId("b-field"))
-      assert.strictEqual(document.activeElement?.id, "trigger-b")
+      Assert.isNull(byId("b-field"))
+      Assert.strictEquals(document.activeElement?.id, "trigger-b")
     }))
 
   it.effect("with the trigger disabled or gone, focus goes back to what had it before the open, over what had it since", () =>
@@ -1650,7 +1651,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       escape()
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "page")
+      Assert.strictEquals(document.activeElement?.id, "page")
       byId("detached").removeAttribute("disabled")
       byId("detached").click()
       yield* tick
@@ -1658,7 +1659,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
       escape()
       yield* tick
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "page")
+      Assert.strictEquals(document.activeElement?.id, "page")
     }))
 
   it.effect("without a backdrop, a mouse press that focuses a late button keeps the dialog open, and Tab out closes it", () =>
@@ -1687,13 +1688,13 @@ describe("Dialog in a document", { concurrent: false }, () => {
           })
         )
         yield* tick
-        assert.strictEqual(document.activeElement, button)
+        Assert.strictEquals(document.activeElement, button)
       }
-      assert.deepStrictEqual(dismissals(log()), [])
+      Assert.equals(dismissals(log()), [])
       byId("first").focus()
       byId("late").focus()
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose a focus-out"])
+      Assert.equals(dismissals(log()), ["RequestedClose a focus-out"])
     }))
 
   it.effect("a close the dialog didn't ask for, after a reopen, has no close method from the last close", () =>
@@ -1706,18 +1707,18 @@ describe("Dialog in a document", { concurrent: false }, () => {
           escape()
           yield* tick
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose a escape-key"
           ], String(held))
-          assert.strictEqual(closeMethod(), "keyboard", String(held))
+          Assert.strictEquals(closeMethod(), "keyboard", String(held))
           byId("reopen").click()
           yield* tick
           yield* tick
-          assert.strictEqual(closeMethod(), "null", String(held))
+          Assert.strictEquals(closeMethod(), "null", String(held))
           byId("shut").click()
           yield* tick
           yield* tick
-          assert.strictEqual(closeMethod(), "null", String(held))
+          Assert.strictEquals(closeMethod(), "null", String(held))
         }))
       }
     }))
@@ -1726,22 +1727,22 @@ describe("Dialog in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const live = yield* closeWatchers(android)
       const { log } = yield* mountPage({ refuse: true })
-      assert.isTrue(back(live))
+      Assert.isTrue(back(live))
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), [
+      Assert.equals(dismissals(log()), [
         "RequestedClose a close-watcher"
       ])
       back(live, false)
       yield* tick
       back(live)
       yield* tick
-      assert.deepStrictEqual(
+      Assert.equals(
         dismissals(log()),
         Array(3).fill("RequestedClose a close-watcher")
       )
       click(byId("shut"))
       yield* tick
-      assert.strictEqual(live().length, 0)
+      Assert.strictEquals(live().length, 0)
     }))
 
   it.effect("on Android, only the upper of two dialogs, nested or side by side, hears back", () =>
@@ -1755,7 +1756,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
           yield* tick
           back(live)
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose b close-watcher",
             "RequestedClose a close-watcher"
           ])
@@ -1767,7 +1768,7 @@ describe("Dialog in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const live = yield* closeWatchers(android)
       yield* Effect.scoped(mountPage({}))
-      assert.strictEqual(live().length, 0)
+      Assert.strictEquals(live().length, 0)
     }))
 
   it.effect("off Android, or without CloseWatcher, the dialog makes no watcher and still hears Escape", () =>
@@ -1781,10 +1782,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
         yield* Effect.scoped(Effect.gen(function*() {
           const live = yield* closeWatchers(platform)
           const { log } = yield* mountPage({})
-          assert.strictEqual(live().length, 0)
+          Assert.strictEquals(live().length, 0)
           escape()
           yield* tick
-          assert.deepStrictEqual(dismissals(log()), [
+          Assert.equals(dismissals(log()), [
             "RequestedClose a escape-key"
           ])
         }))
@@ -1797,23 +1798,23 @@ describe("Dialog in a document", { concurrent: false }, () => {
       const app = yield* elsewhere
       const other = app.ownerDocument
       const second = yield* mountPage({}, app)
-      assert.strictEqual(byId("page").getAttribute("inert"), "")
-      assert.strictEqual(
+      Assert.strictEquals(byId("page").getAttribute("inert"), "")
+      Assert.strictEquals(
         other.getElementById("page")!.getAttribute("inert"),
         ""
       )
       escape()
       yield* tick
-      assert.deepStrictEqual(dismissals(log()), ["RequestedClose a escape-key"])
-      assert.isNull(byId("page").getAttribute("inert"))
-      assert.strictEqual(document.body.style.overflowY, "")
-      assert.strictEqual(
+      Assert.equals(dismissals(log()), ["RequestedClose a escape-key"])
+      Assert.isNull(byId("page").getAttribute("inert"))
+      Assert.strictEquals(document.body.style.overflowY, "")
+      Assert.strictEquals(
         other.getElementById("page")!.getAttribute("inert"),
         ""
       )
       escape({}, other)
       yield* tick
-      assert.deepStrictEqual(dismissals(second.log()), [
+      Assert.equals(dismissals(second.log()), [
         "RequestedClose a escape-key"
       ])
     }))
@@ -1857,10 +1858,10 @@ describe("Dialog in a document", { concurrent: false }, () => {
       yield* tick
       yield* Deferred.succeed(gate, undefined)
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "field")
+      Assert.strictEquals(document.activeElement?.id, "field")
       escape()
       yield* tick
-      assert.strictEqual(document.activeElement, before)
+      Assert.strictEquals(document.activeElement, before)
     }))
 
   it.effect("focus goes back to what had it before the open, and stays there without initialFocus, in an iframe", () =>
@@ -1872,12 +1873,12 @@ describe("Dialog in a document", { concurrent: false }, () => {
       other.getElementById("page")!.focus()
       other.getElementById("detached")!.click()
       yield* tick
-      assert.strictEqual(other.activeElement?.id, "first")
+      Assert.strictEquals(other.activeElement?.id, "first")
       other.getElementById("detached")!.remove()
       escape({}, other)
       yield* tick
       yield* tick
-      assert.strictEqual(other.activeElement?.id, "page")
+      Assert.strictEquals(other.activeElement?.id, "page")
 
       const app2 = other.body.appendChild(other.createElement("div"))
       yield* mountPage({
@@ -1889,6 +1890,6 @@ describe("Dialog in a document", { concurrent: false }, () => {
       app2.querySelector<HTMLElement>("#page")!.focus()
       app2.querySelector<HTMLElement>("#detached")!.click()
       yield* tick
-      assert.strictEqual(other.activeElement, app2.querySelector("#page"))
+      Assert.strictEquals(other.activeElement, app2.querySelector("#page"))
     }))
 })

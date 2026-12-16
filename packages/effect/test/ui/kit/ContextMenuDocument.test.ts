@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { ContextMenu, Menu } from "effect/ui/kit"
@@ -252,21 +253,21 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const log = yield* mountPage()
       byId("before").focus()
-      assert.isTrue(contextmenu(byId("outer")).defaultPrevented)
+      Assert.isTrue(contextmenu(byId("outer")).defaultPrevented)
       yield* tick
-      assert.isTrue(shown("outer-positioner"))
-      assert.isTrue(shown("outer-backdrop"))
-      assert.strictEqual(byId("before").getAttribute("aria-hidden"), "true")
-      assert.notInclude(
-        byId("outer-backdrop").getAttribute("style"),
+      Assert.isTrue(shown("outer-positioner"))
+      Assert.isTrue(shown("outer-backdrop"))
+      Assert.strictEquals(byId("before").getAttribute("aria-hidden"), "true")
+      Assert.notIncludes(
+        byId("outer-backdrop").getAttribute("style")!,
         "pointer-events:none"
       )
-      assert.isTrue(contextmenu(byId("outer-backdrop")).defaultPrevented)
-      assert.isTrue(
+      Assert.isTrue(contextmenu(byId("outer-backdrop")).defaultPrevented)
+      Assert.isTrue(
         contextmenu(document.querySelector("[data-testid=outer-copy]")!)
           .defaultPrevented
       )
-      assert.strictEqual(document.activeElement, popupOf("outer"))
+      Assert.strictEquals(document.activeElement, popupOf("outer"))
       popupOf("outer").dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Tab",
@@ -275,10 +276,10 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.isFalse(shown("outer-positioner"))
-      assert.strictEqual(document.activeElement, byId("before"))
-      assert.isNull(byId("before").getAttribute("aria-hidden"))
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown("outer-positioner"))
+      Assert.strictEquals(document.activeElement, byId("before"))
+      Assert.isNull(byId("before").getAttribute("aria-hidden"))
+      Assert.equals(log(), [
         "outer RequestedOpen trigger-press",
         "outer RequestedClose focus-out"
       ])
@@ -298,12 +299,12 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "outer RequestedOpen trigger-press",
         "outer RequestedClose focus-out"
       ])
-      assert.isTrue(shown("outer-positioner"))
-      assert.isNull(popupOf("outer").closest("[inert]"))
+      Assert.isTrue(shown("outer-positioner"))
+      Assert.isNull(popupOf("outer").closest("[inert]"))
       const copy = document.querySelector<HTMLElement>(
         "[data-testid=outer-copy]"
       )!
@@ -316,8 +317,8 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.isTrue(shown("outer-positioner"))
-      assert.deepStrictEqual(log().slice(-2), [
+      Assert.isTrue(shown("outer-positioner"))
+      Assert.equals(log().slice(-2), [
         "outer Picked copy",
         "outer RequestedClose item-press"
       ])
@@ -328,16 +329,16 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
       const log = yield* mountPage()
       contextmenu(byId("inner"))
       yield* tick
-      assert.isTrue(shown("inner-positioner"))
-      assert.isFalse(shown("outer-positioner"))
+      Assert.isTrue(shown("inner-positioner"))
+      Assert.isFalse(shown("outer-positioner"))
       press(document.body)
       yield* tick
-      assert.isFalse(shown("inner-positioner"))
+      Assert.isFalse(shown("inner-positioner"))
       contextmenu(byId("outer"))
       yield* tick
-      assert.isTrue(shown("outer-positioner"))
-      assert.isFalse(shown("inner-positioner"))
-      assert.deepStrictEqual(log(), [
+      Assert.isTrue(shown("outer-positioner"))
+      Assert.isFalse(shown("inner-positioner"))
+      Assert.equals(log(), [
         "inner RequestedOpen trigger-press",
         "inner RequestedClose outside-press",
         "outer RequestedOpen trigger-press"
@@ -347,9 +348,9 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
   it.effect("disabled, it leaves the browser's menu alone", () =>
     Effect.gen(function*() {
       const log = yield* mountPage({ disabled: true })
-      assert.isFalse(contextmenu(byId("outer")).defaultPrevented)
+      Assert.isFalse(contextmenu(byId("outer")).defaultPrevented)
       yield* tick
-      assert.deepStrictEqual(log(), [])
+      Assert.equals(log(), [])
     }))
 
   it.effect("keyboard opening anchors to the context area rather than the menu button", () =>
@@ -366,8 +367,8 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
       contextmenu(byId("area"), { clientX: 0, clientY: 0 })
       yield* tick
       const pos = byId("hybrid-positioner")
-      assert.strictEqual(pos.style.left, "200px")
-      assert.strictEqual(pos.style.top, "340px")
+      Assert.strictEquals(pos.style.left, "200px")
+      Assert.strictEquals(pos.style.top, "340px")
     }).pipe(Effect.scoped))
 
   it.effect("releasing the right button over an item after dragging picks it on macOS and ignores it off macOS", () =>
@@ -394,10 +395,10 @@ describe("ContextMenu in a document", { concurrent: false }, () => {
           })
         )
       })
-      assert.deepStrictEqual(yield* release("Linux x86_64"), [
+      Assert.equals(yield* release("Linux x86_64"), [
         "outer RequestedOpen trigger-press"
       ])
-      assert.deepStrictEqual(yield* release("MacIntel"), [
+      Assert.equals(yield* release("MacIntel"), [
         "outer RequestedOpen trigger-press",
         "outer Picked copy",
         "outer RequestedClose item-press"

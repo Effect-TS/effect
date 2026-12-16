@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { DateField } from "effect/ui/kit"
@@ -48,9 +49,9 @@ describe("DateField in a document", () => {
       for (const name of [undefined, "due"]) {
         root.send(Message.Named({ name }))
         yield* tick
-        assert.strictEqual(document.activeElement, input)
-        assert.strictEqual(input.value, "01/")
+        Assert.strictEquals(document.activeElement, input)
+        Assert.strictEquals(input.value, "01/")
       }
-      assert.strictEqual(root.model()?.commits, 0)
+      Assert.strictEquals(root.model()?.commits, 0)
     }).pipe(Effect.scoped))
 })

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -85,11 +86,11 @@ describe("SortableList", () => {
     Effect.gen(function*() {
       const scene = yield* makeScene({ items: ["a", "b", "c"] })
 
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(list).attrs?.["data-orientation"],
         "vertical"
       )
-      assert.isUndefined(scene.get(list).attrs?.["data-moving"])
+      Assert.isUndefined(scene.get(list).attrs?.["data-moving"])
       assert.deepInclude(scene.get(status).attrs, {
         role: "status",
         "aria-live": "polite",
@@ -99,16 +100,16 @@ describe("SortableList", () => {
 
       scene.click(handle("a"))
       drain(scene)
-      assert.strictEqual(scene.get(list).attrs?.["data-moving"], "")
-      assert.strictEqual(scene.get(item("a")).attrs?.["data-moving"], "")
-      assert.strictEqual(scene.get(handle("a")).attrs?.["aria-pressed"], "true")
-      assert.isUndefined(scene.get(item("a")).attrs?.["data-drop-position"])
-      assert.isUndefined(scene.get(item("b")).attrs?.["data-drop-position"])
+      Assert.strictEquals(scene.get(list).attrs?.["data-moving"], "")
+      Assert.strictEquals(scene.get(item("a")).attrs?.["data-moving"], "")
+      Assert.strictEquals(scene.get(handle("a")).attrs?.["aria-pressed"], "true")
+      Assert.isUndefined(scene.get(item("a")).attrs?.["data-drop-position"])
+      Assert.isUndefined(scene.get(item("b")).attrs?.["data-drop-position"])
       scene.expect(status).toHaveText("PickedUp:a:1/3")
 
       scene.keydown(handle("a"), "ArrowDown").expectDefaultPrevented()
       drain(scene)
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(item("b")).attrs?.["data-drop-position"],
         "after"
       )
@@ -116,7 +117,7 @@ describe("SortableList", () => {
 
       scene.keydown(handle("a"), "End").expectDefaultPrevented()
       drain(scene)
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(item("c")).attrs?.["data-drop-position"],
         "after"
       )
@@ -128,8 +129,8 @@ describe("SortableList", () => {
 
       scene.keydown(handle("a"), "Home").expectDefaultPrevented()
       drain(scene)
-      assert.isUndefined(scene.get(item("a")).attrs?.["data-drop-position"])
-      assert.isUndefined(scene.get(item("c")).attrs?.["data-drop-position"])
+      Assert.isUndefined(scene.get(item("a")).attrs?.["data-drop-position"])
+      Assert.isUndefined(scene.get(item("c")).attrs?.["data-drop-position"])
       scene.expect(status).toHaveText("Moved:a:1/3")
 
       scene.keydown(handle("a"), "ArrowDown").expectDefaultPrevented()
@@ -137,10 +138,10 @@ describe("SortableList", () => {
 
       scene.click(handle("a")).emitted({ _tag: "Reordered", from: 0, to: 1 })
       drain(scene)
-      assert.isUndefined(scene.get(list).attrs?.["data-moving"])
-      assert.isUndefined(scene.get(item("a")).attrs?.["data-moving"])
-      assert.isUndefined(scene.get(item("b")).attrs?.["data-drop-position"])
-      assert.notStrictEqual(
+      Assert.isUndefined(scene.get(list).attrs?.["data-moving"])
+      Assert.isUndefined(scene.get(item("a")).attrs?.["data-moving"])
+      Assert.isUndefined(scene.get(item("b")).attrs?.["data-drop-position"])
+      Assert.notStrictEquals(
         scene.get(handle("a")).attrs?.["aria-pressed"],
         "true"
       )
@@ -158,20 +159,20 @@ describe("SortableList", () => {
       drain(scene)
       scene.keydown(handle("c"), "ArrowUp").expectDefaultPrevented()
       drain(scene)
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(item("a")).attrs?.["data-drop-position"],
         "before"
       )
       scene.keydown(handle("c"), "Escape").expectDefaultPrevented()
       drain(scene)
-      assert.isUndefined(scene.get(list).attrs?.["data-moving"])
+      Assert.isUndefined(scene.get(list).attrs?.["data-moving"])
       scene.expect(status).toHaveText("Cancelled:c:3/3")
 
       scene.click(handle("b"))
       drain(scene)
       scene.click(handle("b"))
       drain(scene)
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it.effect("focusout cancels a move unless focus stays in the list or a handle press is in progress", () =>
@@ -186,14 +187,14 @@ describe("SortableList", () => {
       // Safari and iOS blur on mousedown before the click lands.
       scene.fire(handle("c"), "mousedown", mouse)
       scene.fire(list, "focusout", { within: false, disabled: false })
-      assert.strictEqual(scene.get(list).attrs?.["data-moving"], "")
+      Assert.strictEquals(scene.get(list).attrs?.["data-moving"], "")
 
       // A press released off the handle sends no click; leaving then cancels.
       scene.fireDocument("mouseup", mouse)
       scene.fire(list, "focusout", { within: false, disabled: false })
       drain(scene)
-      assert.deepStrictEqual(scene.current.emitted, [])
-      assert.isUndefined(scene.get(list).attrs?.["data-moving"])
+      Assert.equals(scene.current.emitted, [])
+      Assert.isUndefined(scene.get(list).attrs?.["data-moving"])
       scene.expect(status).toHaveText("Cancelled:a:1/3")
     }))
 
@@ -207,7 +208,7 @@ describe("SortableList", () => {
       scene.keydown(handle("a"), "End")
       drain(scene)
       scene.props({ items: ["a", "b"] })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(item("b")).attrs?.["data-drop-position"],
         "after"
       )
@@ -234,13 +235,13 @@ describe("SortableList", () => {
       scene.click(handle("c"))
       drain(scene)
       scene.expect(status).toHaveText("PickedUp:c:3/3")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it.effect("horizontal orientation uses Left/Right arrows and respects DirectionProvider RTL", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ items: ["a", "b", "c"], orientation: "horizontal" })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(list).attrs?.["data-orientation"],
         "horizontal"
       )
@@ -268,9 +269,9 @@ describe("SortableList", () => {
     Effect.gen(function*() {
       const scene = yield* makeScene({ items: ["a", "b"], disabled: true })
 
-      assert.strictEqual(scene.get(list).attrs?.["data-disabled"], "")
+      Assert.strictEquals(scene.get(list).attrs?.["data-disabled"], "")
       scene.expect(handle("a")).toBeDisabled()
-      assert.throws(() => scene.click(handle("a")))
+      Assert.throws(() => scene.click(handle("a")))
 
       const bad = HtmlScene.make(
         SortableList,
@@ -286,7 +287,7 @@ describe("SortableList", () => {
         }
       )
       const exit = yield* Effect.exit(bad)
-      if (exit._tag !== "Failure") assert.fail("expected failure")
-      assert.match(String(exit.cause), /a part for <button> was given <div>/)
+      if (exit._tag !== "Failure") Assert.fail("expected failure")
+      Assert.match(String(exit.cause), /a part for <button> was given <div>/)
     }))
 })

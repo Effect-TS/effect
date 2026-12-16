@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Canvas, Html } from "effect/ui/html"
 import { vi } from "vitest"
@@ -87,10 +88,10 @@ describe("Canvas", { concurrent: false }, () => {
       const root = yield* BrowserHost.mountEffect(Dots, {}, app)
       yield* tick
       const canvas = app.querySelector("canvas")!
-      assert.deepStrictEqual([canvas.width, canvas.height], [600, 400])
-      assert.strictEqual(canvas.style.width, "300px")
-      assert.strictEqual(canvas.style.height, "200px")
-      assert.deepStrictEqual(calls.splice(0), [
+      Assert.equals([canvas.width, canvas.height], [600, 400])
+      Assert.strictEquals(canvas.style.width, "300px")
+      Assert.strictEquals(canvas.style.height, "200px")
+      Assert.equals(calls.splice(0), [
         "setTransform(2,0,0,2,0,0)",
         "clearRect(0,0,300,200)"
       ])
@@ -107,9 +108,9 @@ describe("Canvas", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(root.model()?.dots, [{ x: 150, y: 100 }])
-      assert.deepStrictEqual(captured, [7])
-      assert.deepStrictEqual(calls.splice(0), [
+      Assert.equals(root.model()?.dots, [{ x: 150, y: 100 }])
+      Assert.equals(captured, [7])
+      Assert.equals(calls.splice(0), [
         "setTransform(2,0,0,2,0,0)",
         "clearRect(0,0,300,200)",
         "save()",
@@ -122,14 +123,14 @@ describe("Canvas", { concurrent: false }, () => {
 
       root.send(Message.Bumped())
       yield* tick
-      assert.strictEqual(app.querySelector("output")!.textContent, "1")
-      assert.deepStrictEqual(calls, [])
+      Assert.strictEquals(app.querySelector("output")!.textContent, "1")
+      Assert.equals(calls, [])
 
       canvas.dispatchEvent(
         new PointerEvent("pointercancel", { clientX: 10, clientY: 20 })
       )
       yield* tick
-      assert.deepStrictEqual(root.model()?.dots, [{ x: 150, y: 100 }, {
+      Assert.equals(root.model()?.dots, [{ x: 150, y: 100 }, {
         x: 0,
         y: 0
       }])
@@ -148,9 +149,9 @@ describe("Canvas", { concurrent: false }, () => {
           })
         ]
       })
-    assert.isTrue(same([line(1)], [line(1)]))
-    assert.isFalse(same([line(1)], [line(2)]))
-    assert.isFalse(
+    Assert.isTrue(same([line(1)], [line(1)]))
+    Assert.isFalse(same([line(1)], [line(2)]))
+    Assert.isFalse(
       same([Canvas.Circle({ x: 0, y: 0, radius: 1 })], [
         Canvas.Rect({ x: 0, y: 0, width: 1, height: 1 })
       ])
@@ -163,8 +164,8 @@ describe("Canvas", { concurrent: false }, () => {
         crop: { x, y: 0, width: 16, height: 16 },
         smoothing: false
       })
-    assert.isTrue(same([sprite(0)], [sprite(0)]))
-    assert.isFalse(same([sprite(0)], [sprite(16)]))
+    Assert.isTrue(same([sprite(0)], [sprite(0)]))
+    Assert.isFalse(same([sprite(0)], [sprite(16)]))
   })
 
   it("paint draws resolved images with optional crop and smoothing, and skips unresolved ones", () => {
@@ -195,7 +196,7 @@ describe("Canvas", { concurrent: false }, () => {
       },
       (src) => src === "/sprites.png" ? sprite : undefined
     )
-    assert.deepStrictEqual(calls, [
+    Assert.equals(calls, [
       "clearRect(0,0,100,100)",
       "save()",
       "imageSmoothingEnabled=false",
@@ -212,8 +213,8 @@ describe("Canvas", { concurrent: false }, () => {
     ])
 
     const failing = recorder()
-    assert.throws(
-      () =>
+    Assert.includes(
+      Assert.throws(() =>
         Canvas.paint(
           failing.context,
           {
@@ -229,10 +230,10 @@ describe("Canvas", { concurrent: false }, () => {
           () => {
             throw new Error("boom")
           }
-        ),
+        ), Error).message,
       "boom"
     )
-    assert.deepStrictEqual(failing.calls, [
+    Assert.equals(failing.calls, [
       "clearRect(0,0,10,10)",
       "save()",
       "translate(1,2)",
@@ -277,7 +278,7 @@ describe("Canvas", { concurrent: false }, () => {
       })
       yield* BrowserHost.mountEffect(Sprites, {}, app)
       yield* tick
-      assert.deepStrictEqual(calls.splice(0), [
+      Assert.equals(calls.splice(0), [
         "setTransform(1,0,0,1,0,0)",
         "clearRect(0,0,100,100)",
         "save()",
@@ -286,16 +287,16 @@ describe("Canvas", { concurrent: false }, () => {
       const images = created.mock.results.map(({ value }) => value).filter((
         element
       ) => element.tagName === "IMG")
-      assert.strictEqual(images.length, 1)
+      Assert.strictEquals(images.length, 1)
       const [image] = images
-      assert.strictEqual(image.getAttribute("src"), "/sprites.png")
+      Assert.strictEquals(image.getAttribute("src"), "/sprites.png")
       Object.defineProperty(image, "naturalWidth", {
         value: 32,
         configurable: true
       })
       image.dispatchEvent(new Event("load"))
       yield* tick
-      assert.deepStrictEqual(calls.splice(0), [
+      Assert.equals(calls.splice(0), [
         "setTransform(1,0,0,1,0,0)",
         "clearRect(0,0,100,100)",
         "save()",
@@ -303,7 +304,7 @@ describe("Canvas", { concurrent: false }, () => {
         `drawImage(${image},0,0,16,16,10,20,16,16)`,
         "restore()"
       ])
-      assert.strictEqual(updates, 0)
+      Assert.strictEquals(updates, 0)
     }).pipe(Effect.scoped))
 
   it("paint draws paths, text and nested groups in order, each between save and restore", () => {
@@ -355,7 +356,7 @@ describe("Canvas", { concurrent: false }, () => {
         })
       ]
     })
-    assert.deepStrictEqual(calls, [
+    Assert.equals(calls, [
       "clearRect(0,0,10,10)",
       "save()",
       "beginPath()",

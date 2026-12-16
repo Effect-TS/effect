@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { AlertDialog } from "effect/ui/kit"
@@ -47,14 +48,14 @@ it.effect("opens as a modal alertdialog and ignores a press on its layer despite
     yield* tick
     const dialog = app.querySelector("[data-dialog-portal]")!
     const layer = dialog.querySelector(":scope > [data-dialog-blocker]")!
-    assert.strictEqual(dialog.getAttribute("popover"), "manual")
-    assert.strictEqual(
+    Assert.strictEquals(dialog.getAttribute("popover"), "manual")
+    Assert.strictEquals(
       dialog.querySelector("[aria-modal=true]")?.getAttribute("role"),
       "alertdialog"
     )
-    assert.strictEqual(layer.getAttribute("role"), "presentation")
-    assert.strictEqual(document.body.style.overflowY, "hidden")
+    Assert.strictEquals(layer.getAttribute("role"), "presentation")
+    Assert.strictEquals(document.body.style.overflowY, "hidden")
     click(layer)
     yield* tick
-    assert.isTrue(root.model()!.open)
+    Assert.isTrue(root.model()!.open)
   }))

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
+import { Assert } from "effect/testing"
 import type * as HtmlHeadModule from "effect/ui/html/HtmlHead"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, it, vi } from "vitest"
 
 const hosts: Array<{ readonly dispose: () => void }> = []
 
@@ -55,15 +56,15 @@ describe("BrowserHost head", {
     document.head.innerHTML = `<title>Shell</title><meta name="robots" content="noindex">`
     const { apply, warnings } = await freshHost()
     apply({ title: "Ada" })
-    expect(document.title).toBe("Ada")
+    Assert.strictEquals(document.title, "Ada")
     apply({ title: undefined })
-    expect(document.title).toBe("Shell")
+    Assert.strictEquals(document.title, "Shell")
     apply({ title: "Grace" })
-    expect(document.title).toBe("Grace")
-    expect(document.head.querySelector("meta[name=robots]")).not.toBeNull()
-    expect(warnings).toEqual([])
+    Assert.strictEquals(document.title, "Grace")
+    Assert.notNull(document.head.querySelector("meta[name=robots]"))
+    Assert.equals(warnings, [])
     hosts.splice(0).forEach((host) => host.dispose())
-    expect(document.title).toBe("Shell")
+    Assert.strictEquals(document.title, "Shell")
   })
 
   it("warns once when an unmarked title shadows the marked one, without HtmlHead", async () => {
@@ -71,7 +72,7 @@ describe("BrowserHost head", {
     const { apply, warnings } = await freshHost()
     apply({ title: "Ada" })
     apply({ title: "Grace" })
-    expect(warnings).toEqual([
+    Assert.equals(warnings, [
       "Head: an unmarked <title> comes before the marked one, so the browser shows the shell's"
     ])
   })
@@ -82,17 +83,18 @@ describe("BrowserHost head", {
     const kept = document.head.querySelector("meta[name=description]")
     const { apply, warnings } = await freshHost({ htmlHead: true })
     apply(literal([meta("description", "About"), meta("author", "Ada")]))
-    expect(document.title).toBe("App")
-    expect(document.head.querySelector("meta[name=description]")).toBe(kept)
-    expect(
+    Assert.strictEquals(document.title, "App")
+    Assert.strictEquals(document.head.querySelector("meta[name=description]"), kept)
+    Assert.strictEquals(
       document.head.querySelector("meta[name=author][data-eui]")?.getAttribute(
         "content"
-      )
-    ).toBe("Ada")
-    expect(document.head.querySelector("meta[name=robots]")).toBeNull()
-    expect(document.documentElement.getAttribute("lang")).toBe("en")
-    expect(document.body.className).toBe("dark")
-    expect(warnings).toEqual([])
+      ),
+      "Ada"
+    )
+    Assert.isNull(document.head.querySelector("meta[name=robots]"))
+    Assert.strictEquals(document.documentElement.getAttribute("lang"), "en")
+    Assert.strictEquals(document.body.className, "dark")
+    Assert.equals(warnings, [])
   })
 
   it("returns the empty HtmlHead shape for an Html component without importing HtmlHead", async () => {
@@ -131,7 +133,7 @@ describe("BrowserHost head", {
     const prerendered = await Effect.runPromise(
       Renderer.prerender(page("Plain"), {})
     )
-    expect(prerendered.head).toEqual(empty)
+    Assert.equals(prerendered.head, empty)
     const mounted = await Effect.runPromise(
       Effect.gen(function*() {
         const root = yield* TestHost.mount(page("Titled", "Ada"), {})
@@ -139,7 +141,7 @@ describe("BrowserHost head", {
         return root.head<HtmlHeadModule.HtmlHead>()
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
-    expect(mounted).toEqual({ ...empty, title: "Ada" })
+    Assert.equals(mounted, { ...empty, title: "Ada" })
     const custom = Component.define({
       name: "Custom",
       model: Schema.Null,
@@ -153,9 +155,7 @@ describe("BrowserHost head", {
       update: ($) => $.model,
       view: (h) => h.div("custom")
     })
-    expect((await Effect.runPromise(Renderer.prerender(custom, {}))).head).toBe(
-      42
-    )
+    Assert.strictEquals<unknown>((await Effect.runPromise(Renderer.prerender(custom, {}))).head, 42)
     const ChildWithFold = Component.define({
       name: "ChildWithFold",
       model: Schema.Null,
@@ -182,8 +182,9 @@ describe("BrowserHost head", {
       head: () => [Head.title("root")],
       view: (h) => h.div(ChildWithFold(h, { key: "child", props: {} }))
     })
-    expect(
-      (await Effect.runPromise(Renderer.prerender(RootWithTitledHtml, {}))).head
-    ).toEqual({ ...empty, title: "custom" })
+    Assert.equals((await Effect.runPromise(Renderer.prerender(RootWithTitledHtml, {}))).head, {
+      ...empty,
+      title: "custom"
+    })
   })
 })

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Autocomplete, Combobox, Field } from "effect/ui/kit"
@@ -360,7 +361,7 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
       yield* popovers
       const root = yield* BrowserHost.mountEffect(Page, {}, yield* container)
       yield* tick
-      assert.strictEqual(input().name, "q")
+      Assert.strictEquals(input().name, "q")
       type("ap")
       yield* tick
       input().dispatchEvent(
@@ -379,8 +380,8 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(input().value, "Apple")
-      assert.strictEqual(document.activeElement, input())
+      Assert.strictEquals(input().value, "Apple")
+      Assert.strictEquals(document.activeElement, input())
       type("ba")
       yield* tick
       item("banana").dispatchEvent(
@@ -391,8 +392,8 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(input().value, "Banana")
-      assert.deepStrictEqual(root.model()?.log, [
+      Assert.strictEquals(input().value, "Banana")
+      Assert.equals(root.model()?.log, [
         "Updated \"ap\" input-change",
         "RequestedOpen input-change",
         "Updated \"Apple\" item-press",
@@ -432,9 +433,9 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
             })
           )
           yield* tick
-          assert.strictEqual(input().value, label)
-          assert.strictEqual(input().selectionStart, from)
-          assert.strictEqual(input().selectionEnd, label.length)
+          Assert.strictEquals(input().value, label)
+          Assert.strictEquals(input().selectionStart, from)
+          Assert.strictEquals(input().selectionEnd, label.length)
         }).pipe(Effect.scoped)
       }
     }).pipe(Effect.scoped))
@@ -459,7 +460,7 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(input().value, "pp")
+      Assert.strictEquals(input().value, "pp")
     }).pipe(Effect.scoped))
 
   it.effect("with inputInPopup, picking submits a form named by form once, with the picked label", () =>
@@ -486,12 +487,12 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(trigger.textContent, "Banana")
+      Assert.strictEquals(trigger.textContent, "Banana")
       const named = document.querySelectorAll<HTMLInputElement>("[name=q]")
-      assert.strictEqual(named.length, 1)
-      assert.strictEqual(named[0].value, "Banana")
-      assert.strictEqual(named[0].form, document.getElementById("search"))
-      assert.deepStrictEqual(root.model()?.log, [
+      Assert.strictEquals(named.length, 1)
+      Assert.strictEquals(named[0].value, "Banana")
+      Assert.strictEquals(named[0].form, document.getElementById("search"))
+      Assert.equals(root.model()?.log, [
         "RequestedOpen list-navigation",
         "Updated \"ba\" input-change",
         "Updated \"Banana\" item-press",
@@ -508,16 +509,16 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
       const inner = document.querySelector<HTMLInputElement>(".inner")!
       inner.focus()
       yield* tick
-      assert.strictEqual(document.activeElement, inner)
+      Assert.strictEquals(document.activeElement, inner)
       press(document.querySelector("#inner > [data-combobox-blocker]")!)
       yield* tick
-      assert.deepStrictEqual(root.model()?.log, [
+      Assert.equals(root.model()?.log, [
         "inner RequestedClose outside-press"
       ])
       const picker = document.querySelector<HTMLButtonElement>(".picker")!
       picker.focus()
       yield* tick
-      assert.strictEqual(document.activeElement, picker)
+      Assert.strictEquals(document.activeElement, picker)
       picker.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "ArrowDown",
@@ -526,12 +527,12 @@ describe("Autocomplete in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(root.model()?.log, [
+      Assert.equals(root.model()?.log, [
         "inner RequestedClose outside-press",
         "picker RequestedOpen list-navigation"
       ])
-      assert.isTrue(document.getElementById("picker")!.matches(":popover-open"))
-      assert.strictEqual(
+      Assert.isTrue(document.getElementById("picker")!.matches(":popover-open"))
+      Assert.strictEquals(
         document.activeElement,
         document.querySelector(".picker-input")
       )

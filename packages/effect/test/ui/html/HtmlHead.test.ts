@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, Head, UiSchema } from "effect/ui"
 import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
 import { TestHost } from "effect/ui/testing"
@@ -64,16 +65,16 @@ describe("HtmlHead", () => {
       }
     }
     const folded = fold([a, b])
-    assert.deepStrictEqual(fold([b, a]), folded)
-    assert.strictEqual(folded.head.title, "App")
-    assert.strictEqual(folded.head.html.lang, undefined)
-    assert.deepStrictEqual(folded.head.html.data, {})
-    assert.deepStrictEqual(folded.head.body.data, {})
-    assert.deepStrictEqual(folded.head.meta.map((meta) => meta.content), [
+    Assert.equals(fold([b, a]), folded)
+    Assert.strictEquals(folded.head.title, "App")
+    Assert.strictEquals(folded.head.html.lang, undefined)
+    Assert.equals(folded.head.html.data, {})
+    Assert.equals(folded.head.body.data, {})
+    Assert.equals(folded.head.meta.map((meta) => meta.content), [
       "Ada",
       "Site"
     ])
-    assert.deepStrictEqual(
+    Assert.equals(
       folded.head.links.map((link) => link.attributes.href),
       [
         "/reset.css",
@@ -83,10 +84,10 @@ describe("HtmlHead", () => {
         "/b.css"
       ]
     )
-    assert.deepStrictEqual(folded.head.jsonLd, [])
-    assert.deepStrictEqual(folded.head.html.class, ["app", "a", "b"])
+    Assert.equals(folded.head.jsonLd, [])
+    Assert.equals(folded.head.html.class, ["app", "a", "b"])
     const both = ["/App/A[a]", "/App/B[b]"]
-    assert.deepStrictEqual(folded.conflicts, [
+    Assert.equals(folded.conflicts, [
       ["body data-theme", both],
       ["html data-theme", both],
       ["jsonld key:page", both],
@@ -109,10 +110,10 @@ describe("HtmlHead", () => {
         HtmlHead.bodyData("data-page", "")
       ])
     ))
-    assert.deepStrictEqual(head.html.class, ["h-full", "dark", "x"])
-    assert.deepStrictEqual(head.body.class, ["a", "b"])
-    assert.deepStrictEqual(head.html.data, { "data-theme": "dark" })
-    assert.deepStrictEqual(head.body.data, { "data-page": "" })
+    Assert.equals(head.html.class, ["h-full", "dark", "x"])
+    Assert.equals(head.body.class, ["a", "b"])
+    Assert.equals(head.html.data, { "data-theme": "dark" })
+    Assert.equals(head.body.data, { "data-page": "" })
   })
 
   it("lets later data aliases win within a node and across descendants", () => {
@@ -126,12 +127,12 @@ describe("HtmlHead", () => {
       ],
       node([HtmlHead.bodyData("data-PAGE", "last")])
     ))
-    assert.deepStrictEqual(head.html.data, { "data-theme": "last" })
-    assert.deepStrictEqual(head.body.data, { "data-page": "last" })
+    Assert.equals(head.html.data, { "data-theme": "last" })
+    Assert.equals(head.body.data, { "data-page": "last" })
   })
 
   it("rejects the marker as a data name", () => {
-    assert.throws(() => HtmlHead.htmlData("data-eui" as any, "x"), /marker/)
+    Assert.match(Assert.throws(() => HtmlHead.htmlData("data-eui" as any, "x"), Error).message, /marker/)
   })
 
   it("serialises JSON-LD canonically and escapes <", () => {
@@ -141,11 +142,11 @@ describe("HtmlHead", () => {
       z: undefined
     })
     const b = HtmlHead.jsonLd({ a: { c: "</script>", d: [1, "x"] }, b: 1 })
-    assert.strictEqual(
+    Assert.strictEquals(
       a.json,
       "{\"a\":{\"c\":\"\\u003c/script>\",\"d\":[1,\"x\"]},\"b\":1}"
     )
-    assert.strictEqual(a.json, b.json)
+    Assert.strictEquals(a.json, b.json)
     const head = HtmlHead.merge(
       node(
         [a],
@@ -156,11 +157,11 @@ describe("HtmlHead", () => {
         ])
       )
     )
-    assert.deepStrictEqual(head.jsonLd.map((entry) => entry.json), [
+    Assert.equals(head.jsonLd.map((entry) => entry.json), [
       a.json,
       "{\"b\":3}"
     ])
-    assert.strictEqual(
+    Assert.strictEquals(
       HtmlHead.jsonLd(JSON.parse(`{"b":1,"__proto__":{"a":1}}`)).json,
       `{"__proto__":{"a":1},"b":1}`
     )
@@ -169,8 +170,8 @@ describe("HtmlHead", () => {
   it("canonicalises, deduplicates and resolves conflicts for style entries", () => {
     const raw = HtmlHead.style(".a{content:'</STYLE>'}\r\n.b{content:'a\rb\u0000'}")
     const same = HtmlHead.style(".a{content:'</STYLE>'}\n.b{content:'a\nb\uFFFD'}")
-    assert.strictEqual(raw.css, ".a{content:'<\\/STYLE>'}\n.b{content:'a\nb\uFFFD'}")
-    assert.notStrictEqual(
+    Assert.strictEquals(raw.css, ".a{content:'<\\/STYLE>'}\n.b{content:'a\nb\uFFFD'}")
+    Assert.notStrictEquals(
       HtmlHead.identity(HtmlHead.style("key:hover{}")),
       HtmlHead.identity(HtmlHead.style("hover{}", { key: "hover{}" }))
     )
@@ -192,26 +193,23 @@ describe("HtmlHead", () => {
       ),
       { onConflict: (conflict) => conflicts.push(conflict) }
     )
-    assert.deepStrictEqual(head.styles.map((entry) => entry.css), [
+    Assert.equals(head.styles.map((entry) => entry.css), [
       ".new{}",
       raw.css
     ])
-    assert.deepStrictEqual(
+    Assert.equals(
       conflicts.map((conflict) => conflict.paths),
       [["/App/A", "/App/B"]]
     )
   })
 
   it("reports what JSON can't hold, with its path", () => {
-    assert.throws(
-      () => HtmlHead.jsonLd({ a: { when: new Map() } } as any),
+    Assert.match(
+      Assert.throws(() => HtmlHead.jsonLd({ a: { when: new Map() } } as any), Error).message,
       /\$\.a\.when is a Map/
     )
-    assert.throws(
-      () => HtmlHead.jsonLd({ list: [1, Number.NaN] }),
-      /\$\.list\[1\] is NaN/
-    )
-    assert.throws(() => HtmlHead.jsonLd([1] as any), /not an array/)
+    Assert.match(Assert.throws(() => HtmlHead.jsonLd({ list: [1, Number.NaN] }), Error).message, /\$\.list\[1\] is NaN/)
+    Assert.match(Assert.throws(() => HtmlHead.jsonLd([1] as any), Error).message, /not an array/)
   })
 
   it.effect("folds nested layouts: templates chain, a page overrides, a layout reduces, JSON-LD adds up", () =>
@@ -290,8 +288,8 @@ describe("HtmlHead", () => {
       const root = yield* TestHost.mount(Site, {})
       yield* TestHost.settle
       const index = root.head<HtmlHead.HtmlHead>()
-      assert.strictEqual(index.title, "Blog | Foldkit")
-      assert.deepStrictEqual(
+      Assert.strictEquals(index.title, "Blog | Foldkit")
+      Assert.equals(
         index.meta.map((meta) => [meta.name ?? meta.property, meta.content]),
         [
           ["description", "Posts about Foldkit"],
@@ -306,15 +304,15 @@ describe("HtmlHead", () => {
       )
       yield* TestHost.settle
       const post = root.head<HtmlHead.HtmlHead>()
-      assert.strictEqual(post.title, "Hello | Blog | Foldkit")
-      assert.deepStrictEqual(
+      Assert.strictEquals(post.title, "Hello | Blog | Foldkit")
+      Assert.equals(
         post.meta.map((meta) => [meta.name ?? meta.property, meta.content]),
         [
           ["description", "Saying hello"],
           ["og:title", "Hello | Blog | Foldkit"]
         ]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         post.jsonLd.map((entry) => JSON.parse(entry.json)["@type"]),
         ["WebSite", "BlogPosting"]
       )
@@ -338,9 +336,9 @@ describe("HtmlHead", () => {
       children: [],
       onError: (error) => errors.push(error)
     })
-    assert.strictEqual(head.title, "[Own!]")
-    assert.strictEqual(head.html.lang, "en")
-    assert.strictEqual(errors.length, 1)
+    Assert.strictEquals(head.title, "[Own!]")
+    Assert.strictEquals(head.html.lang, "en")
+    Assert.strictEquals(errors.length, 1)
   })
 
   it("Head.merge ignores HtmlHead.reduce", () => {
@@ -350,7 +348,7 @@ describe("HtmlHead", () => {
         HtmlHead.reduce((below) => ({ ...below, title: "Html" }))
       ])
     )
-    assert.deepStrictEqual(head, { title: "Own" })
+    Assert.equals(head, { title: "Own" })
   })
 
   const Neutral = Component.define({
@@ -392,19 +390,19 @@ describe("HtmlHead", () => {
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
       const head = root.head<HtmlHead.HtmlHead>()
-      assert.strictEqual(head.title, "Neutral")
-      assert.strictEqual(head.html.lang, "en")
-      assert.deepStrictEqual(head.meta.map((meta) => meta.content), ["Page"])
+      Assert.strictEquals(head.title, "Neutral")
+      Assert.strictEquals(head.html.lang, "en")
+      Assert.equals(head.meta.map((meta) => meta.content), ["Page"])
       const shell = yield* TestHost.mount(Shell, {})
       yield* TestHost.settle
-      assert.strictEqual(shell.head<HtmlHead.HtmlHead>().html.lang, "en")
+      Assert.strictEquals(shell.head<HtmlHead.HtmlHead>().html.lang, "en")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("keeps an Html child's entries under a host-neutral root", () =>
     Effect.gen(function*() {
       const rendered = yield* HtmlServer.renderToHtml(Shell, {})
-      assert.include(rendered.head, "<title data-eui>Neutral</title>")
-      assert.include(rendered.head, "content=\"Page\"")
-      assert.include(rendered.htmlAttributes, "lang=\"en\"")
+      Assert.includes(rendered.head, "<title data-eui>Neutral</title>")
+      Assert.includes(rendered.head, "content=\"Page\"")
+      Assert.includes(rendered.htmlAttributes, "lang=\"en\"")
     }))
 })

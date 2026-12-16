@@ -1,8 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Equal, Exit, Fiber, Hash, Latch, Layer, Option, Schema, Scope } from "effect"
 import type { Duration } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Query } from "effect/ui"
 import { TestQuery } from "effect/ui/testing"
 
@@ -173,15 +173,15 @@ describe("Query runs", () => {
         GetCount.patch({ id: "b" }, () => -1),
         GetUser.patch({ id: "a" }, (user) => ({ ...user, name: "Bob" }))
       ]
-      assert.strictEqual(
+      Assert.strictEquals(
         Query.applyPatches(patches, GetCount, { id: "a" }, 1),
         20
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Query.applyPatches(patches, GetCount, { id: "b" }, 1),
         -1
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Query.applyPatches(patches, GetCount, { id: "c" }, 1),
         1
       )
@@ -189,15 +189,15 @@ describe("Query runs", () => {
 
     it("invalidatesEntry counts declared targets and those implied by patches", () => {
       const one = { invalidates: [GetUser.entry({ id: "1" })] }
-      assert.isTrue(Query.invalidatesEntry(one, GetUser, { id: "1" }))
-      assert.isFalse(Query.invalidatesEntry(one, GetUser, { id: "2" }))
-      assert.isTrue(
+      Assert.isTrue(Query.invalidatesEntry(one, GetUser, { id: "1" }))
+      Assert.isFalse(Query.invalidatesEntry(one, GetUser, { id: "2" }))
+      Assert.isTrue(
         Query.invalidatesEntry({ invalidates: [GetUser] }, GetUser, { id: "2" })
       )
-      assert.isTrue(
+      Assert.isTrue(
         Query.invalidatesEntry({ invalidates: [Tagged] }, GetTagged, {})
       )
-      assert.isFalse(
+      Assert.isFalse(
         Query.invalidatesEntry({ invalidates: [Tagged] }, GetUser, { id: "1" })
       )
       // A patch implies its entry; a patchAll the whole query.
@@ -205,16 +205,16 @@ describe("Query runs", () => {
         invalidates: [],
         optimistic: [GetCount.patch({ id: "a" }, (n) => n)]
       }
-      assert.isTrue(Query.invalidatesEntry(patched, GetCount, { id: "a" }))
-      assert.isFalse(Query.invalidatesEntry(patched, GetCount, { id: "b" }))
+      Assert.isTrue(Query.invalidatesEntry(patched, GetCount, { id: "a" }))
+      Assert.isFalse(Query.invalidatesEntry(patched, GetCount, { id: "b" }))
       const all = { invalidates: [], optimistic: [GetCount.patchAll((n) => n)] }
-      assert.isTrue(Query.invalidatesEntry(all, GetCount, { id: "z" }))
+      Assert.isTrue(Query.invalidatesEntry(all, GetCount, { id: "z" }))
     })
 
     it("a target's args that don't encode throw where the target is made", () => {
-      assert.throws(() => GetUser.entry({ id: 1 } as any))
-      assert.throws(() => GetUser.patch({ id: 1 } as any, (user) => user))
-      assert.throws(() => GetUser.set({ id: 1 } as any, { id: "1", name: "Ann" }))
+      Assert.throws(() => GetUser.entry({ id: 1 } as any))
+      Assert.throws(() => GetUser.patch({ id: 1 } as any, (user) => user))
+      Assert.throws(() => GetUser.set({ id: 1 } as any, { id: "1", name: "Ann" }))
     })
   })
 
@@ -229,7 +229,7 @@ describe("Query runs", () => {
           return Effect.gen(function*() {
             const watcher = yield* watchPatched(GetUser, { id: "1" })
             yield* advance(10)
-            assert.deepStrictEqual(watcher.seen, ["Ann"])
+            Assert.equals(watcher.seen, ["Ann"])
 
             const fiber = yield* run(
               {
@@ -251,21 +251,21 @@ describe("Query runs", () => {
               (user) => [GetUser.set({ id: "1" }, user)]
             )
             yield* advance(20)
-            assert.deepStrictEqual(yield* Fiber.join(fiber), {
+            Assert.equals(yield* Fiber.join(fiber), {
               id: "1",
               name: "Bob"
             })
             // The read-back is a plain fetcher call, never stored. The fresh write skips the run's own refetch.
-            assert.deepStrictEqual(yield* fetchLog, ["watch", "get unstored"])
-            assert.deepStrictEqual(
+            Assert.equals(yield* fetchLog, ["watch", "get unstored"])
+            Assert.equals(
               watcher.seen,
               optimistic ? ["Ann", "Bob patched", "Bob"] : ["Ann", "Bob"]
             )
             yield* advance(50)
-            assert.strictEqual(db.calls, 2)
+            Assert.strictEquals(db.calls, 2)
             const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-            assert.isFalse(entry?.stale)
-            assert.deepStrictEqual(entry?.patches, { live: 0, held: 0 })
+            Assert.isFalse(entry?.stale)
+            Assert.equals(entry?.patches, { live: 0, held: 0 })
           }).pipe(provide)
         }
       )
@@ -284,14 +284,14 @@ describe("Query runs", () => {
         // Not the run's target: served from the store.
         const other = yield* run({ invalidates: [] }, GetUser.get({ id: "1" }))
         yield* advance(10)
-        assert.strictEqual(yield* Fiber.join(fiber), "nope")
-        assert.deepStrictEqual(yield* Fiber.join(other), {
+        Assert.strictEquals(yield* Fiber.join(fiber), "nope")
+        Assert.equals(yield* Fiber.join(other), {
           id: "1",
           name: "Ann"
         })
-        assert.deepStrictEqual(yield* fetchLog, ["get", "get unstored"])
+        Assert.equals(yield* fetchLog, ["get", "get unstored"])
         // The failed run invalidated the query: the unwatched entry is stale, and nothing fetched it.
-        assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
+        Assert.isTrue((yield* TestQuery.entry(GetUser, { id: "1" }))?.stale)
       }).pipe(provide)
     })
   })
@@ -309,12 +309,12 @@ describe("Query runs", () => {
         const first = yield* issue({ optimistic: [like(1)] })
         // Queued: its patch is live before it starts.
         const second = yield* issue({ optimistic: [like(1)] })
-        assert.deepStrictEqual(watcher.seen, ["0", "1 patched", "2 patched"])
+        Assert.equals(watcher.seen, ["0", "1 patched", "2 patched"])
         const firstFiber = yield* first.start(save)
         yield* advance(10)
         yield* Fiber.join(firstFiber)
         // The first is held, the second still live: its refetch waits.
-        assert.deepStrictEqual(
+        Assert.equals(
           {
             ...(yield* TestQuery.entry(GetCount, { id: "a" })),
             stored: undefined,
@@ -335,14 +335,14 @@ describe("Query runs", () => {
         yield* advance(10)
         yield* Fiber.join(secondFiber)
         yield* advance(10)
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "0",
           "1 patched",
           "2 patched",
           "2 waiting patched",
           "2"
         ])
-        assert.deepStrictEqual(yield* fetchLog, ["watch", "invalidation"])
+        Assert.equals(yield* fetchLog, ["watch", "invalidation"])
       }).pipe(provide)
     })
 
@@ -360,21 +360,21 @@ describe("Query runs", () => {
         yield* TestQuery.setVisible(true)
         yield* advance(5)
         // Deferred, not fetched: a refetch landing now would show 2.
-        assert.strictEqual(
+        Assert.strictEquals(
           (yield* TestQuery.entry(GetCount, { id: "a" }))?.fetch,
           "held"
         )
         yield* advance(30)
         yield* Fiber.join(fiber)
         yield* advance(10)
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "0",
           "1 patched",
           "1 waiting patched",
           "1"
         ])
         // The deferred refetch keeps the first trigger.
-        assert.deepStrictEqual(yield* fetchLog, ["watch", "visibility"])
+        Assert.equals(yield* fetchLog, ["watch", "visibility"])
       }).pipe(provide)
     })
 
@@ -409,13 +409,13 @@ describe("Query runs", () => {
           yield* Fiber.join(first)
           yield* advance(10)
           // The older answer is never stored, and one refetch confirms.
-          assert.deepStrictEqual(
+          Assert.equals(
             watcher.seen,
             optimistic
               ? ["Ann", "B1 patched", "B2 patched", "B2 waiting patched", "B2"]
               : ["Ann", "B2", "B2 waiting", "B2"]
           )
-          assert.deepStrictEqual(yield* fetchLog, ["watch", "invalidation"])
+          Assert.equals(yield* fetchLog, ["watch", "invalidation"])
         }).pipe(provide)
       }))
 
@@ -446,18 +446,18 @@ describe("Query runs", () => {
         const first = yield* rename("B1", 5, 30, false)
         const second = yield* rename("B2", 8, 10, true)
         yield* advance(10)
-        assert.isTrue(Exit.isFailure(yield* Fiber.await(second)))
+        Assert.isExitFailure(yield* Fiber.await(second))
         yield* advance(20)
         yield* Fiber.join(first)
         yield* advance(10)
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "Ann",
           "Ann waiting",
           "B2",
           "B2 waiting",
           "B2"
         ])
-        assert.deepStrictEqual(yield* fetchLog, [
+        Assert.equals(yield* fetchLog, [
           "watch",
           "invalidation",
           "invalidation"
@@ -479,10 +479,10 @@ describe("Query runs", () => {
           Effect.sleep(5).pipe(Effect.andThen(Effect.fail("no")))
         )
         yield* advance(5)
-        assert.isTrue(Exit.isFailure(yield* Fiber.await(failed)))
+        Assert.isExitFailure(yield* Fiber.await(failed))
         yield* advance(10)
         // The failure drops the patch and invalidates its entry in one step.
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "Ann",
           "Bob patched",
           "Ann waiting",
@@ -490,16 +490,16 @@ describe("Query runs", () => {
         ])
 
         yield* Fiber.join(yield* run({ optimistic: [bob] }, Effect.void))
-        assert.deepStrictEqual(
+        Assert.equals(
           (yield* TestQuery.entry(GetUser, { id: "1" }))?.patches,
           { live: 0, held: 1 }
         )
         yield* advance(10)
-        assert.deepStrictEqual(
+        Assert.equals(
           (yield* TestQuery.entry(GetUser, { id: "1" }))?.patches,
           { live: 0, held: 0 }
         )
-        assert.deepStrictEqual(watcher.seen.slice(4), [
+        Assert.equals(watcher.seen.slice(4), [
           "Bob patched",
           "Bob waiting patched",
           "Ann"
@@ -519,8 +519,8 @@ describe("Query runs", () => {
         })
         handle.finish({ _tag: "Stopped" })
         yield* advance(10)
-        assert.deepStrictEqual(watcher.seen, ["Ann", "Bob patched", "Ann"])
-        assert.deepStrictEqual(yield* fetchLog, ["watch"])
+        Assert.equals(watcher.seen, ["Ann", "Bob patched", "Ann"])
+        Assert.equals(yield* fetchLog, ["watch"])
       }).pipe(provide)
     })
 
@@ -537,12 +537,12 @@ describe("Query runs", () => {
           }, Effect.void)
         )
         const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-        assert.deepStrictEqual([
+        Assert.equals([
           entry?.view._tag === "Success" && entry.view.value.name,
           entry?.patched
         ], ["Bob", true])
         yield* advance("5 minutes")
-        assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
+        Assert.isUndefined(yield* TestQuery.entry(GetUser, { id: "1" }))
       }).pipe(provide)
     })
 
@@ -560,8 +560,8 @@ describe("Query runs", () => {
             })
           ]
         }))
-        assert.isTrue(Exit.hasDies(exit))
-        assert.deepStrictEqual(
+        Assert.isTrue(Exit.hasDies(exit))
+        Assert.equals(
           (yield* TestQuery.entry(GetCount, { id: "a" }))?.patches,
           { live: 0, held: 0 }
         )
@@ -572,15 +572,15 @@ describe("Query runs", () => {
             GetCount.patchAll((n) => n + 1)
           ]
         })
-        assert.isUndefined(yield* TestQuery.entry(GetCount, { id: "c" }))
-        assert.deepStrictEqual(
+        Assert.isUndefined(yield* TestQuery.entry(GetCount, { id: "c" }))
+        Assert.equals(
           (yield* TestQuery.entry(GetCount, { id: "b" }))?.patches,
           { live: 1, held: 0 }
         )
         const d = yield* GetCount.get({ id: "d" }).pipe(Effect.forkScoped)
         yield* advance(10)
-        assert.strictEqual(yield* Fiber.join(d), 0)
-        assert.deepStrictEqual(
+        Assert.strictEquals(yield* Fiber.join(d), 0)
+        Assert.equals(
           (yield* TestQuery.entry(GetCount, { id: "d" }))?.patched,
           false
         )
@@ -607,7 +607,7 @@ describe("Query runs", () => {
           ]
         })
         const [invalid] = yield* TestQuery.expectProblem("PatchInvalid")
-        assert.deepStrictEqual(
+        Assert.equals(
           [invalid.query, invalid.logKey, invalid.command],
           [
             "users/GetUser",
@@ -616,9 +616,9 @@ describe("Query runs", () => {
           ]
         )
         const [mutated] = yield* TestQuery.expectProblem("PatchMutated")
-        assert.strictEqual(mutated.logKey, `{"id":"2"}`)
+        Assert.strictEquals(mutated.logKey, `{"id":"2"}`)
         const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-        assert.strictEqual(
+        Assert.strictEquals(
           entry?.view._tag === "Success" && entry.view.value.name,
           42 as unknown as string
         )
@@ -673,7 +673,7 @@ describe("Query runs", () => {
           ]
         })
         const mutated = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(mutated.map((problem) => problem.logKey), [
+        Assert.equals(mutated.map((problem) => problem.logKey), [
           `{"id":"aliased"}`,
           `{"id":"undefinedKey"}`,
           `{"id":"nan"}`
@@ -786,18 +786,18 @@ describe("Query runs", () => {
         // The first run is stopped: its patches go, and the server values keep the mutation.
         const { handle } = yield* issue({ optimistic: mutating })
         const first = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(first.map((problem) => problem.logKey), reported)
+        Assert.equals(first.map((problem) => problem.logKey), reported)
         handle.finish({ _tag: "Stopped" })
         // The same patches on the same stored values are reported again.
         yield* issue({ optimistic: mutating })
         const second = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(
+        Assert.equals(
           second.map((problem) => problem.logKey),
           reported
         )
         // The getter never stopped a run: the patch registered.
         const hidden = yield* TestQuery.entry(GetAny, { id: "hidden" })
-        assert.isTrue(hidden?.patched)
+        Assert.isTrue(hidden?.patched)
       }).pipe(Effect.provide(Layer.merge(GetAny.layer, TestQuery.layer())))
     })
     it.effect("PatchMutated never reads a getter, so a patch that changes nothing is never reported", () => {
@@ -838,16 +838,16 @@ describe("Query runs", () => {
           optimistic: [
             ...["memo", "closure", "time"].map((id) => GetAny.patch({ id }, (value) => value)),
             GetAny.patch({ id: "memoRead" }, (value: Lazy) => {
-              assert.strictEqual(value.total, 1)
+              Assert.strictEquals(value.total, 1)
               return value
             })
           ]
         })
         const mutated = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(mutated.map((problem) => problem.logKey), [
+        Assert.equals(mutated.map((problem) => problem.logKey), [
           `{"id":"memoRead"}`
         ])
-        assert.strictEqual(computed, 1)
+        Assert.strictEquals(computed, 1)
       }).pipe(Effect.provide(Layer.merge(GetAny.layer, TestQuery.layer())))
     })
     it.effect("PatchMutated runs none of the value's own code, and of a Proxy only the reflection traps", () => {
@@ -979,17 +979,17 @@ describe("Query runs", () => {
           ]
         })
         const mutated = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(
+        Assert.equals(
           mutated.map((problem) => problem.logKey),
           ["besideOpaque", "besideEqualAccessor", "mutatedBytes", "proxyRecord"]
             .map((id) => `{"id":"${id}"}`)
         )
-        assert.strictEqual(owned, 0)
+        Assert.strictEquals(owned, 0)
         // The snapshots reflected on the proxies, through the reflection traps only.
-        assert.isTrue(
+        Assert.isTrue(
           traps.has("ownKeys") && traps.has("getOwnPropertyDescriptor")
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           [...traps].filter((trap) =>
             !["getPrototypeOf", "has", "ownKeys", "getOwnPropertyDescriptor"]
               .includes(trap)
@@ -1067,7 +1067,7 @@ describe("Query runs", () => {
           ]
         })
         const mutated = yield* TestQuery.expectProblem("PatchMutated")
-        assert.deepStrictEqual(
+        Assert.equals(
           mutated.map((problem) => problem.logKey),
           [
             "buffer",
@@ -1098,7 +1098,7 @@ describe("Query runs", () => {
           ]
         })
         // The server value, never the patched one.
-        assert.deepStrictEqual(yield* GetUser.get({ id: "1" }), {
+        Assert.equals(yield* GetUser.get({ id: "1" }), {
           id: "1",
           name: "Ann"
         })
@@ -1107,18 +1107,18 @@ describe("Query runs", () => {
         const a = yield* GetUser.get({ id: "1" }).pipe(Effect.forkScoped)
         const b = yield* GetUser.get({ id: "1" }).pipe(Effect.forkScoped)
         yield* advance(10)
-        assert.deepStrictEqual([
+        Assert.equals([
           (yield* Fiber.join(a)).name,
           (yield* Fiber.join(b)).name
         ], ["Cid", "Cid"])
         // One request for both callers, never stored and invisible to the entry.
-        assert.deepStrictEqual(yield* fetchLog, ["watch", "get unstored"])
+        Assert.equals(yield* fetchLog, ["watch", "get unstored"])
         const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-        assert.strictEqual(
+        Assert.strictEquals(
           entry?.stored._tag === "Success" && entry.stored.value.name,
           "Ann"
         )
-        assert.deepStrictEqual(watcher.seen, ["Ann", "Bob patched"])
+        Assert.equals(watcher.seen, ["Ann", "Bob patched"])
       }).pipe(provide)
     })
 
@@ -1137,8 +1137,8 @@ describe("Query runs", () => {
         })
         db.name = "Cid"
         yield* advance(10)
-        assert.strictEqual((yield* Fiber.join(pending)).name, "Cid")
-        assert.deepStrictEqual(yield* fetchLog, [
+        Assert.strictEquals((yield* Fiber.join(pending)).name, "Cid")
+        Assert.equals(yield* fetchLog, [
           "get",
           "get",
           "get restart unstored"
@@ -1147,7 +1147,7 @@ describe("Query runs", () => {
         handle.start()
         handle.finish({ _tag: "Failure" })
         yield* advance(20)
-        assert.strictEqual((yield* fetchLog).length, 3)
+        Assert.strictEquals((yield* fetchLog).length, 3)
       }).pipe(provide)
     })
 
@@ -1190,17 +1190,17 @@ describe("Query runs", () => {
         })
         yield* advance(5)
         // The interrupted fetch is still cleaning up, so its replacement waits.
-        assert.deepStrictEqual(log, ["start 1", "start 2"])
+        Assert.equals(log, ["start 1", "start 2"])
         Deferred.doneUnsafe(gate, Exit.void)
         yield* flush
-        assert.deepStrictEqual(log, [
+        Assert.equals(log, [
           "start 1",
           "start 2",
           "cleaned 2",
           "start 3"
         ])
         yield* advance(10)
-        assert.strictEqual(yield* Fiber.join(pending), "v3")
+        Assert.strictEquals(yield* Fiber.join(pending), "v3")
       }).pipe(Effect.provide(Layer.merge(GetGated.layer, TestQuery.layer())))
     })
 
@@ -1263,10 +1263,10 @@ describe("Query runs", () => {
         yield* advance(5)
         yield* Effect.forkScoped(Scope.close(scopeA, Exit.void))
         yield* flush
-        assert.deepStrictEqual(log, ["start 1", "start 2"])
+        Assert.equals(log, ["start 1", "start 2"])
         yield* cleanup.open
         yield* flush
-        assert.deepStrictEqual(log, [
+        Assert.equals(log, [
           "start 1",
           "start 2",
           "cleaned 2",
@@ -1274,11 +1274,11 @@ describe("Query runs", () => {
         ])
         yield* advance(10)
         // Both callers get the one answer.
-        assert.deepStrictEqual([yield* Fiber.join(a), yield* Fiber.join(b)], [
+        Assert.equals([yield* Fiber.join(a), yield* Fiber.join(b)], [
           "v3",
           "v3"
         ])
-        assert.deepStrictEqual(yield* fetchLog, [
+        Assert.equals(yield* fetchLog, [
           "get",
           "get unstored",
           "get restart unstored"
@@ -1304,7 +1304,7 @@ describe("Query runs", () => {
         yield* Fiber.join(fiber)
         yield* advance(10)
         // Stored stale, so the run's own invalidation refetches it.
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "Ann",
           "Ann waiting",
           "Ann",
@@ -1312,7 +1312,7 @@ describe("Query runs", () => {
           "Bob waiting",
           "Ann"
         ])
-        assert.deepStrictEqual(yield* fetchLog, [
+        Assert.equals(yield* fetchLog, [
           "watch",
           "invalidation",
           "invalidation"
@@ -1338,15 +1338,15 @@ describe("Query runs", () => {
           ])
         )
         const one = yield* TestQuery.entry(GetUser, { id: "1" })
-        assert.deepStrictEqual([
+        Assert.equals([
           one?.stored._tag === "Success" && one.stored.value.name,
           one?.stale
         ], ["Cold", false])
-        assert.deepStrictEqual(failing.seen, ["Failure(nope)", "Fixed"])
+        Assert.equals(failing.seen, ["Failure(nope)", "Fixed"])
         // The fetch that began before the write restarts, so older data can't overwrite it.
         yield* advance(10)
-        assert.strictEqual((yield* Fiber.join(pending)).name, "Server")
-        assert.deepStrictEqual(yield* fetchLog, ["watch", "get", "get restart"])
+        Assert.strictEquals((yield* Fiber.join(pending)).name, "Server")
+        Assert.equals(yield* fetchLog, ["watch", "get", "get restart"])
       }).pipe(provide)
     })
 
@@ -1367,12 +1367,12 @@ describe("Query runs", () => {
           )
         )
         const problems = yield* TestQuery.expectProblem("UncoveredWrite")
-        assert.deepStrictEqual(problems.map((p) => [p.logKey, p.command]), [[
+        Assert.equals(problems.map((p) => [p.logKey, p.command]), [[
           `{"id":"1"}`,
           "Rename"
         ]])
         const entry = yield* TestQuery.entry(GetUser, { id: "1" })
-        assert.strictEqual(
+        Assert.strictEquals(
           entry?.stored._tag === "Success" && entry.stored.value.name,
           "Bob"
         )
@@ -1396,13 +1396,13 @@ describe("Query runs", () => {
             throw new Error("bad writes")
           }
         )
-        assert.isTrue(Exit.hasDies(yield* Fiber.await(fiber)))
-        assert.deepStrictEqual(
+        Assert.isTrue(Exit.hasDies(yield* Fiber.await(fiber)))
+        Assert.equals(
           (yield* TestQuery.entry(GetUser, { id: "1" }))?.patches,
           { live: 0, held: 1 }
         )
         yield* advance(10)
-        assert.deepStrictEqual(watcher.seen, [
+        Assert.equals(watcher.seen, [
           "Ann",
           "Bob patched",
           "Bob waiting patched",
@@ -1458,7 +1458,7 @@ describe("Query runs", () => {
           held.handle.run(Effect.void, undefined, span("000000000000000d"))
         )
         yield* advance(10)
-        assert.deepStrictEqual(seen, [
+        Assert.equals(seen, [
           "watch root",
           "invalidation 000000000000000a",
           "invalidation restart 000000000000000b",

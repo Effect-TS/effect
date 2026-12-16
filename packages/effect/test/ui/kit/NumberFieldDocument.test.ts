@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { NumberField, type NumberFieldProps } from "effect/ui/kit"
@@ -191,62 +192,62 @@ describe("NumberField in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const { input } = yield* mount({ locale: "en-US", min: -100 })
       select(input, "12.5", 4)
-      assert.isTrue(blocks(input, "a"))
-      assert.isTrue(blocks(input, "."))
-      assert.isTrue(blocks(input, "€"))
-      assert.isFalse(blocks(input, "7"))
-      assert.isFalse(blocks(input, ","))
-      assert.isFalse(blocks(input, "Backspace"))
-      assert.isFalse(blocks(input, "a", { ctrlKey: true }))
-      assert.isFalse(blocks(input, "a", { isComposing: true }))
+      Assert.isTrue(blocks(input, "a"))
+      Assert.isTrue(blocks(input, "."))
+      Assert.isTrue(blocks(input, "€"))
+      Assert.isFalse(blocks(input, "7"))
+      Assert.isFalse(blocks(input, ","))
+      Assert.isFalse(blocks(input, "Backspace"))
+      Assert.isFalse(blocks(input, "a", { ctrlKey: true }))
+      Assert.isFalse(blocks(input, "a", { isComposing: true }))
       select(input, "12.5", 0, 4)
-      assert.isFalse(blocks(input, "."))
+      Assert.isFalse(blocks(input, "."))
       select(input, "12.5", 0)
-      assert.isFalse(blocks(input, "-"))
+      Assert.isFalse(blocks(input, "-"))
       select(input, "-12.5", 5)
-      assert.isTrue(blocks(input, "-"))
+      Assert.isTrue(blocks(input, "-"))
       select(input, "-12.5", 0, 1)
-      assert.isFalse(blocks(input, "+"))
+      Assert.isFalse(blocks(input, "+"))
 
       const positive = yield* mount({ locale: "en-US", min: 0 })
       select(positive.input, "12.5", 0)
-      assert.isTrue(blocks(positive.input, "-"))
+      Assert.isTrue(blocks(positive.input, "-"))
 
       const eur = yield* mount({
         locale: "de-DE",
         format: { style: "currency", currency: "EUR" }
       })
       select(eur.input, "2.345,75 ", 9)
-      assert.isFalse(blocks(eur.input, "€"))
-      assert.isTrue(blocks(eur.input, "$"))
-      assert.isTrue(blocks(eur.input, ","))
-      assert.isFalse(blocks(eur.input, "."))
+      Assert.isFalse(blocks(eur.input, "€"))
+      Assert.isTrue(blocks(eur.input, "$"))
+      Assert.isTrue(blocks(eur.input, ","))
+      Assert.isFalse(blocks(eur.input, "."))
       select(eur.input, "2.345,75 €", 10)
-      assert.isTrue(blocks(eur.input, "€"))
+      Assert.isTrue(blocks(eur.input, "€"))
     }))
 
   it.effect("inserts sanitized pasted text at the caret and drops non-numeric paste", () =>
     Effect.gen(function*() {
       const { input, taken } = yield* mount({ locale: "en-US" }, 0)
       select(input, "0", 1)
-      assert.isTrue(paste(input, "1,234"))
-      assert.strictEqual(input.value, "01,234")
-      assert.deepStrictEqual([input.selectionStart, input.selectionEnd], [6, 6])
+      Assert.isTrue(paste(input, "1,234"))
+      Assert.strictEquals(input.value, "01,234")
+      Assert.equals([input.selectionStart, input.selectionEnd], [6, 6])
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 1234 input-paste"])
+      Assert.equals(taken(), ["updated 1234 input-paste"])
       input.setSelectionRange(0, 6)
-      assert.isTrue(paste(input, "USD 1,250.75 total"))
-      assert.strictEqual(input.value, "1,250.75")
+      Assert.isTrue(paste(input, "USD 1,250.75 total"))
+      Assert.strictEquals(input.value, "1,250.75")
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 1250.75 input-paste"])
+      Assert.equals(taken(), ["updated 1250.75 input-paste"])
       input.setSelectionRange(1, 1)
-      assert.isTrue(paste(input, "abc"))
-      assert.strictEqual(input.value, "1,250.75")
+      Assert.isTrue(paste(input, "abc"))
+      Assert.strictEquals(input.value, "1,250.75")
       input.setSelectionRange(0, 8)
-      assert.isTrue(paste(input, "-"))
-      assert.strictEqual(input.value, "1,250.75")
+      Assert.isTrue(paste(input, "-"))
+      Assert.strictEquals(input.value, "1,250.75")
       yield* tick
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
     }))
 
   it.effect("accepts either apostrophe as the group separator only where the locale groups with one", () =>
@@ -256,18 +257,18 @@ describe("NumberField in a document", { concurrent: false }, () => {
         const text = "1" + mark + "234.25"
         const { input, taken } = yield* mount({ locale: "de-CH" }, null)
         select(input, "1", 1)
-        assert.isFalse(blocks(input, mark))
+        Assert.isFalse(blocks(input, mark))
         select(input, "", 0)
-        assert.isTrue(paste(input, text))
-        assert.strictEqual(input.value, text)
+        Assert.isTrue(paste(input, text))
+        Assert.strictEquals(input.value, text)
         yield* tick
-        assert.deepStrictEqual(taken(), ["updated 1234.25 input-paste"])
+        Assert.equals(taken(), ["updated 1234.25 input-paste"])
 
         select(us.input, "1", 1)
-        assert.isTrue(blocks(us.input, mark))
+        Assert.isTrue(blocks(us.input, mark))
         select(us.input, "", 0)
-        assert.isTrue(paste(us.input, text))
-        assert.strictEqual(us.input.value, "1234.25")
+        Assert.isTrue(paste(us.input, text))
+        Assert.strictEquals(us.input.value, "1234.25")
       }
     }))
 
@@ -281,33 +282,33 @@ describe("NumberField in a document", { concurrent: false }, () => {
         new MouseEvent("click", { bubbles: true, detail: 1 })
       )
       yield* tick
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
 
-      assert.isFalse(pointer(increment, "pointerdown"))
+      Assert.isFalse(pointer(increment, "pointerdown"))
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 6 increment-press"])
-      assert.strictEqual(document.activeElement, input)
-      assert.deepStrictEqual([input.selectionStart, input.selectionEnd], [1, 1])
+      Assert.equals(taken(), ["updated 6 increment-press"])
+      Assert.strictEquals(document.activeElement, input)
+      Assert.equals([input.selectionStart, input.selectionEnd], [1, 1])
       yield* wait(250)
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
       yield* wait(700)
-      assert.deepStrictEqual(
+      Assert.equals(
         taken(),
         [7, 8, 9, 10, 11, 12].map((value) => "updated " + value + " increment-press")
       )
-      assert.strictEqual(increment.getAttribute("aria-disabled"), "true")
+      Assert.strictEquals(increment.getAttribute("aria-disabled"), "true")
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), ["committed 12 increment-press"])
-      assert.strictEqual(input.value, "12")
+      Assert.equals(taken(), ["committed 12 increment-press"])
+      Assert.strictEquals(input.value, "12")
       yield* wait(200)
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
 
       decrement.dispatchEvent(
         new MouseEvent("click", { bubbles: true, detail: 0, shiftKey: true })
       )
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated 2 decrement-press",
         "committed 2 decrement-press"
       ])
@@ -319,14 +320,14 @@ describe("NumberField in a document", { concurrent: false }, () => {
         locale: "en-US",
         allowWheelScrub: true
       })
-      assert.isFalse(turn(input, { deltaY: 100 }))
+      Assert.isFalse(turn(input, { deltaY: 100 }))
       input.focus()
-      assert.isTrue(turn(input, { deltaY: 100 }))
-      assert.isTrue(turn(input, { deltaY: -100, shiftKey: true }))
-      assert.isFalse(turn(input, { deltaX: 100 }))
-      assert.isFalse(turn(input, { deltaY: 100, ctrlKey: true }))
+      Assert.isTrue(turn(input, { deltaY: 100 }))
+      Assert.isTrue(turn(input, { deltaY: -100, shiftKey: true }))
+      Assert.isFalse(turn(input, { deltaX: 100 }))
+      Assert.isFalse(turn(input, { deltaY: 100, ctrlKey: true }))
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated 4 wheel",
         "committed 4 wheel",
         "updated 14 wheel",
@@ -334,9 +335,9 @@ describe("NumberField in a document", { concurrent: false }, () => {
       ])
       const still = yield* mount({ locale: "en-US" })
       still.input.focus()
-      assert.isFalse(turn(still.input, { deltaY: 100 }))
+      Assert.isFalse(turn(still.input, { deltaY: 100 }))
       yield* tick
-      assert.deepStrictEqual(still.taken(), [])
+      Assert.equals(still.taken(), [])
     }))
 
   it.effect("unlocked horizontal and vertical scrub drags step by pointer distance and commit on release", () =>
@@ -344,11 +345,11 @@ describe("NumberField in a document", { concurrent: false }, () => {
       const { app, input, taken } = yield* mount({ locale: "en-US" })
       const area = app.querySelector<HTMLElement>(".scrub")!
       const root = app.firstElementChild!
-      assert.isFalse(pointer(area, "pointerdown", { clientX: 10, clientY: 10 }))
+      Assert.isFalse(pointer(area, "pointerdown", { clientX: 10, clientY: 10 }))
       yield* tick
-      assert.isTrue(root.hasAttribute("data-scrubbing"))
-      assert.strictEqual(document.activeElement, input)
-      assert.isNull(app.querySelector(".cursor"))
+      Assert.isTrue(root.hasAttribute("data-scrubbing"))
+      Assert.strictEquals(document.activeElement, input)
+      Assert.isNull(app.querySelector(".cursor"))
       pointer(window, "pointermove", { clientX: 14, clientY: 30 })
       pointer(window, "pointermove", { clientX: 15, clientY: 30 })
       pointer(window, "pointermove", {
@@ -357,15 +358,15 @@ describe("NumberField in a document", { concurrent: false }, () => {
         shiftKey: true
       })
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 9 scrub", "updated -21 scrub"])
+      Assert.equals(taken(), ["updated 9 scrub", "updated -21 scrub"])
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), ["committed -21 scrub"])
-      assert.isFalse(root.hasAttribute("data-scrubbing"))
-      assert.strictEqual(input.value, "-21")
+      Assert.equals(taken(), ["committed -21 scrub"])
+      Assert.isFalse(root.hasAttribute("data-scrubbing"))
+      Assert.strictEquals(input.value, "-21")
       pointer(window, "pointermove", { clientX: 40, clientY: 30 })
       yield* tick
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
 
       const vertical = yield* mount({ locale: "en-US" }, 5, { vertical: true })
       pointer(vertical.app.querySelector(".scrub")!, "pointerdown", {
@@ -375,7 +376,7 @@ describe("NumberField in a document", { concurrent: false }, () => {
       pointer(window, "pointermove", { clientX: 90, clientY: 36 })
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(vertical.taken(), [
+      Assert.equals(vertical.taken(), [
         "updated 9 scrub",
         "committed 9 scrub"
       ])
@@ -390,19 +391,19 @@ describe("NumberField in a document", { concurrent: false }, () => {
         clientY: 10
       })
       yield* tick
-      assert.strictEqual(lock.held(), document.body)
+      Assert.strictEquals(lock.held(), document.body)
       const cursor = app.querySelector<HTMLElement>(".cursor")!
-      assert.isNotNull(cursor)
-      assert.strictEqual(cursor.getAttribute("popover"), "manual")
-      assert.strictEqual(cursor.getAttribute("aria-hidden"), "true")
-      assert.isNull(cursor.getAttribute("role"))
+      Assert.notNull(cursor)
+      Assert.strictEquals(cursor.getAttribute("popover"), "manual")
+      Assert.strictEquals(cursor.getAttribute("aria-hidden"), "true")
+      Assert.isNull(cursor.getAttribute("role"))
       pointer(window, "pointermove", { clientX: 10, clientY: 10, movementX: 4 })
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 9 scrub"])
+      Assert.equals(taken(), ["updated 9 scrub"])
       lock.lose()
       yield* tick
-      assert.isNull(app.querySelector(".cursor"))
-      assert.isTrue(app.firstElementChild!.hasAttribute("data-scrubbing"))
+      Assert.isNull(app.querySelector(".cursor"))
+      Assert.isTrue(app.firstElementChild!.hasAttribute("data-scrubbing"))
       pointer(window, "pointermove", {
         clientX: 13,
         clientY: 10,
@@ -410,7 +411,7 @@ describe("NumberField in a document", { concurrent: false }, () => {
       })
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated 12 scrub",
         "committed 12 scrub"
       ])
@@ -427,7 +428,7 @@ describe("NumberField in a document", { concurrent: false }, () => {
       pointer(label, "pointerdown", { clientX: 10, clientY: 10 })
       yield* tick
       pointer(window, "pointerup")
-      assert.strictEqual(lock.held(), document.body)
+      Assert.strictEquals(lock.held(), document.body)
       pointer(window, "pointermove", {
         clientX: 10,
         clientY: 10,
@@ -435,9 +436,9 @@ describe("NumberField in a document", { concurrent: false }, () => {
         buttons: 0
       })
       yield* tick
-      assert.isNull(lock.held())
-      assert.deepStrictEqual(taken(), ["committed 5 scrub"])
-      assert.strictEqual(clicks, 1)
+      Assert.isNull(lock.held())
+      Assert.equals(taken(), ["committed 5 scrub"])
+      Assert.strictEquals(clicks, 1)
     }))
 
   it.effect("removing the scrub area mid-drag releases lock, clears data-scrubbing, and does not commit", () =>
@@ -453,13 +454,13 @@ describe("NumberField in a document", { concurrent: false }, () => {
       yield* tick
       pointer(window, "pointermove", { clientX: 10, clientY: 10, movementX: 4 })
       yield* tick
-      assert.isNull(app.querySelector(".scrub"))
-      assert.isNull(app.querySelector(".cursor"))
-      assert.isNull(lock.held())
-      assert.isFalse(app.firstElementChild!.hasAttribute("data-scrubbing"))
+      Assert.isNull(app.querySelector(".scrub"))
+      Assert.isNull(app.querySelector(".cursor"))
+      Assert.isNull(lock.held())
+      Assert.isFalse(app.firstElementChild!.hasAttribute("data-scrubbing"))
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), ["updated 9 scrub"])
+      Assert.equals(taken(), ["updated 9 scrub"])
     }))
 
   it.effect("removing the scrub area on commit still releases the delayed pointer lock in Firefox", () =>
@@ -474,12 +475,12 @@ describe("NumberField in a document", { concurrent: false }, () => {
         clientY: 10
       })
       yield* tick
-      assert.strictEqual(lock.held(), document.body)
+      Assert.strictEquals(lock.held(), document.body)
       pointer(window, "pointerup")
       yield* tick
-      assert.isNull(app.querySelector(".scrub"))
-      assert.isNull(lock.held())
-      assert.deepStrictEqual(taken(), ["committed 5 scrub"])
+      Assert.isNull(app.querySelector(".scrub"))
+      Assert.isNull(lock.held())
+      Assert.equals(taken(), ["committed 5 scrub"])
     }))
 
   it.effect("pointercancel scoped to pointerId stops a stepper hold and ends an active scrub drag", () =>
@@ -490,19 +491,19 @@ describe("NumberField in a document", { concurrent: false }, () => {
       pointer(increment, "pointerdown", touch)
       pointer(window, "pointercancel", touch)
       yield* wait(600)
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
       pointer(increment, "pointerdown", touch)
       yield* wait(560)
       const beforeOtherCancel = taken()
-      assert.isAbove(beforeOtherCancel.length, 1)
-      assert.isFalse(
+      Assert.greaterThan(beforeOtherCancel.length, 1)
+      Assert.isFalse(
         beforeOtherCancel.some((entry) => entry.startsWith("committed "))
       )
       pointer(window, "pointercancel", { pointerType: "touch", pointerId: 8 })
       yield* wait(150)
       const afterOtherCancel = taken()
-      assert.isAbove(afterOtherCancel.length, 0)
-      assert.isFalse(
+      Assert.greaterThan(afterOtherCancel.length, 0)
+      Assert.isFalse(
         afterOtherCancel.some((entry) => entry.startsWith("committed "))
       )
       pointer(window, "pointercancel", touch)
@@ -510,16 +511,16 @@ describe("NumberField in a document", { concurrent: false }, () => {
       const afterCancel = taken()
       const totalSteps = beforeOtherCancel.length + afterOtherCancel.length +
         afterCancel.length - 1
-      assert.strictEqual(
+      Assert.strictEquals(
         afterCancel.filter((entry) => entry.startsWith("committed ")).length,
         1
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         afterCancel.at(-1),
         "committed " + (5 + totalSteps) + " increment-press"
       )
       yield* wait(200)
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
       pointer(app.querySelector(".scrub")!, "pointerdown", {
         ...touch,
         clientX: 10,
@@ -530,11 +531,11 @@ describe("NumberField in a document", { concurrent: false }, () => {
       pointer(window, "pointermove", { ...touch, clientX: 30, clientY: 10 })
       yield* tick
       const value = 5 + totalSteps + 4
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated " + value + " scrub",
         "committed " + value + " scrub"
       ])
-      assert.isFalse(app.firstElementChild!.hasAttribute("data-scrubbing"))
+      Assert.isFalse(app.firstElementChild!.hasAttribute("data-scrubbing"))
     }))
 
   it.effect("window blur and lost pointer capture end stepper holds and scrub drags once, and later releases change nothing", () =>
@@ -561,13 +562,13 @@ describe("NumberField in a document", { concurrent: false }, () => {
       ) {
         pointer(increment, "pointerdown", init)
         yield* hold
-        assert.deepStrictEqual(taken(), [`updated ${value} increment-press`])
+        Assert.equals(taken(), [`updated ${value} increment-press`])
         interrupt()
         yield* wait(600)
-        assert.deepStrictEqual(taken(), [`committed ${value} increment-press`])
+        Assert.equals(taken(), [`committed ${value} increment-press`])
         pointer(window, "pointerup", init)
         yield* tick
-        assert.deepStrictEqual(taken(), [])
+        Assert.equals(taken(), [])
       }
 
       const outside = app.appendChild(document.createElement("input"))
@@ -588,18 +589,18 @@ describe("NumberField in a document", { concurrent: false }, () => {
       ) {
         pointer(target, "pointerdown", { ...init, clientX: 10, clientY: 10 })
         yield* tick
-        assert.isTrue(root.hasAttribute("data-scrubbing"))
+        Assert.isTrue(root.hasAttribute("data-scrubbing"))
         pointer(window, "pointermove", { ...init, clientX: 14, clientY: 10 })
         yield* tick
-        assert.deepStrictEqual(taken(), [`updated ${value} scrub`])
+        Assert.equals(taken(), [`updated ${value} scrub`])
         interrupt()
         yield* tick
-        assert.deepStrictEqual(taken(), [`committed ${value} scrub`])
-        assert.isFalse(root.hasAttribute("data-scrubbing"))
+        Assert.equals(taken(), [`committed ${value} scrub`])
+        Assert.isFalse(root.hasAttribute("data-scrubbing"))
         pointer(window, "pointermove", { ...init, clientX: 30, clientY: 10 })
         pointer(window, "pointerup", init)
         yield* tick
-        assert.deepStrictEqual(taken(), [])
+        Assert.equals(taken(), [])
       }
     }))
 
@@ -612,24 +613,24 @@ describe("NumberField in a document", { concurrent: false }, () => {
       yield* tick
       input.blur()
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated 19 input-change",
         "updated 19 input-blur"
       ])
-      assert.strictEqual(input.value, "5")
+      Assert.strictEquals(input.value, "5")
       type(input, "")
       yield* tick
       input.blur()
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated null input-clear",
         "updated null input-clear"
       ])
-      assert.strictEqual(input.value, "5")
+      Assert.strictEquals(input.value, "5")
       pointer(app.querySelector(".increment")!, "pointerdown")
       pointer(window, "pointerup")
       yield* tick
-      assert.deepStrictEqual(taken(), [
+      Assert.equals(taken(), [
         "updated 6 increment-press",
         "committed 5 increment-press"
       ])
@@ -642,13 +643,13 @@ describe("NumberField in a document", { concurrent: false }, () => {
         disabled: true,
         allowWheelScrub: true
       })
-      assert.isTrue(pointer(app.querySelector(".increment")!, "pointerdown"))
+      Assert.isTrue(pointer(app.querySelector(".increment")!, "pointerdown"))
       pointer(window, "pointerup")
-      assert.isTrue(pointer(app.querySelector(".scrub")!, "pointerdown"))
-      assert.isTrue(pointer(window, "pointermove", { movementX: 9 }))
+      Assert.isTrue(pointer(app.querySelector(".scrub")!, "pointerdown"))
+      Assert.isTrue(pointer(window, "pointermove", { movementX: 9 }))
       pointer(window, "pointerup")
-      assert.isFalse(turn(input, { deltaY: 100 }))
+      Assert.isFalse(turn(input, { deltaY: 100 }))
       yield* tick
-      assert.deepStrictEqual(taken(), [])
+      Assert.equals(taken(), [])
     }))
 })

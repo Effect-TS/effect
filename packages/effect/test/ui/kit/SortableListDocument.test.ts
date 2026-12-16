@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { SortableList } from "effect/ui/kit"
@@ -111,14 +112,14 @@ describe("SortableList in a document", { concurrent: false }, () => {
 
       const handleA = byId("handle-a") as HTMLButtonElement
       handleA.focus()
-      assert.strictEqual(document.activeElement?.id, "handle-a")
+      Assert.strictEquals(document.activeElement?.id, "handle-a")
 
       activate(handleA)
       yield* tick
       key(handleA, "ArrowDown")
       key(handleA, "ArrowDown")
       yield* tick
-      assert.strictEqual(rowRenders, rendersAfterMount)
+      Assert.strictEquals(rowRenders, rendersAfterMount)
 
       activate(handleA)
       yield* tick
@@ -127,10 +128,10 @@ describe("SortableList in a document", { concurrent: false }, () => {
         app.querySelectorAll("#list > li"),
         (li) => li.getAttribute("data-id")
       )
-      assert.deepStrictEqual(order, ["b", "c", "a"])
-      assert.deepStrictEqual(root.model()?.events, [{ from: 0, to: 2 }])
-      assert.strictEqual(document.activeElement?.id, "handle-a")
-      assert.strictEqual(
+      Assert.equals(order, ["b", "c", "a"])
+      Assert.equals(root.model()?.events, [{ from: 0, to: 2 }])
+      Assert.strictEquals(document.activeElement?.id, "handle-a")
+      Assert.strictEquals(
         byId("status").textContent,
         "Buy milk Dropped 3 of 3"
       )
@@ -142,8 +143,8 @@ describe("SortableList in a document", { concurrent: false }, () => {
       yield* tick
       key(handleA, "Escape")
       yield* tick
-      assert.strictEqual(root.model()?.escapes, 1)
-      assert.strictEqual(
+      Assert.strictEquals(root.model()?.escapes, 1)
+      Assert.strictEquals(
         byId("status").textContent,
         "Buy milk Cancelled 3 of 3"
       )
@@ -245,7 +246,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(root.model()?.first, ["b", "c", "a"])
+      Assert.equals(root.model()?.first, ["b", "c", "a"])
 
       for (
         const interrupt of [
@@ -262,7 +263,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
         handleA.focus()
         activate(handleA)
         yield* tick
-        assert.strictEqual(handleA.getAttribute("aria-pressed"), "true")
+        Assert.strictEquals(handleA.getAttribute("aria-pressed"), "true")
         press(handleA, "touch")
         handleA.dispatchEvent(
           new MouseEvent("mousedown", { bubbles: true, cancelable: true })
@@ -274,7 +275,7 @@ describe("SortableList in a document", { concurrent: false }, () => {
           new FocusEvent("focusout", { bubbles: true, relatedTarget: null })
         )
         yield* tick
-        assert.strictEqual(handleA.getAttribute("aria-pressed"), "false")
+        Assert.strictEquals(handleA.getAttribute("aria-pressed"), "false")
       }
 
       // Rows are 40px tall; the second list sits below the first.
@@ -288,23 +289,23 @@ describe("SortableList in a document", { concurrent: false }, () => {
 
       // A finger on a handle drags once it moves. Touch pointer events stay
       // on the pressed handle, and the drop goes by row midpoints.
-      assert.strictEqual(handleA.style.getPropertyValue("touch-action"), "none")
+      Assert.strictEquals(handleA.style.getPropertyValue("touch-action"), "none")
       const itemA = byId("first-a")
       pointer(handleA, "pointerdown", 150, 300)
       pointer(handleA, "pointermove", 150, 302)
       yield* tick
-      assert.isFalse(itemA.hasAttribute("data-dragging"))
+      Assert.isFalse(itemA.hasAttribute("data-dragging"))
       pointer(handleA, "pointermove", 150, 230)
       yield* tick
-      assert.isTrue(itemA.hasAttribute("data-dragging"))
-      assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "before")
+      Assert.isTrue(itemA.hasAttribute("data-dragging"))
+      Assert.strictEquals(byId("first-c").getAttribute("data-drop-position"), "before")
       // Touch captured the pressed handle. The row taking capture moves it
       // off the handle, and that loss bubbles through the row.
       handleA.dispatchEvent(
         new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "touch" })
       )
       yield* tick
-      assert.isTrue(itemA.hasAttribute("data-dragging"))
+      Assert.isTrue(itemA.hasAttribute("data-dragging"))
       pointer(handleA, "pointerup", 150, 230)
       // The click that ends the drag doesn't pick the row up.
       handleA.dispatchEvent(
@@ -316,9 +317,9 @@ describe("SortableList in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
-      assert.isFalse(itemA.hasAttribute("data-dragging"))
-      assert.strictEqual(handleA.getAttribute("aria-pressed"), "false")
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
+      Assert.isFalse(itemA.hasAttribute("data-dragging"))
+      Assert.strictEquals(handleA.getAttribute("aria-pressed"), "false")
 
       // A mouse drags from the row body. Another list doesn't take the row.
       stack("first", ["b", "a", "c"], 200)
@@ -327,18 +328,18 @@ describe("SortableList in a document", { concurrent: false }, () => {
       pointer(itemB, "pointerdown", 250, 220, "mouse")
       pointer(otherX, "pointermove", 250, 420, "mouse")
       yield* tick
-      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      Assert.isTrue(itemB.hasAttribute("data-dragging"))
       pointer(otherX, "pointerup", 250, 420, "mouse")
       yield* tick
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
-      assert.deepStrictEqual(root.model()?.second, ["x", "y"])
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
+      Assert.equals(root.model()?.second, ["x", "y"])
 
       // A move with no button down means the document missed the release, so
       // the drag cancels rather than dropping where it last landed.
       pointer(itemB, "pointerdown", 250, 220, "mouse")
       pointer(itemB, "pointermove", 250, 310, "mouse")
       yield* tick
-      assert.strictEqual(byId("first-c").getAttribute("data-drop-position"), "after")
+      Assert.strictEquals(byId("first-c").getAttribute("data-drop-position"), "after")
       document.dispatchEvent(
         new PointerEvent("pointermove", {
           bubbles: true,
@@ -351,20 +352,20 @@ describe("SortableList in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.isFalse(itemB.hasAttribute("data-dragging"))
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      Assert.isFalse(itemB.hasAttribute("data-dragging"))
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
 
       // Escape cancels, and the release that follows doesn't pick the row up.
       const handleB = byId("first-handle-b")
       pointer(handleB, "pointerdown", 150, 220)
       pointer(handleB, "pointermove", 150, 310)
       yield* tick
-      assert.isTrue(itemB.hasAttribute("data-dragging"))
+      Assert.isTrue(itemB.hasAttribute("data-dragging"))
       handleB.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
       )
       yield* tick
-      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      Assert.isFalse(itemB.hasAttribute("data-dragging"))
       pointer(handleB, "pointerup", 150, 310)
       handleB.dispatchEvent(
         new PointerEvent("click", {
@@ -375,8 +376,8 @@ describe("SortableList in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(handleB.getAttribute("aria-pressed"), "false")
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      Assert.strictEquals(handleB.getAttribute("aria-pressed"), "false")
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
 
       // A release where something else covers the list, such as a footer
       // below the list's scrolling column, cancels.
@@ -386,11 +387,11 @@ describe("SortableList in a document", { concurrent: false }, () => {
       pointer(itemB, "pointerdown", 250, 220, "mouse")
       pointer(footer, "pointermove", 250, 310, "mouse")
       yield* tick
-      assert.isTrue(itemB.hasAttribute("data-dragging"))
-      assert.isFalse(byId("first-c").hasAttribute("data-drop-position"))
+      Assert.isTrue(itemB.hasAttribute("data-dragging"))
+      Assert.isFalse(byId("first-c").hasAttribute("data-drop-position"))
       pointer(footer, "pointerup", 250, 310, "mouse")
       yield* tick
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
 
       // A fresh press means the document missed the last release, so the
       // drag it started is over and the new press's release drops nothing.
@@ -398,12 +399,12 @@ describe("SortableList in a document", { concurrent: false }, () => {
       pointer(itemB, "pointerdown", 250, 220, "mouse")
       pointer(itemB, "pointermove", 250, 290, "mouse")
       yield* tick
-      assert.strictEqual(byId("first-a").getAttribute("data-drop-position"), "after")
+      Assert.strictEquals(byId("first-a").getAttribute("data-drop-position"), "after")
       pointer(itemC, "pointerdown", 250, 290, "mouse")
       pointer(itemC, "pointerup", 250, 290, "mouse")
       yield* tick
-      assert.isFalse(itemB.hasAttribute("data-dragging"))
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      Assert.isFalse(itemB.hasAttribute("data-dragging"))
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
 
       // The row captures the pointer, so its release arrives from outside the
       // document. Losing the capture cancels.
@@ -412,9 +413,9 @@ describe("SortableList in a document", { concurrent: false }, () => {
       yield* tick
       itemB.dispatchEvent(new PointerEvent("lostpointercapture", { bubbles: true, pointerId: 1, pointerType: "mouse" }))
       yield* tick
-      assert.isFalse(itemB.hasAttribute("data-dragging"))
+      Assert.isFalse(itemB.hasAttribute("data-dragging"))
       pointer(itemB, "pointerup", 250, 290, "mouse")
       yield* tick
-      assert.deepStrictEqual(root.model()?.first, ["b", "a", "c"])
+      Assert.equals(root.model()?.first, ["b", "a", "c"])
     }).pipe(Effect.scoped))
 })

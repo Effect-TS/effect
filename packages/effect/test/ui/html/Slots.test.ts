@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import { HtmlLocator, ssr } from "effect/ui/html/testing"
@@ -79,27 +80,27 @@ describe("slots on the server", () => {
       // ssr() fails if the client rebuilds a node the server rendered outside a deferred instance.
       const result = yield* ssr(Page, {})
       for (const slot of ["title", "body", "aside"]) {
-        assert.include(result.html, `<!--[/Page/Card[c]/[${slot}]-->`)
-        assert.include(result.html, `<!--]/Page/Card[c]/[${slot}]-->`)
+        Assert.includes(result.html, `<!--[/Page/Card[c]/[${slot}]-->`)
+        Assert.includes(result.html, `<!--]/Page/Card[c]/[${slot}]-->`)
       }
-      assert.include(result.adopted, "/Page/Card[c]")
-      assert.include(result.adopted, "/Page/Card[c]/[body]/Counter[n]")
-      assert.strictEqual(
+      Assert.contains(result.adopted, "/Page/Card[c]")
+      Assert.contains(result.adopted, "/Page/Card[c]/[body]/Counter[n]")
+      Assert.strictEquals(
         result.container.querySelector("h2")!.textContent,
         "[note]"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         result.container.querySelector("aside")!.childNodes.length,
         1
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         result.container.querySelector("aside")!.textContent,
         ""
       )
       // Live: the content's child reports to the parent that wrote it.
       HtmlLocator.click(result.container.querySelector("button")!)
       yield* TestHost.settle
-      assert.strictEqual(
+      Assert.strictEquals(
         result.container.querySelector("output")!.textContent,
         "added 1"
       )
@@ -120,14 +121,14 @@ describe("slots on the server", () => {
       })
       yield* root.adopted
       yield* tick
-      assert.strictEqual(app.querySelector("button"), button)
-      assert.strictEqual(button.firstChild, label)
-      assert.strictEqual(button.textContent, "add 4")
-      assert.notInclude(app.innerHTML, "<!--")
+      Assert.strictEquals(app.querySelector("button"), button)
+      Assert.strictEquals(button.firstChild, label)
+      Assert.strictEquals(button.textContent, "add 4")
+      Assert.notIncludes(app.innerHTML, "<!--")
       button.click()
       yield* tick
-      assert.strictEqual(button.textContent, "add 5")
-      assert.strictEqual(app.querySelector("output")!.textContent, "added 5")
+      Assert.strictEquals(button.textContent, "add 5")
+      Assert.strictEquals(app.querySelector("output")!.textContent, "added 5")
     }).pipe(Effect.scoped))
 
   it.effect("builds content fresh when it doesn't match the server's, and adopts the rest", () =>
@@ -150,11 +151,11 @@ describe("slots on the server", () => {
       yield* root.adopted
       yield* tick
       // Card and the slots that match keep the server's nodes; the body shows the client's content.
-      assert.strictEqual(app.querySelector("article"), article)
-      assert.strictEqual(app.querySelector("h2"), title)
-      assert.strictEqual(app.querySelector("p")!.textContent, "from the client")
-      assert.strictEqual(app.querySelectorAll("p").length, 1)
-      assert.notInclude(app.innerHTML, "<!--")
+      Assert.strictEquals(app.querySelector("article"), article)
+      Assert.strictEquals(app.querySelector("h2"), title)
+      Assert.strictEquals(app.querySelector("p")!.textContent, "from the client")
+      Assert.strictEquals(app.querySelectorAll("p").length, 1)
+      Assert.notIncludes(app.innerHTML, "<!--")
     }).pipe(Effect.scoped))
 
   it.effect("ssr() names the slot whose content the client rebuilt", () =>
@@ -175,7 +176,7 @@ describe("slots on the server", () => {
           })
       })
       const error = yield* Effect.flip(ssr(Flip, {}))
-      assert.include(
+      Assert.includes(
         String(error),
         "/Flip/Card[c]/[body]: the client rebuilt the server's nodes instead of adopting them"
       )

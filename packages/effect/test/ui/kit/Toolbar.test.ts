@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { Component, type Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -101,37 +102,37 @@ describe("Toolbar", () => {
   it.effect("the parts carry the orientation and the disabled state of the toolbar, the group and the item", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene()
-      assert.deepStrictEqual(scene.get(root).attrs, {
+      Assert.equals(scene.get(root).attrs, {
         class: "toolbar",
         role: "toolbar",
         "aria-orientation": "horizontal",
         "data-orientation": "horizontal"
       })
-      assert.deepStrictEqual(scene.get(group).attrs, {
+      Assert.equals(scene.get(group).attrs, {
         class: "format",
         role: "group",
         "data-orientation": "horizontal"
       })
-      assert.deepStrictEqual(scene.get(separator).attrs, {
+      Assert.equals(scene.get(separator).attrs, {
         class: "separator",
         role: "separator",
         "aria-orientation": "vertical",
         "data-orientation": "vertical"
       })
-      assert.deepStrictEqual(scene.get(item("bold")).attrs, {
+      Assert.equals(scene.get(item("bold")).attrs, {
         "aria-label": "bold",
         "data-orientation": "horizontal",
         tabindex: "0",
         type: "button",
         "data-focusable": ""
       })
-      assert.deepStrictEqual(scene.get(item("help")).attrs, {
+      Assert.equals(scene.get(item("help")).attrs, {
         "aria-label": "help",
         href: "/help",
         "data-orientation": "horizontal",
         tabindex: "-1"
       })
-      assert.deepStrictEqual(scene.get(item("search")).attrs, {
+      Assert.equals(scene.get(item("search")).attrs, {
         "aria-label": "search",
         "data-orientation": "horizontal",
         tabindex: "-1",
@@ -160,8 +161,8 @@ describe("Toolbar", () => {
         "aria-disabled": "true",
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(item("italic")).attrs?.disabled)
-      assert.isUndefined(scene.get(item("bold")).attrs?.["data-disabled"])
+      Assert.isUndefined(scene.get(item("italic")).attrs?.disabled)
+      Assert.isUndefined(scene.get(item("bold")).attrs?.["data-disabled"])
 
       scene.props(props({ disabled: true }))
       assert.deepInclude(scene.get(root).attrs, { "data-disabled": "" })
@@ -175,7 +176,7 @@ describe("Toolbar", () => {
         "data-disabled": "",
         readonly: ""
       })
-      assert.isUndefined(scene.get(item("help")).attrs?.["data-disabled"])
+      Assert.isUndefined(scene.get(item("help")).attrs?.["data-disabled"])
 
       scene.props(props({
         items: [
@@ -190,13 +191,13 @@ describe("Toolbar", () => {
         disabled: "",
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(item("bold")).attrs?.["data-focusable"])
-      assert.isUndefined(scene.get(item("bold")).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(item("bold")).attrs?.["data-focusable"])
+      Assert.isUndefined(scene.get(item("bold")).attrs?.["aria-disabled"])
       assert.deepInclude(scene.get(item("search")).attrs, {
         disabled: "",
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(item("search")).attrs?.readonly)
+      Assert.isUndefined(scene.get(item("search")).attrs?.readonly)
     }))
 
   it.effect("the tab stop is the first item that takes focus, follows focus, and falls back when its item leaves", () =>
@@ -210,9 +211,9 @@ describe("Toolbar", () => {
           { value: "search" }
         ]
       })
-      assert.deepStrictEqual(tabStops(scene), ["italic"])
+      Assert.equals(tabStops(scene), ["italic"])
       scene.focus(item("search"))
-      assert.deepStrictEqual(tabStops(scene), ["search"])
+      Assert.equals(tabStops(scene), ["search"])
       scene.props(props({
         disabled: true,
         items: props().items.map((entry) =>
@@ -221,9 +222,9 @@ describe("Toolbar", () => {
             : { ...entry, focusableWhenDisabled: false }
         )
       }))
-      assert.deepStrictEqual(tabStops(scene), ["help"])
+      Assert.equals(tabStops(scene), ["help"])
       scene.props(props())
-      assert.deepStrictEqual(tabStops(scene), ["search"])
+      Assert.equals(tabStops(scene), ["search"])
     }))
 
   it.effect("the arrow keys of the orientation, Home and End move focus over the items that take focus", () =>
@@ -248,7 +249,7 @@ describe("Toolbar", () => {
         details?: Parameters<Scene["keydown"]>[2]
       ) => moved(scene.keydown(item(from), key, details))
 
-      assert.deepStrictEqual(
+      Assert.equals(
         moved(
           scene.keydown(item("bold"), "ArrowRight").expectDefaultPrevented()
         ),
@@ -256,10 +257,10 @@ describe("Toolbar", () => {
           to: "underline"
         }]
       )
-      assert.deepStrictEqual(tabStops(scene), ["underline"])
-      assert.deepStrictEqual(press("bold", "ArrowLeft"), [{ to: "search" }])
-      assert.deepStrictEqual(press("underline", "End"), [{ to: "search" }])
-      assert.deepStrictEqual(press("help", "Home"), [{ to: "bold" }])
+      Assert.equals(tabStops(scene), ["underline"])
+      Assert.equals(press("bold", "ArrowLeft"), [{ to: "search" }])
+      Assert.equals(press("underline", "End"), [{ to: "search" }])
+      Assert.equals(press("help", "Home"), [{ to: "bold" }])
       scene.keydown(item("bold"), "ArrowDown").expectIgnored()
         .expectDefaultPrevented(false)
       scene.keydown(item("bold"), "ArrowRight", { ctrl: true }).expectIgnored()
@@ -270,24 +271,24 @@ describe("Toolbar", () => {
         .expectDefaultPrevented(false)
 
       scene.props(props({ orientation: "vertical", loopFocus: false }))
-      assert.deepStrictEqual(press("bold", "ArrowDown"), [{ to: "italic" }])
-      assert.deepStrictEqual(press("bold", "ArrowUp"), [])
+      Assert.equals(press("bold", "ArrowDown"), [{ to: "italic" }])
+      Assert.equals(press("bold", "ArrowUp"), [])
       scene.keydown(item("bold"), "ArrowRight").expectIgnored()
 
       scene.props(props()).shared(DirectionProvider, { direction: "rtl" })
-      assert.deepStrictEqual(press("italic", "ArrowLeft"), [{
+      Assert.equals(press("italic", "ArrowLeft"), [{
         to: "underline"
       }])
-      assert.deepStrictEqual(press("italic", "ArrowRight"), [{ to: "bold" }])
+      Assert.equals(press("italic", "ArrowRight"), [{ to: "bold" }])
 
       // Without a provider, the root's CSS direction decides.
       const css = yield* makeScene()
       css.mounted(trackDirection(css), true as never)
-      assert.deepStrictEqual(moved(css.keydown(item("bold"), "ArrowLeft")), [{
+      Assert.equals(moved(css.keydown(item("bold"), "ArrowLeft")), [{
         to: "italic"
       }])
       css.shared(DirectionProvider, { direction: "ltr" })
-      assert.deepStrictEqual(moved(css.keydown(item("bold"), "ArrowLeft")), [{
+      Assert.equals(moved(css.keydown(item("bold"), "ArrowLeft")), [{
         to: "search"
       }])
     }))
@@ -307,19 +308,19 @@ describe("Toolbar", () => {
           }).expectDefaultPrevented(false)
         )
 
-      assert.deepStrictEqual(press("ArrowLeft", 0), [{ to: "help" }])
-      assert.deepStrictEqual(tabStops(scene), ["help"])
+      Assert.equals(press("ArrowLeft", 0), [{ to: "help" }])
+      Assert.equals(tabStops(scene), ["help"])
       scene.keydown(item("search"), "ArrowLeft", {
         selectionStart: 2,
         selectionEnd: 2
       }).expectDefaultPrevented(false)
-      assert.deepStrictEqual(moved(scene), [])
-      assert.deepStrictEqual(press("ArrowRight", 3), [{
+      Assert.equals(moved(scene), [])
+      Assert.equals(press("ArrowRight", 3), [{
         to: "bold",
         leaving: { from: "search", caret: 3 }
       }])
-      assert.deepStrictEqual(tabStops(scene), ["help"])
-      assert.deepStrictEqual(press("ArrowRight", null), [{ to: "bold" }])
+      Assert.equals(tabStops(scene), ["help"])
+      Assert.equals(press("ArrowRight", null), [{ to: "bold" }])
       scene.keydown(item("search"), "ArrowRight", {
         selectionStart: 0,
         selectionEnd: 3
@@ -345,8 +346,8 @@ describe("Toolbar", () => {
         selectionStart: 2,
         selectionEnd: 2
       })
-      assert.deepStrictEqual(moved(scene), [])
-      assert.deepStrictEqual(press("ArrowLeft", 2), [{
+      Assert.equals(moved(scene), [])
+      Assert.equals(press("ArrowLeft", 2), [{
         to: "bold",
         leaving: { from: "search", caret: 2 }
       }])
@@ -370,7 +371,7 @@ describe("Toolbar", () => {
       title: "Bold",
       type: "submit"
     }).disabled(true)
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(parts().button({ element: button, value: "bold" }), []).attrs,
       {
         class: "tool",
@@ -387,7 +388,7 @@ describe("Toolbar", () => {
       .button({ element: h.button.class("tool"), value: "bold" })
       .attrs({ "aria-disabled": "true", "data-disabled": "" })
       .disabled(true)
-    assert.deepStrictEqual(View.build(after, []).attrs, {
+    Assert.equals(View.build(after, []).attrs, {
       class: "tool",
       type: "button",
       tabindex: "0",
@@ -397,7 +398,7 @@ describe("Toolbar", () => {
       ...owned,
       placeholder: "Search"
     }).disabled(true)
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(parts().input({ element: input, value: "search" }), []).attrs,
       {
         class: "field",
@@ -407,7 +408,7 @@ describe("Toolbar", () => {
         "data-focusable": ""
       }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(
         parts().link({
           element: h.a.class("link").attrs({
@@ -427,13 +428,13 @@ describe("Toolbar", () => {
       "data-orientation": "x",
       "data-disabled": "x"
     } as Record<string, string>)
-    assert.deepStrictEqual(View.build(parts().root(div), []).attrs, {
+    Assert.equals(View.build(parts().root(div), []).attrs, {
       class: "own",
       role: "toolbar",
       "aria-orientation": "horizontal",
       "data-orientation": "horizontal"
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(parts().group({ element: div, value: "format" }), []).attrs,
       {
         class: "own",
@@ -442,7 +443,7 @@ describe("Toolbar", () => {
         "data-orientation": "horizontal"
       }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(
         parts().separator(
           h.div.class("own").attrs({
@@ -461,24 +462,24 @@ describe("Toolbar", () => {
       }
     )
 
-    assert.throws(
-      () => parts().button({ element: h.button, value: "strike" }),
+    Assert.match(
+      Assert.throws(() => parts().button({ element: h.button, value: "strike" }), Error).message,
       /no item with value "strike"/
     )
-    assert.throws(
-      () => parts().group({ element: h.div, value: "align" }),
+    Assert.match(
+      Assert.throws(() => parts().group({ element: h.div, value: "align" }), Error).message,
       /no group with value "align"/
     )
-    assert.throws(
-      () => parts({ items: [{ value: "bold" }, { value: "bold" }] }),
+    Assert.match(
+      Assert.throws(() => parts({ items: [{ value: "bold" }, { value: "bold" }] }), Error).message,
       /two items have the value "bold"/
     )
-    assert.throws(
-      () => parts({ items: [{ value: "bold", group: "align" }] }),
+    Assert.match(
+      Assert.throws(() => parts({ items: [{ value: "bold", group: "align" }] }), Error).message,
       /the item "bold" names the group "align", which isn't in groups/
     )
     const resolved = parts({ groups: [{ value: "format", disabled: true }] })
-    assert.deepStrictEqual(values.map(resolved.isDisabled), [
+    Assert.equals(values.map(resolved.isDisabled), [
       false,
       true,
       true,

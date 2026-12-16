@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, UiSchema } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -254,12 +254,12 @@ describe("Query results", () => {
       app.layer,
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Card, { id: "1", tag: "a" })
-        assert.strictEqual(root.text(), "a=loading")
+        Assert.strictEquals(root.text(), "a=loading")
         yield* TestHost.settle
         yield* TestClock.adjust("10 millis")
         // The clock wake drained the scheduler: no settle needed.
-        assert.strictEqual(root.text(), "a=Ann")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "a=Ann")
+        Assert.equals(
           root.fetches().map((f) => [f.query, f.logKey, f.trigger]),
           [[
             "users/GetUser",
@@ -267,10 +267,10 @@ describe("Query results", () => {
             "watch"
           ]]
         )
-        assert.deepStrictEqual(root.frames(), ["a=loading", "a=Ann"])
+        Assert.equals(root.frames(), ["a=loading", "a=Ann"])
         const entry = root.entry(app.GetUser, { id: "1" })!
-        assert.strictEqual(entry.watchers, 1)
-        assert.isTrue(AsyncResult.isSuccess(entry.stored))
+        Assert.strictEquals(entry.watchers, 1)
+        Assert.isTrue(AsyncResult.isSuccess(entry.stored))
       })
     )
   })
@@ -284,19 +284,19 @@ describe("Query results", () => {
         const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
         // The first args at mount don't wait.
         yield* load
-        assert.strictEqual(root.text(), "a=Ann")
+        Assert.strictEquals(root.text(), "a=Ann")
         for (const id of ["2", "3", "2"]) {
           root.send(set(`a:${id}`))
           yield* TestHost.settle
           yield* TestClock.adjust("100 millis")
         }
-        assert.strictEqual(root.text(), "a=Ann…")
-        assert.strictEqual(app.db.calls, 1)
+        Assert.strictEquals(root.text(), "a=Ann…")
+        Assert.strictEquals(app.db.calls, 1)
         // 300 ms after the last change.
         yield* TestClock.adjust("200 millis")
         yield* load
-        assert.strictEqual(root.text(), "a=Bea")
-        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.logKey), [
+        Assert.strictEquals(root.text(), "a=Bea")
+        Assert.equals(root.fetches().map((fetch) => fetch.logKey), [
           "{\"id\":\"1\"}",
           "{\"id\":\"2\"}"
         ])
@@ -329,7 +329,7 @@ describe("Query results", () => {
     Effect.map(
       switchUsers(false, ["9", "8"]),
       (texts) =>
-        assert.deepStrictEqual(texts, [
+        Assert.equals(texts, [
           "a=Ann",
           "a=Ann…",
           "a=failed",
@@ -341,7 +341,7 @@ describe("Query results", () => {
   it.effect("dropPrevious: changed args open as Initial, waiting", () =>
     Effect.map(
       switchUsers(true, ["2"]),
-      (texts) => assert.deepStrictEqual(texts, ["a=Ann", "a=loading", "a=Bea"])
+      (texts) => Assert.equals(texts, ["a=Ann", "a=loading", "a=Bea"])
     ))
 
   it.effect("new args interrupt the old args' fetch, unless another watcher still needs it", () => {
@@ -356,19 +356,19 @@ describe("Query results", () => {
         yield* TestClock.adjust("5 millis")
         root.send(set("a:2", "b:2"))
         yield* load
-        assert.deepStrictEqual(app.db.interrupted, ["1"])
-        assert.isUndefined(root.entry(app.GetUser, { id: "1" }))
-        assert.strictEqual(root.text(), "a=Beab=Bea")
-        assert.strictEqual(app.db.calls, 2)
+        Assert.equals(app.db.interrupted, ["1"])
+        Assert.isUndefined(root.entry(app.GetUser, { id: "1" }))
+        Assert.strictEquals(root.text(), "a=Beab=Bea")
+        Assert.strictEquals(app.db.calls, 2)
         // c leaves 1 mid-fetch while d still watches it: the fetch runs on.
         const other = yield* TestHost.mount(app.List, { cards: ["c:1", "d:1"] })
         yield* TestHost.settle
         yield* TestClock.adjust("5 millis")
         other.send(set("c:", "d:1"))
         yield* load
-        assert.deepStrictEqual(app.db.interrupted, ["1"])
-        assert.strictEqual(other.text(), "c=idled=Ann")
-        assert.strictEqual(app.db.calls, 3)
+        Assert.equals(app.db.interrupted, ["1"])
+        Assert.strictEquals(other.text(), "c=idled=Ann")
+        Assert.strictEquals(app.db.calls, 3)
       })
     )
   })
@@ -389,11 +389,11 @@ describe("Query results", () => {
         root.send(app.ListMessage.Set({ cards: ["b:1"] }))
         yield* load
         // One fetch each, and 2's fills the cache.
-        assert.deepStrictEqual(root.fetches().map((fetch) => fetch.logKey), [
+        Assert.equals(root.fetches().map((fetch) => fetch.logKey), [
           "{\"id\":\"1\"}",
           "{\"id\":\"2\"}"
         ])
-        assert.isTrue(
+        Assert.isTrue(
           AsyncResult.isSuccess(root.entry(app.GetUser, { id: "2" })!.stored)
         )
       })
@@ -411,11 +411,11 @@ describe("Query results", () => {
         // b leaves, so a moves onto a fresh entry nothing watches.
         root.send(set("a:2"))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a=Bea")
+        Assert.strictEquals(root.text(), "a=Bea")
         root.send(set("a:"))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a=idle")
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(root.text(), "a=idle")
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -427,10 +427,10 @@ describe("Query results", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Card, { id: "", tag: "a" })
         yield* load
-        assert.strictEqual(root.text(), "a=idle")
-        assert.deepStrictEqual(root.fetches(), [])
-        assert.strictEqual(app.db.calls, 0)
-        assert.isUndefined(root.entry(app.GetUser, { id: "" }))
+        Assert.strictEquals(root.text(), "a=idle")
+        Assert.equals(root.fetches(), [])
+        Assert.strictEquals(app.db.calls, 0)
+        Assert.isUndefined(root.entry(app.GetUser, { id: "" }))
       })
     )
   })
@@ -442,9 +442,9 @@ describe("Query results", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.List, { cards: ["a:1", "b:1"] })
         yield* load
-        assert.strictEqual(root.text(), "a=Annb=Ann")
-        assert.strictEqual(app.db.calls, 1)
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 2)
+        Assert.strictEquals(root.text(), "a=Annb=Ann")
+        Assert.strictEquals(app.db.calls, 1)
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 2)
       })
     )
   })
@@ -457,24 +457,24 @@ describe("Query results", () => {
         const root = yield* TestHost.mount(app.List, { cards: ["a:1"] })
         yield* load
         yield* TestClock.adjust("31 seconds")
-        assert.isTrue(root.entry(app.GetUser, { id: "1" })?.stale)
+        Assert.isTrue(root.entry(app.GetUser, { id: "1" })?.stale)
         // A child joining a watched stale entry starts nothing.
         root.send(app.ListMessage.Set({ cards: ["a:1", "c:1"] }))
         yield* load
-        assert.strictEqual(root.text(), "a=Annc=Ann")
-        assert.strictEqual(app.db.calls, 1)
+        Assert.strictEquals(root.text(), "a=Annc=Ann")
+        Assert.strictEquals(app.db.calls, 1)
         root.send(app.ListMessage.Set({ cards: ["a:1"] }))
         yield* TestHost.settle
         // a -> b: the new instance is created before the old one is destroyed, and the count still passes through zero.
         root.send(app.ListMessage.Set({ cards: ["b:1"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
-        assert.deepStrictEqual(triggers(root), ["watch", "watch"])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.equals(triggers(root), ["watch", "watch"])
         // Stale data shows at once, waiting.
-        assert.strictEqual(root.text(), "b=Ann…")
+        Assert.strictEquals(root.text(), "b=Ann…")
         yield* load
-        assert.strictEqual(root.text(), "b=Ann")
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(root.text(), "b=Ann")
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -514,11 +514,11 @@ describe("Query results", () => {
         yield* TestClock.adjust("31 seconds")
         root.send(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(triggers(root), ["watch", "watch"])
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
-        assert.strictEqual(root.text(), "n=Ann…")
+        Assert.equals(triggers(root), ["watch", "watch"])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.strictEquals(root.text(), "n=Ann…")
         yield* load
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -534,7 +534,7 @@ describe("Query results", () => {
         // b is created first in document order, and a, kept, moves from 1 to 2 after it.
         root.send(app.ListMessage.Set({ cards: ["b:1", "a:2"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           root.fetches().map((fetch) => [fetch.logKey, fetch.trigger]),
           [
             ["{\"id\":\"1\"}", "watch"],
@@ -542,9 +542,9 @@ describe("Query results", () => {
             ["{\"id\":\"2\"}", "watch"]
           ]
         )
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
         yield* load
-        assert.strictEqual(root.text(), "b=Anna=Bea")
+        Assert.strictEquals(root.text(), "b=Anna=Bea")
       })
     )
   })
@@ -595,13 +595,13 @@ describe("Query results", () => {
         yield* TestClock.adjust("31 seconds")
         root.send(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(triggers(root), ["watch", "watch"])
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
-        assert.strictEqual(root.text(), "n=Ann…")
+        Assert.equals(triggers(root), ["watch", "watch"])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.strictEquals(root.text(), "n=Ann…")
         // The waiting value renders in the pass that decided the fetch: no frame shows it settled.
-        assert.deepStrictEqual(root.frames(), ["o=loading", "o=Ann", "n=Ann…"])
+        Assert.equals(root.frames(), ["o=loading", "o=Ann", "n=Ann…"])
         yield* load
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -617,14 +617,14 @@ describe("Query results", () => {
         // a, kept and first, re-keys to 1 before b, which watched 1, is removed.
         root.send(app.ListMessage.Set({ cards: ["a:1"] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           root.fetches().map((fetch) => fetch.logKey).slice(2),
           ["{\"id\":\"1\"}"]
         )
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
-        assert.strictEqual(root.text(), "a=Ann…")
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.strictEquals(root.text(), "a=Ann…")
         yield* load
-        assert.strictEqual(app.db.calls, 3)
+        Assert.strictEquals(app.db.calls, 3)
       })
     )
   })
@@ -747,8 +747,8 @@ describe("Query results", () => {
           "n=Failure:false"
         ]
       }
-      assert.deepStrictEqual(yield* swap(false), expected)
-      assert.deepStrictEqual(yield* swap(true), expected)
+      Assert.equals(yield* swap(false), expected)
+      Assert.equals(yield* swap(true), expected)
     })
   })
 
@@ -898,12 +898,12 @@ describe("Query results", () => {
             "watch {\"id\":\"fail\"}"
           ]
         }
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* swap(timing, false),
           expected,
           `${timing}, inlined`
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* swap(timing, true),
           expected,
           `${timing}, extracted`
@@ -938,16 +938,16 @@ describe("Query results", () => {
         messages.length = 0
         root.send(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(messages, ["b Failure:false"])
-        assert.strictEqual(root.text(), "a=Failure:falseb=Failure:false")
-        assert.deepStrictEqual(root.frames(), [
+        Assert.equals(messages, ["b Failure:false"])
+        Assert.strictEquals(root.text(), "a=Failure:falseb=Failure:false")
+        Assert.equals(root.frames(), [
           "a=Initial:true",
           "a=Failure:false",
           "a=Failure:falseb=Failure:false"
         ])
         // A join never refetches.
-        assert.deepStrictEqual(triggers(root), ["watch"])
-        assert.strictEqual(root.entry(app.GetUser, { id: "9" })?.watchers, 2)
+        Assert.equals(triggers(root), ["watch"])
+        Assert.strictEquals(root.entry(app.GetUser, { id: "9" })?.watchers, 2)
       })
     )
   })
@@ -1011,7 +1011,7 @@ describe("Query results", () => {
         yield* load
         root.send(ParentMessage.Switch())
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model()?.labels, ["old 1", "new 2"])
+        Assert.equals(root.model()?.labels, ["old 1", "new 2"])
       })
     )
   })
@@ -1073,15 +1073,15 @@ describe("Query results", () => {
           text: root.text()
         }
         yield* TestClock.adjust("10 seconds")
-        assert.deepStrictEqual(during, {
+        Assert.equals(during, {
           cleaned: false,
           watchers: 1,
           triggers: ["watch", "watch"],
           text: "f=Ann…"
         })
-        assert.isTrue(cleaned)
-        assert.strictEqual(root.text(), "f=Ann")
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+        Assert.isTrue(cleaned)
+        Assert.strictEquals(root.text(), "f=Ann")
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
       })
     )
   })
@@ -1118,8 +1118,8 @@ describe("Query results", () => {
         yield* load
         root.send(PollMessage.Go())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "done")
-        assert.deepStrictEqual(root.pending(), [])
+        Assert.strictEquals(root.text(), "done")
+        Assert.equals(root.pending(), [])
       })
     )
   })
@@ -1136,14 +1136,14 @@ describe("Query results", () => {
         root.send(app.ListMessage.Set({ cards: ["a:1", "c:1", "b:1"] }))
         yield* TestHost.settle
         // Each folds the cache's value through update before its first render.
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update c UserChanged",
           "view c Ann",
           "update b UserChanged",
           "view b Ann"
         ])
-        assert.strictEqual(root.text(), "a=Annc=Annb=Ann")
-        assert.strictEqual(app.db.calls, 2)
+        Assert.strictEquals(root.text(), "a=Annc=Annb=Ann")
+        Assert.strictEquals(app.db.calls, 2)
       })
     )
   })
@@ -1208,7 +1208,7 @@ describe("Query results", () => {
         yield* load
         root.send(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [
+        Assert.equals(seen, [
           "update UserChanged",
           "view Success",
           "command init",
@@ -1252,11 +1252,11 @@ describe("Query results", () => {
               : []
           )
         yield* load
-        assert.deepStrictEqual(tags(), ["QueryChanged"])
+        Assert.equals(tags(), ["QueryChanged"])
         // User "3" is absent from the fixture, so the query fails.
         root.setProps({ id: "3" })
         yield* load
-        assert.deepStrictEqual(tags(), [
+        Assert.equals(tags(), [
           "QueryChanged",
           "QueryChanged",
           "Update"
@@ -1277,11 +1277,11 @@ describe("Query results", () => {
           yield* load
           root.send(app.ListMessage.Set({ cards: ["a:1"] }))
           yield* TestHost.settle
-          assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
-          assert.strictEqual(root.entry(app.GetUser, { id: "2" })?.watchers, 0)
+          Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.watchers, 1)
+          Assert.strictEquals(root.entry(app.GetUser, { id: "2" })?.watchers, 0)
           return root
         }))
-        assert.strictEqual(
+        Assert.strictEquals(
           root.entry(app.GetUser, { id: "1" })?.watchers ?? 0,
           0
         )
@@ -1300,7 +1300,7 @@ describe("Query results", () => {
         Locator.fire(root.get(Locator.text("a=Ann", { exact: true })), "click")
         yield* TestHost.settle
         // Both instances get the patched result (and its onChange) before the one flush that renders the issuing update.
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a Rename",
           "update a UserChanged",
           "update b UserChanged",
@@ -1308,14 +1308,14 @@ describe("Query results", () => {
           "view b Bob~"
         ])
         // A live patch is patched, not waiting.
-        assert.strictEqual(root.text(), "a=Bob~b=Bob~")
+        Assert.strictEquals(root.text(), "a=Bob~b=Bob~")
         yield* TestClock.adjust("10 millis")
         // The run succeeded. Through the confirming refetch the patch is held: patched and waiting.
-        assert.strictEqual(root.text(), "a=Bob~…b=Bob~…")
+        Assert.strictEquals(root.text(), "a=Bob~…b=Bob~…")
         yield* load
-        assert.strictEqual(root.text(), "a=Bobb=Bob")
-        assert.deepStrictEqual(triggers(root), ["watch", "invalidation"])
-        assert.deepStrictEqual(root.entry(app.GetUser, { id: "1" })?.patches, {
+        Assert.strictEquals(root.text(), "a=Bobb=Bob")
+        Assert.equals(triggers(root), ["watch", "invalidation"])
+        Assert.equals(root.entry(app.GetUser, { id: "1" })?.patches, {
           live: 0,
           held: 0
         })
@@ -1332,17 +1332,17 @@ describe("Query results", () => {
         yield* load
         root.send(app.CardMessage.Rename({ name: "" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a=~")
+        Assert.strictEquals(root.text(), "a=~")
         yield* TestClock.adjust("10 millis")
         // The patch is gone, and the refetch a failure also asks for is in flight.
-        assert.deepStrictEqual(root.entry(app.GetUser, { id: "1" })?.patches, {
+        Assert.equals(root.entry(app.GetUser, { id: "1" })?.patches, {
           live: 0,
           held: 0
         })
-        assert.strictEqual(root.text(), "a=Ann…")
+        Assert.strictEquals(root.text(), "a=Ann…")
         yield* load
-        assert.strictEqual(root.text(), "a=Ann")
-        assert.deepStrictEqual(triggers(root), ["watch", "invalidation"])
+        Assert.strictEquals(root.text(), "a=Ann")
+        Assert.equals(triggers(root), ["watch", "invalidation"])
       })
     )
   })
@@ -1356,12 +1356,12 @@ describe("Query results", () => {
         yield* load
         yield* TestHost.setVisible(false)
         yield* TestClock.adjust("31 seconds")
-        assert.strictEqual(app.db.calls, 1)
+        Assert.strictEquals(app.db.calls, 1)
         app.db.names.set("1", "Ann2")
         yield* TestHost.setVisible(true)
         yield* load
-        assert.deepStrictEqual(triggers(root), ["watch", "visibility"])
-        assert.strictEqual(root.text(), "a=Ann2")
+        Assert.equals(triggers(root), ["watch", "visibility"])
+        Assert.strictEquals(root.text(), "a=Ann2")
       })
     )
   })
@@ -1378,8 +1378,8 @@ describe("Query results", () => {
         app.db.names.set("1", "Ann2")
         yield* TestHost.setOnline(true)
         yield* load
-        assert.deepStrictEqual(triggers(root), ["watch", "connectivity"])
-        assert.strictEqual(root.text(), "a=Ann2")
+        Assert.equals(triggers(root), ["watch", "connectivity"])
+        Assert.strictEquals(root.text(), "a=Ann2")
       })
     )
   })
@@ -1394,8 +1394,8 @@ describe("Query results", () => {
         app.db.names.set("1", "Ann2")
         yield* TestClock.adjust("5 seconds")
         yield* load
-        assert.deepStrictEqual(triggers(root), ["watch", "interval"])
-        assert.strictEqual(root.text(), "a=Ann2")
+        Assert.equals(triggers(root), ["watch", "interval"])
+        Assert.strictEquals(root.text(), "a=Ann2")
       })
     )
   })
@@ -1408,9 +1408,9 @@ describe("Query results", () => {
         const root = yield* TestHost.mount(app.Tools, {})
         root.send(app.ToolsMessage.Get({ id: "2" }))
         yield* load
-        assert.strictEqual(root.text(), "Bea")
-        assert.deepStrictEqual(triggers(root), ["get"])
-        assert.isTrue(
+        Assert.strictEquals(root.text(), "Bea")
+        Assert.equals(triggers(root), ["get"])
+        Assert.isTrue(
           AsyncResult.isSuccess(root.entry(app.GetUser, { id: "2" })!.stored)
         )
       })
@@ -1425,15 +1425,15 @@ describe("Query results", () => {
         const root = yield* TestHost.mount(app.Tools, {})
         root.send(app.ToolsMessage.Prefetch({ id: "2" }))
         yield* load
-        assert.strictEqual(root.text(), "prefetched")
-        assert.deepStrictEqual(triggers(root), ["prefetch"])
-        assert.isTrue(
+        Assert.strictEquals(root.text(), "prefetched")
+        Assert.equals(triggers(root), ["prefetch"])
+        Assert.isTrue(
           AsyncResult.isSuccess(root.entry(app.GetUser, { id: "2" })!.stored)
         )
         // A prefetch of a fresh entry starts nothing.
         root.send(app.ToolsMessage.Prefetch({ id: "2" }))
         yield* load
-        assert.strictEqual(app.db.calls, 1)
+        Assert.strictEquals(app.db.calls, 1)
       })
     )
   })
@@ -1465,37 +1465,37 @@ describe("Query results", () => {
         view: (h: any) => h.text("")
       } as any)
     const args = () => ({ id: "1" })
-    assert.throws(() => make(42), /Bad: queries must be a record/)
-    assert.throws(
-      () => make({ user: args }),
+    Assert.match(Assert.throws(() => make(42), Error).message, /Bad: queries must be a record/)
+    Assert.match(
+      Assert.throws(() => make({ user: args }), Error).message,
       /Bad: queries\.user must be \{ query, args \} or \{ queryMany, args \}/
     )
-    assert.throws(
-      () => make({ user: { args } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { args } }), Error).message,
       /queries\.user must have exactly one of query and queryMany/
     )
-    assert.throws(
-      () => make({ user: { query: app.GetUser, queryMany: app.GetUser, args } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { query: app.GetUser, queryMany: app.GetUser, args } }), Error).message,
       /must have exactly one of query and queryMany/
     )
-    assert.throws(
-      () => make({ user: { query: "users/GetUser", args } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { query: "users/GetUser", args } }), Error).message,
       /has a query that isn't a Query/
     )
-    assert.throws(
-      () => make({ user: { queryMany: {}, args } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { queryMany: {}, args } }), Error).message,
       /has a queryMany that isn't a Query/
     )
-    assert.throws(
-      () => make({ user: { query: app.GetUser } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { query: app.GetUser } }), Error).message,
       /must have an args function/
     )
-    assert.throws(
-      () => make({ user: { query: app.GetUser, args, onChange: 1 } }),
+    Assert.match(
+      Assert.throws(() => make({ user: { query: app.GetUser, args, onChange: 1 } }), Error).message,
       /has an onChange that isn't a function/
     )
-    assert.throws(
-      () => make({ users: { queryMany: ListUsers, args: () => [{}] } }),
+    Assert.match(
+      Assert.throws(() => make({ users: { queryMany: ListUsers, args: () => [{}] } }), Error).message,
       /An infinite query takes query/
     )
     // The well-formed entries pass.
@@ -1532,8 +1532,8 @@ describe("Query results", () => {
       Effect.gen(function*() {
         yield* TestHost.mount(Cycle as any, {})
         const error = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(error._tag, "RootCrashed")
-        assert.match(String(error.message), /read each other in a cycle/)
+        Assert.strictEquals(error._tag, "RootCrashed")
+        Assert.match(String(error.message), /read each other in a cycle/)
       })
     )
   })
@@ -1589,9 +1589,9 @@ describe("Query results", () => {
         })
         yield* TestHost.settle
         // Page state keeps the real values: the result's key and value as the state's JSON codec writes them.
-        assert.strictEqual(root.text(), "secret-of-tok-123")
+        Assert.strictEquals(root.text(), "secret-of-tok-123")
         const changed = root.log().filter((entry) => entry._tag === "QueryChanged")
-        assert.deepStrictEqual(changed.map((entry) => entry.name), ["account"])
+        Assert.equals(changed.map((entry) => entry.name), ["account"])
         // Page state is { model, queries }, with the results encoded by the queries' Schemas.
         const queries = (Page["~queries"] as {
           readonly schema: Schema.Codec<unknown, unknown>
@@ -1605,19 +1605,19 @@ describe("Query results", () => {
             queries: { account: changed[0].result }
           })
         )
-        assert.include(state, "tok-123")
-        assert.include(state, "secret-of-tok-123")
+        Assert.includes(state, "tok-123")
+        Assert.includes(state, "secret-of-tok-123")
         // The log doesn't: not the args in the log key, nor the value in the written result.
         const fetch = root.fetches()[0]
-        assert.notInclude(fetch.logKey, "tok-123")
+        Assert.notIncludes(fetch.logKey, "tok-123")
         const encoder = MessageLog.makeEncoder()
         const wire = JSON.stringify(
           root.log().map((entry) => encoder.encode(entry))
         )
-        assert.notInclude(wire, "tok-123")
-        assert.notInclude(wire, "secret-of")
-        assert.include(wire, "FetchStarted")
-        assert.notInclude(TestHost.formatLog(root.log()), "tok-123")
+        Assert.notIncludes(wire, "tok-123")
+        Assert.notIncludes(wire, "secret-of")
+        Assert.includes(wire, "FetchStarted")
+        Assert.notIncludes(TestHost.formatLog(root.log()), "tok-123")
       })
     )
   })
@@ -1664,9 +1664,9 @@ describe("Query results", () => {
         yield* load
         root.send(Message.Break())
         const error = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(error._tag, "ProblemsError")
+        Assert.strictEquals(error._tag, "ProblemsError")
         const [problem] = yield* TestHost.expectProblem("PatchInvalid")
-        assert.deepStrictEqual(
+        Assert.equals(
           [problem.query, problem.logKey, problem.command],
           [
             "users/GetUser",
@@ -1674,10 +1674,10 @@ describe("Query results", () => {
             "users/BadRename"
           ]
         )
-        assert.deepStrictEqual(yield* TestHost.problems, [])
+        Assert.equals(yield* TestHost.problems, [])
         // Taken: settle passes, and the patched value is shown as it is.
         yield* TestHost.settle
-        assert.strictEqual(root.entry(app.GetUser, { id: "1" })?.patched, true)
+        Assert.strictEquals(root.entry(app.GetUser, { id: "1" })?.patched, true)
       })
     )
   })
@@ -1709,8 +1709,8 @@ describe("Query results", () => {
       yield* TestHost.settle
       yield* TestClock.adjust("1 millis")
       const [problem] = yield* TestHost.expectProblem("DrainExhausted")
-      assert.match(problem.message, /clock wake ran 50 tasks/)
-      assert.isAbove(root.model()!, 0)
+      Assert.match(problem.message, /clock wake ran 50 tasks/)
+      Assert.greaterThan(root.model()!, 0)
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer({ budget: 50 })))
   })
 })

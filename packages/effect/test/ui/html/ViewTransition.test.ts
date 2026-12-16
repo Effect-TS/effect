@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { expect, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Clock, Context, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Assert } from "effect/testing"
 import { Command, MessageLog, Mount, Renderer, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -240,21 +241,21 @@ describe("view transitions", { concurrent: false }, () => {
       const { click, log, shown, type } = yield* start
       click("List")
       yield* tick
-      expect(shown()).toBe("Grid grid ")
-      expect(transitions.started.map((started) => started.types)).toEqual([[
+      Assert.strictEquals(shown(), "Grid grid ")
+      Assert.equals(transitions.started.map((started) => started.types), [[
         "layout-change"
       ]])
       type("a")
       yield* tick
-      expect(shown()).toBe("Grid grid ")
+      Assert.strictEquals(shown(), "Grid grid ")
       transitions.started[0]!.update()
-      expect(shown()).toBe("Grid list a")
+      Assert.strictEquals(shown(), "Grid list a")
       type("ab")
       yield* tick
-      expect(shown()).toBe("Grid list ab")
-      expect(transitions.started).toHaveLength(1)
+      Assert.strictEquals(shown(), "Grid list ab")
+      Assert.strictEquals(transitions.started.length, 1)
       const updates = log.entries().filter((entry) => entry._tag === "Update")
-      expect(updates.map((entry) => entry.viewTransition)).toEqual([
+      Assert.equals(updates.map((entry) => entry.viewTransition), [
         ["layout-change"],
         undefined,
         undefined
@@ -275,8 +276,8 @@ describe("view transitions", { concurrent: false }, () => {
           const before = commits()
           click("List")
           yield* tick
-          expect(shown()).toBe("Grid list ")
-          expect(commits()).toBe(before + 1)
+          Assert.strictEquals(shown(), "Grid list ")
+          Assert.strictEquals(commits(), before + 1)
         }).pipe(Effect.scoped)
       }
     }))
@@ -296,25 +297,25 @@ describe("view transitions", { concurrent: false }, () => {
             else yield* tick
           }
           const started = transitions.started.at(-1)!
-          expect(started.types).toEqual(["to-detail"])
-          expect(app.shown()).toBe("Grid grid ")
+          Assert.equals(started.types, ["to-detail"])
+          Assert.strictEquals(app.shown(), "Grid grid ")
           const commits = app.commits()
           if (consume === "callback") {
             started.update()
-            expect(app.shown()).toBe("Detail grid ")
+            Assert.strictEquals(app.shown(), "Detail grid ")
           } else if (consume === "freeze") {
             app.freeze()
-            expect(app.shown()).toBe("Detail grid ")
+            Assert.strictEquals(app.shown(), "Detail grid ")
             started.update()
           } else {
             yield* Scope.close(scope, Exit.void)
-            expect(transitions.skipped()).toBe(skippedBefore + 1)
+            Assert.strictEquals(transitions.skipped(), skippedBefore + 1)
             const logged = app.log.entries().length
             started.update()
-            expect(app.log.entries()).toHaveLength(logged)
+            Assert.strictEquals((app.log.entries()).length, logged)
           }
           app.runTasks()
-          expect({ consume, commits: app.commits() }).toEqual({
+          Assert.equals({ consume, commits: app.commits() }, {
             consume,
             commits: commits + 1
           })
@@ -332,17 +333,17 @@ describe("view transitions", { concurrent: false }, () => {
         if (flushFirst) runTasks()
         click(card())
         runTasks()
-        expect(shown()).toBe(flushFirst ? "Grid grid " : "Grid list ")
-        expect(transitions.started).toHaveLength(flushFirst ? 1 : 2)
+        Assert.strictEquals(shown(), flushFirst ? "Grid grid " : "Grid list ")
+        Assert.strictEquals(transitions.started.length, flushFirst ? 1 : 2)
         transitions.started.at(-1)!.update()
         runTasks()
-        expect(shown()).toBe(flushFirst ? "Grid list " : "Grid grid ")
+        Assert.strictEquals(shown(), flushFirst ? "Grid list " : "Grid grid ")
         const liked = log.entries().filter((entry) => entry._tag === "Update" && entry.path !== "Gallery[]")
-        expect((liked.at(-1) as MessageLog.Update).props).toEqual({
+        Assert.equals((liked.at(-1) as MessageLog.Update).props, {
           layout: flushFirst ? "list" : "grid"
         })
       }
-      expect(card()).toBe("Like 2")
+      Assert.strictEquals(card(), "Like 2")
     }).pipe(Effect.scoped))
 
   it.effect("a pop the browser already animated skips its transition, keeps queued child work still, and leaves ordinary pops animated", () =>
@@ -366,17 +367,17 @@ describe("view transitions", { concurrent: false }, () => {
       }
       transitions.started[0]!.update()
       runTasks()
-      expect(shown()).toBe("Detail grid ")
+      Assert.strictEquals(shown(), "Detail grid ")
       // Pending parent transition + pre-queued animated child click stay still on flagged Back.
       click("List")
       click(card())
       yield* flaggedBack
       runTasks()
-      expect({
+      Assert.equals({
         shown: shown(),
         card: card(),
         started: transitions.started.map((started) => started.types)
-      }).toEqual({
+      }, {
         shown: "Grid list ",
         card: "Like 1",
         started: [["to-detail"]]
@@ -384,7 +385,7 @@ describe("view transitions", { concurrent: false }, () => {
       // Ordinary Forward after flush still animates.
       window.history.forward()
       runTasks()
-      expect(transitions.started.map((started) => started.types)).toEqual([
+      Assert.equals(transitions.started.map((started) => started.types), [
         ["to-detail"],
         ["to-detail"]
       ])
@@ -394,7 +395,7 @@ describe("view transitions", { concurrent: false }, () => {
       yield* flaggedBack
       window.history.forward()
       runTasks()
-      expect(transitions.started.map((started) => started.types)).toEqual([
+      Assert.equals(transitions.started.map((started) => started.types), [
         ["to-detail"],
         ["to-detail"],
         ["to-detail"]
@@ -409,11 +410,11 @@ describe("view transitions", { concurrent: false }, () => {
       clickOnGrid = false
       transitions.started[3]!.update()
       runTasks()
-      expect({
+      Assert.equals({
         shown: shown(),
         card: card(),
         started: transitions.started.map((started) => started.types)
-      }).toEqual({
+      }, {
         shown: "Grid grid ",
         card: "Like 2",
         started: [
@@ -432,9 +433,9 @@ describe("view transitions", { concurrent: false }, () => {
       const before = commits()
       click("List")
       freeze()
-      expect(shown()).toBe("Grid list ")
-      expect(transitions.started).toHaveLength(0)
-      expect(commits()).toBe(before + 1)
+      Assert.strictEquals(shown(), "Grid list ")
+      Assert.strictEquals(transitions.started.length, 0)
+      Assert.strictEquals(commits(), before + 1)
     }).pipe(Effect.scoped))
 
   it.effect("Renderer.slowPhases times a flush across its hold, without the wait", () =>
@@ -489,10 +490,10 @@ describe("view transitions", { concurrent: false }, () => {
         Effect.provideService(Clock.Clock, clock)
       )
       yield* tick
-      expect(transitions.started).toHaveLength(1)
+      Assert.strictEquals(transitions.started.length, 1)
       spent += 100_000_000n
       transitions.started[0]!.update()
-      expect(app.textContent).toBe("went")
-      expect(reports).toEqual([{ phase: "flush", duration: 4.3, budget: 4 }])
+      Assert.strictEquals(app.textContent, "went")
+      Assert.equals(reports, [{ phase: "flush", duration: 4.3, budget: 4 }])
     }).pipe(Effect.scoped))
 })

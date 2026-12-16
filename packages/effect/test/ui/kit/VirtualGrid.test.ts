@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlServer } from "effect/ui/html"
 import { VirtualGrid, type VirtualGridEvents, type VirtualGridProps, VirtualListScrollTarget } from "effect/ui/kit"
@@ -235,35 +236,35 @@ describe("VirtualGrid", { concurrent: false }, () => {
           (element) => element.getAttribute(name)
         )
 
-      assert.strictEqual(at(app, ".grid").getAttribute("role"), "table")
-      assert.strictEqual(at(app, ".grid").getAttribute("aria-rowcount"), "1001")
-      assert.strictEqual(at(app, ".grid").getAttribute("aria-colcount"), "100")
-      assert.strictEqual(style(".grid", "inline-size"), "5000px")
-      assert.strictEqual(at(app, ".body").getAttribute("role"), "rowgroup")
-      assert.strictEqual(style(".body", "padding-block-end"), "19940px")
+      Assert.strictEquals(at(app, ".grid").getAttribute("role"), "table")
+      Assert.strictEquals(at(app, ".grid").getAttribute("aria-rowcount"), "1001")
+      Assert.strictEquals(at(app, ".grid").getAttribute("aria-colcount"), "100")
+      Assert.strictEquals(style(".grid", "inline-size"), "5000px")
+      Assert.strictEquals(at(app, ".body").getAttribute("role"), "rowgroup")
+      Assert.strictEquals(style(".body", "padding-block-end"), "19940px")
 
-      assert.deepStrictEqual(rows(app), span(0, 2))
-      assert.deepStrictEqual(attrs(".row", "role"), ["row", "row", "row"])
-      assert.deepStrictEqual(attrs(".row", "aria-rowindex"), ["2", "3", "4"])
-      assert.strictEqual(style(".row", "display"), "flex")
-      assert.strictEqual(style(".row", "block-size"), "20px")
+      Assert.equals(rows(app), span(0, 2))
+      Assert.equals(attrs(".row", "role"), ["row", "row", "row"])
+      Assert.equals(attrs(".row", "aria-rowindex"), ["2", "3", "4"])
+      Assert.strictEquals(style(".row", "display"), "flex")
+      Assert.strictEquals(style(".row", "block-size"), "20px")
 
-      assert.deepStrictEqual(columns(app, 0), span(0, 3))
+      Assert.equals(columns(app, 0), span(0, 3))
       const firstRow = ".row[data-index=\"0\"] .cell"
-      assert.deepStrictEqual(attrs(firstRow, "role"), [
+      Assert.equals(attrs(firstRow, "role"), [
         "cell",
         "cell",
         "cell",
         "cell"
       ])
-      assert.deepStrictEqual(attrs(firstRow, "aria-colindex"), [
+      Assert.equals(attrs(firstRow, "aria-colindex"), [
         "1",
         "2",
         "3",
         "4"
       ])
-      assert.strictEqual(style(".cell", "inline-size"), "50px")
-      assert.deepStrictEqual(attrs(".heading", "role"), [
+      Assert.strictEquals(style(".cell", "inline-size"), "50px")
+      Assert.equals(attrs(".heading", "role"), [
         "columnheader",
         "columnheader",
         "columnheader",
@@ -278,18 +279,18 @@ describe("VirtualGrid", { concurrent: false }, () => {
         scrollTo(2000, 1000)
         yield* tick
         // The body starts `headerSize` below the top of the scrolled content.
-        assert.deepStrictEqual(lastOf(events, "ScrolledRows"), {
+        Assert.equals(lastOf(events, "ScrolledRows"), {
           first: 98,
           last: 102
         })
-        assert.deepStrictEqual(lastOf(events, "ScrolledColumns"), {
+        Assert.equals(lastOf(events, "ScrolledColumns"), {
           first: 20,
           last: 23
         })
-        assert.deepStrictEqual(rows(app), span(97, 103))
-        assert.deepStrictEqual(columns(app, 97), span(19, 24))
-        assert.strictEqual(at(app, ".body").style.paddingBlockStart, "1940px")
-        assert.strictEqual(
+        Assert.equals(rows(app), span(97, 103))
+        Assert.equals(columns(app, 97), span(19, 24))
+        Assert.strictEquals(at(app, ".body").style.paddingBlockStart, "1940px")
+        Assert.strictEquals(
           at(app, ".row[data-index=\"97\"] .cell").style.marginInlineStart,
           "950px"
         )
@@ -311,14 +312,14 @@ describe("VirtualGrid", { concurrent: false }, () => {
 
       scrollTo(2000, 1000)
       yield* tick
-      assert.strictEqual(document.activeElement, button)
-      assert.deepStrictEqual(rows(app), [2, 3, 4, ...span(97, 103)])
-      assert.deepStrictEqual(columns(app, 97), [1, 2, 3, ...span(19, 24)])
-      assert.strictEqual(
+      Assert.strictEquals(document.activeElement, button)
+      Assert.equals(rows(app), [2, 3, 4, ...span(97, 103)])
+      Assert.equals(columns(app, 97), [1, 2, 3, ...span(19, 24)])
+      Assert.strictEquals(
         at(app, ".row[data-index=\"97\"]").style.marginBlockStart,
         "1840px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         at(app, ".row[data-index=\"97\"] .cell[data-index=\"19\"]").style
           .marginInlineStart,
         "750px"
@@ -330,19 +331,19 @@ describe("VirtualGrid", { concurrent: false }, () => {
         app,
         ".row[data-index=\"3\"] .cell[data-index=\"2\"] button"
       )
-      assert.notStrictEqual(replaced, button)
-      assert.strictEqual(document.activeElement, replaced)
+      Assert.notStrictEquals(replaced, button)
+      Assert.strictEquals(document.activeElement, replaced)
 
       replaced.blur()
       yield* tick
-      assert.deepStrictEqual(rows(app), span(97, 103))
-      assert.deepStrictEqual(columns(app, 97), span(19, 24))
+      Assert.equals(rows(app), span(97, 103))
+      Assert.equals(columns(app, 97), span(19, 24))
 
       // With no body row left, the focus goes to the viewport, not a header.
       at(app, ".row[data-index=\"98\"] .cell[data-index=\"20\"] button").focus()
       yield* tick
       yield* next
-      assert.strictEqual(document.activeElement, at(app, ".viewport"))
+      Assert.strictEquals(document.activeElement, at(app, ".viewport"))
     }).pipe(Effect.scoped))
 
   it.effect("keeps the scroll offset when the row size changes", () =>
@@ -353,9 +354,9 @@ describe("VirtualGrid", { concurrent: false }, () => {
       }])
       scrollTo(headerSize + 2000, 0)
       yield* tick
-      assert.deepStrictEqual(rows(app), span(99, 105))
+      Assert.equals(rows(app), span(99, 105))
       yield* next
-      assert.deepStrictEqual(rows(app), span(49, 53))
+      Assert.equals(rows(app), span(49, 53))
     }).pipe(Effect.scoped))
 
   it.effect("centres each axis on its requested index, past the header and from the right in RTL", () =>
@@ -374,9 +375,9 @@ describe("VirtualGrid", { concurrent: false }, () => {
         rows: { ...columnsOnly.rows, count: base.rows.count }
       }], { rtl: true })
       const viewport = at(app, ".viewport")
-      assert.strictEqual(viewport.scrollLeft, -1925)
+      Assert.strictEquals(viewport.scrollLeft, -1925)
       yield* next
-      assert.strictEqual(viewport.scrollTop, 10000)
+      Assert.strictEquals(viewport.scrollTop, 10000)
     }).pipe(Effect.scoped))
 
   it.effect("shifts a requested row by its offset", () =>
@@ -388,6 +389,6 @@ describe("VirtualGrid", { concurrent: false }, () => {
           scrollTo: { target: VirtualListScrollTarget.Index({ index: 500, offset: 10 }), align: "center" }
         }
       }])
-      assert.strictEqual(at(app, ".viewport").scrollTop, 10010)
+      Assert.strictEquals(at(app, ".viewport").scrollTop, 10010)
     }).pipe(Effect.scoped))
 })

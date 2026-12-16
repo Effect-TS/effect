@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
+import { Assert } from "effect/testing"
 import { Route } from "effect/ui"
 import { Html, HtmlHead, HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
@@ -38,17 +39,17 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
 
   it("renders the route at the URL into the document, with the props the client mounts with", async () => {
     const response = await request(pages, "/people/1")
-    assert.strictEqual(response.status, 200)
-    assert.strictEqual(response.headers.get("content-type"), "text/html")
-    assert.include(response.body, "<html lang=\"en\" class=\"routed\"")
-    assert.include(response.body, "<title data-eui>Person 1 · App</title>")
-    assert.include(response.body, "<p id=\"bio\">Bio of person 1</p>")
+    Assert.strictEquals(response.status, 200)
+    Assert.strictEquals(response.headers.get("content-type"), "text/html")
+    Assert.includes(response.body, "<html lang=\"en\" class=\"routed\"")
+    Assert.includes(response.body, "<title data-eui>Person 1 · App</title>")
+    Assert.includes(response.body, "<p id=\"bio\">Bio of person 1</p>")
   })
 
   it("renders the catch-all route with a 404", async () => {
     const response = await request(pages, "/nowhere")
-    assert.strictEqual(response.status, 404)
-    assert.include(response.body, "<h1>Not found</h1>")
+    Assert.strictEquals(response.status, 404)
+    Assert.includes(response.body, "<h1>Not found</h1>")
   })
 
   it("answers a URL the routes don't resolve with a 404, without rendering", async () => {
@@ -71,9 +72,9 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
       layerHttp(Root, { routes: HomeRoute, document }),
       "/missing"
     )
-    assert.strictEqual(response.status, 404)
-    assert.strictEqual(rendered, 0)
-    assert.strictEqual(
+    Assert.strictEquals(response.status, 404)
+    Assert.strictEquals(rendered, 0)
+    Assert.strictEquals(
       (await request(layerHttp(Root, { routes: HomeRoute, document }), "/"))
         .status,
       200
@@ -82,8 +83,8 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
 
   it("redirects a normalised URL to the printed route", async () => {
     const response = await request(pages, "/people/1/")
-    assert.strictEqual(response.status, 301)
-    assert.strictEqual(response.headers.get("location"), "/people/1")
+    Assert.strictEquals(response.status, 301)
+    Assert.strictEquals(response.headers.get("location"), "/people/1")
   })
 
   it("redirects a URL with search params dropped as invalid temporarily, keeping the others", async () => {
@@ -108,18 +109,18 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     })
     const lists = layerHttp(List, { routes: ListRoute, document })
     const response = await request(lists, "/list?page=x&utm_source=mail")
-    assert.strictEqual(response.status, 302)
-    assert.strictEqual(
+    Assert.strictEquals(response.status, 302)
+    Assert.strictEquals(
       response.headers.get("location"),
       "/list?utm_source=mail"
     )
     const valid = await request(lists, "/list?page=2&utm_source=mail")
-    assert.strictEqual(valid.status, 200)
-    assert.include(valid.body, "Page 2")
+    Assert.strictEquals(valid.status, 200)
+    Assert.includes(valid.body, "Page 2")
     // A path that also needs normalising: the dropped param still keeps it temporary.
     const normalised = await request(lists, "/list/?page=x")
-    assert.strictEqual(normalised.status, 302)
-    assert.strictEqual(normalised.headers.get("location"), "/list")
+    Assert.strictEquals(normalised.status, 302)
+    Assert.strictEquals(normalised.headers.get("location"), "/list")
   })
 
   it("lets status replace the default, from the route and the render", async () => {
@@ -132,9 +133,9 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
         return route._tag === "Person" && route.params.id === 9 ? 410 : 200
       }
     }).pipe(Layer.provide(People.layer))
-    assert.strictEqual((await request(withStatus, "/people/9")).status, 410)
-    assert.strictEqual((await request(withStatus, "/nowhere")).status, 200)
-    assert.deepStrictEqual(seen, [
+    Assert.strictEquals((await request(withStatus, "/people/9")).status, 410)
+    Assert.strictEquals((await request(withStatus, "/nowhere")).status, 200)
+    Assert.equals(seen, [
       AppRoute.Person({ params: { id: 9 } }),
       AppRoute.NotFound({ params: { "*": "nowhere" } })
     ])
@@ -148,9 +149,9 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     }).pipe(Layer.provide(People.layer))
 
     const person = await request(docs, "/docs/people/1")
-    assert.strictEqual(person.status, 200)
-    assert.include(person.body, "href=\"/docs/people/1\"")
-    assert.strictEqual((await request(docs, "/people/1")).status, 404)
+    Assert.strictEquals(person.status, 200)
+    Assert.includes(person.body, "href=\"/docs/people/1\"")
+    Assert.strictEquals((await request(docs, "/people/1")).status, 404)
 
     // A reloaded dev entry is built before the one it replaces is disposed,
     // and a subset shares the union's base.
@@ -163,9 +164,9 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     await first!.handler(new Request("http://localhost/docs/"))
     await second!.handler(new Request("http://localhost/next/"))
     await first!.dispose()
-    assert.strictEqual(AppRoute.base(), "/next/")
+    Assert.strictEquals(AppRoute.base(), "/next/")
     await second!.dispose()
-    assert.strictEqual(AppRoute.base(), "")
+    Assert.strictEquals(AppRoute.base(), "")
   })
 
   it("keeps apart the bases of adapters that share a setter but not a union", async () => {
@@ -192,17 +193,17 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     await first!.handler(new Request("http://localhost/docs/"))
     await second!.handler(new Request("http://localhost/next/"))
     await first!.dispose()
-    assert.strictEqual(AppRoute.base(), "")
-    assert.strictEqual(other.base(), "/next/")
+    Assert.strictEquals(AppRoute.base(), "")
+    Assert.strictEquals(other.base(), "/next/")
     await second!.dispose()
-    assert.strictEqual(other.base(), "")
+    Assert.strictEquals(other.base(), "")
   })
 
   it("keeps canonical redirects on the same origin", async () => {
     const collapsed = await request(pages, "//evil.com/")
-    assert.strictEqual(collapsed.status, 301)
-    assert.strictEqual(collapsed.headers.get("location"), "/evil.com")
-    assert.strictEqual((await request(pages, "/%2Fevil.com/")).status, 404)
+    Assert.strictEquals(collapsed.status, 301)
+    Assert.strictEquals(collapsed.headers.get("location"), "/evil.com")
+    Assert.strictEquals((await request(pages, "/%2Fevil.com/")).status, 404)
   })
 
   it("applies a per-request HtmlServer.Nonce from middleware to head styles and the state script", async () => {
@@ -231,8 +232,8 @@ describe("HtmlServerHttp.layerHttp", { concurrent: false }, () => {
     try {
       const response = await handler(new Request("http://localhost/"))
       const html = await response.text()
-      assert.include(html, "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
-      assert.include(html, "<script type=\"application/json\" id=\"state\" nonce=\"req-nonce\">")
+      Assert.includes(html, "<style nonce=\"req-nonce\" data-eui>.hero{opacity:1}</style>")
+      Assert.includes(html, "<script type=\"application/json\" id=\"state\" nonce=\"req-nonce\">")
     } finally {
       await dispose()
     }

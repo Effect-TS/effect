@@ -1,5 +1,6 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer, Result, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Command, UiSchema } from "effect/ui"
 import { Html, HtmlServer, Markdown, MarkdownParser } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -25,26 +26,20 @@ describe("decodeDocument", () => {
     const distinct = Markdown.decodeDocument(wireDocument())
     const overridden = Markdown.decodeDocument(wire, {})
 
-    expect(Markdown.decodeDocument(wire)).toBe(cached)
-    expect(distinct).not.toBe(cached)
-    expect(distinct).toStrictEqual(cached)
-    expect(overridden).not.toBe(cached)
-    expect(overridden).toStrictEqual(cached)
-    expect(Markdown.decodeDocument(wire)).toBe(cached)
+    Assert.strictEquals(Markdown.decodeDocument(wire), cached)
+    Assert.notStrictEquals(distinct, cached)
+    Assert.equals(distinct, cached)
+    Assert.notStrictEquals(overridden, cached)
+    Assert.equals(overridden, cached)
+    Assert.strictEquals(Markdown.decodeDocument(wire), cached)
   })
 
   it("rejects invalid wire input without caching failures", () => {
     const wire = { blocks: [{ _tag: "Marquee" }] }
 
-    expect(() => Markdown.decodeDocument(wire)).toThrowError(
-      "at [\"blocks\"][0]"
-    )
-    expect(() => Markdown.decodeDocument(wire)).toThrowError(
-      "at [\"blocks\"][0]"
-    )
-    expect(() => Markdown.decodeDocument("not a document")).toThrowError(
-      "Expected object"
-    )
+    Assert.includes(Assert.throws(() => Markdown.decodeDocument(wire), Error).message, "at [\"blocks\"][0]")
+    Assert.includes(Assert.throws(() => Markdown.decodeDocument(wire), Error).message, "at [\"blocks\"][0]")
+    Assert.includes(Assert.throws(() => Markdown.decodeDocument("not a document"), Error).message, "Expected object")
   })
 
   it("rejects link and image URLs outside the allowlist", () => {
@@ -52,27 +47,31 @@ describe("decodeDocument", () => {
       blocks: [{ _tag: "Paragraph", content: [inline] }]
     })
 
-    expect(() =>
-      Markdown.decodeDocument(
-        paragraph({
-          _tag: "Link",
-          url: "javascript:alert(1)",
-          title: null,
-          content: []
-        })
-      )
-    ).toThrowError(/url/)
-    expect(() =>
-      Markdown.decodeDocument(
-        paragraph({ _tag: "Image", url: "data:x", alt: "", title: null })
-      )
+    Assert.match(
+      Assert.throws(() =>
+        Markdown.decodeDocument(
+          paragraph({
+            _tag: "Link",
+            url: "javascript:alert(1)",
+            title: null,
+            content: []
+          })
+        ), Error).message,
+      /url/
     )
-      .toThrowError(/url/)
-    expect(
+    Assert.match(
+      Assert.throws(() =>
+        Markdown.decodeDocument(
+          paragraph({ _tag: "Image", url: "data:x", alt: "", title: null })
+        ), Error).message,
+      /url/
+    )
+    Assert.strictEquals(
       Markdown.decodeDocument(
         paragraph({ _tag: "Link", url: "/posts", title: null, content: [] })
-      ).blocks
-    ).toHaveLength(1)
+      ).blocks.length,
+      1
+    )
   })
 })
 
@@ -128,7 +127,7 @@ it.layer(TestHost.layer())("view", (it) => {
         )
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><h1>1</h1><h2>2</h2><h3>3</h3><h4>4</h4><h5>5</h5><h6>6</h6>" +
           "<p>Some <em>emphasis</em>, <code>code</code>, and a <a href=\"https://example.com\" title=\"Ex\">link</a>.</p>" +
@@ -146,7 +145,7 @@ it.layer(TestHost.layer())("view", (it) => {
         )
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><table><thead><tr><th style=\"text-align:left\">Stock</th><th style=\"text-align:right\">Speed</th></tr></thead>" +
           "<tbody><tr><td style=\"text-align:left\">Portra</td><td style=\"text-align:right\">400</td></tr></tbody></table></div>"
@@ -157,7 +156,7 @@ it.layer(TestHost.layer())("view", (it) => {
     Effect.gen(function*() {
       const html = yield* render(parseMarkdown(lines("- [ ] pending", "- [x] done")))
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><ul><li><input type=\"checkbox\" disabled><p>pending</p></li>" +
           "<li><input type=\"checkbox\" disabled checked><p>done</p></li></ul></div>"
@@ -189,7 +188,7 @@ it.layer(TestHost.layer())("view", (it) => {
         }
       )
 
-      assert.deepStrictEqual(received, [0, 1])
+      Assert.equals(received, [0, 1])
     }))
 
   it.effect("keeps occurrence indices stable when an island without a view hides its content", () =>
@@ -232,7 +231,7 @@ it.layer(TestHost.layer())("view", (it) => {
         }
       )
 
-      assert.deepStrictEqual(received, ["Note-1", "Code-1"])
+      Assert.equals(received, ["Note-1", "Code-1"])
       expect(warn.mock.calls).toStrictEqual([[expect.stringContaining("No island view registered for \"Wrapper\"")]])
     }))
 
@@ -265,11 +264,11 @@ it.layer(TestHost.layer())("view", (it) => {
         }
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><aside class=\"note-calm\"><p>Inside.</p></aside><hr><aside class=\"note-plain\"><p>Second.</p></aside></div>"
       )
-      assert.deepStrictEqual(received, [0, 1])
+      Assert.equals(received, [0, 1])
     }))
 
   it.effect("renders inline islands, counting occurrences with block islands", () =>
@@ -294,11 +293,11 @@ it.layer(TestHost.layer())("view", (it) => {
         { islands: tip, inlineIslands: tip }
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><abbr title=\"a\"></abbr><p>Kill <abbr title=\"b\">the <em>mangler</em></abbr>.</p></div>"
       )
-      assert.deepStrictEqual(received, [0, 1])
+      Assert.equals(received, [0, 1])
     }))
 
   it.effect("warns once and renders nothing for unregistered islands, including inherited object properties", () =>
@@ -310,7 +309,7 @@ it.layer(TestHost.layer())("view", (it) => {
       const html = yield* render(document, { islands: {} })
       yield* render(document, { islands: {} })
 
-      assert.strictEqual(html, "<div></div>")
+      Assert.strictEquals(html, "<div></div>")
       expect(warn).toHaveBeenCalledTimes(2)
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining("No island view registered for \"Missing\"")
@@ -332,7 +331,7 @@ it.layer(TestHost.layer())("view", (it) => {
         }
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         html,
         "<div><h1>Title</h1><p class=\"leading-relaxed\">A paragraph.</p></div>"
       )
@@ -348,7 +347,7 @@ it.layer(TestHost.layer())("view", (it) => {
         )
       })
 
-      assert.strictEqual(html, "<div></div>")
+      Assert.strictEquals(html, "<div></div>")
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining("Invalid attributes for island \"Gauge\"")
       )
@@ -377,7 +376,7 @@ it.layer(TestHost.layer())("view", (it) => {
         { budget: 0 }
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         withoutMarkers(html.html),
         "<article><section data-block=\"0\"><h1>Title</h1></section><section data-block=\"1\"></section><section data-block=\"2\"><p>Prose.</p></section></article>"
       )
@@ -547,14 +546,10 @@ it.layer(TestHost.layer())("islands", (it) => {
       const { html } = yield* HtmlServer.renderToHtml(Post, {}, { budget: 0 })
       const text = withoutMarkers(html)
 
-      expect(text).toContain("<h1>Making this blog</h1>")
-      expect(text).toContain(
-        "<div role=\"group\" aria-label=\"First\"><div><span role=\"status\">0</span>"
-      )
-      expect(text).toContain("<pre><code>const a = 1</code></pre>")
-      expect(text).toContain(
-        "<aside><p><em>Islands wrap markdown too.</em></p></aside>"
-      )
+      Assert.includes(text, "<h1>Making this blog</h1>")
+      Assert.includes(text, "<div role=\"group\" aria-label=\"First\"><div><span role=\"status\">0</span>")
+      Assert.includes(text, "<pre><code>const a = 1</code></pre>")
+      Assert.includes(text, "<aside><p><em>Islands wrap markdown too.</em></p></aside>")
     }))
 
   it.effect("an island's child gets the services it requires", () =>

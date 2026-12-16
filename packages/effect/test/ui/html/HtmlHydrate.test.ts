@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, SchemaGetter } from "effect"
+import { Assert } from "effect/testing"
 import { Component, Feature, MessageLog, UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import * as BrowserHost from "effect/ui/html/BrowserHost"
@@ -66,9 +67,9 @@ const List = Html.component({
 
 const sameElements = (app: Element, server: ReadonlyArray<Element>) => {
   const now = [...app.querySelectorAll("*")]
-  assert.strictEqual(now.length, server.length)
+  Assert.strictEquals(now.length, server.length)
   now.forEach((node, index) =>
-    assert.strictEqual(
+    Assert.strictEquals(
       node,
       server[index],
       `element ${index}, ${node.outerHTML}`
@@ -269,14 +270,14 @@ describe("HtmlHydrate", () => {
       const rendered = yield* HtmlServer.renderToHtml(Holder, {})
       const app = yield* container(rendered.html)
       const server = [...app.querySelectorAll("*")]
-      assert.deepStrictEqual(server.map((node) => node.localName), [
+      Assert.equals(server.map((node) => node.localName), [
         "div",
         "span",
         "i"
       ])
       yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       sameElements(app, server)
-      assert.strictEqual(app.textContent, "boom fallbackafter")
+      Assert.strictEquals(app.textContent, "boom fallbackafter")
     }).pipe(Effect.scoped))
 
   it.effect("shows the fallback the server shipped for a Layer-backed child until the Layer is ready here", () =>
@@ -321,19 +322,19 @@ describe("HtmlHydrate", () => {
         { server: false }
       )
       const rendered = yield* HtmlServer.renderToHtml(Shell, {})
-      assert.include(rendered.html, "<p>loading</p>")
-      assert.deepStrictEqual(rendered.state["~deferred"], ["/Shell"])
+      Assert.includes(rendered.html, "<p>loading</p>")
+      Assert.equals(rendered.state["~deferred"], ["/Shell"])
       const app = yield* container(rendered.html)
       const server = [...app.querySelectorAll("*")]
       yield* HtmlHydrate.hydrateEffect(Shell, {}, app, rendered.state)
       sameElements(app, server)
-      assert.strictEqual(app.textContent, "0loadingafter")
+      Assert.strictEquals(app.textContent, "0loadingafter")
       yield* Deferred.succeed(gate, undefined)
       yield* tick
-      assert.strictEqual(app.textContent, "0panelafter")
+      Assert.strictEquals(app.textContent, "0panelafter")
       const [div, button, loading, after] = server as Array<HTMLElement>
-      assert.notStrictEqual(app.querySelector("p"), loading)
-      assert.deepStrictEqual(
+      Assert.notStrictEquals(app.querySelector("p"), loading)
+      Assert.equals(
         [...app.querySelectorAll("*")].filter((node) => node.localName !== "p"),
         [
           div,
@@ -343,7 +344,7 @@ describe("HtmlHydrate", () => {
       )
       button!.click()
       yield* tick
-      assert.strictEqual(app.textContent, "1panelafter")
+      Assert.strictEquals(app.textContent, "1panelafter")
     }).pipe(Effect.scoped))
 
   it.effect("decodes the shipped Model through the component's Schema", () =>
@@ -370,7 +371,7 @@ describe("HtmlHydrate", () => {
         pick: unknown
         at: unknown
       }
-      assert.strictEqual(typeof encoded.at, "string")
+      Assert.strictEquals(typeof encoded.at, "string")
       const app = yield* container(rendered.html)
       const server = [...app.querySelectorAll("*")]
       const root = yield* HtmlHydrate.hydrateEffect(
@@ -381,9 +382,9 @@ describe("HtmlHydrate", () => {
       )
       sameElements(app, server)
       const model = root.model()!
-      assert.isTrue(Option.isOption(model.pick))
-      assert.isTrue(model.at instanceof Date)
-      assert.strictEqual(app.textContent, "server 0")
+      Assert.isTrue(Option.isOption(model.pick))
+      Assert.isTrue(model.at instanceof Date)
+      Assert.strictEquals(app.textContent, "server 0")
     }).pipe(Effect.scoped))
 
   it.effect("adopts a preloaded lazy child and restores its saved model", () =>
@@ -416,7 +417,7 @@ describe("HtmlHydrate", () => {
         "/App/LazyPage[p]": "1970-01-01T00:00:01.000Z"
       })
       sameElements(app, server)
-      assert.strictEqual(app.textContent, "1000")
+      Assert.strictEquals(app.textContent, "1000")
     }).pipe(Effect.scoped))
 
   describe("a served lazy child", () => {
@@ -495,16 +496,16 @@ describe("HtmlHydrate", () => {
         yield* tick
         root.querySelector("button")!.click()
         yield* tick
-        assert.strictEqual(root.textContent, "1Settings0")
+        Assert.strictEquals(root.textContent, "1Settings0")
         release()
         yield* tick
-        assert.strictEqual(root.textContent, "1Settings0")
-        assert.isFalse(adopted)
+        Assert.strictEquals(root.textContent, "1Settings0")
+        Assert.isFalse(adopted)
         yield* Deferred.succeed(decoding, undefined)
         yield* hydrated.adopted
         sameElements(root, server)
-        assert.strictEqual(root.textContent, "1Settings0")
-        assert.isTrue(text.isConnected)
+        Assert.strictEquals(root.textContent, "1Settings0")
+        Assert.isTrue(text.isConnected)
       }).pipe(Effect.scoped))
 
     it.effect("shows the Failure fallback without loading again when its module fails", () =>
@@ -518,8 +519,8 @@ describe("HtmlHydrate", () => {
         const root = yield* container(rendered.html)
         yield* HtmlHydrate.hydrateEffect(App, {}, root, rendered.state)
         yield* tick
-        assert.strictEqual(root.textContent, "0Failed")
-        assert.strictEqual(loads, 1)
+        Assert.strictEquals(root.textContent, "0Failed")
+        Assert.strictEquals(loads, 1)
       }).pipe(Effect.scoped))
   })
 
@@ -549,10 +550,10 @@ describe("HtmlHydrate", () => {
       })
       sameElements(appA, [buttonA])
       sameElements(appB, [buttonB])
-      assert.strictEqual(buttonA.id, idA)
-      assert.strictEqual(buttonB.id, idB)
-      assert.strictEqual(document.getElementById(idA), buttonA)
-      assert.strictEqual(document.getElementById(idB), buttonB)
+      Assert.strictEquals(buttonA.id, idA)
+      Assert.strictEquals(buttonB.id, idB)
+      Assert.strictEquals(document.getElementById(idA), buttonA)
+      Assert.strictEquals(document.getElementById(idB), buttonB)
     }).pipe(Effect.scoped))
 
   it.effect("keeps nodes before a mismatch inside a row, rebuilds the rest of that row, and keeps sibling rows", () =>
@@ -562,7 +563,7 @@ describe("HtmlHydrate", () => {
         "<span>0 clicked</span><em>row B",
         "<i>x</i><em>row B"
       )
-      assert.notStrictEqual(html, rendered.html)
+      Assert.notStrictEquals(html, rendered.html)
       const app = yield* container(html)
       const [itemA, itemB, itemC] = [...app.querySelectorAll("li")]
       const bButton = itemB!.querySelector("button")!
@@ -572,24 +573,24 @@ describe("HtmlHydrate", () => {
         "/List/Row[A]": 1,
         "/List/Row[C]": 3
       })
-      assert.deepStrictEqual(texts(app, "li"), [
+      Assert.equals(texts(app, "li"), [
         "A1 clickedrow A",
         "B0 clickedrow B",
         "C3 clickedrow C"
       ])
-      assert.strictEqual(comments(app), 0)
+      Assert.strictEquals(comments(app), 0)
       const [a, b, c] = [...app.querySelectorAll("li")]
-      assert.strictEqual(a, itemA)
-      assert.strictEqual(b, itemB)
-      assert.strictEqual(c, itemC)
-      assert.strictEqual(b!.firstElementChild, bButton)
+      Assert.strictEquals(a, itemA)
+      Assert.strictEquals(b, itemB)
+      Assert.strictEquals(c, itemC)
+      Assert.strictEquals(b!.firstElementChild, bButton)
       const nextEm = b!.querySelector("em")
-      assert.isNotNull(nextEm)
-      assert.notStrictEqual(nextEm, bEm)
-      assert.isFalse(bEm.isConnected)
+      Assert.notNull(nextEm)
+      Assert.notStrictEquals(nextEm, bEm)
+      Assert.isFalse(bEm.isConnected)
       for (const button of app.querySelectorAll("button")) button.click()
       yield* tick
-      assert.deepStrictEqual(texts(app, "span"), [
+      Assert.equals(texts(app, "span"), [
         "2 clicked",
         "1 clicked",
         "4 clicked"
@@ -615,9 +616,9 @@ describe("HtmlHydrate", () => {
       form.setAttribute("method", "dialog")
       app.querySelector("math")!.replaceChildren(form)
       yield* HtmlHydrate.hydrateEffect(Icon, {}, app, rendered.state)
-      assert.strictEqual(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
-      assert.strictEqual(app.querySelector("math")!.firstElementChild, form)
-      assert.isTrue(submitted(form))
+      Assert.strictEquals(app.querySelector("title")!.namespaceURI, "http://www.w3.org/2000/svg")
+      Assert.strictEquals(app.querySelector("math")!.firstElementChild, form)
+      Assert.isTrue(submitted(form))
     }).pipe(Effect.scoped))
 
   it.effect("replaces a stale element with text inside comment markers while keeping surrounding siblings", () =>
@@ -641,7 +642,7 @@ describe("HtmlHydrate", () => {
         view: (h) => h.div(h.b("before"), Texty(h, { key: "t" }), h.i("after"))
       })
       const rendered = yield* HtmlServer.renderToHtml(Holder, {})
-      assert.include(
+      Assert.includes(
         rendered.html,
         "<!--[/Holder/Texty[t]-->hello<!--]/Holder/Texty[t]-->"
       )
@@ -651,14 +652,14 @@ describe("HtmlHydrate", () => {
       const stale = app.querySelector("s")!
       const after = app.querySelector("i")!
       yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
-      assert.strictEqual(
+      Assert.strictEquals(
         app.innerHTML,
         "<div><b>before</b>hello<i>after</i></div>"
       )
-      assert.strictEqual(comments(app), 0)
-      assert.strictEqual(app.querySelector("b"), before)
-      assert.strictEqual(app.querySelector("i"), after)
-      assert.isFalse(stale.isConnected)
+      Assert.strictEquals(comments(app), 0)
+      Assert.strictEquals(app.querySelector("b"), before)
+      Assert.strictEquals(app.querySelector("i"), after)
+      Assert.isFalse(stale.isConnected)
     }).pipe(Effect.scoped))
 
   it.effect("adopts an element as a mount builds it: stale attributes go, then properties are set, then handlers", () =>
@@ -691,7 +692,7 @@ describe("HtmlHydrate", () => {
       )
       yield* HtmlHydrate.hydrateEffect(Page, {}, app, state)
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         app.firstElementChild!.outerHTML,
         "<div class=\"note\" tabindex=\"-1\"><input type=\"checkbox\"><x-clicks-when-set>0</x-clicks-when-set></div>"
       )
@@ -703,14 +704,14 @@ describe("HtmlHydrate", () => {
         const [rendered, open] = yield* renderLate(
           HtmlServer.renderToHtml(LateHolder, {})
         )
-        assert.include(rendered.html, "<p class=\"server\">extra</p>")
+        Assert.includes(rendered.html, "<p class=\"server\">extra</p>")
         const app = yield* container(rendered.html)
         const served = app.querySelector("p")
         yield* HtmlHydrate.hydrateEffect(LateHolder, {}, app, rendered.state)
         yield* open
         yield* tick
-        assert.strictEqual(app.querySelector("p"), served)
-        assert.strictEqual(
+        Assert.strictEquals(app.querySelector("p"), served)
+        Assert.strictEquals(
           app.innerHTML,
           "<div><p></p><i>after</i></div>"
         )
@@ -741,7 +742,7 @@ describe("HtmlHydrate", () => {
         const gc = vm.runInNewContext("gc") as () => void
         yield* tick
         gc()
-        assert.isTrue(
+        Assert.isTrue(
           waiting.deref() === undefined,
           "the interrupted fiber is retained"
         )
@@ -765,7 +766,7 @@ describe("HtmlHydrate", () => {
       yield* open
       yield* tick
       const tab = (label: string) => `<button role="tab" tabindex="-1">${label}</button>`
-      assert.strictEqual(
+      Assert.strictEquals(
         app.innerHTML,
         `<div><x-tab data-bound=""><button tabindex="0" role="tab">now</button>after<i></i></x-tab><x-tab data-bound="">${
           tab("wrapped")
@@ -773,10 +774,10 @@ describe("HtmlHydrate", () => {
           tab("late word")
         }<i></i></x-tab><p>outside</p></div>`
       )
-      assert.deepStrictEqual([...app.querySelectorAll("button")], served)
+      Assert.equals([...app.querySelectorAll("button")], served)
       for (const wrapper of served.slice(1)) {
         wrapper.click()
-        assert.strictEqual(wrapper.getAttribute("aria-selected"), "true")
+        Assert.strictEquals(wrapper.getAttribute("aria-selected"), "true")
       }
     }).pipe(Effect.scoped))
 
@@ -791,7 +792,7 @@ describe("HtmlHydrate", () => {
       const app = parsed.body.firstElementChild!
       app.querySelector("input")!.setAttribute("data-stale", "")
       yield* HtmlHydrate.hydrateEffect(Search, {}, app, rendered.state)
-      assert.strictEqual(
+      Assert.strictEquals(
         app.innerHTML,
         "<form method=\"dialog\"><input name=\"q\"></form>"
       )
@@ -803,18 +804,18 @@ describe("HtmlHydrate", () => {
         const rendered = yield* HtmlServer.renderToHtml(Search, {})
         const built = yield* container("")
         yield* BrowserHost.mountEffect(Search, {}, built)
-        assert.isFalse(submitted(built.querySelector("form")!))
+        Assert.isFalse(submitted(built.querySelector("form")!))
         const app = yield* container(rendered.html)
         const served = app.querySelector("form")!
         yield* HtmlHydrate.hydrateEffect(Search, {}, app, rendered.state)
-        assert.strictEqual(app.querySelector("form"), served)
-        assert.isFalse(submitted(served))
+        Assert.strictEquals(app.querySelector("form"), served)
+        Assert.isFalse(submitted(served))
       }).pipe(Effect.scoped))
 
     it.effect("leave an instance's form to submit natively while its Layer builds", () =>
       Effect.gen(function*() {
         const rendered = yield* HtmlServer.renderToHtml(Gated, {})
-        assert.notInclude(rendered.state["~deferred"] ?? [], "/Gated")
+        Assert.notContains(rendered.state["~deferred"] ?? [], "/Gated")
         const latch = yield* Deferred.make<void>()
         layerGate = Deferred.await(latch)
         const app = yield* container(rendered.html)
@@ -826,11 +827,11 @@ describe("HtmlHydrate", () => {
           rendered.state
         )
         yield* tick
-        assert.isTrue(submitted(served))
+        Assert.isTrue(submitted(served))
         yield* Deferred.succeed(latch, undefined)
         yield* root.adopted
-        assert.strictEqual(app.querySelector("form"), served)
-        assert.isFalse(submitted(served))
+        Assert.strictEquals(app.querySelector("form"), served)
+        Assert.isFalse(submitted(served))
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -855,12 +856,12 @@ describe("HtmlHydrate", () => {
         )
         yield* tick
         const built = app.querySelector("form")!
-        assert.isNull(app.querySelector("section"))
-        assert.isTrue(submitted(built))
+        Assert.isNull(app.querySelector("section"))
+        Assert.isTrue(submitted(built))
         yield* Deferred.succeed(latch, undefined)
         yield* root.adopted
-        assert.strictEqual(app.querySelector("form"), built)
-        assert.isFalse(submitted(built))
+        Assert.strictEquals(app.querySelector("form"), built)
+        Assert.isFalse(submitted(built))
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -880,11 +881,11 @@ describe("HtmlHydrate", () => {
           rendered.state
         )
         yield* tick
-        assert.isTrue(submitted(served))
+        Assert.isTrue(submitted(served))
         yield* open
         yield* root.adopted
-        assert.strictEqual(app.querySelector("form"), served)
-        assert.isFalse(submitted(served))
+        Assert.strictEquals(app.querySelector("form"), served)
+        Assert.isFalse(submitted(served))
       }).pipe(Effect.scoped))
 
     const UncontrolledMsg = UiSchema.TaggedEnum({
@@ -957,14 +958,14 @@ describe("HtmlHydrate", () => {
           const root = yield* HtmlHydrate.hydrateEffect(Form, {}, app, rendered.state)
           yield* tick
           if (delayed) {
-            assert.deepStrictEqual(seen, [])
+            Assert.equals(seen, [])
             editLater()
           }
           yield* Deferred.succeed(latch, undefined)
           yield* root.adopted
           yield* tick
 
-          assert.deepStrictEqual(
+          Assert.equals(
             [
               named<HTMLInputElement>(app, "q").value,
               named<HTMLInputElement>(app, "cleared").value,
@@ -974,7 +975,7 @@ describe("HtmlHydrate", () => {
             ],
             ["shoes", "", true, "", ""]
           )
-          assert.deepStrictEqual(seen, [
+          Assert.equals(seen, [
             "Input q=shoes",
             "Input cleared=",
             "Change agree=true",
@@ -1030,15 +1031,15 @@ describe("HtmlHydrate", () => {
         live.value = "socks"
         live.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
-        assert.deepStrictEqual(seen, ["socks"])
+        Assert.equals(seen, ["socks"])
 
         yield* Deferred.succeed(latch, undefined)
         yield* root.adopted
         yield* tick
 
-        assert.strictEqual(named<HTMLInputElement>(app, "early").value, "shoes")
-        assert.deepStrictEqual(root.model(), { q: "shoes" })
-        assert.deepStrictEqual(seen, ["socks", "shoes"])
+        Assert.strictEquals(named<HTMLInputElement>(app, "early").value, "shoes")
+        Assert.equals(root.model(), { q: "shoes" })
+        Assert.equals(seen, ["socks", "shoes"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -1081,7 +1082,7 @@ describe("HtmlHydrate", () => {
         yield* root.adopted
         yield* tick
 
-        assert.deepStrictEqual(seen, ["released=typed", "unset=typed"])
+        Assert.equals(seen, ["released=typed", "unset=typed"])
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -1128,13 +1129,13 @@ describe("HtmlHydrate", () => {
 
         const root = yield* HtmlHydrate.hydrateEffect(Picker, {}, app, rendered.state)
         yield* tick
-        assert.deepStrictEqual(seen, [])
+        Assert.equals(seen, [])
         yield* Deferred.succeed(latch, undefined)
         yield* root.adopted
         yield* tick
-        assert.deepStrictEqual(seen, ["b"])
+        Assert.equals(seen, ["b"])
         // The options are bound again, so the selection the model didn't follow is restored.
-        assert.strictEqual(select.value, "a")
+        Assert.strictEquals(select.value, "a")
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -1180,12 +1181,12 @@ describe("HtmlHydrate", () => {
         select.options[1]!.selected = true
         select.dispatchEvent(new Event("change", { bubbles: true }))
         yield* tick
-        assert.deepStrictEqual(seen, ["b"])
+        Assert.equals(seen, ["b"])
 
         yield* Deferred.succeed(gates[1], undefined)
         yield* root.adopted
         yield* tick
-        assert.deepStrictEqual(seen, ["b"])
+        Assert.equals(seen, ["b"])
       }).pipe(Effect.scoped))
 
     it.effect("keep an adopted controlled textarea's value and FormData entry", () =>
@@ -1204,15 +1205,15 @@ describe("HtmlHydrate", () => {
         const app = yield* container(rendered.html)
         const form = app.querySelector("form")!
         const textarea = app.querySelector("textarea")!
-        assert.strictEqual(textarea.value, "My existing post")
+        Assert.strictEquals(textarea.value, "My existing post")
         const root = yield* HtmlHydrate.hydrateEffect(Post, {}, app, state, {
           head: false
         })
         yield* root.adopted
-        assert.strictEqual(app.querySelector("textarea"), textarea)
-        assert.strictEqual(textarea.value, "My existing post")
-        assert.strictEqual(new FormData(form).get("body"), "My existing post")
-        assert.strictEqual(root.model()!.body, "My existing post")
+        Assert.strictEquals(app.querySelector("textarea"), textarea)
+        Assert.strictEquals(textarea.value, "My existing post")
+        Assert.strictEquals(new FormData(form).get("body"), "My existing post")
+        Assert.strictEquals(root.model()!.body, "My existing post")
       }).pipe(Effect.scoped))
   })
 
@@ -1308,7 +1309,7 @@ describe("HtmlHydrate", () => {
         release()
         yield* hydrated.adopted
         sameElements(root, server)
-        assert.strictEqual(comments(root), 0)
+        Assert.strictEquals(comments(root), 0)
       }).pipe(Effect.scoped))
 
     it.effect("builds fresh failure fallbacks over Features' held nodes when the Layer fails", () =>
@@ -1341,13 +1342,13 @@ describe("HtmlHydrate", () => {
         yield* hydrated.adopted
         yield* tick
         const [main, section] = server
-        assert.strictEqual(root.querySelector("main"), main)
-        assert.strictEqual(root.querySelector("section"), section)
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.querySelector("main"), main)
+        Assert.strictEquals(root.querySelector("section"), section)
+        Assert.equals(
           [...root.querySelectorAll("input")].map((input) => [served.includes(input), input.value]),
           [[false, "failed"], [false, "failed"]]
         )
-        assert.strictEqual(comments(root), 0)
+        Assert.strictEquals(comments(root), 0)
       }).pipe(Effect.scoped))
 
     it.effect("adopts a lazy child after an empty text child once its module loads", () =>
@@ -1383,8 +1384,8 @@ describe("HtmlHydrate", () => {
         release()
         yield* hydrated.adopted
         sameElements(root, server)
-        assert.strictEqual(root.textContent, "titlebody")
-        assert.strictEqual(comments(root), 0)
+        Assert.strictEquals(root.textContent, "titlebody")
+        Assert.strictEquals(comments(root), 0)
       }).pipe(Effect.scoped))
   })
 
@@ -1415,9 +1416,9 @@ describe("HtmlHydrate", () => {
         yield* root.adopted
         yield* tick
 
-        assert.strictEqual(app.textContent, "two0 clickedrow two")
+        Assert.strictEquals(app.textContent, "two0 clickedrow two")
         const replay = Story.fromLog(GatedRow, log.entries())
-        assert.deepStrictEqual(replay.props, { label: "two" })
+        Assert.equals(replay.props, { label: "two" })
       }).pipe(
         Effect.ensuring(Effect.sync(() => layerGate = Effect.void)),
         Effect.scoped
@@ -1462,8 +1463,8 @@ describe("HtmlHydrate", () => {
         )
         yield* root.adopted
         sameElements(app, server)
-        assert.deepStrictEqual(texts(app, "li"), props.items)
-        assert.strictEqual(
+        Assert.equals(texts(app, "li"), props.items)
+        Assert.strictEquals(
           app.querySelector("ol")!.getAttribute("data-at"),
           "1000"
         )
@@ -1504,18 +1505,18 @@ describe("HtmlHydrate", () => {
           { token: Redacted.make("top-secret") },
           { includeProps: true }
         )
-        assert.notInclude(HtmlServer.serializeState(secret.state), "top-secret")
+        Assert.notIncludes(HtmlServer.serializeState(secret.state), "top-secret")
         const symbol = yield* HtmlServer.renderToHtml(
           SymbolProps,
           { child: { [key]: "value" } },
           { includeProps: true }
         )
-        assert.isUndefined(symbol.state["~props"])
-        assert.strictEqual(warnings.length, 2)
+        Assert.isUndefined(symbol.state["~props"])
+        Assert.strictEquals(warnings.length, 2)
         const error = yield* Effect.flip(
           HtmlHydrate.decodeProps(SymbolProps, { "~props": { child: {} } })
         )
-        assert.isTrue(Schema.isSchemaError(error))
+        Assert.isTrue(Schema.isSchemaError(error))
       }).pipe(Effect.provide(Logger.layer([logger])))
     })
   })

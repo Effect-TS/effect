@@ -24,7 +24,7 @@ import {
 } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import * as Socket from "effect/socket/Socket"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import {
   Command,
   Component,
@@ -152,7 +152,7 @@ describe("Runtime", () => {
       const [failed] = yield* TestHost.expectFailure(
         "/App/Provider[other]/Reader[reader]"
       )
-      assert.include(
+      Assert.includes(
         Cause.pretty(failed.cause),
         "a different component with the same name is above it"
       )
@@ -161,21 +161,21 @@ describe("Runtime", () => {
   it.effect("renders, handles an event and re-renders after settle", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Counter, { initial: 1 })
-      assert.strictEqual(root.text(), "-1+")
+      Assert.strictEquals(root.text(), "-1+")
       click(root, "+")
       click(root, "+")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "-3+")
-      assert.deepStrictEqual(root.model(), { count: 3 })
-      assert.deepStrictEqual(tags(root), [
+      Assert.strictEquals(root.text(), "-3+")
+      Assert.equals(root.model(), { count: 3 })
+      Assert.equals(tags(root), [
         "SessionStarted",
         "Mounted",
         "Update",
         "Update"
       ])
       const update = root.log()[2] as MessageLog.Update
-      assert.deepStrictEqual(update.source, { _tag: "DomEvent", name: "click" })
-      assert.deepStrictEqual(update.message, CounterMessage.Increment())
+      Assert.equals(update.source, { _tag: "DomEvent", name: "click" })
+      Assert.equals(update.message, CounterMessage.Increment())
     })))
 
   it.effect("only the innermost handler fires", () =>
@@ -198,7 +198,7 @@ describe("Runtime", () => {
       click(root, "inner")
       click(root, "plain")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["Inner", "Outer"])
+      Assert.equals(root.model(), ["Inner", "Outer"])
     })))
 
   it.effect("an event reaches a handler below a thousand elements", () =>
@@ -219,7 +219,7 @@ describe("Runtime", () => {
       const root = yield* TestHost.mount(Deep, {})
       click(root, "deep")
       yield* TestHost.settle
-      assert.strictEqual(root.model(), 1)
+      Assert.strictEquals(root.model(), 1)
     })))
 
   describe("keyed list", () => {
@@ -257,9 +257,9 @@ describe("Runtime", () => {
         const leaf = root.get(Locator.text("leaf", { exact: true }))
         root.send(true)
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "leafrow")
-        assert.strictEqual(root.get(Locator.text("row", { exact: true })), row)
-        assert.strictEqual(
+        Assert.strictEquals(root.text(), "leafrow")
+        Assert.strictEquals(root.get(Locator.text("row", { exact: true })), row)
+        Assert.strictEquals(
           root.get(Locator.text("leaf", { exact: true })),
           leaf
         )
@@ -272,8 +272,8 @@ describe("Runtime", () => {
         const testHost = yield* TestHost.TestHost
         const items = () => root.all(Locator.tag("li"))
         const [a, b, c] = items()
-        assert.strictEqual(root.text(), "a:0b:0c:0")
-        assert.deepStrictEqual(root.pending().map((p) => p.path), [
+        Assert.strictEquals(root.text(), "a:0b:0c:0")
+        Assert.equals(root.pending().map((p) => p.path), [
           "/List/Row[a]",
           "/List/Row[b]",
           "/List/Row[c]"
@@ -285,22 +285,22 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(ListMessage.Reverse())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "c:0b:1a:0")
-        assert.deepStrictEqual(items(), [c, b, a])
-        assert.isFalse(
+        Assert.strictEquals(root.text(), "c:0b:1a:0")
+        Assert.equals(items(), [c, b, a])
+        Assert.isFalse(
           testHost.host.operations().some((op) => op.startsWith("create"))
         )
 
         root.send(ListMessage.Remove({ id: "b" }))
         root.send(ListMessage.Add({ id: "d" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "c:0a:0d:0")
-        assert.deepStrictEqual(items().slice(0, 2), [c, a])
-        assert.deepStrictEqual(tags(root, "/List/Row[b]").slice(-2), [
+        Assert.strictEquals(root.text(), "c:0a:0d:0")
+        Assert.equals(items().slice(0, 2), [c, a])
+        Assert.equals(tags(root, "/List/Row[b]").slice(-2), [
           "Unmounted",
           "CommandInterrupted"
         ])
-        assert.sameMembers(root.pending().map((p) => p.path), [
+        Assert.sameMembers(root.pending().map((p) => p.path), [
           "/List/Row[c]",
           "/List/Row[a]",
           "/List/Row[d]"
@@ -356,11 +356,11 @@ describe("Runtime", () => {
               )
           })
         const root = yield* TestHost.mount(Rows, {})
-        assert.deepStrictEqual(given, [["Badge", "/Rows/Badge[a]"], [
+        Assert.equals(given, [["Badge", "/Rows/Badge[a]"], [
           "Badge",
           "/Rows/Badge[b]"
         ]])
-        assert.strictEqual(
+        Assert.strictEquals(
           root.text(),
           View.idOf("/ROWS/BADGE[A]", "label") +
             View.idOf("/ROWS/BADGE[B]", "label")
@@ -379,10 +379,10 @@ describe("Runtime", () => {
         const unmounted = testHost.log.entries().filter((entry) => entry._tag === "Unmounted").map((entry) =>
           entry.path
         )
-        assert.sameMembers(unmounted, ["/List", "/List/Row[a]", "/List/Row[b]"])
+        Assert.sameMembers(unmounted, ["/List", "/List/Row[a]", "/List/Row[b]"])
         // Descendants close first.
-        assert.strictEqual(unmounted.at(-1), "/List")
-        assert.deepStrictEqual(root.container.children, [])
+        Assert.strictEquals(unmounted.at(-1), "/List")
+        Assert.equals(root.container.children, [])
       }).pipe(Effect.provide(TestHost.layer())))
 
     it.effect("a child made again at its path before the old one closes is still its parent's child", () =>
@@ -404,29 +404,29 @@ describe("Runtime", () => {
           })
         const root = yield* TestHost.mount(Wrap, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(root.pending().map((p) => p.path), [
+        Assert.equals(root.pending().map((p) => p.path), [
           "/Wrap/Row[a]"
         ])
         root.send(true)
         yield* Effect.exit(TestHost.settle)
         yield* TestHost.expectProblem("InterruptedByRemount")
-        assert.strictEqual(root.text(), "a:0")
+        Assert.strictEquals(root.text(), "a:0")
         const rows = root.log().filter((
           entry
         ): entry is MessageLog.Mounted | MessageLog.Unmounted =>
           (entry._tag === "Mounted" || entry._tag === "Unmounted") &&
           entry.path === "/Wrap/Row[a]"
         )
-        assert.deepStrictEqual(rows.map((entry) => entry._tag), [
+        Assert.equals(rows.map((entry) => entry._tag), [
           "Mounted",
           "Mounted",
           "Unmounted"
         ])
         // One path, two instances: the number says which of them unmounted.
-        assert.notStrictEqual(rows[0].instance, rows[1].instance)
-        assert.strictEqual(rows[2].instance, rows[0].instance)
+        Assert.notStrictEquals(rows[0].instance, rows[1].instance)
+        Assert.strictEquals(rows[2].instance, rows[0].instance)
         // The new row's Command, which the parent finds through its children.
-        assert.deepStrictEqual(root.pending().map((p) => p.path), [
+        Assert.equals(root.pending().map((p) => p.path), [
           "/Wrap/Row[a]"
         ])
       })))
@@ -473,18 +473,18 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["a", "d", "c", "b"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headadcbfoot")
-        assert.deepStrictEqual(items().slice(0, 5), [head, a, d, c, b])
-        assert.isFalse(
+        Assert.strictEquals(root.text(), "headadcbfoot")
+        Assert.equals(items().slice(0, 5), [head, a, d, c, b])
+        Assert.isFalse(
           testHost.host.operations().some((op) => op.startsWith("create") || op.startsWith("remove"))
         )
 
         root.send(RowsMessage.Show({ ids: ["c", "e"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headcefoot")
-        assert.strictEqual(items()[0], head)
-        assert.strictEqual(items()[1], c)
-        assert.notInclude(items(), a)
+        Assert.strictEquals(root.text(), "headcefoot")
+        Assert.strictEquals(items()[0], head)
+        Assert.strictEquals(items()[1], c)
+        Assert.notContains(items(), a)
       })))
 
     it.effect("a re-render where nothing moved inserts no node", () =>
@@ -497,7 +497,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(RowsMessage.Select({ id: "c" }))
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           testHost.host.operations().filter((op) => !op.startsWith("head")),
           [
             "attr <li> class=\"on\"",
@@ -518,22 +518,22 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["f", "b", "c", "d", "e", "a"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headfbcdeafoot")
-        assert.strictEqual(moves().length, 2)
+        Assert.strictEquals(root.text(), "headfbcdeafoot")
+        Assert.strictEquals(moves().length, 2)
 
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["x", "e", "b", "c", "f", "d"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headxebcfdfoot")
+        Assert.strictEquals(root.text(), "headxebcfdfoot")
         // x is new, and b, c, d, the longest run already in order, stay: only e and f move.
-        assert.strictEqual(moves().length, 3)
+        Assert.strictEquals(moves().length, 3)
 
         // The first rows stayed in order: only d, out of order after them, moves.
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["x", "e", "b", "d", "c", "f"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headxebdcffoot")
-        assert.deepStrictEqual(moves(), ["insert <li> before <li>"])
+        Assert.strictEquals(root.text(), "headxebdcffoot")
+        Assert.equals(moves(), ["insert <li> before <li>"])
       })))
 
     it.effect("rows added or removed at the end touch no other node", () =>
@@ -548,17 +548,17 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["a", "b", "c", "d", "e", "f"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headabcdeffoot")
-        assert.deepStrictEqual(items().slice(0, 5), [head, a, b, c, d])
-        assert.strictEqual(items().at(-1), foot)
-        assert.strictEqual(inserts(), 2)
+        Assert.strictEquals(root.text(), "headabcdeffoot")
+        Assert.equals(items().slice(0, 5), [head, a, b, c, d])
+        Assert.strictEquals(items().at(-1), foot)
+        Assert.strictEquals(inserts(), 2)
 
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["a", "b"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headabfoot")
-        assert.deepStrictEqual(items(), [head, a, b, foot])
-        assert.strictEqual(inserts(), 0)
+        Assert.strictEquals(root.text(), "headabfoot")
+        Assert.equals(items(), [head, a, b, foot])
+        Assert.strictEquals(inserts(), 0)
       })))
 
     it.effect("a list with nothing after it grows and shrinks at its end", () =>
@@ -584,9 +584,9 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(["a", "b", "c", "d"])
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "abcd")
-        assert.deepStrictEqual(items().slice(0, 2), [a, b])
-        assert.strictEqual(
+        Assert.strictEquals(root.text(), "abcd")
+        Assert.equals(items().slice(0, 2), [a, b])
+        Assert.strictEquals(
           testHost.host.operations().filter((op) => op.startsWith("insert <li>")).length,
           2
         )
@@ -595,24 +595,24 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(["a", "b", "c"])
         yield* TestHost.settle
-        assert.deepStrictEqual(items(), [a, b, c])
-        assert.isFalse(
+        Assert.equals(items(), [a, b, c])
+        Assert.isFalse(
           testHost.host.operations().some((op) => op.startsWith("insert"))
         )
 
         root.send([])
         yield* TestHost.settle
-        assert.deepStrictEqual(items(), [])
+        Assert.equals(items(), [])
         root.send(["x", "y"])
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "xy")
+        Assert.strictEquals(root.text(), "xy")
 
         // A key the rows that stayed already hold fails the render, though only the end changed.
         root.send(["x", "y", "x"])
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.include(
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Tail: two siblings share the key li[x]"
         )
@@ -636,11 +636,11 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(["a", "b", "a"])
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
-        assert.strictEqual(root.text(), "down")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
+        Assert.strictEquals(root.text(), "down")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "view")
-        assert.include(
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Fill: two siblings share the key li[a]"
         )
@@ -683,11 +683,11 @@ describe("Runtime", () => {
           })
         const root = yield* TestHost.mount(Parent, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "before down")
-        assert.deepStrictEqual(root.all(Locator.tag("li")), [])
+        Assert.strictEquals(root.text(), "before down")
+        Assert.equals(root.all(Locator.tag("li")), [])
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "view")
-        assert.include(
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Parent/Twice[t]: two siblings share the key li[a]"
         )
@@ -718,7 +718,7 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(attrs(), [
+        Assert.equals(attrs(), [
           "attr <p> title=(removed)",
           "attr <p> constructor=(removed)",
           "attr <p> id=\"b\"",
@@ -727,14 +727,14 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(2)
         yield* TestHost.settle
-        assert.deepStrictEqual(attrs(), [
+        Assert.equals(attrs(), [
           "attr <p> id=(removed)",
           "attr <p> lang=(removed)"
         ])
         testHost.host.clearOperations()
         root.send(0)
         yield* TestHost.settle
-        assert.deepStrictEqual(attrs(), [
+        Assert.equals(attrs(), [
           "attr <p> id=\"a\"",
           "attr <p> title=\"t\"",
           "attr <p> constructor=\"c\""
@@ -753,24 +753,24 @@ describe("Runtime", () => {
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["a", "b", "x", "c", "d"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headabxcdfoot")
+        Assert.strictEquals(root.text(), "headabxcdfoot")
         const x = items()[3]
-        assert.deepStrictEqual(items(), [head, a, b, x, c, d, foot])
-        assert.strictEqual(moves(), 1)
+        Assert.equals(items(), [head, a, b, x, c, d, foot])
+        Assert.strictEquals(moves(), 1)
 
         testHost.host.clearOperations()
         root.send(RowsMessage.Show({ ids: ["a", "x", "d"] }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "headaxdfoot")
-        assert.deepStrictEqual(items(), [head, a, x, d, foot])
-        assert.strictEqual(moves(), 0)
+        Assert.strictEquals(root.text(), "headaxdfoot")
+        Assert.equals(items(), [head, a, x, d, foot])
+        Assert.strictEquals(moves(), 0)
 
         // The key of a row before the change, used again after it.
         root.send(RowsMessage.Show({ ids: ["a", "x", "q", "a", "d"] }))
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.include(
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Rows: two siblings share the key li[a]"
         )
@@ -801,13 +801,13 @@ describe("Runtime", () => {
           root.send(RowsMessage.Show({ ids }))
           yield* TestHost.settle
           const shown = items()
-          assert.strictEqual(root.text(), `head${ids.join("")}foot`)
-          assert.strictEqual(shown.length, ids.length + 2)
+          Assert.strictEquals(root.text(), `head${ids.join("")}foot`)
+          Assert.strictEquals(shown.length, ids.length + 2)
           const next = new Map<string, unknown>()
           ids.forEach((id, index) => {
             const node = shown[index + 1]
             if (nodes.has(id)) {
-              assert.strictEqual(
+              Assert.strictEquals(
                 node,
                 nodes.get(id),
                 `round ${round}: ${id} kept its node`
@@ -827,10 +827,10 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(RowsMessage.Show({ ids: ["a", "a"] }))
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "view")
-        assert.include(
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Rows: two siblings share the key li[a]"
         )
@@ -863,13 +863,13 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(true)
         yield* Effect.exit(TestHost.settle)
-        assert.deepStrictEqual(tags(root, "/Half"), [
+        Assert.equals(tags(root, "/Half"), [
           "Mounted",
           "Update",
           "Failed",
           "Unmounted"
         ])
-        assert.deepStrictEqual(tags(root, "/Half/Leaf[]"), [
+        Assert.equals(tags(root, "/Half/Leaf[]"), [
           "Mounted",
           "Unmounted"
         ])
@@ -917,26 +917,26 @@ describe("Runtime", () => {
         const root = yield* TestHost.mount(Page, {})
         click(root, "bomb")
         yield* TestHost.settle
-        assert.strictEqual(
+        Assert.strictEquals(
           (root.get(Locator.tag("main")) as TestHost.TestElement).children
             .length,
           2
         )
-        assert.strictEqual(root.text(), "bomb failed-0+")
-        assert.deepStrictEqual(root.model(), { failures: 1, attempt: 0 })
+        Assert.strictEquals(root.text(), "bomb failed-0+")
+        Assert.equals(root.model(), { failures: 1, attempt: 0 })
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.path, "/Page/Bomb[bomb-0]")
-        assert.strictEqual(failed.in, "update")
+        Assert.strictEquals(failed.path, "/Page/Bomb[bomb-0]")
+        Assert.strictEquals(failed.in, "update")
 
         click(root, "+")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "bomb failed-1+")
+        Assert.strictEquals(root.text(), "bomb failed-1+")
 
         // Re-keying is the retry.
         root.send(PageMessage.Retry())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "bomb-1+")
-        assert.include(tags(root, "/Page/Bomb[bomb-1]"), "Mounted")
+        Assert.strictEquals(root.text(), "bomb-1+")
+        Assert.contains(tags(root, "/Page/Bomb[bomb-1]"), "Mounted")
       })))
 
     it.effect("a child failing in view shows its fallback from the first render", () =>
@@ -968,9 +968,9 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Parent, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "before down")
+        Assert.strictEquals(root.text(), "before down")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "view")
+        Assert.strictEquals(failed.in, "view")
       })))
 
     it.effect("a crashed root shows mount's fallback", () =>
@@ -980,15 +980,15 @@ describe("Runtime", () => {
         })
         root.send("not a message" as any)
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
-        assert.strictEqual(root.text(), "Something went wrong")
-        assert.deepStrictEqual(root.frames(), [
+        Assert.strictEquals(crashed._tag, "RootCrashed")
+        Assert.strictEquals(root.text(), "Something went wrong")
+        Assert.equals(root.frames(), [
           "bomb-0+",
           "Something went wrong"
         ])
-        assert.isUndefined(root.model())
+        Assert.isUndefined(root.model())
         // The root has no parent, so its Failed entry is all a crash needs.
-        assert.deepStrictEqual(tags(root, "/Page").slice(-2), [
+        Assert.equals(tags(root, "/Page").slice(-2), [
           "Failed",
           "Unmounted"
         ])
@@ -1004,7 +1004,7 @@ describe("Runtime", () => {
         root.send("not a message" as any)
         yield* Effect.flip(TestHost.settle)
         const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-        assert.deepStrictEqual(
+        Assert.equals(
           failed.map((entry) => `${entry.path} ${entry.in}`),
           ["/Page update", "/Page fallback"]
         )
@@ -1041,9 +1041,9 @@ describe("Runtime", () => {
           Effect.catchTag("ChildFailed", () => Effect.void)
         )
         yield* TestHost.expectFailure("/Parent/Child[c]")
-        assert.strictEqual(root.text(), "parent")
+        Assert.strictEquals(root.text(), "parent")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.deepStrictEqual([failed.in, failed.name], ["command", "Explode"])
+        Assert.equals([failed.in, failed.name], ["command", "Explode"])
       })))
   })
 
@@ -1082,9 +1082,9 @@ describe("Runtime", () => {
           fallback: (_, h) => h.text("ROOT CRASH")
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "down alive")
+        Assert.strictEquals(root.text(), "down alive")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.deepStrictEqual([failed.path, failed.in], [
+        Assert.equals([failed.path, failed.in], [
           "/Parent/Leaf[c]",
           "layer"
         ])
@@ -1097,7 +1097,7 @@ describe("Runtime", () => {
           {}
         )
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "leaf1")
+        Assert.strictEquals(root.text(), "leaf1")
       })))
 
     it.effect("re-keying the child a fallback returns mounts it again", () =>
@@ -1137,10 +1137,10 @@ describe("Runtime", () => {
             })
         })
         const root = yield* TestHost.mount(Parent, {})
-        assert.strictEqual(root.text(), "1")
+        Assert.strictEquals(root.text(), "1")
         root.send(1)
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "2")
+        Assert.strictEquals(root.text(), "2")
       })))
   })
 
@@ -1174,7 +1174,7 @@ describe("Runtime", () => {
         root.send(Msg.Query({ text: "a" }))
         root.send(Msg.Query({ text: "ab" }))
         yield* TestHost.settle
-        assert.deepStrictEqual(root.pending(), [{
+        Assert.equals(root.pending(), [{
           _tag: "Command",
           path: "/Box",
           name: "Search",
@@ -1182,8 +1182,8 @@ describe("Runtime", () => {
         }])
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "ab")
-        assert.deepStrictEqual(tags(root), [
+        Assert.strictEquals(root.text(), "ab")
+        Assert.equals(tags(root), [
           "SessionStarted",
           "Mounted",
           "Update",
@@ -1194,14 +1194,14 @@ describe("Runtime", () => {
           "Update",
           "CommandEnded"
         ])
-        assert.strictEqual(
+        Assert.strictEquals(
           (root.log()[5] as MessageLog.CommandInterrupted).reason,
           "switch"
         )
         const result = root.log()[7] as MessageLog.Update
-        assert.strictEqual(result.source._tag, "Command")
+        Assert.strictEquals(result.source._tag, "Command")
         if (result.source._tag === "Command") {
-          assert.deepStrictEqual(result.source.issued, { seq: 5, index: 0 })
+          Assert.equals(result.source.issued, { seq: 5, index: 0 })
         }
       })))
 
@@ -1240,10 +1240,10 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Form, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), { shown: false, found: false })
+        Assert.equals(root.model(), { shown: false, found: false })
         root.send(RefMsg.Show())
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), { shown: true, found: true })
+        Assert.equals(root.model(), { shown: true, found: true })
       })))
 
     it.effect("what one bare-Model init returns can't give another instance a Command or an event", () =>
@@ -1289,8 +1289,8 @@ describe("Runtime", () => {
           })
         const root = yield* TestHost.mount(Parent, {})
         yield* TestHost.settle
-        assert.strictEqual(ran, 0)
-        assert.deepStrictEqual(root.model(), [])
+        Assert.strictEquals(ran, 0)
+        Assert.equals(root.model(), [])
       })))
 
     it.effect("records the issuing message on command spans without MessageLog", () =>
@@ -1329,7 +1329,7 @@ describe("Runtime", () => {
           yield* TestHost.settle
           root.send(Message.ClickedSave({ title: "secret" }))
           yield* TestHost.settle
-          assert.deepStrictEqual(root.log(), [])
+          Assert.equals(root.log(), [])
         }).pipe(
           Effect.provideService(MessageLog.MessageLog, MessageLog.noop),
           Effect.provideService(
@@ -1343,7 +1343,7 @@ describe("Runtime", () => {
             })
           )
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           spans.map((span) => [span.name, Object.fromEntries(span.attributes)]),
           [
             ["todos/Load", {
@@ -1412,8 +1412,8 @@ describe("Runtime", () => {
         root.send("b")
         yield* TestHost.settle
         const [problem] = problems as ReadonlyArray<Command.InterruptedByRemount>
-        assert.instanceOf(problem, Command.InterruptedByRemount)
-        assert.deepStrictEqual([problems.length, problem.path, problem.remountedAt, problem.commands], [
+        Assert.instanceOf(problem, Command.InterruptedByRemount)
+        Assert.equals([problems.length, problem.path, problem.remountedAt, problem.commands], [
           1,
           "/App/Dialog[]",
           "/App/Frame[]/[body]/Dialog[]",
@@ -1438,7 +1438,7 @@ describe("Runtime", () => {
         root.send("b")
         yield* Effect.exit(TestHost.settle)
         const [problem] = yield* TestHost.expectProblem("InterruptedByRemount")
-        assert.include(problem.message, "wrap Tracker in a component with a view")
+        Assert.includes(problem.message, "wrap Tracker in a component with a view")
       })))
 
     it.effect("isn't reported when another view mounts the same child", () =>
@@ -1457,7 +1457,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "uploading")
+        Assert.strictEquals(root.text(), "uploading")
       })))
 
     it.effect("isn't reported when a keyed provide remounts its children, or what its caller put in its slot", () =>
@@ -1482,7 +1482,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "uploadinguploading")
+        Assert.strictEquals(root.text(), "uploadinguploading")
       })))
   })
 
@@ -1646,15 +1646,15 @@ describe("Runtime", () => {
         click(root, "save")
         click(root, "save")
         yield* TestHost.settle
-        assert.include(root.text(), "saving")
+        Assert.includes(root.text(), "saving")
         root.send(PageMsg.Close())
         yield* TestHost.settle
-        assert.deepStrictEqual(root.pending(), [])
+        Assert.equals(root.pending(), [])
         yield* TestClock.adjust("2 seconds")
         yield* TestHost.settle
-        assert.deepStrictEqual([server.interrupted, server.count], [1, 0])
+        Assert.equals([server.interrupted, server.count], [1, 0])
         const editor = root.log().filter((entry) => "path" in entry && entry.path === "/Page/Editor[editor]")
-        assert.deepStrictEqual(
+        Assert.equals(
           editor.flatMap((entry) =>
             entry._tag === "CommandInterrupted"
               ? [`${entry._tag} ${entry.reason}`]
@@ -1669,7 +1669,7 @@ describe("Runtime", () => {
           ]
         )
         // A started run invalidates however it exits.
-        assert.strictEqual(server.requests, 2)
+        Assert.strictEquals(server.requests, 2)
       })))
 
     it.effect("a row's teardown names the update whose query patch removed it, a close that shares the render, and nothing when two patches share it", () =>
@@ -1755,7 +1755,7 @@ describe("Runtime", () => {
             const at = (tag: string, path: string) =>
               root.log().find((entry) => entry._tag === tag && "path" in entry && entry.path === path)
             const unmounted = at("Unmounted", "/App/List[]/Row[a]")
-            assert.isDefined(unmounted, clicks.join())
+            Assert.defined(unmounted, clicks.join())
             return [
               unmounted.causedBy,
               at("CommandInterrupted", "/App/List[]/Row[a]")?.causedBy,
@@ -1777,8 +1777,8 @@ describe("Runtime", () => {
           "/App/List[]/Row[a]",
           "delete a"
         )
-        assert.isDefined(own)
-        assert.deepStrictEqual([unmounted, interrupted], [own, own])
+        Assert.defined(own)
+        Assert.equals([unmounted, interrupted], [own, own])
         yield* TestHost.expectProblem("InterruptedByRemount")
         // The later append's patch doesn't replace the close's cause.
         const [byClose, , close] = yield* teardown(
@@ -1786,10 +1786,10 @@ describe("Runtime", () => {
           "close",
           "append"
         )
-        assert.strictEqual(byClose, close)
+        Assert.strictEquals(byClose, close)
         // Distinct query origins share this render, so teardown stays unattributed.
         const [byRemove] = yield* teardown("", "append", "remove a")
-        assert.strictEqual(byRemove, undefined)
+        Assert.strictEquals(byRemove, undefined)
       }).pipe(provideHost))
 
     it.effect("a removed branch doesn't start a queued Stream Command while a sibling's cleanup holds its close", () =>
@@ -1884,11 +1884,11 @@ describe("Runtime", () => {
         // The running one ends while the close is held: the queued one is stopped, not started.
         yield* Deferred.succeed(finish, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(calls, [1])
+        Assert.equals(calls, [1])
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(calls, [1])
-        assert.strictEqual(root.text(), "gone")
+        Assert.equals(calls, [1])
+        Assert.strictEquals(root.text(), "gone")
       })))
 
     it.effect("a Command issued just before its instance is removed doesn't begin while the instance's Layer cleans up", () =>
@@ -1942,11 +1942,11 @@ describe("Runtime", () => {
         Locator.fire(root.get(Locator.tag("button")), "click")
         yield* TestHost.settle
         yield* Deferred.await(entered)
-        assert.deepStrictEqual(events, ["closing"])
+        Assert.equals(events, ["closing"])
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["closing"])
-        assert.strictEqual(root.text(), "gone")
+        Assert.equals(events, ["closing"])
+        Assert.strictEquals(root.text(), "gone")
       })))
 
     // A body that can't be interrupted, so an owner that only asks it to stop closes before it ends.
@@ -2038,12 +2038,12 @@ describe("Runtime", () => {
           yield* TestHost.settle
           yield* Effect.yieldNow
         }
-        assert.isUndefined(closing.pollUnsafe())
+        Assert.isUndefined(closing.pollUnsafe())
         Deferred.doneUnsafe(gate, Exit.void)
         yield* TestHost.settle
         yield* Fiber.join(closing)
         events.push("root closed")
-        assert.deepStrictEqual(events, ["body done", "root closed"])
+        Assert.equals(events, ["body done", "root closed"])
       }
     )
 
@@ -2059,7 +2059,7 @@ describe("Runtime", () => {
         click(root, "stop")
         yield* TestHost.settle
         // Its fiber hasn't exited, so it still holds its group.
-        assert.deepStrictEqual(
+        Assert.equals(
           root.pending().map((entry) => entry._tag === "Command" && entry.status),
           ["stopping"]
         )
@@ -2078,7 +2078,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(Msg.Close())
         yield* TestHost.settle
-        assert.notInclude(root.text(), "holder")
+        Assert.notIncludes(root.text(), "holder")
         yield* closeWaitsForBody(scope, stubborn)
       })))
 
@@ -2116,10 +2116,10 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(Msg.Close())
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [])
+        Assert.equals(events, [])
         Deferred.doneUnsafe(gate, Exit.void)
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["body done", "build released"])
+        Assert.equals(events, ["body done", "build released"])
       })))
 
     it.effect("an instance's close waits for its run before its Layer is released, when its parent's Layer was late", () =>
@@ -2172,7 +2172,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(false)
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["run cleaned", "layer released"])
+        Assert.equals(events, ["run cleaned", "layer released"])
       })))
 
     it.effect("switch runs, Stream Commands and Command.make Commands end with their instance", () =>
@@ -2242,11 +2242,11 @@ describe("Runtime", () => {
         )
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.strictEqual(root.pending().length, 6)
+        Assert.strictEquals(root.pending().length, 6)
         root.send(Msg.Close())
         yield* TestHost.settle
-        assert.sameMembers(stopped, ["switch", "stream", "make"])
-        assert.strictEqual(root.pending().length, 3)
+        Assert.sameMembers(stopped, ["switch", "stream", "make"])
+        Assert.strictEquals(root.pending().length, 3)
       })))
 
     it.effect("siblings close newest first, even when an older one subscribes after it mounts", () =>
@@ -2310,12 +2310,12 @@ describe("Runtime", () => {
           }
         )
         // A subscribes after both have mounted.
-        assert.deepStrictEqual(yield* run(["listening"]), {
+        Assert.equals(yield* run(["listening"]), {
           before: [],
           after: ["B", "A"]
         })
         // A goes after subscribing late: it closes then, and once.
-        assert.deepStrictEqual(yield* run(["listening", "dropped"]), {
+        Assert.equals(yield* run(["listening", "dropped"]), {
           before: ["A"],
           after: ["A", "B"]
         })
@@ -2332,11 +2332,11 @@ describe("Runtime", () => {
         yield* TestHost.settle
         click(root, "save")
         yield* TestHost.settle
-        assert.include(root.text(), "saving")
+        Assert.includes(root.text(), "saving")
         click(root, "stop")
         yield* TestHost.settle
-        assert.include(root.text(), "idle")
-        assert.strictEqual(server.interrupted, 1)
+        Assert.includes(root.text(), "idle")
+        Assert.strictEquals(server.interrupted, 1)
       })))
 
     // A run whose cleanup waits on `cleanup` once interrupted, under `mode`.
@@ -2385,9 +2385,9 @@ describe("Runtime", () => {
           if (mode === "queue") root.send(Msg.Stop())
           root.send(Msg.Go({ n: 2 }))
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "running")
-          assert.deepStrictEqual(events, ["start 1"])
-          assert.deepStrictEqual(
+          Assert.strictEquals(root.text(), "running")
+          Assert.equals(events, ["start 1"])
+          Assert.equals(
             root.pending().map((entry) => entry._tag === "Command" && entry.status),
             [
               "stopping",
@@ -2396,8 +2396,8 @@ describe("Runtime", () => {
           )
           Deferred.doneUnsafe(cleanup, Exit.void)
           yield* TestHost.settle
-          assert.deepStrictEqual(events, ["start 1", "cleaned 1", "start 2"])
-          assert.strictEqual(root.text(), "running")
+          Assert.equals(events, ["start 1", "cleaned 1", "start 2"])
+          Assert.strictEquals(root.text(), "running")
         })))
     }
 
@@ -2428,21 +2428,21 @@ describe("Runtime", () => {
         root.send(1)
         yield* TestHost.settle
         root.send(2)
-        assert.strictEqual(
+        Assert.strictEquals(
           (yield* Effect.flip(TestHost.settle))._tag,
           "ProblemsError"
         )
         const [problem] = (yield* TestHost.expectProblem("CleanupFailed")) as ReadonlyArray<
           Command.CleanupFailed
         >
-        assert.deepStrictEqual([problem.path, problem.command], [
+        Assert.equals([problem.path, problem.command], [
           "/Jobs",
           "test/Brittle"
         ])
-        assert.isTrue(Cause.hasDies(problem.cause))
-        assert.deepStrictEqual(started, [1, 2])
-        assert.strictEqual(root.text(), "running")
-        assert.isFalse(root.log().some((entry) => entry._tag === "Failed"))
+        Assert.isTrue(Cause.hasDies(problem.cause))
+        Assert.equals(started, [1, 2])
+        Assert.strictEquals(root.text(), "running")
+        Assert.isFalse(root.log().some((entry) => entry._tag === "Failed"))
       })))
 
     it.effect("a run's Scope closes with the run's own exit, while its instance stays mounted", () =>
@@ -2516,9 +2516,9 @@ describe("Runtime", () => {
         }
         root.send(Msg.Stop())
         yield* TestHost.settle
-        assert.deepStrictEqual(exits, ["Success", "Fail", "Interrupt"])
-        assert.strictEqual(root.text(), "tx")
-        assert.isFalse(root.log().some((entry) => entry._tag === "Unmounted"))
+        Assert.equals(exits, ["Success", "Fail", "Interrupt"])
+        Assert.strictEquals(root.text(), "tx")
+        Assert.isFalse(root.log().some((entry) => entry._tag === "Unmounted"))
       })))
 
     it.effect("a write lands in its entry without a request, and changes never shows the patch", () =>
@@ -2530,16 +2530,16 @@ describe("Runtime", () => {
         )
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.strictEqual(server.requests, 1)
+        Assert.strictEquals(server.requests, 1)
         click(root, "rename")
         yield* TestHost.settle
         // The patch is live from issue. `changes` shows the server value, which doesn't move.
-        assert.include(root.text(), "count 0")
+        Assert.includes(root.text(), "count 0")
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.include(root.text(), "count 1")
+        Assert.includes(root.text(), "count 1")
         // The write was stored fresh, so the run's own invalidation skipped it.
-        assert.strictEqual(server.requests, 1)
+        Assert.strictEquals(server.requests, 1)
       })))
 
     it.effect("the query mount option sets how long an unwatched entry stays", () =>
@@ -2558,13 +2558,13 @@ describe("Runtime", () => {
         yield* TestClock.adjust("500 millis")
         root.send(PageMsg.Watch({ on: true }))
         yield* TestHost.settle
-        assert.strictEqual(server.requests, 1)
+        Assert.strictEquals(server.requests, 1)
         root.send(PageMsg.Watch({ on: false }))
         yield* TestHost.settle
         yield* TestClock.adjust("1 second")
         root.send(PageMsg.Watch({ on: true }))
         yield* TestHost.settle
-        assert.strictEqual(server.requests, 2)
+        Assert.strictEquals(server.requests, 2)
       })))
   })
 
@@ -2605,19 +2605,19 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(Msg.Room({ id: "2" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "hello from 1,hello from 2")
+        Assert.strictEquals(root.text(), "hello from 1,hello from 2")
         const changes = root.log().filter((entry) =>
           entry._tag === "SubscriptionStarted" ||
           entry._tag === "SubscriptionStopped"
         ) as ReadonlyArray<
           MessageLog.SubscriptionStarted | MessageLog.SubscriptionStopped
         >
-        assert.deepStrictEqual(changes.map((entry) => entry._tag), [
+        Assert.equals(changes.map((entry) => entry._tag), [
           "SubscriptionStarted",
           "SubscriptionStopped",
           "SubscriptionStarted"
         ])
-        assert.notStrictEqual(changes[0].key, changes[2].key)
+        Assert.notStrictEquals(changes[0].key, changes[2].key)
       })))
 
     it.effect("log the name and deps their key was built from, in memory and on the Wire", () =>
@@ -2665,7 +2665,7 @@ describe("Runtime", () => {
               deps: entry.source.deps
             }]
             : undefined
-        assert.deepStrictEqual(
+        Assert.equals(
           root.log().map(subscriptionOf).filter((entry) => entry !== undefined),
           [
             ["SubscriptionStarted", tick],
@@ -2678,7 +2678,7 @@ describe("Runtime", () => {
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map((entry) => {
           const frame = encoder.encode(entry)
-          assert.deepStrictEqual(
+          Assert.equals(
             Schema.decodeUnknownSync(MessageLog.Wire)(
               JSON.parse(JSON.stringify(frame))
             ),
@@ -2707,7 +2707,7 @@ describe("Runtime", () => {
               deps: frame.source.deps
             }]
             : undefined
-        assert.deepStrictEqual(
+        Assert.equals(
           wire.map(wireOf).filter((frame) => frame !== undefined),
           [
             ["SubscriptionStarted", wireTick],
@@ -2739,17 +2739,17 @@ describe("Runtime", () => {
           fallback: (_, h) => h.el("h1", "down")
         })
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "up")
+        Assert.strictEquals(root.text(), "up")
         root.send(true)
         const crashed = yield* Effect.flip(TestHost.settle)
-        assert.strictEqual(crashed._tag, "RootCrashed")
-        assert.strictEqual(root.text(), "down")
+        Assert.strictEquals(crashed._tag, "RootCrashed")
+        Assert.strictEquals(root.text(), "down")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.deepStrictEqual([failed.in, failed.name], [
+        Assert.equals([failed.in, failed.name], [
           "subscription",
           "room:\"42\""
         ])
-        assert.include(
+        Assert.includes(
           Cause.pretty(failed.cause),
           "/Twice: two Subscriptions share the key room:\"42\""
         )
@@ -2787,14 +2787,14 @@ describe("Runtime", () => {
         const received = Effect.andThen(Effect.yieldNow, TestHost.settle)
         Queue.offerUnsafe(feed, "a")
         yield* received
-        assert.strictEqual(root.text(), "a")
+        Assert.strictEquals(root.text(), "a")
         // The message is on its way when the parent stops listening, before the parent renders.
         Queue.offerUnsafe(feed, "b")
         root.send(false)
         yield* received
         // The receiver kept its Model, so it stayed mounted, and never took "b".
-        assert.strictEqual(root.text(), "a")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "a")
+        Assert.equals(
           tags(root, "/Parent/Receiver[r]").filter((tag) => tag.startsWith("Subscription")),
           [
             "SubscriptionStarted",
@@ -2832,8 +2832,8 @@ describe("Runtime", () => {
       })
       const root = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
-      assert.strictEqual(root.model(), 1)
-      assert.strictEqual(root.text(), "1child")
+      Assert.strictEquals(root.model(), 1)
+      Assert.strictEquals(root.text(), "1child")
     })))
 
   it.effect("a tagged onEmit record sends mapped messages to the parent and drops ignored events", () =>
@@ -2866,7 +2866,7 @@ describe("Runtime", () => {
       })
       const root = yield* TestHost.mount(Parent, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["Ada"])
+      Assert.equals(root.model(), ["Ada"])
     })))
 
   describe("props", () => {
@@ -2896,22 +2896,22 @@ describe("Runtime", () => {
         const span = root.get(Locator.tag("span"))
         root.send(Msg.Rename({ text: "two" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "two")
-        assert.strictEqual(root.get(Locator.tag("span")), span)
+        Assert.strictEquals(root.text(), "two")
+        Assert.strictEquals(root.get(Locator.tag("span")), span)
         // The new props are logged, and no Update: update never sees them.
-        assert.deepStrictEqual(tags(root, "/Host/Label[l]"), [
+        Assert.equals(tags(root, "/Host/Label[l]"), [
           "Mounted",
           "PropsChanged"
         ])
         const changed = root.log().find((entry) => entry._tag === "PropsChanged")
-        assert.deepStrictEqual(
+        Assert.equals(
           changed?._tag === "PropsChanged" ? changed.props : undefined,
           { text: "two" }
         )
         // Equal props log nothing.
         root.send(Msg.Rename({ text: "two" }))
         yield* TestHost.settle
-        assert.deepStrictEqual(tags(root, "/Host/Label[l]"), [
+        Assert.equals(tags(root, "/Host/Label[l]"), [
           "Mounted",
           "PropsChanged"
         ])
@@ -2969,7 +2969,7 @@ describe("Runtime", () => {
           ratio: NaN
         })
         yield* TestHost.settle
-        assert.strictEqual(changes(), 0)
+        Assert.strictEquals(changes(), 0)
 
         // One field of a record differs.
         root.send({
@@ -2978,8 +2978,8 @@ describe("Runtime", () => {
           ratio: NaN
         })
         yield* TestHost.settle
-        assert.strictEqual(changes(), 1)
-        assert.strictEqual(root.text(), "uno:x")
+        Assert.strictEquals(changes(), 1)
+        Assert.strictEquals(root.text(), "uno:x")
 
         // The fields that hold plain values are the same, and one that holds an array isn't.
         root.send({
@@ -2988,8 +2988,8 @@ describe("Runtime", () => {
           ratio: NaN
         })
         yield* TestHost.settle
-        assert.strictEqual(changes(), 2)
-        assert.strictEqual(root.text(), "uno:x,y")
+        Assert.strictEquals(changes(), 2)
+        Assert.strictEquals(root.text(), "uno:x,y")
 
         // A value with its own equality.
         root.send({
@@ -2998,14 +2998,14 @@ describe("Runtime", () => {
           ratio: NaN
         })
         yield* TestHost.settle
-        assert.strictEqual(changes(), 3)
+        Assert.strictEquals(changes(), 3)
         root.send({
           row: { id: 1, label: "uno", tags: ["x", "y"] },
           at: Option.some(2),
           ratio: 0.5
         })
         yield* TestHost.settle
-        assert.strictEqual(changes(), 4)
+        Assert.strictEquals(changes(), 4)
       })))
 
     it.effect("root.setProps updates a mounted root without remounting", () =>
@@ -3035,11 +3035,11 @@ describe("Runtime", () => {
         const before = root.log().length
         root.setProps(new Date(1))
         yield* TestHost.settle
-        assert.strictEqual(inits, 1)
-        assert.strictEqual(root.text(), "1:1")
+        Assert.strictEquals(inits, 1)
+        Assert.strictEquals(root.text(), "1:1")
         const added = root.log().slice(before)
         const seq = added[0].seq
-        assert.strictEqual(
+        Assert.strictEquals(
           TestHost.formatTimeline(added),
           [
             `#${seq} /Clock PropsChanged`,
@@ -3051,7 +3051,7 @@ describe("Runtime", () => {
         // A new Date of the same time is equal and logs nothing.
         root.setProps(new Date(1))
         yield* TestHost.settle
-        assert.strictEqual(root.log().length, before + added.length)
+        Assert.strictEquals(root.log().length, before + added.length)
       })))
 
     it.effect("onPropsChange sends its message before the first render with the new props, and syncs once", () =>
@@ -3089,15 +3089,15 @@ describe("Runtime", () => {
 
         root.send({ value: "b" })
         yield* TestHost.settle
-        assert.deepStrictEqual(drawn, ["a a", "b a>b"])
-        assert.deepStrictEqual(added().map((entry) => entry._tag), [
+        Assert.equals(drawn, ["a a", "b a>b"])
+        Assert.equals(added().map((entry) => entry._tag), [
           "PropsChanged",
           "Update",
           "SubscriptionStopped",
           "SubscriptionStarted"
         ])
         const update = added()[1]
-        assert.deepStrictEqual(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
+        Assert.equals(update._tag === "Update" ? update.source : undefined, { _tag: "Props" })
       })))
 
     it.effect("an onPropsChange whose message changes the props again fails the child, and separate setProps calls don't", () =>
@@ -3127,12 +3127,12 @@ describe("Runtime", () => {
         root.send("Bump")
         yield* TestHost.settle
         const failed = root.log().filter((entry): entry is MessageLog.Failed => entry._tag === "Failed")
-        assert.deepStrictEqual(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
+        Assert.equals(failed.map((entry) => [entry.path, entry.in]), [["/Loop/Echo[e]", "props"]])
 
         const burst = yield* TestHost.mount(Echo, { count: 0 })
         for (let count = 1; count <= 150; count++) burst.setProps({ count })
         yield* TestHost.settle
-        assert.strictEqual(burst.text(), "150")
+        Assert.strictEquals(burst.text(), "150")
       })))
   })
 
@@ -3180,11 +3180,11 @@ describe("Runtime", () => {
         )
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "...")
+        Assert.strictEquals(root.text(), "...")
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "hello world")
-        assert.deepStrictEqual(tags(root).slice(0, 6), [
+        Assert.strictEquals(root.text(), "hello world")
+        Assert.equals(tags(root).slice(0, 6), [
           "SessionStarted",
           "Mounted",
           "LayerPending",
@@ -3228,14 +3228,14 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Two, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "hi worldhi world")
-        assert.strictEqual(builds, 1)
+        Assert.strictEquals(root.text(), "hi worldhi world")
+        Assert.strictEquals(builds, 1)
         root.send(Msg.Drop())
         yield* TestHost.settle
-        assert.strictEqual(closes, 0)
+        Assert.strictEquals(closes, 0)
         root.send(Msg.Drop())
         yield* TestHost.settle
-        assert.strictEqual(closes, 1)
+        Assert.strictEquals(closes, 1)
       })))
 
     it.effect("onFailure turns a failed build into a message, and the component stays mounted", () =>
@@ -3256,9 +3256,9 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "failed")
-        assert.includeMembers(tags(root), ["LayerFailed", "Update"])
-        assert.notInclude(tags(root), "Failed")
+        Assert.strictEquals(root.text(), "failed")
+        Assert.containsAll(tags(root), ["LayerFailed", "Update"])
+        Assert.notContains(tags(root), "Failed")
       })))
 
     describe("a memoised sub-Layer", () => {
@@ -3321,15 +3321,15 @@ describe("Runtime", () => {
             {}
           )
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "[1][1][1]")
-          assert.strictEqual(builds, 1)
+          Assert.strictEquals(root.text(), "[1][1][1]")
+          Assert.strictEquals(builds, 1)
           drop(root, "a1")
           drop(root, "a2")
           yield* TestHost.settle
-          assert.strictEqual(closes, 0)
+          Assert.strictEquals(closes, 0)
           drop(root, "b")
           yield* TestHost.settle
-          assert.strictEqual(closes, 1)
+          Assert.strictEquals(closes, 1)
         })))
 
       it.effect("is built again under an Env that provides different dependencies", () =>
@@ -3386,7 +3386,7 @@ describe("Runtime", () => {
           })
           const root = yield* TestHost.mount(Split, {})
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "[a][b]")
+          Assert.strictEquals(root.text(), "[a][b]")
         })))
 
       it.effect("its first builder unmounting mid-build leaves every other user to mount normally", () =>
@@ -3437,11 +3437,11 @@ describe("Runtime", () => {
           yield* TestHost.settle
           yield* TestClock.adjust("1 second")
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "[1][1]")
+          Assert.strictEquals(root.text(), "[1][1]")
           for (const key of ["b", "c"]) {
             const survivor = tags(root, `/Siblings/StoreId[${key}]`)
-            assert.include(survivor, "LayerReady")
-            assert.notInclude(survivor, "LayerFailed")
+            Assert.contains(survivor, "LayerReady")
+            Assert.notContains(survivor, "LayerFailed")
           }
         })))
 
@@ -3503,7 +3503,7 @@ describe("Runtime", () => {
           yield* TestHost.settle
           const text = root.text()
           yield* Deferred.succeed(otherGate, undefined)
-          assert.strictEqual(text, "[1]")
+          Assert.strictEquals(text, "[1]")
         })))
 
       it.effect("a build whose users unmount while it waits to start again ends there, and isn't started", () =>
@@ -3552,13 +3552,13 @@ describe("Runtime", () => {
           drop(root, "b")
           yield* TestHost.settle
           // Only A's cleanup is still running, and A's close, which waits for it.
-          assert.strictEqual(fibers, 2)
+          Assert.strictEquals(fibers, 2)
           yield* Deferred.succeed(finishCleanup, undefined)
           yield* TestHost.settle
-          assert.strictEqual(fibers, 0)
-          assert.strictEqual(starts, 1)
-          assert.strictEqual(reports, 0)
-          assert.notInclude(tags(root, "/Siblings/StoreId[b]"), "LayerFailed")
+          Assert.strictEquals(fibers, 0)
+          Assert.strictEquals(starts, 1)
+          Assert.strictEquals(reports, 0)
+          Assert.notContains(tags(root, "/Siblings/StoreId[b]"), "LayerFailed")
         })))
 
       it.effect("a Layer that interrupts itself fails once, though another build was interrupted meanwhile", () =>
@@ -3587,8 +3587,8 @@ describe("Runtime", () => {
           yield* TestHost.settle
           yield* TestClock.adjust("2 seconds")
           yield* TestHost.settle
-          assert.strictEqual(builds, 1)
-          assert.strictEqual(root.text(), "[failed]")
+          Assert.strictEquals(builds, 1)
+          Assert.strictEquals(root.text(), "[failed]")
         })))
     })
   })
@@ -3637,11 +3637,11 @@ describe("Runtime", () => {
         )
         const App = Component.provide(Shell, slowBadge)
         const root = yield* TestHost.mount(App, {})
-        assert.strictEqual(root.text(), "loading")
+        Assert.strictEquals(root.text(), "loading")
         yield* TestClock.adjust("1 second")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "new")
-        assert.include(tags(root, "/Shell/test/Badge[b]"), "Mounted")
+        Assert.strictEquals(root.text(), "new")
+        Assert.contains(tags(root, "/Shell/test/Badge[b]"), "Mounted")
       })))
 
     it.effect("stub records props and emits what the test sends", () =>
@@ -3651,11 +3651,11 @@ describe("Runtime", () => {
           Effect.provide(stub.layer)
         )
         yield* TestHost.settle
-        assert.deepStrictEqual(stub.props(), [{ label: "new" }])
-        assert.isDefined(root.query(Locator.attr("data-stub", "test/Badge")))
+        Assert.equals(stub.props(), [{ label: "new" }])
+        Assert.defined(root.query(Locator.attr("data-stub", "test/Badge")))
         stub.emit("ping")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), ["ping"])
+        Assert.equals(root.model(), ["ping"])
       }).pipe(provideHost))
   })
 
@@ -3668,14 +3668,14 @@ describe("Runtime", () => {
         click(root, "+")
         yield* TestHost.settle
         const replay = Story.fromLog(Counter, root.log())
-        assert.strictEqual(replay.replayed, 3)
-        assert.isUndefined(replay.divergence)
-        assert.deepStrictEqual(replay.model, { count: 6 })
+        Assert.strictEquals(replay.replayed, 3)
+        Assert.isUndefined(replay.divergence)
+        Assert.equals(replay.model, { count: 6 })
 
         // Through the Wire, and against a component whose update changed.
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map(encoder.encode)
-        assert.deepStrictEqual(Story.fromLog(Counter, wire).model, { count: 6 })
+        Assert.equals(Story.fromLog(Counter, wire).model, { count: 6 })
         const Changed = Component.define({
           name: "Counter",
           props: Schema.Struct({ initial: Schema.Number }),
@@ -3689,13 +3689,13 @@ describe("Runtime", () => {
           view: (h, model) => h.text(String(model.count))
         })
         const diverged = Story.fromLog(Changed, wire)
-        assert.deepStrictEqual(diverged.divergence?.recorded.model, {
+        Assert.equals(diverged.divergence?.recorded.model, {
           count: 6
         })
-        assert.deepStrictEqual(diverged.divergence?.recomputed.model, {
+        Assert.equals(diverged.divergence?.recomputed.model, {
           count: 7
         })
-        assert.strictEqual(diverged.divergence?.seq, wire[2].seq)
+        Assert.strictEquals(diverged.divergence?.seq, wire[2].seq)
       })))
 
     it.effect("a message whose update throws is on its Failed entry, and crosses the Wire", () =>
@@ -3717,9 +3717,9 @@ describe("Runtime", () => {
         const message = Message.Break({ why: "boom" })
         root.send(message)
         yield* Effect.exit(TestHost.settle)
-        assert.notInclude(tags(root), "Update")
+        Assert.notContains(tags(root), "Update")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.deepStrictEqual(failed.update, {
+        Assert.equals(failed.update, {
           message,
           source: { _tag: "Dispatch" }
         })
@@ -3727,12 +3727,12 @@ describe("Runtime", () => {
           MessageLog.Wire,
           { _tag: "Failed" }
         >
-        assert.deepStrictEqual(wire.update, {
+        Assert.equals(wire.update, {
           message: { _tag: "Break", why: "boom" },
           source: { _tag: "Dispatch" }
         })
-        assert.deepStrictEqual(wire.props, { id: "a" })
-        assert.deepStrictEqual(
+        Assert.equals(wire.props, { id: "a" })
+        Assert.equals(
           Schema.decodeUnknownSync(MessageLog.Wire)(
             JSON.parse(JSON.stringify(wire))
           ),
@@ -3789,13 +3789,13 @@ describe("Runtime", () => {
         root.send(Message.Close())
         yield* TestHost.settle
         // Both are out of the tree, child first, though the child's Command is still running.
-        assert.deepStrictEqual(
+        Assert.equals(
           root.log().filter((entry) => entry._tag === "Unmounted").map((
             entry
           ) => entry.path),
           ["/Top/Middle[m]/Holder[h]", "/Top/Middle[m]"]
         )
-        assert.deepStrictEqual(tags(root, "/Top/Middle[m]/Holder[h]"), [
+        Assert.equals(tags(root, "/Top/Middle[m]/Holder[h]"), [
           "Mounted",
           "CommandStarted",
           "Unmounted"
@@ -3804,7 +3804,7 @@ describe("Runtime", () => {
         // The parent's Scope waits for the child's close. Its Command ends meanwhile, and its message is dropped.
         Deferred.doneUnsafe(slow, Exit.void)
         yield* TestHost.settle
-        assert.deepStrictEqual(tags(root, "/Top/Middle[m]"), [
+        Assert.equals(tags(root, "/Top/Middle[m]"), [
           "Mounted",
           "CommandStarted",
           "Unmounted",
@@ -3813,7 +3813,7 @@ describe("Runtime", () => {
 
         Deferred.doneUnsafe(hold, Exit.void)
         yield* TestHost.settle
-        assert.deepStrictEqual(tags(root, "/Top/Middle[m]/Holder[h]"), [
+        Assert.equals(tags(root, "/Top/Middle[m]/Holder[h]"), [
           "Mounted",
           "CommandStarted",
           "Unmounted",
@@ -3883,7 +3883,7 @@ describe("Runtime", () => {
           const spinner = root.log().find((entry) =>
             entry._tag === "Mounted" && entry.path === "/List/Row[]/Spinner[]"
           )!
-          assert.notStrictEqual(spinner.causedBy, add.seq)
+          Assert.notStrictEquals(spinner.causedBy, add.seq)
         }).pipe(Effect.provide(GetN.layer))
       )
     })
@@ -3924,7 +3924,7 @@ describe("Runtime", () => {
         root.send(Message.Stop())
         yield* TestHost.settle
 
-        assert.strictEqual(MessageLog.wireVersion, 2)
+        Assert.strictEquals(MessageLog.wireVersion, 2)
         const encoder = MessageLog.makeEncoder()
         const wire = root.log().map((entry) =>
           Schema.decodeUnknownSync(MessageLog.Wire)(
@@ -3942,11 +3942,11 @@ describe("Runtime", () => {
         const started = frameOf("CommandStarted", "test/Save")
         const interrupted = frameOf("CommandInterrupted", "test/Save")
         const quit = frameOf("CommandInterrupted", "test/Quit")
-        assert.deepStrictEqual([quit.reason, quit.causedBy], [
+        Assert.equals([quit.reason, quit.causedBy], [
           "self",
           undefined
         ])
-        assert.deepStrictEqual(
+        Assert.equals(
           [
             started.issued,
             started.causedBy,
@@ -3960,7 +3960,7 @@ describe("Runtime", () => {
             "string"
           ]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           [
             interrupted.issued,
             interrupted.spanId,
@@ -3970,7 +3970,7 @@ describe("Runtime", () => {
           [started.issued, started.spanId, updates[1]!.seq, "interrupt"]
         )
         const replay = Story.fromLog(Editor, wire)
-        assert.deepStrictEqual([
+        Assert.equals([
           replay.model,
           replay.replayed,
           replay.divergence
@@ -4014,12 +4014,12 @@ describe("Runtime", () => {
           )
         }
         // Closed: retried at 0, 200 and 600 millis, warned once.
-        assert.deepStrictEqual(yield* run(3), [3, [
+        Assert.equals(yield* run(3), [3, [
           "MessageLog: lost the connection to ws://log, retrying"
         ]])
         // Open when the Scope closes.
-        assert.deepStrictEqual(yield* run(1), [1, []])
-        assert.deepStrictEqual(yield* run(undefined), [1, [
+        Assert.equals(yield* run(1), [1, []])
+        Assert.equals(yield* run(undefined), [1, [
           "MessageLog: the connection to ws://log failed, not retrying"
         ]])
       }))
@@ -4056,7 +4056,7 @@ describe("Runtime", () => {
         )
         log = Context.get(context, MessageLog.MessageLog)
         yield* TestClock.adjust(10)
-        assert.deepStrictEqual(sent, ["Hello"])
+        Assert.equals(sent, ["Hello"])
 
         sent.length = 0
         open = false
@@ -4077,9 +4077,9 @@ describe("Runtime", () => {
         yield* TestClock.adjust(10)
         if (gc !== undefined) {
           gc()
-          assert.isBelow(process.memoryUsage().heapUsed - before, 4 * 1024 * 1024)
+          Assert.lessThan(process.memoryUsage().heapUsed - before, 4 * 1024 * 1024)
         }
-        assert.deepStrictEqual(sent, [])
+        Assert.equals(sent, [])
 
         open = true
         reconnecting = true
@@ -4088,7 +4088,7 @@ describe("Runtime", () => {
         // Replay is paced.
         yield* TestClock.adjust(1_000)
         // 80 pushed 78 out of the buffer before it was sent, replacing the retained 77.
-        assert.deepStrictEqual(sent, ["Hello", 78, 79, 80, 81])
+        Assert.equals(sent, ["Hello", 78, 79, 80, 81])
       })).pipe(
         Effect.provide(Logger.layer([])),
         Effect.provideService(Scheduler.Scheduler, {
@@ -4180,24 +4180,24 @@ describe("Runtime", () => {
           if (seq === 2) log.record({ ...base, session: "t", _tag: "Unmounted", seq: 1 })
           yield* TestClock.adjust(16)
         }
-        assert.isBelow(peak, 4 * MiB)
+        Assert.lessThan(peak, 4 * MiB)
 
         stalled = false
         buffered = 0
         bytes = 0
         yield* TestClock.adjust(1_000)
-        assert.isBelow(bytes, 11 * MiB)
+        Assert.lessThan(bytes, 11 * MiB)
         yield* TestClock.adjust(4_000)
-        assert.isBelow(updates.length, 64)
-        assert.strictEqual(updates.at(-1), 64)
-        assert.deepStrictEqual(unmounted, ["t"])
+        Assert.lessThan(updates.length, 64)
+        Assert.strictEquals(updates.at(-1), 64)
+        Assert.equals(unmounted, ["t"])
 
         // An unstringifiable frame is skipped without stopping the sender.
         update(65, "", [1n])
         update(66, "ok")
         yield* TestClock.adjust(100)
-        assert.isFalse(updates.includes(65))
-        assert.strictEqual(updates.at(-1), 66)
+        Assert.isFalse(updates.includes(65))
+        Assert.strictEquals(updates.at(-1), 66)
 
         // Disconnecting resets per-connection state before the next peer connects.
         log.record({ ...base, session: "u", _tag: "Mounted", seq: 0, model: "", adopted: false })
@@ -4213,9 +4213,9 @@ describe("Runtime", () => {
         updates.length = 0
         open = true
         yield* TestClock.adjust(4_000)
-        assert.deepStrictEqual(mounted, ["s"])
-        assert.deepStrictEqual(unmounted, [])
-        assert.strictEqual(updates.at(-1), 76)
+        Assert.equals(mounted, ["s"])
+        Assert.equals(unmounted, [])
+        Assert.strictEquals(updates.at(-1), 76)
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it("an encoder encodes kept struct fields once, matches the whole struct codec, and returns inert JSON", () => {
@@ -4258,16 +4258,16 @@ describe("Runtime", () => {
       })
       const document = ["a", "b"]
       const initial = { time: 1, document }
-      assert.strictEqual(encodeModel(cached, initial), encodeModel(cached, initial))
-      assert.deepStrictEqual(encodeModel(Schema.Struct({ editor: cached }), { editor: { time: 2, document } }), {
+      Assert.strictEquals(encodeModel(cached, initial), encodeModel(cached, initial))
+      Assert.equals(encodeModel(Schema.Struct({ editor: cached }), { editor: { time: 2, document } }), {
         editor: { time: 2, document: ["a", "b"] }
       })
-      assert.strictEqual(encodes, 1)
+      Assert.strictEquals(encodes, 1)
 
       // Unchanged non-struct object Models are reused at the top level too.
       const list = ["x"]
-      assert.strictEqual(encodeModel(cached.fields.document, list), encodeModel(cached.fields.document, list))
-      assert.strictEqual(encodes, 2)
+      Assert.strictEquals(encodeModel(cached.fields.document, list), encodeModel(cached.fields.document, list))
+      Assert.strictEquals(encodes, 2)
 
       // Optional-field transforms match the whole codec while reusing unchanged siblings.
       const optionalStruct = Schema.Struct({
@@ -4285,8 +4285,8 @@ describe("Runtime", () => {
       ) {
         const before = encodes
         const encoded = encodeModel(optionalStruct, value)
-        assert.strictEqual(encodes, before)
-        assert.deepStrictEqual(encoded, wholeOptional(value))
+        Assert.strictEquals(encodes, before)
+        Assert.equals(encoded, wholeOptional(value))
       }
 
       for (
@@ -4296,14 +4296,14 @@ describe("Runtime", () => {
           [Schema.Struct({ count: Schema.optionalKey(Schema.Number) }), Object.create({ count: 1 })]
         ] as const
       ) {
-        assert.deepStrictEqual(encodeModel(schema, value), Schema.encodeUnknownSync(Schema.toCodecJson(schema))(value))
+        Assert.equals(encodeModel(schema, value), Schema.encodeUnknownSync(Schema.toCodecJson(schema))(value))
       }
 
       const checked = Schema.flip(
         Schema.Struct({ count: Schema.Number }).check(Schema.makeFilter((value) => value.count > 0))
       )
-      assert.deepStrictEqual(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
-      assert.deepStrictEqual(
+      Assert.equals(encodeModel(checked, { count: -1 }), { "~unserialisable": "encode" })
+      Assert.equals(
         encodeModel(
           Schema.Struct({ count: Schema.Number }),
           Object.setPrototypeOf(Object.assign([], { count: 1 }), null)
@@ -4314,7 +4314,7 @@ describe("Runtime", () => {
       const unsupported = Schema.Struct({
         editor: Schema.Struct({ hidden: Schema.optionalKey(Schema.Struct({ [Symbol.for("x")]: Schema.String })) })
       })
-      assert.deepStrictEqual(encodeModel(unsupported, { editor: {} }, "Unsupported"), { "~unserialisable": "encode" })
+      Assert.equals(encodeModel(unsupported, { editor: {} }, "Unsupported"), { "~unserialisable": "encode" })
       // Overlapping redacted object Models reuse their encoded result while keeping masking and per-component warnings.
       const redactedOverlap = Schema.StructWithRest(Schema.Struct({}), [
         Schema.Record(Schema.TemplateLiteral(["secret-", Schema.String]), Schema.Redacted(Schema.String)),
@@ -4323,14 +4323,14 @@ describe("Runtime", () => {
       const overlapValue = { "secret-a": Redacted.make("pw"), ok: "v", bad: 1 as any }
       const overlap1 = encodeModel(redactedOverlap, overlapValue, "OverlapA")
       const overlap2 = encodeModel(redactedOverlap, overlapValue, "OverlapB")
-      assert.strictEqual(overlap2, overlap1)
-      assert.deepStrictEqual(overlap1, {
+      Assert.strictEquals(overlap2, overlap1)
+      Assert.equals(overlap1, {
         "secret-a": { "~redacted": true },
         ok: "v",
         bad: { "~unserialisable": "encode" }
       })
 
-      assert.deepStrictEqual(warnings.map((message) => message.split(" failed")[0]), [
+      Assert.equals(warnings.map((message) => message.split(" failed")[0]), [
         "MessageLog: Box.model",
         "MessageLog: Unsupported.model",
         "MessageLog: OverlapA.model",
@@ -4374,14 +4374,14 @@ describe("Runtime", () => {
         growing: Schema.Any
       })
       const model = encodeModel(any, { hook, accessor, rows: Rows.of(4), silent, growing })
-      assert.deepStrictEqual(JSON.parse(JSON.stringify(model)), {
+      Assert.equals(JSON.parse(JSON.stringify(model)), {
         hook: { a: 1 },
         accessor: { a: 2 },
         rows: [4],
         silent: [5, 6],
         growing: [1]
       })
-      assert.strictEqual(getterReads, 1)
+      Assert.strictEquals(getterReads, 1)
 
       // Only Models are kept: other values are encoded afresh each time.
       const Box = Component.define({
@@ -4414,7 +4414,7 @@ describe("Runtime", () => {
         }) as Extract<MessageLog.Wire, { _tag: "Update" }>).message
       sendDoc(1)
       doc.text = "b"
-      assert.deepStrictEqual(sendDoc(2), { doc: { text: "b" } })
+      Assert.equals(sendDoc(2), { doc: { text: "b" } })
     })
 
     it.effect("socket replaces cyclic Schema.Any values with a placeholder before capping or sending a batch", () =>
@@ -4487,16 +4487,16 @@ describe("Runtime", () => {
           },
           self: { "~unserialisable": "cycle" }
         }
-        assert.deepStrictEqual(sent.map((frame) => frame._tag), [
+        Assert.equals(sent.map((frame) => frame._tag), [
           "Hello",
           "Mounted",
           "SessionStarted"
         ])
         const mounted = sent[1] as Extract<MessageLog.Wire, { _tag: "Mounted" }>
-        assert.deepStrictEqual(mounted.props, { label: "main", handle: sanitized })
-        assert.deepStrictEqual(mounted.model, { handle: sanitized })
+        Assert.equals(mounted.props, { label: "main", handle: sanitized })
+        Assert.equals(mounted.model, { handle: sanitized })
         const after = sent[2] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
-        assert.deepStrictEqual([after.seq, after.app], [2, "after"])
+        Assert.equals([after.seq, after.app], [2, "after"])
 
         // A stringify failure while capping under maxEntryBytes must not stop logging.
         const originalStringify = JSON.stringify
@@ -4527,11 +4527,11 @@ describe("Runtime", () => {
         }
         log.record({ _tag: "SessionStarted", seq: 4, at: 3, session: "s", app: "recovered" })
         yield* flush
-        assert.deepStrictEqual((sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>).model, {
+        Assert.equals((sent[3] as Extract<MessageLog.Wire, { _tag: "Mounted" }>).model, {
           "~unserialisable": "encode"
         })
         const recovered = sent[4] as Extract<MessageLog.Wire, { _tag: "SessionStarted" }>
-        assert.deepStrictEqual([recovered.seq, recovered.app], [4, "recovered"])
+        Assert.equals([recovered.seq, recovered.app], [4, "recovered"])
       })).pipe(Effect.provide(Logger.layer([]))))
 
     it.effect("makeEncoded queues on record, batches as Wire frames, recovers when onBatch dies, and drops after its Scope", () =>
@@ -4557,9 +4557,9 @@ describe("Runtime", () => {
           session: "s",
           app: "B"
         })
-        assert.deepStrictEqual(batches, [])
+        Assert.equals(batches, [])
         yield* Effect.yieldNow
-        assert.deepStrictEqual(batches, [[
+        Assert.equals(batches, [[
           { _tag: "SessionStarted", seq: 1, at: 0, session: "s", app: "A" },
           { _tag: "SessionStarted", seq: 2, at: 0, session: "s", app: "B" }
         ]])
@@ -4579,7 +4579,7 @@ describe("Runtime", () => {
           app: "D"
         })
         yield* Effect.yieldNow
-        assert.deepStrictEqual(
+        Assert.equals(
           batches.map((batch) => batch.map((frame) => frame.seq)),
           [[1, 2], [4]]
         )
@@ -4592,7 +4592,7 @@ describe("Runtime", () => {
           app: "E"
         })
         yield* Effect.yieldNow
-        assert.strictEqual(batches.length, 2)
+        Assert.strictEquals(batches.length, 2)
       }))
 
     it.effect("makeEncoded masks overlapping keys, and sends any part its Schema rejects as a placeholder, checked containers included", () =>
@@ -4678,11 +4678,11 @@ describe("Runtime", () => {
           for (const received of [frames, copied]) {
             const mounted = received.find((frame) => frame._tag === "Mounted")!
             const update = received.find((frame) => frame._tag === "Update")!
-            assert.deepStrictEqual([mounted.props, mounted.model], [
+            Assert.equals([mounted.props, mounted.model], [
               before,
               before
             ])
-            assert.deepStrictEqual([update.message, update.model], [failed, {
+            Assert.equals([update.message, update.model], [failed, {
               entries: { ...masked, other: 1 },
               pages: [checkedPage, checkedPage]
             }])
@@ -4695,9 +4695,9 @@ describe("Runtime", () => {
               "unchecked-page"
             ]
           ) {
-            assert.notInclude(json, value)
+            Assert.notIncludes(json, value)
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             warnings.map((message) => message.split(" failed")[0]).sort(),
             [
               "MessageLog: Vault.message",
@@ -4711,7 +4711,7 @@ describe("Runtime", () => {
           { args: { list: Checked } },
           () => Effect.void
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           MessageLog.encodeCommand(Keep.make({ list: [987654321] })).args,
           { list: [987654321] }
         )
@@ -4768,7 +4768,7 @@ describe("Runtime", () => {
         const quitEnd = root.log().find((entry) =>
           entry._tag === "CommandInterrupted" && entry.name === "test/Quit"
         ) as MessageLog.CommandInterrupted
-        assert.deepStrictEqual([quitEnd.reason, quitEnd.causedBy], [
+        Assert.equals([quitEnd.reason, quitEnd.causedBy], [
           "self",
           undefined
         ])
@@ -4811,7 +4811,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         const saved = root.log().find((entry) => entry._tag === "Update" && entry.source._tag === "Command")!
         const starts = root.log().filter((entry) => entry._tag === "CommandStarted")
-        assert.deepStrictEqual(starts.map((entry) => entry.causedBy), [
+        Assert.equals(starts.map((entry) => entry.causedBy), [
           starts[0]!.issued.seq,
           saved.seq
         ])
@@ -4852,14 +4852,14 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Button, {})
         root.send(Message.Clicked())
-        assert.strictEqual(root.model(), 2)
+        Assert.strictEquals(root.model(), 2)
         const updates = root.log().filter((entry) => entry._tag === "Update")
         const starts = root.log().filter((entry) => entry._tag === "CommandStarted")
-        assert.deepStrictEqual(starts.map((entry) => entry.causedBy), [
+        Assert.equals(starts.map((entry) => entry.causedBy), [
           updates[0]!.seq,
           updates[1]!.seq
         ])
-        assert.deepStrictEqual(updates.map((entry) => entry.causedBy), [
+        Assert.equals(updates.map((entry) => entry.causedBy), [
           undefined,
           undefined,
           undefined
@@ -4902,21 +4902,21 @@ describe("Runtime", () => {
           yield* Effect.exit(TestHost.settle)
           const started = root.log().find((entry) => entry._tag === "CommandStarted")!
           const failed = root.log().find((entry) => entry._tag === "Failed")!
-          assert.deepStrictEqual([failed.in, failed.name, failed.issued], [
+          Assert.equals([failed.in, failed.name, failed.issued], [
             "command",
             name,
             started.issued
           ])
-          assert.notInclude(tags(root), "CommandInterrupted")
-          assert.notInclude(tags(root), "CommandEnded")
+          Assert.notContains(tags(root), "CommandInterrupted")
+          Assert.notContains(tags(root), "CommandEnded")
           const wire = MessageLog.makeEncoder().encode(failed)
-          assert.deepStrictEqual(
+          Assert.equals(
             Schema.decodeUnknownSync(MessageLog.Wire)(
               JSON.parse(JSON.stringify(wire))
             ),
             wire
           )
-          assert.deepStrictEqual(
+          Assert.equals(
             (wire as MessageLog.WireEntry & { issued?: unknown }).issued,
             started.issued
           )
@@ -4949,7 +4949,7 @@ describe("Runtime", () => {
         f: () => 1
       })
       const encoded = MessageLog.encodeCommand(command)
-      assert.deepStrictEqual(encoded, {
+      Assert.equals(encoded, {
         _tag: "Effect",
         name: "Send",
         group: `{"channel":"general"}`,
@@ -4964,8 +4964,8 @@ describe("Runtime", () => {
           f: { "~unserialisable": "function" }
         }
       })
-      assert.notInclude(JSON.stringify(encoded), ":\"secret\"")
-      assert.notInclude(JSON.stringify(encoded), "hidden")
+      Assert.notIncludes(JSON.stringify(encoded), ":\"secret\"")
+      Assert.notIncludes(JSON.stringify(encoded), "hidden")
     })
 
     it("the Wire's group is the group fields encoded with redaction, for a run and an Interrupt", () => {
@@ -4989,19 +4989,19 @@ describe("Runtime", () => {
         room: "a"
       })
       // The scheduling key keeps the real encoding, so two secrets are two groups.
-      assert.strictEqual(command.groupKey, interrupt.groupKey)
-      assert.include(command.groupKey, "secret-token")
+      Assert.strictEquals(command.groupKey, interrupt.groupKey)
+      Assert.includes(command.groupKey!, "secret-token")
       const placeholder = JSON.stringify({
         room: "a",
         secret: { "~redacted": true }
       })
-      assert.strictEqual(MessageLog.encodeCommand(command).group, placeholder)
-      assert.strictEqual(MessageLog.encodeCommand(interrupt).group, placeholder)
-      assert.notInclude(
+      Assert.strictEquals(MessageLog.encodeCommand(command).group, placeholder)
+      Assert.strictEquals(MessageLog.encodeCommand(interrupt).group, placeholder)
+      Assert.notIncludes(
         JSON.stringify(MessageLog.encodeCommand(command)),
         "secret-token"
       )
-      assert.notInclude(
+      Assert.notIncludes(
         JSON.stringify(MessageLog.encodeCommand(interrupt)),
         "secret-token"
       )
@@ -5048,13 +5048,13 @@ describe("Runtime", () => {
         hidden: "must-not-log-either" as any
       })
       const encoded = MessageLog.encodeCommand(command)
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         items: [{ secret: { "~redacted": true }, file: {}, n: "2" }],
         pair: ["3", {}],
         choice: { file: {} },
         hidden: { "~redacted": true }
       })
-      assert.notInclude(JSON.stringify(encoded), "must-not-log")
+      Assert.notIncludes(JSON.stringify(encoded), "must-not-log")
     })
 
     it("the Wire's fallback keeps redaction in tuple tails and in every matching record signature", () => {
@@ -5116,13 +5116,13 @@ describe("Runtime", () => {
         overlapping: { "secret-a": "must-not-log", other: file }
       } as any)
       const encoded = MessageLog.encodeCommand(command)
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         tail: [{}, { "~redacted": true }],
         middle: ["1", {}, {}, { "~redacted": true }, "2"],
         keyed: { n: "3", "file-a": {}, "secret-a": { "~redacted": true } },
         overlapping: { "secret-a": { "~redacted": true }, other: {} }
       })
-      assert.notInclude(JSON.stringify(encoded), "must-not-log")
+      Assert.notIncludes(JSON.stringify(encoded), "must-not-log")
     })
 
     it("the Wire keeps a __proto__ key as data, in args and in a record's fallback", () => {
@@ -5138,7 +5138,7 @@ describe("Runtime", () => {
       )
       const file = new File(["x"], "a.txt")
       const command = Upload.make({ ["__proto__"]: 1, files: { ["__proto__"]: file } } as any)
-      assert.strictEqual(
+      Assert.strictEquals(
         JSON.stringify(MessageLog.encodeCommand(command).args),
         `{"__proto__":"1","files":{"__proto__":{}}}`
       )
@@ -5190,7 +5190,7 @@ describe("Runtime", () => {
           plain: { a: "hidden-three", b: "shown", file }
         }
       } as any))
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         codec: {
           "secret-a": { "~redacted": true },
           plain: { a: { "~redacted": true }, b: "shown" }
@@ -5200,7 +5200,7 @@ describe("Runtime", () => {
           plain: { a: { "~redacted": true }, b: "shown", file: {} }
         }
       })
-      assert.notInclude(JSON.stringify(encoded), "hidden")
+      Assert.notIncludes(JSON.stringify(encoded), "hidden")
     })
 
     it("the Wire redacts a named property that a redacting index signature matches, through the codec and in the fallback", () => {
@@ -5246,7 +5246,7 @@ describe("Runtime", () => {
         fallback: { token: "hidden-three", other: 2, file },
         reverse: { token: "hidden-four", note: "shown" }
       } as any))
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         codec: {
           token: { "~redacted": true },
           other: "1",
@@ -5255,7 +5255,7 @@ describe("Runtime", () => {
         fallback: { token: { "~redacted": true }, other: "2", file: {} },
         reverse: { token: { "~redacted": true }, note: "shown" }
       })
-      assert.notInclude(JSON.stringify(encoded), "hidden")
+      Assert.notIncludes(JSON.stringify(encoded), "hidden")
     })
 
     it("the Wire reads only what the Schema declares, and a value that throws is a placeholder", () => {
@@ -5295,7 +5295,7 @@ describe("Runtime", () => {
         fallback: unread({ id: 2, file }),
         throws: throws as any
       }))
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         codec: { id: "1" },
         fallback: { id: "2", file: {} },
         throws: { id: { "~unserialisable": "encode" }, file: {} }
@@ -5345,7 +5345,7 @@ describe("Runtime", () => {
       const encoded = MessageLog.encodeCommand(
         Walk.make({ node: node as Node, link: link as Link, list })
       )
-      assert.deepStrictEqual(encoded.args, {
+      Assert.equals(encoded.args, {
         node: {
           label: "a",
           secret: { "~redacted": true },
@@ -5354,20 +5354,20 @@ describe("Runtime", () => {
         link: { next: { "~unserialisable": "cycle" } },
         list: [1, { "~unserialisable": "cycle" }]
       })
-      assert.notInclude(JSON.stringify(encoded), "must-not-log")
+      Assert.notIncludes(JSON.stringify(encoded), "must-not-log")
     })
 
     it("Renderer.Ref encodes as its key, and the log shows a ref Command's args that way", () => {
       const Field = Renderer.ref("Field")
       const row = Field.at(3)
-      assert.strictEqual(Schema.encodeSync(Renderer.Ref)(row), "Field[3]")
+      Assert.strictEquals(Schema.encodeSync(Renderer.Ref)(row), "Field[3]")
       const decoded = Schema.decodeSync(Renderer.Ref)("Field[3]")
-      assert.deepStrictEqual([decoded.name, decoded.key, decoded.at(1).key], [
+      Assert.equals([decoded.name, decoded.key, decoded.at(1).key], [
         "Field",
         "Field[3]",
         "Field[3][1]"
       ])
-      assert.deepStrictEqual(
+      Assert.equals(
         MessageLog.encodeCommand(HtmlCommand.Focus.make({ ref: row })).args,
         { ref: "Field[3]" }
       )
@@ -5390,9 +5390,9 @@ describe("Runtime", () => {
         adopted: false
       }
       const wire = encoder.encode(entry)
-      assert.deepStrictEqual((wire as any).model, { "~truncated": 19 })
-      assert.throws(
-        () => Story.fromLog(Counter, [wire]),
+      Assert.equals((wire as any).model, { "~truncated": 19 })
+      Assert.match(
+        Assert.throws(() => Story.fromLog(Counter, [wire]), Error).message,
         /entry #1 \(\/Counter\).*~truncated/
       )
     })
@@ -5417,10 +5417,10 @@ describe("Runtime", () => {
         lists: [],
         sends: []
       }
-      assert.deepStrictEqual((encoder.encode(entry) as any).message, {
+      Assert.equals((encoder.encode(entry) as any).message, {
         "~truncated": 20
       })
-      assert.deepStrictEqual((encoder.encode(entry) as any).model, { count: 1 })
+      Assert.equals((encoder.encode(entry) as any).model, { count: 1 })
     })
 
     it("encodes FetchStarted on the Wire as it is, and decodes it back", () => {
@@ -5439,8 +5439,8 @@ describe("Runtime", () => {
         watcher: "/App/User[1]"
       }
       const wire = MessageLog.makeEncoder().encode(entry)
-      assert.deepStrictEqual(wire, entry)
-      assert.deepStrictEqual(
+      Assert.equals(wire, entry)
+      Assert.equals(
         Schema.decodeUnknownSync(MessageLog.Wire)(
           JSON.parse(JSON.stringify(wire))
         ),
@@ -5459,7 +5459,7 @@ describe("Runtime", () => {
         inWindow: false,
         stored: true
       } as const
-      assert.deepStrictEqual(Schema.decodeUnknownSync(MessageLog.Wire)(v1), v1)
+      Assert.equals(Schema.decodeUnknownSync(MessageLog.Wire)(v1), v1)
     })
 
     it("Redacted values in component Schemas are sent as placeholders", () => {
@@ -5519,20 +5519,20 @@ describe("Runtime", () => {
       const wire = MessageLog.makeEncoder({
         onWarning: (warning) => warnings.push(warning)
       }).encode(entry) as any
-      assert.deepStrictEqual(wire.message, {
+      Assert.equals(wire.message, {
         _tag: "Login",
         password: placeholder
       })
-      assert.deepStrictEqual(wire.props, { key: placeholder })
-      assert.deepStrictEqual(wire.model, {
+      Assert.equals(wire.props, { key: placeholder })
+      Assert.equals(wire.model, {
         token: placeholder,
         fromValue: placeholder,
         maybe: placeholder,
         option: { _tag: "Some", value: placeholder },
         users: [{ name: "ada", pin: placeholder }]
       })
-      assert.deepStrictEqual(wire.events, [placeholder])
-      assert.deepStrictEqual(warnings, [])
+      Assert.equals(wire.events, [placeholder])
+      Assert.equals(warnings, [])
     })
 
     it("Redacted values inside declarations and transformations are sent as placeholders", () => {
@@ -5586,7 +5586,7 @@ describe("Runtime", () => {
         events: [],
         adopted: false
       }) as any
-      assert.deepStrictEqual(wire.model, {
+      Assert.equals(wire.model, {
         option: { _tag: "Some", value: placeholder },
         nested: {
           _tag: "Some",
@@ -5616,13 +5616,13 @@ describe("Runtime", () => {
           component: Counter
         })
       }
-      assert.deepStrictEqual(memory.entries().map((entry) => entry.seq), [2, 3])
-      assert.deepStrictEqual(other.entries().map((entry) => entry.seq), [
+      Assert.equals(memory.entries().map((entry) => entry.seq), [2, 3])
+      Assert.equals(other.entries().map((entry) => entry.seq), [
         1,
         2,
         3
       ])
-      assert.isFalse(MessageLog.fanoutAll([MessageLog.noop]).enabled)
+      Assert.isFalse(MessageLog.fanoutAll([MessageLog.noop]).enabled)
     })
 
     it.effect("fanout keeps the other services its Layers provide", () =>
@@ -5637,7 +5637,7 @@ describe("Runtime", () => {
           ),
           Layer.succeed(MessageLog.MessageLog, MessageLog.makeMemory())
         ]))
-        assert.strictEqual(Context.get(services, Extra as any), "kept")
+        Assert.strictEquals(Context.get(services, Extra as any), "kept")
         Context.get(services, MessageLog.MessageLog).record({
           _tag: "Unmounted",
           seq: 1,
@@ -5647,7 +5647,7 @@ describe("Runtime", () => {
           instance: 1,
           component: Counter
         })
-        assert.strictEqual(memory.entries().length, 1)
+        Assert.strictEquals(memory.entries().length, 1)
       }).pipe(Effect.scoped))
   })
 
@@ -5666,7 +5666,7 @@ describe("Runtime", () => {
       })
       return Effect.gen(function*() {
         yield* TestHost.mount(Boxed, {})
-        assert.deepStrictEqual(args, [2, 3, 4])
+        Assert.equals(args, [2, 3, 4])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -5693,8 +5693,8 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Loose, {})
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "view")
-        assert.include(String(failed.cause), "text goes inside label")
+        Assert.strictEquals(failed.in, "view")
+        Assert.includes(String(failed.cause), "text goes inside label")
       })))
 
     it.effect("h.el checks text when children follow a chain", () =>
@@ -5711,7 +5711,7 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Chained, {})
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.include(String(failed.cause), "text goes inside label")
+        Assert.includes(String(failed.cause), "text goes inside label")
       })))
 
     it.effect("a nested component whose vocabulary the host doesn't show fails as a child", () =>
@@ -5745,15 +5745,15 @@ describe("Runtime", () => {
             )
         })
         const root = yield* TestHost.mount(Outer, {})
-        assert.strictEqual(root.text(), "outer unsupported")
+        Assert.strictEquals(root.text(), "outer unsupported")
         const failed = root.log().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.deepStrictEqual([failed.path, failed.in], [
+        Assert.equals([failed.path, failed.in], [
           "/Outer/Inner[i]",
           "init"
         ])
         // It never logged `Mounted`, so the failure says what was there.
-        assert.strictEqual(failed.component, Inner)
-        assert.deepStrictEqual(failed.props, {})
+        Assert.strictEquals(failed.component, Inner)
+        Assert.equals(failed.props, {})
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), elements: ["html"] })
@@ -5797,11 +5797,11 @@ describe("Runtime", () => {
         field.props.value = "edited"
         click(root, "0")
         yield* TestHost.settle
-        assert.strictEqual(field.props.value, "a")
+        Assert.strictEquals(field.props.value, "a")
         field.props.value = "b"
         Locator.fire(field, "input", { value: "b" })
         yield* TestHost.settle
-        assert.strictEqual(field.props.value, "B")
+        Assert.strictEquals(field.props.value, "B")
       })))
 
     it.effect("controlled properties are restored after a refused edit", () =>
@@ -5826,8 +5826,8 @@ describe("Runtime", () => {
         field.props.value = "abc"
         Locator.fire(field, "input", { value: "abc" })
         yield* TestHost.settle
-        assert.strictEqual(root.model(), "ab")
-        assert.strictEqual(field.props.value, "ab")
+        Assert.strictEquals(root.model(), "ab")
+        Assert.strictEquals(field.props.value, "ab")
       }).pipe(
         // A renderer on a host of its own, which `settle` still restores.
         Effect.provide(Renderer.layer(TestHost.makeHost())),
@@ -5863,13 +5863,13 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Auto, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "field")
+        Assert.strictEquals(root.text(), "field")
         const start = root.log().find((entry) => entry._tag === "MountStarted")
         const end = root.log().find((entry) => entry._tag === "MountEnded")
-        assert.isDefined(start)
-        assert.isDefined(end)
+        Assert.defined(start)
+        Assert.defined(end)
         const update = root.log().find((entry) => entry._tag === "Update") as MessageLog.Update
-        assert.deepStrictEqual(update.source, {
+        Assert.equals(update.source, {
           _tag: "Mount",
           name: "ReadTag",
           seq: start.seq,
@@ -5883,7 +5883,7 @@ describe("Runtime", () => {
           { _tag: "Update" }
         >
         const args = { token: { "~redacted": true } }
-        assert.deepStrictEqual(wire.source, {
+        Assert.equals(wire.source, {
           _tag: "Mount",
           name: "ReadTag",
           seq: start.seq,
@@ -5903,7 +5903,7 @@ describe("Runtime", () => {
           reason: "completed",
           silent: false
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           tags(root).filter((tag) => ["MountStarted", "Update", "MountEnded"].includes(tag)),
           [
             "MountStarted",
@@ -5945,7 +5945,7 @@ describe("Runtime", () => {
         mount!.answer("a")
         mount!.answer("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "ab")
+        Assert.strictEquals(root.text(), "ab")
       })))
 
     it.effect("two elements running the same mount link their own silent and failed ends", () =>
@@ -5980,9 +5980,9 @@ describe("Runtime", () => {
         const starts = root.log().filter((entry) => entry._tag === "MountStarted")
         const ends = root.log().filter((entry) => entry._tag === "MountEnded")
         const failure = root.log().find((entry) => entry._tag === "Failed")
-        assert.lengthOf(starts, 2)
-        assert.lengthOf(ends, 2)
-        assert.deepStrictEqual(starts.map((entry) => entry.args), [{
+        Assert.strictEquals(starts.length, 2)
+        Assert.strictEquals(ends.length, 2)
+        Assert.equals(starts.map((entry) => entry.args), [{
           crash: true
         }, { crash: false }])
         assert.deepInclude(ends[0], {
@@ -5995,9 +5995,9 @@ describe("Runtime", () => {
           reason: "failed",
           silent: false
         })
-        assert.isDefined(failure)
+        Assert.defined(failure)
         assert.deepInclude(failure, { in: "mount", causedBy: ends[1].seq })
-        assert.notInclude(tags(root), "Update")
+        Assert.notContains(tags(root), "Update")
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6053,29 +6053,29 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Chart, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [0])
+        Assert.equals(seen, [0])
         root.send(Msg.Set({ n: 1 }))
         yield* TestHost.settle
         // A render whose args are equal gives no new value.
         root.send(Msg.Touch())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "touches 1")
+        Assert.strictEquals(root.text(), "touches 1")
         root.send(Msg.Set({ n: 2 }))
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [0, 1, 2])
-        assert.deepStrictEqual(runs, [0])
-        assert.strictEqual(closed, 0)
+        Assert.equals(seen, [0, 1, 2])
+        Assert.equals(runs, [0])
+        Assert.strictEquals(closed, 0)
         const hideMessage = Msg.Hide()
         root.send(hideMessage)
         yield* TestHost.settle
-        assert.strictEqual(closed, 1)
-        assert.deepStrictEqual(runs, [0])
+        Assert.strictEquals(closed, 1)
+        Assert.equals(runs, [0])
         const starts = root.log().filter((entry) => entry._tag === "MountStarted")
         const ends = root.log().filter((entry) => entry._tag === "MountEnded")
         const hide = root.log().find((entry) => entry._tag === "Update" && entry.message === hideMessage)
-        assert.lengthOf(starts, 1)
-        assert.lengthOf(ends, 1)
-        assert.isDefined(hide)
+        Assert.strictEquals(starts.length, 1)
+        Assert.strictEquals(ends.length, 1)
+        Assert.defined(hide)
         assert.deepInclude(ends[0], {
           started: starts[0].seq,
           reason: "closed",
@@ -6124,7 +6124,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(Msg.Advance())
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["before 1", "commit", "after 1", "before 2", "commit", "after 2"])
+        Assert.equals(order, ["before 1", "commit", "after 1", "before 2", "commit", "after 2"])
       }).pipe(
         Effect.provide(
           Renderer.layer({
@@ -6168,8 +6168,8 @@ describe("Runtime", () => {
         sample = true
         root.send(2)
         yield* TestHost.settle
-        assert.deepStrictEqual(duringCommit, Option.some({ n: 1 }))
-        assert.deepStrictEqual(yield* Stream.runHead(stream!), Option.some({ n: 2 }))
+        Assert.equals(duringCommit, Option.some({ n: 1 }))
+        Assert.equals(yield* Stream.runHead(stream!), Option.some({ n: 2 }))
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -6235,7 +6235,7 @@ describe("Runtime", () => {
         }
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(order, ["commit", "commit", "args 2"])
+        Assert.equals(order, ["commit", "commit", "args 2"])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...host,
@@ -6278,11 +6278,11 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Chart, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [0])
-        assert.isUndefined(reader?.pollUnsafe())
+        Assert.equals(seen, [0])
+        Assert.isUndefined(reader?.pollUnsafe())
         root.send(false)
         yield* TestHost.settle
-        assert.strictEqual(reader?.pollUnsafe()?._tag, "Success")
+        Assert.strictEquals(reader?.pollUnsafe()?._tag, "Success")
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6308,7 +6308,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [{ n: 0 }, { n: 1 }])
+        Assert.equals(seen, [{ n: 0 }, { n: 1 }])
       }).pipe(
         Effect.provide(Renderer.layer({
           ...TestHost.makeHost(),
@@ -6339,10 +6339,10 @@ describe("Runtime", () => {
           changes: Stream.fromQueue(args),
           send: (s) => Deferred.succeed(sent, s)
         })
-        assert.strictEqual(yield* Deferred.await(sent), "canvas")
-        assert.strictEqual(yield* Queue.take(seen), "canvas 0")
+        Assert.strictEquals(yield* Deferred.await(sent), "canvas")
+        Assert.strictEquals(yield* Queue.take(seen), "canvas 0")
         yield* Queue.offerAll(args, [{ n: 0 }, { n: 1 }])
-        assert.strictEqual(yield* Queue.take(seen), "canvas 1")
+        Assert.strictEquals(yield* Queue.take(seen), "canvas 1")
       }))
 
     it.effect("Mount.run ends the body and fails with a defect in the args it's given", () =>
@@ -6356,7 +6356,7 @@ describe("Runtime", () => {
           send: () =>
             Effect.void
         }).pipe(Effect.exit)
-        assert.deepStrictEqual(exit, Exit.die("malformed"))
+        Assert.equals(exit, Exit.die("malformed"))
       }))
 
     it.effect("a mount returning during scope closure logs one closed end caused by removal", () =>
@@ -6395,9 +6395,9 @@ describe("Runtime", () => {
         yield* Deferred.succeed(finishClose, undefined)
         yield* TestHost.settle
         const hide = root.log().find((entry) => entry._tag === "Update" && entry.message === "hide")
-        assert.isDefined(hide)
+        Assert.defined(hide)
         const ends = root.log().filter((entry) => entry._tag === "MountEnded")
-        assert.lengthOf(ends, 1)
+        Assert.strictEquals(ends.length, 1)
         assert.deepInclude(ends[0], {
           reason: "closed",
           causedBy: hide.seq,
@@ -6438,7 +6438,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.strictEqual(root.model(), "done after second")
+        Assert.strictEquals(root.model(), "done after second")
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6481,7 +6481,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [0, 2])
+        Assert.equals(seen, [0, 2])
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6532,7 +6532,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, [0, 1, 2])
+        Assert.equals(seen, [0, 1, 2])
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6573,7 +6573,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(1)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, ["first 0", "first 1", "second 1"])
+        Assert.equals(seen, ["first 0", "first 1", "second 1"])
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6627,7 +6627,7 @@ describe("Runtime", () => {
               return mode === "update" ? last : reader?.pollUnsafe()?._tag
             }))
             yields.flush()
-            assert.strictEqual(
+            Assert.strictEquals(
               seen,
               mode === "update" ? 1 : "Success",
               `${mode} at yield ${at}`
@@ -6688,7 +6688,7 @@ describe("Runtime", () => {
         seen.length = 0
         root.send(2)
         yield* TestHost.settle
-        assert.deepStrictEqual(seen, ["B 2", "A 2"])
+        Assert.equals(seen, ["B 2", "A 2"])
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6730,13 +6730,13 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send("A")
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["start A"])
+        Assert.equals(events, ["start A"])
         root.send("B")
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["start A", "stop A", "start B"])
+        Assert.equals(events, ["start A", "stop A", "start B"])
         root.send("none")
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [
+        Assert.equals(events, [
           "start A",
           "stop A",
           "start B",
@@ -6781,7 +6781,7 @@ describe("Runtime", () => {
         yield* TestHost.settle
         yield* Deferred.succeed(second, "b")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), ["a after 0", "b after 1"])
+        Assert.equals(root.model(), ["a after 0", "b after 1"])
       }).pipe(
         Effect.provide(
           Renderer.layer({ ...TestHost.makeHost(), runsMounts: true })
@@ -6800,8 +6800,8 @@ describe("Runtime", () => {
         { args: {} },
         () => Effect.succeed(Component.noop)
       )
-      assert.throws(
-        () => Tiny.tags.field.onMount(Focus()).onMount(Measure()),
+      Assert.match(
+        Assert.throws(() => Tiny.tags.field.onMount(Focus()).onMount(Measure()), Error).message,
         /already has the mount Focus/
       )
     })
@@ -6839,8 +6839,8 @@ describe("Runtime", () => {
       yield* TestHost.settle
       yield* TestClock.adjust("1 second")
       yield* TestHost.settle
-      assert.strictEqual(mounts, 0)
-      assert.deepStrictEqual(
+      Assert.strictEquals(mounts, 0)
+      Assert.equals(
         tags(root).filter((tag) => tag === "MountStarted" || tag === "MountEnded"),
         []
       )
@@ -6882,8 +6882,8 @@ describe("Runtime", () => {
       )
       yield* Effect.scoped(Renderer.mount(App, {}, container))
       yield* TestHost.settle
-      assert.strictEqual(childrenAtRelease, 1)
-      assert.strictEqual(container.children.length, 0)
+      Assert.strictEquals(childrenAtRelease, 1)
+      Assert.strictEquals(container.children.length, 0)
     })))
 
   it.effect("Renderer.mount passes the host a mount's attached nodes before it tears down, and a throw from the host doesn't stop the teardown", () => {
@@ -6922,15 +6922,15 @@ describe("Runtime", () => {
       yield* TestHost.settle
       events.length = 0
       const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
-      assert.deepStrictEqual(closed, Exit.die(error))
+      Assert.equals(closed, Exit.die(error))
       // A copy: closing the other mount afterwards appends to `events`.
-      assert.deepStrictEqual([...events], [
+      Assert.equals([...events], [
         "unmounting true ✔ Linked project attached=true",
         "released",
         "remove ✔ Linked project",
         "commit"
       ])
-      assert.deepStrictEqual(container.children.map(Locator.textOf), [
+      Assert.equals(container.children.map(Locator.textOf), [
         "Still mounted"
       ])
     }).pipe(Effect.scoped, Effect.provide(Renderer.layer(host)), provideHost)
@@ -6982,7 +6982,7 @@ describe("Runtime", () => {
           if (mode === "interrupt, then close") yield* Fiber.await(fiber)
           const closed = yield* Effect.exit(Scope.close(scope, Exit.void))
           yield* Fiber.await(fiber)
-          assert.deepStrictEqual([
+          Assert.equals([
             mode,
             at,
             closed._tag,
@@ -7074,7 +7074,7 @@ describe("Runtime", () => {
           const ownerClosed = scope.state._tag === "Closed"
           yields.flush()
           // The close waits for setup, then closes the instances before it removes the root's nodes.
-          assert.deepStrictEqual(
+          Assert.equals(
             [
               site,
               at,
@@ -7087,7 +7087,7 @@ describe("Runtime", () => {
             [site, at, ownerClosed, "Success", 1, 0, 0]
           )
           if (yields.checks() < at) {
-            assert.isTrue(ownerClosed)
+            Assert.isTrue(ownerClosed)
             break
           }
         }
@@ -7102,11 +7102,11 @@ describe("Runtime", () => {
         {}
       ) as TestHost.TestElement
       const root = yield* Renderer.mount(Counter, { initial: 7 }, container)
-      assert.strictEqual(Locator.textOf(container), "-7+")
+      Assert.strictEquals(Locator.textOf(container), "-7+")
       root.send(CounterMessage.Decrement())
       yield* TestHost.settle
-      assert.strictEqual(Locator.textOf(container), "-6+")
-      assert.isAbove(testHost.host.commits(), 1)
+      Assert.strictEquals(Locator.textOf(container), "-6+")
+      Assert.greaterThan(testHost.host.commits(), 1)
     })))
 
   it.effect("Renderer.instanceAt finds the instance that owns a host node, until it unmounts", () =>
@@ -7130,12 +7130,12 @@ describe("Runtime", () => {
       yield* Renderer.mount(Counter, { initial: 0 }, row).pipe(
         Effect.provide(Renderer.layer(TestHost.makeHost()))
       )
-      assert.deepStrictEqual(Renderer.instanceAt(root, row), owner)
-      assert.deepStrictEqual(Renderer.instanceAt(root, inner), owner)
+      Assert.equals(Renderer.instanceAt(root, row), owner)
+      Assert.equals(Renderer.instanceAt(root, inner), owner)
 
       root.send(ListMessage.Remove({ id: "b" }))
       yield* TestHost.settle
-      assert.isUndefined(Renderer.instanceAt(root, row))
+      Assert.isUndefined(Renderer.instanceAt(root, row))
     })))
 
   it.effect("TestHost.Root.instance sends a message to a child by its number", () =>
@@ -7144,7 +7144,7 @@ describe("Runtime", () => {
       const mounted = root.log().find((entry) => entry._tag === "Mounted" && entry.path === "/List/Row[b]")
       yield* root.instance((mounted as MessageLog.InstanceBase).instance)!.dispatch(RowMessage.Bump())
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "a:0b:1")
+      Assert.strictEquals(root.text(), "a:0b:1")
     })))
 
   it.effect("a LayerMap shares one build per key between unrelated components", () =>
@@ -7201,8 +7201,8 @@ describe("Runtime", () => {
         Effect.provide(Rooms.layer)
       )
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "[a][a][b]")
-      assert.strictEqual(builds, 2)
+      Assert.strictEquals(root.text(), "[a][a][b]")
+      Assert.strictEquals(builds, 2)
     })))
 
   describe("a keyed provide", () => {
@@ -7260,8 +7260,8 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.send(Msg.Move({ room: "a" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a:aa")
-        assert.deepStrictEqual([calls, builds], [["a"], 1])
+        Assert.strictEquals(root.text(), "a:aa")
+        Assert.equals([calls, builds], [["a"], 1])
       })))
 
     it.effect("a key change calls layer once, keeps the Model, and runs the flush's Commands against the new services", () =>
@@ -7282,8 +7282,8 @@ describe("Runtime", () => {
         root.send(Msg.Move({ room: "b" }))
         root.send(Msg.Move({ room: "c" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "c:acc")
-        assert.deepStrictEqual(calls, ["a", "c"])
+        Assert.strictEquals(root.text(), "c:acc")
+        Assert.equals(calls, ["a", "c"])
       })))
 
     it.effect("a key change remounts descendants and interrupts the instance's in-flight Command", () =>
@@ -7323,11 +7323,11 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Keyed, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "achild1")
+        Assert.strictEquals(root.text(), "achild1")
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "bchild2")
-        assert.isTrue(interrupted)
+        Assert.strictEquals(root.text(), "bchild2")
+        Assert.isTrue(interrupted)
       })))
 
     it.effect("the old Layer is released once the new one is built, and the current one at unmount", () =>
@@ -7354,13 +7354,13 @@ describe("Runtime", () => {
           root.send(Msg.Move({ room: "b" }))
           yield* TestHost.settle
           // "a" is held while "b" builds.
-          assert.deepStrictEqual(events, ["built a"])
+          Assert.equals(events, ["built a"])
           yield* TestClock.adjust("1 second")
           yield* TestHost.settle
-          assert.deepStrictEqual(events, ["built a", "built b", "released a"])
+          Assert.equals(events, ["built a", "built b", "released a"])
         }))
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [
+        Assert.equals(events, [
           "built a",
           "built b",
           "released a",
@@ -7406,11 +7406,11 @@ describe("Runtime", () => {
         Effect.gen(function*() {
           const root = yield* TestHost.mount(Lobby, {})
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "a:aa:a")
+          Assert.strictEquals(root.text(), "a:aa:a")
           Locator.fire(root.all(Locator.tag("button"))[0], "click")
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "b:aba:a")
-          assert.deepStrictEqual(events, ["built a", "built b"])
+          Assert.strictEquals(root.text(), "b:aba:a")
+          Assert.equals(events, ["built a", "built b"])
         }).pipe(Effect.provide(Rooms.layer))
       )
     })
@@ -7434,12 +7434,12 @@ describe("Runtime", () => {
         root.send(Msg.Move({ room: "b" }))
         yield* TestHost.settle
         // The Command waiting for "b" is interrupted. onFailure's message changes the Model, not the key.
-        assert.strictEqual(root.text(), "b:a!")
-        assert.deepStrictEqual(calls, ["a", "b"])
+        Assert.strictEquals(root.text(), "b:a!")
+        Assert.equals(calls, ["a", "b"])
         root.send(Msg.Move({ room: "c" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "c:a!c")
-        assert.deepStrictEqual(calls, ["a", "b", "c"])
+        Assert.strictEquals(root.text(), "c:a!c")
+        Assert.equals(calls, ["a", "b", "c"])
       })))
 
     /** A service from above the keyed provide, outside its selection. */
@@ -7499,13 +7499,13 @@ describe("Runtime", () => {
           const root = yield* TestHost.mount(Room, {})
           root.send(Act.Move())
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "b:failed")
+          Assert.strictEquals(root.text(), "b:failed")
           root.send(Act.Ping())
           yield* TestHost.settle
-          assert.strictEqual(root.text(), "b:parent")
+          Assert.strictEquals(root.text(), "b:parent")
           root.send(Act.Need())
           const crashed = yield* Effect.flip(TestHost.settle)
-          assert.strictEqual(crashed._tag, "RootCrashed")
+          Assert.strictEquals(crashed._tag, "RootCrashed")
         }).pipe(
           Effect.provide(
             Ping.layer.pipe(
@@ -7553,10 +7553,10 @@ describe("Runtime", () => {
           root.send("b")
           yield* TestHost.settle
           // Stopped by the swap, and not started again while no selection is built.
-          assert.deepStrictEqual(started, ["parent@a"])
+          Assert.equals(started, ["parent@a"])
           root.send("c")
           yield* TestHost.settle
-          assert.deepStrictEqual(started, ["parent@a", "parent@c"])
+          Assert.equals(started, ["parent@a", "parent@c"])
         }).pipe(Effect.provideService(Host, { name: "parent" }))
       ))
 
@@ -7596,11 +7596,11 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Room, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a:aa")
+        Assert.strictEquals(root.text(), "a:aa")
         root.send("b")
         yield* TestHost.settle
         // The cache is the root's, by read and args: within staleTime the entry "a" fetched is reused.
-        assert.strictEqual(root.text(), "b:ab")
+        Assert.strictEquals(root.text(), "b:ab")
       })))
 
     it.effect("a keyed provide with Query.layer() scopes the cache to its subtree and starts fresh on a key change", () =>
@@ -7663,13 +7663,13 @@ describe("Runtime", () => {
         )
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "inbox of a (run 1)|inbox of a (run 2)")
-        assert.strictEqual(root.fetches().length, 2)
+        Assert.strictEquals(root.text(), "inbox of a (run 1)|inbox of a (run 2)")
+        Assert.strictEquals(root.fetches().length, 2)
         signedIn = "b"
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "inbox of b (run 3)|inbox of a (run 2)")
-        assert.strictEqual(root.fetches().length, 3)
+        Assert.strictEquals(root.text(), "inbox of b (run 3)|inbox of a (run 2)")
+        Assert.strictEquals(root.fetches().length, 3)
       })))
 
     it.effect("a captured root cache invalidated after unmount builds no cache", () =>
@@ -7703,7 +7703,7 @@ describe("Runtime", () => {
         )
         yield* Scope.close(scope, Exit.void)
         yield* cache!.invalidate(Query.Tag("users"))
-        assert.strictEqual(listeners, 0)
+        Assert.strictEquals(listeners, 0)
       }))
 
     it.effect("a keyed provide with Query.layer() interrupts in-flight fetches on a key change", () =>
@@ -7751,17 +7751,17 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Scoped, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "loading")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "loading")
+        Assert.equals(
           root.pending().map((p) => p._tag === "Fetch" ? p.query : p._tag),
           ["test/ScopedInboxSlow"]
         )
         signedIn = "b"
         root.send("b")
         yield* TestHost.settle
-        assert.strictEqual(interrupted, 1)
-        assert.strictEqual(root.text(), "inbox of b")
-        assert.deepStrictEqual(root.pending(), [])
+        Assert.strictEquals(interrupted, 1)
+        Assert.strictEquals(root.text(), "inbox of b")
+        Assert.equals(root.pending(), [])
       })))
 
     it.effect("a Command issued in the flush that changes a keyed provide's key invalidates its new cache", () =>
@@ -7812,13 +7812,13 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Room, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a:run 1")
+        Assert.strictEquals(root.text(), "a:run 1")
         root.send(CmdMsg.Move({ room: "b" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "b:run 2")
+        Assert.strictEquals(root.text(), "b:run 2")
         yield* TestClock.adjust("2 seconds")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "b:run 3")
+        Assert.strictEquals(root.text(), "b:run 3")
       })))
 
     it.effect("pending() tracks a loading fallback's scoped fetch until its bound child is unplaced", () =>
@@ -7863,13 +7863,13 @@ describe("Runtime", () => {
           root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : [])
         const root = yield* TestHost.mount(Host, {})
         yield* drain
-        assert.deepStrictEqual(pendingQueries(root), ["test/ParkedFallbackQuery"])
+        Assert.equals(pendingQueries(root), ["test/ParkedFallbackQuery"])
         root.send("park")
         yield* drain
-        assert.deepStrictEqual(pendingQueries(root), [])
+        Assert.equals(pendingQueries(root), [])
         root.send("drop")
         yield* drain
-        assert.deepStrictEqual(pendingQueries(root), [])
+        Assert.equals(pendingQueries(root), [])
       })))
 
     it.effect("pending() tracks the scoped fetch of a bound child its view doesn't place", () =>
@@ -7906,7 +7906,7 @@ describe("Runtime", () => {
         })
         const root = yield* TestHost.mount(Host, {})
         yield* TestHost.TestHost.useSync((host) => host.drain(host.budget))
-        assert.deepStrictEqual(root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : []), [
+        Assert.equals(root.pending().flatMap((p) => p._tag === "Fetch" ? [p.query] : []), [
           "test/UnplacedQuery"
         ])
       })))
@@ -7955,7 +7955,7 @@ describe("Runtime", () => {
         root.send("b")
         yield* TestHost.settle
         // "b" is built, and "a" is kept while the Command's cleanup runs.
-        assert.deepStrictEqual(events, [])
+        Assert.equals(events, [])
         const closed = yield* Scope.close(scope, Exit.void).pipe(
           Effect.forkChild
         )
@@ -7964,8 +7964,8 @@ describe("Runtime", () => {
         yield* Deferred.succeed(gate, undefined)
         yield* Fiber.join(closed)
         // The close waits for the instance's runs before any of its Layers is released.
-        assert.deepStrictEqual(events, ["clean", "release a", "release b"])
-        assert.deepStrictEqual(
+        Assert.equals(events, ["clean", "release a", "release b"])
+        Assert.equals(
           root.log().flatMap((entry) => entry._tag === "CommandInterrupted" ? [entry.reason] : []),
           [
             "layer"
@@ -8010,10 +8010,10 @@ describe("Runtime", () => {
         // The key changes in a later one.
         root.send("b")
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [])
+        Assert.equals(events, [])
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["clean", "release a"])
+        Assert.equals(events, ["clean", "release a"])
       })))
 
     it.effect("an unmount waits for the cleanup of a selection still building before the parent's services are released", () =>
@@ -8055,10 +8055,10 @@ describe("Runtime", () => {
         )
         yield* Effect.yieldNow
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [])
+        Assert.equals(events, [])
         yield* Deferred.succeed(gate, undefined)
         yield* Fiber.join(closed)
-        assert.deepStrictEqual(events, ["clean", "release parent"])
+        Assert.equals(events, ["clean", "release parent"])
       })))
 
     it.effect("a keyed provide removed in the flush that changes its key, while its Layer cleans up, doesn't select again", () =>
@@ -8116,9 +8116,9 @@ describe("Runtime", () => {
         yield* Deferred.await(entered)
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "gone")
+        Assert.strictEquals(root.text(), "gone")
         yield* Scope.close(scope, Exit.void)
-        assert.deepStrictEqual(events, ["build 1", "release 1"])
+        Assert.equals(events, ["build 1", "release 1"])
       })))
 
     it.effect("a keyed provide in a removed branch selects nothing and starts no Command while a sibling's cleanup holds the close", () =>
@@ -8206,11 +8206,11 @@ describe("Runtime", () => {
         Locator.fire(root.get(Locator.tag("button")), "click")
         yield* TestHost.settle
         yield* Deferred.await(entered)
-        assert.deepStrictEqual(events, ["build 1"])
+        Assert.equals(events, ["build 1"])
         yield* Deferred.succeed(gate, undefined)
         yield* TestHost.settle
-        assert.deepStrictEqual(events, ["build 1"])
-        assert.strictEqual(root.text(), "gone")
+        Assert.equals(events, ["build 1"])
+        Assert.strictEquals(root.text(), "gone")
       })))
 
     it.effect("a key change restarts the latest Subscription declaration against the replacement Layer without evaluating it again", () =>
@@ -8251,8 +8251,8 @@ describe("Runtime", () => {
         yield* TestHost.settle
         root.setProps({ room: "b" })
         yield* TestHost.settle
-        assert.deepStrictEqual(declared, ["a:true", "b:true", "b:false"])
-        assert.deepStrictEqual(attached, ["a@a", "b@a", "c@a", "c@b", "b@b"])
+        Assert.equals(declared, ["a:true", "b:true", "b:false"])
+        Assert.equals(attached, ["a@a", "b@a", "c@a", "c@b", "b@b"])
       })))
   })
 
@@ -8299,24 +8299,24 @@ describe("Runtime", () => {
         {},
         testHost.host.createElement("#app", {})
       )
-      assert.strictEqual(root.flush(), 0)
-      assert.strictEqual(root.buildsPendingSince(0), 1)
+      Assert.strictEquals(root.flush(), 0)
+      Assert.strictEquals(root.buildsPendingSince(0), 1)
 
       root.send(Msg.Add({ name: "second" }))
       yield* TestHost.settle
       const navigated = root.flush()
-      assert.isAbove(navigated, 0)
+      Assert.greaterThan(navigated, 0)
       // The first build was already running, so it doesn't count from the later flush.
-      assert.strictEqual(root.buildsPendingSince(0), 2)
-      assert.strictEqual(root.buildsPendingSince(navigated), 1)
+      Assert.strictEquals(root.buildsPendingSince(0), 2)
+      Assert.strictEquals(root.buildsPendingSince(navigated), 1)
 
       root.send(Msg.Add({ name: "fail" }))
       yield* TestHost.settle
-      assert.strictEqual(root.buildsPendingSince(navigated), 1)
+      Assert.strictEquals(root.buildsPendingSince(navigated), 1)
       // A failed build counts as settled.
       root.send(Msg.Add({ name: "x" }))
       yield* TestHost.settle
-      assert.strictEqual(root.buildsPendingSince(0), 3)
+      Assert.strictEquals(root.buildsPendingSince(0), 3)
     })))
 
   it.effect("settle fails with the log's tail when work never stops", () =>
@@ -8338,9 +8338,9 @@ describe("Runtime", () => {
       })
       yield* TestHost.mount(Loop, {})
       const error = yield* Effect.flip(TestHost.settle)
-      assert.strictEqual(error._tag, "SettleError")
-      assert.include(error.message, "/Loop Update")
-      assert.include(error.message, "Again")
+      Assert.strictEquals(error._tag, "SettleError")
+      Assert.includes(error.message, "/Loop Update")
+      Assert.includes(error.message, "Again")
     }).pipe(Effect.provide(TestHost.layer({ budget: 200 }))))
 
   it.effect("Commands past the inline bound start after a yield, in order with those issued after them", () =>
@@ -8375,9 +8375,9 @@ describe("Runtime", () => {
       const root = yield* TestHost.mount(Marks, {})
       root.send(Msg.Go())
       // The drain yields after a bounded number of starts, so a loop of synchronous Commands can't freeze the task.
-      assert.isBelow(seen.length, 102)
+      Assert.lessThan(seen.length, 102)
       yield* TestHost.settle
-      assert.deepStrictEqual(seen.slice(99), [100, 101, 102, 103])
+      Assert.equals(seen.slice(99), [100, 101, 102, 103])
     })))
 
   it.effect("a stream interrupted by the message it sends as it starts stops at its first wait", () =>
@@ -8422,8 +8422,8 @@ describe("Runtime", () => {
       yield* TestHost.settle
       yield* Deferred.succeed(gate, undefined)
       yield* TestHost.settle
-      assert.deepStrictEqual(seen, ["finalized"])
-      assert.strictEqual(root.model(), 1)
+      Assert.equals(seen, ["finalized"])
+      Assert.strictEquals(root.model(), 1)
     })))
 
   it.effect("a Command that sends to another root starts that root's Commands before the send returns", () =>
@@ -8465,14 +8465,14 @@ describe("Runtime", () => {
       })
       const sender = yield* TestHost.mount(Sender, {})
       sender.send(Msg.Go())
-      assert.deepStrictEqual(seen, ["other started", "sent"])
+      Assert.equals(seen, ["other started", "sent"])
     })))
 
   it.effect("settle fails when a fiber outside the tree never stops", () =>
     Effect.gen(function*() {
       yield* Effect.forkScoped(Effect.forever(Effect.yieldNow))
       const error = yield* Effect.flip(TestHost.settle)
-      assert.strictEqual(error._tag, "SettleError")
+      Assert.strictEquals(error._tag, "SettleError")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer({ budget: 200 }))))
 
   it.effect("settle keeps waiting when an outside fiber runs during the grace turn, within budget", () => {
@@ -8490,7 +8490,7 @@ describe("Runtime", () => {
         seen.push("published")
       }))
       yield* TestHost.settle
-      assert.deepStrictEqual(seen, ["worker", "published"])
+      Assert.equals(seen, ["worker", "published"])
 
       const error = yield* Effect.gen(function*() {
         yield* Effect.forkScoped(Effect.gen(function*() {
@@ -8500,7 +8500,7 @@ describe("Runtime", () => {
         }))
         return yield* Effect.flip(TestHost.settle)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer({ budget: 2 })))
-      assert.strictEqual(error._tag, "SettleError")
+      Assert.strictEquals(error._tag, "SettleError")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   })
 
@@ -8539,14 +8539,14 @@ describe("Runtime", () => {
         Effect.flatMap(Queue.take(requests), (n) => Queue.offer(replies, n + 1))
       ))
       yield* Queue.offer(requests, 1)
-      assert.strictEqual(yield* Queue.take(replies), 2)
+      Assert.strictEquals(yield* Queue.take(replies), 2)
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it("runs a fiber outside the tree under Effect.runSync", () => {
     const program = Effect.as(Effect.yieldNow, "done").pipe(
       Effect.provide(TestHost.layer())
     )
-    assert.strictEqual(Effect.runSync(program), "done")
+    Assert.strictEquals(Effect.runSync(program), "done")
   })
 
   it.effect("prerenders the tree as nodes: an instance's elements and text in a Range under its path", () =>
@@ -8568,7 +8568,7 @@ describe("Runtime", () => {
             )
         })
       const rendered = yield* Renderer.prerender(Page, {})
-      assert.deepStrictEqual(rendered.nodes, [{
+      Assert.equals(rendered.nodes, [{
         _tag: "Range",
         path: "/Page",
         children: [{
@@ -8633,8 +8633,8 @@ describe("Runtime", () => {
         Effect.provideService(Tracer.Tracer, tracer)
       )
       yield* Effect.yieldNow
-      assert.strictEqual(errors.length, 0)
-      assert.isTrue(
+      Assert.strictEquals(errors.length, 0)
+      Assert.isTrue(
         logs.some((args) =>
           args.some((arg) => typeof arg === "string" && arg.includes("/BrokenLog failed in view")) &&
           args.some((arg) =>
@@ -8643,7 +8643,7 @@ describe("Runtime", () => {
           )
         )
       )
-      assert.isTrue(
+      Assert.isTrue(
         spanEvents.some((name) => name.includes("/BrokenLog failed in view"))
       )
     }).pipe(Effect.scoped, provideHost))
@@ -8679,12 +8679,12 @@ describe("Runtime", () => {
       provideHost(
         Effect.gen(function*() {
           const root = yield* TestHost.mount(Emitter, {})
-          assert.deepStrictEqual(root.emitted, [Events.Ready()])
+          Assert.equals(root.emitted, [Events.Ready()])
           click(root, "0")
           yield* TestHost.settle
           root.send(Message.Step())
           yield* TestHost.settle
-          assert.deepStrictEqual(root.emitted, [
+          Assert.equals(root.emitted, [
             Events.Ready(),
             Events.Stepped({ value: 1 }),
             Events.Stepped({ value: 10 }),
@@ -8702,9 +8702,9 @@ describe("Runtime", () => {
             received.push(event)
           }
         })
-        assert.deepStrictEqual(received, [Events.Ready()])
+        Assert.equals(received, [Events.Ready()])
         root.send(Message.Step())
-        assert.deepStrictEqual(received, [
+        Assert.equals(received, [
           Events.Ready(),
           Events.Stepped({ value: 1 }),
           Events.Stepped({ value: 10 })
@@ -8721,9 +8721,9 @@ describe("Runtime", () => {
           },
           fallback: (_, h) => h.el("h1", "down")
         })
-        assert.strictEqual(Locator.textOf(app), "down")
+        Assert.strictEquals(Locator.textOf(app), "down")
         const failed = testHost.log.entries().find((entry) => entry._tag === "Failed") as MessageLog.Failed
-        assert.strictEqual(failed.in, "onEmit")
+        Assert.strictEquals(failed.in, "onEmit")
       })))
   })
 
@@ -8768,7 +8768,7 @@ describe("Runtime", () => {
           Effect.provideService(Clock.Clock, clock)
         )
         // The first mount counts as a flush.
-        assert.deepStrictEqual(reports.splice(0), [
+        Assert.equals(reports.splice(0), [
           {
             phase: "view",
             path: "/Page",
@@ -8780,7 +8780,7 @@ describe("Runtime", () => {
         ])
         click(root, "work")
         yield* TestHost.settle
-        assert.deepStrictEqual(reports, [
+        Assert.equals(reports, [
           {
             phase: "update",
             path: "/Page",
@@ -8843,14 +8843,14 @@ describe("Runtime", () => {
       return Effect.gen(function*() {
         const root = yield* TestHost.mount(List, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [])
+        Assert.equals(events, [])
         trackCommit = true
         // Removing the first keyed row moves the others, which don't render.
         root.send(["b", "c", "d", "e"])
         yield* TestHost.settle
         root.send(["b", "c", "d", "e", "f"])
         yield* TestHost.settle
-        assert.deepStrictEqual(events, [
+        Assert.equals(events, [
           "before:a,b,c,d,e",
           "commit",
           "after:b,c,d,e",
@@ -8934,7 +8934,7 @@ describe("Runtime", () => {
         root.send(ParentMsg.Inc())
         yield* TestHost.settle
         // The second pair's `before` sees what the first committed, before the parent's early render.
-        assert.deepStrictEqual(events, [
+        Assert.equals(events, [
           "B:before:parent:0",
           "A:before:parent:0|0/-1",
           "B:after:parent:1",

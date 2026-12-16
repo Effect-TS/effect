@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
-import { assert, expect, it } from "@effect/vitest"
+import { expect, it } from "@effect/vitest"
 import {
   Clock,
   Context,
   Deferred,
   Duration,
   Effect,
-  Exit,
   Fiber,
   Layer,
   Option,
@@ -16,7 +15,7 @@ import {
   Stream
 } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import {
   Command,
   Component,
@@ -129,7 +128,7 @@ const hydrateRows = Effect.fnUntraced(
     })
     const rendered = yield* HtmlServer.renderToHtml(Rows, {})
     const html = tamper(rendered.html)
-    assert.notStrictEqual(html, rendered.html)
+    Assert.notStrictEquals(html, rendered.html)
     const app = yield* container(html)
     const server = {
       items: [...app.querySelectorAll("li")],
@@ -141,22 +140,22 @@ const hydrateRows = Effect.fnUntraced(
     /** Fails if a handler, a mount or a Subscription started twice, on a node that stayed or one that went. */
     const startedOnce = Effect.gen(function*() {
       const buttons = [...app.querySelectorAll("button")]
-      assert.deepStrictEqual(
+      Assert.equals(
         buttons.map((button) => button.textContent),
         ["A", "B", "C"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         [...app.querySelectorAll("em")].map((em) => em.textContent),
         ["row A", "row B", "row C"]
       )
-      assert.strictEqual(app.querySelector("ul")!.childNodes.length, 3)
-      assert.sameMembers(mounted, buttons)
-      assert.strictEqual(streams, 3)
+      Assert.strictEquals(app.querySelector("ul")!.childNodes.length, 3)
+      Assert.sameMembers(mounted, buttons)
+      Assert.strictEquals(streams, 3)
       for (const button of buttons) {
         button.click()
       }
       yield* tick
-      assert.deepStrictEqual(
+      Assert.equals(
         [...app.querySelectorAll("span")].map((span) => span.textContent),
         ["1 clicked", "1 clicked", "1 clicked"]
       )
@@ -209,7 +208,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         }
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/SafeAttributes--><div><div data-safe=\"a&quot;&lt;&amp;\">hi</div><x-safe></x-safe><svg></svg></div><!--]/SafeAttributes-->"
       )
       for (const hydrate of [false, true]) {
@@ -218,16 +218,16 @@ describe("HtmlServer", { concurrent: false }, () => {
         const root = yield* (hydrate
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) Assert.strictEquals(app.firstElementChild, before)
         const elements = app.firstElementChild!.children
         const attributeNames = () => Array.from(elements, (element) => element.getAttributeNames())
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("a\"<&")
-        expect(app.querySelector("script")).toBeNull()
+        Assert.equals(attributeNames(), [["data-safe"], [], []])
+        Assert.strictEquals(elements[0]!.getAttribute("data-safe"), "a\"<&")
+        Assert.isNull(app.querySelector("script"))
         root.send(true)
         yield* tick
-        expect(attributeNames()).toEqual([["data-safe"], [], []])
-        expect(elements[0]!.getAttribute("data-safe")).toBe("updated")
+        Assert.equals(attributeNames(), [["data-safe"], [], []])
+        Assert.strictEquals(elements[0]!.getAttribute("data-safe"), "updated")
       }
     }).pipe(Effect.scoped))
 
@@ -260,14 +260,16 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
       const blocked = " Java\tScript:"
       const rendered = yield* HtmlServer.renderToHtml(Page, { url: blocked })
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Urls--><div><a></a><form><button></button></form><img><object></object>" +
           "<svg><a></a><use xlin\u212A:href=\" Java\tScript:\"></use><image></image></svg></div><!--]/Urls-->"
       )
       const relative = yield* HtmlServer.renderToHtml(Page, {
         url: "/relative"
       })
-      expect(relative.html).toBe(
+      Assert.strictEquals(
+        relative.html,
         "<!--[/Urls--><div><a href=\"/relative\"></a><form action=\"/relative\"><button formaction=\"/relative\"></button></form>" +
           "<img src=\"/relative\"><object data=\"/relative\"></object>" +
           "<svg><a href=\"/relative\" xlink:href=\"/relative\"></a>" +
@@ -298,14 +300,14 @@ describe("HtmlServer", { concurrent: false }, () => {
             rendered.state
           )
           : BrowserHost.mountEffect(Page, { url: blocked }, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) Assert.strictEquals(app.firstElementChild, before)
         // `attributes`, not `getAttribute`: happy-dom's is stale for an SVG `a` with both hrefs.
         const urls = () =>
           Array.from(
             app.querySelectorAll("*"),
             (element) => Array.from(element.attributes, (attribute) => `${attribute.name}=${attribute.value}`)
           ).flat()
-        expect(urls()).toEqual([`xlin\u212A:href=${blocked}`])
+        Assert.equals(urls(), [`xlin\u212A:href=${blocked}`])
         for (
           const [url, expected] of [
             ["/relative", written("/relative")],
@@ -315,7 +317,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         ) {
           root.send(url)
           yield* tick
-          expect(urls()).toEqual(expected)
+          Assert.equals(urls(), expected)
         }
       }
     }).pipe(Effect.scoped))
@@ -353,7 +355,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Animated--><div><svg><a><set attributeName=\"href\"></set>" +
           "<Animate attributename=\"href\"></Animate>" +
           "<animateTransform attributeName=\"href\"></animateTransform>" +
@@ -371,9 +374,9 @@ describe("HtmlServer", { concurrent: false }, () => {
           Array.from(element.attributes)
             .filter((attribute) => attribute.name.toLowerCase() !== "attributename")
             .map((attribute) => `${attribute.name}=${attribute.value}`)
-        expect(attrsOf(set!)).toEqual([])
-        expect(attrsOf(animate!)).toEqual([])
-        expect(attrsOf(transform!)).toEqual([])
+        Assert.equals(attrsOf(set!), [])
+        Assert.equals(attrsOf(animate!), [])
+        Assert.equals(attrsOf(transform!), [])
         for (
           const [name, to, expected] of [
             ["href", "/a", ["to=/a", "TO=/a"]],
@@ -383,7 +386,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         ) {
           root.send({ name, to })
           yield* tick
-          expect(attrsOf(set!)).toEqual(expected)
+          Assert.equals<ReadonlyArray<string>>(attrsOf(set!), expected)
         }
       }
     }).pipe(Effect.scoped))
@@ -426,7 +429,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Props--><div><a></a><a></a><a></a><button formaction=\"/save\"></button><button></button><x-url-prop></x-url-prop></div><!--]/Props-->"
       )
       for (const hydrate of [false, true]) {
@@ -441,15 +445,16 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* (hydrate
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) Assert.strictEquals(app.firstElementChild, before)
         // Adoption writes each property once, as a mount does.
-        expect(sets).toBe(1)
-        expect(
+        Assert.strictEquals(sets, 1)
+        Assert.equals(
           Array.from(
             app.querySelectorAll("*"),
             (element) => element.getAttributeNames()
-          ).flat()
-        ).toEqual(["formaction"])
+          ).flat(),
+          ["formaction"]
+        )
       }
     }).pipe(Effect.scoped))
 
@@ -465,9 +470,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.slot.attr("name", "title").children("Untitled")
       })
       const rendered = yield* HtmlServer.renderToHtml(Card, {})
-      expect(rendered.html).toBe(
-        "<!--[/Card--><slot name=\"title\">Untitled</slot><!--]/Card-->"
-      )
+      Assert.strictEquals(rendered.html, "<!--[/Card--><slot name=\"title\">Untitled</slot><!--]/Card-->")
     }))
 
   it("skips the development checks when NODE_ENV is production", async () => {
@@ -487,7 +490,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.ul(h.li.key("a").children("a"), h.li.key("a").children("a"))
       })
       const rendered = await Effect.runPromise(HtmlServer.renderToHtml(List, {}))
-      assert.strictEqual(
+      Assert.strictEquals(
         rendered.html,
         "<!--[/List--><ul><li>a</li><li>a</li></ul><!--]/List-->"
       )
@@ -604,14 +607,10 @@ describe("HtmlServer", { concurrent: false }, () => {
           const rendered = yield* HtmlServer.renderToHtml(Page, {
             item: server
           })
-          expect(rendered.html).toContain("<p>collected 1</p>")
+          Assert.includes(rendered.html, "<p>collected 1</p>")
           // An owner whose reports can't ship is built fresh, with its subtree.
-          expect(rendered.state["~deferred"]).toEqual(
-            report === Secret ? ["/Page/Group[g]"] : []
-          )
-          expect(rendered.state["~reported"]).toEqual(
-            report === Secret ? undefined : { "/Page/Group[g]": [true] }
-          )
+          Assert.equals(rendered.state["~deferred"], report === Secret ? ["/Page/Group[g]"] : [])
+          Assert.equals(rendered.state["~reported"], report === Secret ? undefined : { "/Page/Group[g]": [true] })
           const app = yield* container(rendered.html)
           const log = MessageLog.makeMemory({ size: 1000 })
           yield* HtmlHydrate.hydrateEffect(
@@ -623,12 +622,12 @@ describe("HtmlServer", { concurrent: false }, () => {
             Effect.provideService(MessageLog.MessageLog, log)
           )
           yield* tick
-          expect(app.querySelector("p")!.textContent).toBe(`collected ${count}`)
+          Assert.strictEquals(app.querySelector("p")!.textContent, `collected ${count}`)
           // The Redacted owner is built fresh from 0, so it gets one, as a changed report does.
-          expect(
-            log.entries().filter((entry) => entry._tag === "Update" && entry.source._tag === "Collected")
+          Assert.strictEquals(
+            (log.entries().filter((entry) => entry._tag === "Update" && entry.source._tag === "Collected")).length,
+            updates
           )
-            .toHaveLength(updates)
         }).pipe(Effect.scoped))
     }
 
@@ -644,8 +643,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         )
         yield* TestClock.adjust("50 millis")
         const rendered = yield* Fiber.join(fiber)
-        expect(rendered.state["~deferred"]).toEqual([])
-        expect(rendered.html).toContain("<p>collected 1</p>")
+        Assert.equals(rendered.state["~deferred"], [])
+        Assert.includes(rendered.html, "<p>collected 1</p>")
         const app = yield* container(rendered.html)
         const log = MessageLog.makeMemory({ size: 1000 })
         const root = yield* HtmlHydrate.hydrateEffect(
@@ -660,9 +659,9 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(app.querySelector("p")!.textContent).toBe("collected 1")
+        Assert.strictEquals(app.querySelector("p")!.textContent, "collected 1")
         const collected = log.entries().filter((entry) => entry._tag === "Update" && entry.source._tag === "Collected")
-        expect(collected).toEqual([])
+        Assert.equals(collected, [])
       }).pipe(Effect.scoped))
 
     it.effect("adopts the server's nodes when the reports ship", () =>
@@ -678,8 +677,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           rendered.state
         )
         yield* tick
-        expect(app.querySelector("p")).toBe(p)
-        expect(p!.textContent).toBe("collected 1")
+        Assert.strictEquals(app.querySelector("p"), p)
+        Assert.strictEquals(p!.textContent, "collected 1")
       }).pipe(Effect.scoped))
   })
 
@@ -708,7 +707,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/AttributeCase--><div type=\"last\"><x-safe data-x=\"last\"></x-safe>" +
           "<select><option value=\"chosen\" selected>label</option></select>" +
           "<svg viewBox=\"0 0 10 10\"><linearGradient gradientUnits=\"userSpaceOnUse\"></linearGradient>" +
@@ -721,20 +721,18 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* (hydrate
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) Assert.strictEquals(app.firstElementChild, before)
         const div = app.firstElementChild!
-        expect(div.getAttributeNames()).toEqual(["type"])
-        expect(div.getAttribute("type")).toBe("last")
-        expect(div.querySelector("x-safe")!.getAttribute("data-x")).toBe("last")
-        expect(div.querySelector("select")!.value).toBe("chosen")
-        expect(div.querySelector("option")!.selected).toBe(true)
-        expect(div.querySelector("svg")!.getAttributeNames()).toEqual([
+        Assert.equals(div.getAttributeNames(), ["type"])
+        Assert.strictEquals(div.getAttribute("type"), "last")
+        Assert.strictEquals(div.querySelector("x-safe")!.getAttribute("data-x"), "last")
+        Assert.strictEquals(div.querySelector("select")!.value, "chosen")
+        Assert.strictEquals(div.querySelector("option")!.selected, true)
+        Assert.equals(div.querySelector("svg")!.getAttributeNames(), [
           "viewBox"
         ])
-        expect(div.querySelector("linearGradient")!.getAttributeNames())
-          .toEqual(["gradientUnits"])
-        expect(div.querySelector("feGaussianBlur")!.getAttributeNames())
-          .toEqual(["stdDeviation"])
+        Assert.equals(div.querySelector("linearGradient")!.getAttributeNames(), ["gradientUnits"])
+        Assert.equals(div.querySelector("feGaussianBlur")!.getAttributeNames(), ["stdDeviation"])
       }
     }).pipe(Effect.scoped))
 
@@ -754,7 +752,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Icon, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Icon--><svg viewBox=\"0 0 24 24\"><path d=\"M5 12h14\"></path><text>label</text></svg><!--]/Icon-->"
       )
     }))
@@ -779,7 +778,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Foreign--><div><svg><style>a &amp;lt; &lt;b&gt;</style><source></source><foreignObject><style>a < b</style></foreignObject></svg><MATH><mi><style>a < b</style></mi><style>a &lt; b</style></MATH></div><!--]/Foreign-->"
       )
     }))
@@ -805,7 +805,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/Text--><div><p>a&lt;b&gt;&amp;c</p><pre>\n\nx</pre><textarea>a&lt;b</textarea><select><option>a</option><option selected>b</option></select></div><!--]/Text-->"
       )
     }))
@@ -837,7 +838,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/DuplicateOptions--><div>" +
           "<select><option value=\"a\">A</option><option value=\"b\" selected>B one</option><option value=\"b\">B two</option></select>" +
           "<select><option selected> \ta\n<script>0</script>  b\r </option><option>a b</option></select>" +
@@ -867,7 +869,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/LeftOut--><div><textarea>only text</textarea><br></div><!--]/LeftOut-->"
       )
     }))
@@ -900,7 +903,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/ValueReads--><div><button></button><select><option value=\"a\" selected>A</option></select><input value=\"third\"></div><!--]/ValueReads-->"
       )
     }))
@@ -929,7 +933,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         )
       )
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toBe(
+      Assert.strictEquals(
+        rendered.html,
         "<!--[/AfterRelease--><div><input value=\"closed\"></div><!--]/AfterRelease-->"
       )
     }))
@@ -969,16 +974,16 @@ describe("HtmlServer", { concurrent: false }, () => {
         const root = yield* (hydrate
           ? HtmlHydrate.hydrateEffect(Page, {}, app, rendered.state)
           : BrowserHost.mountEffect(Page, {}, app))
-        if (hydrate) expect(app.firstElementChild).toBe(before)
+        if (hydrate) Assert.strictEquals(app.firstElementChild, before)
         for (let step = 1; step < steps.length; step++) {
           root.send(step)
           yield* tick
           const { html, svg } = steps[step]!
           const children = app.firstElementChild!.children
-          expect(children[0]!.getAttribute("data-x")).toBe(html)
-          expect(children[1]!.getAttribute("data-x")).toBe(html)
-          expect(children[2]!.getAttribute("viewBox")).toBe("0 0 10 10")
-          expect(children[2]!.getAttribute("viewbox")).toBe(svg)
+          Assert.strictEquals(children[0]!.getAttribute("data-x"), html)
+          Assert.strictEquals(children[1]!.getAttribute("data-x"), html)
+          Assert.strictEquals(children[2]!.getAttribute("viewBox"), "0 0 10 10")
+          Assert.strictEquals(children[2]!.getAttribute("viewbox"), svg)
         }
       }
     }).pipe(Effect.scoped))
@@ -1006,9 +1011,9 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.text("root")
       })
       const result = yield* HtmlServer.renderToHtml(Root, {})
-      assert.include(result.html, "root")
-      assert.strictEqual(sampled, 1)
-      assert.strictEqual(built, 0)
+      Assert.includes(result.html, "root")
+      Assert.strictEquals(sampled, 1)
+      Assert.strictEquals(built, 0)
       const Broken = Component.define({
         name: "BrokenRoot",
         model: Schema.Number,
@@ -1022,7 +1027,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.text("unreachable")
       })
       const error = yield* Effect.exit(HtmlServer.renderToHtml(Broken, {}))
-      assert.isTrue(Exit.isFailure(error))
+      Assert.isExitFailure(error)
     }))
 
   it.effect("checks only the first Router subscription on the server", () => {
@@ -1046,7 +1051,7 @@ describe("HtmlServer", { concurrent: false }, () => {
     })
     return Effect.gen(function*() {
       yield* HtmlServer.renderToHtml(Root, {})
-      assert.deepStrictEqual(problems, [])
+      Assert.equals(problems, [])
     }).pipe(
       Effect.provide(Router.static({ routes: AppRoute, url: "/" })),
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
@@ -1060,14 +1065,14 @@ describe("HtmlServer", { concurrent: false }, () => {
       const route = yield* Router.currentRoute(AppRoute)
       yield* router.navigate("/")
       const stale = yield* HtmlServer.renderToHtml(App, { route })
-      assert.include(stale.html, "Person 1")
-      assert.strictEqual(problems.length, 1)
-      assert.strictEqual(problems[0]._tag, "RouteMismatch")
+      Assert.includes(stale.html, "Person 1")
+      Assert.strictEquals(problems.length, 1)
+      Assert.strictEquals(problems[0]._tag, "RouteMismatch")
       problems.length = 0
       yield* HtmlServer.renderToHtml(App, {
         route: yield* Router.currentRoute(AppRoute)
       })
-      assert.deepStrictEqual(problems, [])
+      Assert.equals(problems, [])
     }).pipe(
       Effect.provide([
         People.layer,
@@ -1086,38 +1091,32 @@ describe("HtmlServer", { concurrent: false }, () => {
       ).pipe(
         Effect.provide([People.layer, router])
       )
-      expect(rendered.html).toContain("<p id=\"bio\">Bio of person 1</p>")
-      expect(rendered.html).toContain("<!--[/App/Person[/people/1]-->")
-      expect(rendered.state["~query"]).toEqual({
+      Assert.includes(rendered.html, "<p id=\"bio\">Bio of person 1</p>")
+      Assert.includes(rendered.html, "<!--[/App/Person[/people/1]-->")
+      Assert.equals(rendered.state["~query"], {
         GetBio: [["{\"id\":1}", 0, "Bio of person 1", 0]]
       })
-      expect("~pending" in rendered.state).toBe(false)
-      expect(rendered.head).toBe(
+      Assert.strictEquals("~pending" in rendered.state, false)
+      Assert.strictEquals(
+        rendered.head,
         "<title data-eui>Person 1 · App</title>" +
           "<meta name=\"description\" content=\"About person 1\" data-eui>" +
           "<script type=\"application/ld+json\" data-eui>{\"@type\":\"Person\",\"identifier\":1}</script>"
       )
-      expect(rendered.htmlAttributes).toBe(
-        "lang=\"en\" class=\"routed\" data-eui=\"lang class\""
-      )
+      Assert.strictEquals(rendered.htmlAttributes, "lang=\"en\" class=\"routed\" data-eui=\"lang class\"")
 
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide([People.layer, router])
         )
-        expect(result.adopted).toEqual(["/App", "/App/Person[/people/1]"])
-        expect(result.misses).toEqual([])
+        Assert.equals(result.adopted, ["/App", "/App/Person[/people/1]"])
+        Assert.equals(result.misses, [])
         // The bio is hydrated, so the client doesn't fetch it. The hydrated result is on Mounted, and the
         // watch's first value equals it, so it isn't written again.
-        expect(result.root.fetches()).toEqual([])
-        expect(result.log.filter((entry) => entry._tag === "QueryChanged"))
-          .toEqual([])
-        expect(
-          result.log.some((entry) => entry._tag === "Update" && entry.path === "/App/Person[/people/1]")
-        ).toBe(
-          false
-        )
-        expect(result.document.title).toBe("Person 1 · App")
+        Assert.equals(result.root.fetches(), [])
+        Assert.equals(result.log.filter((entry) => entry._tag === "QueryChanged"), [])
+        Assert.isFalse(result.log.some((entry) => entry._tag === "Update" && entry.path === "/App/Person[/people/1]"))
+        Assert.strictEquals(result.document.title, "Person 1 · App")
       }))
     }).pipe(Effect.scoped))
 
@@ -1125,12 +1124,12 @@ describe("HtmlServer", { concurrent: false }, () => {
     Effect.gen(function*() {
       const props = { state: "modal", acceptEscape: false } as const
       const modal = yield* HtmlServer.renderToHtml(Confirm, props)
-      expect(modal.html).toContain("<dialog aria-label=\"Delete note?\">")
+      Assert.includes(modal.html, "<dialog aria-label=\"Delete note?\">")
       const open = yield* HtmlServer.renderToHtml(Confirm, {
         ...props,
         state: "open"
       })
-      expect(open.html).toContain("<dialog aria-label=\"Delete note?\" open>")
+      Assert.includes(open.html, "<dialog aria-label=\"Delete note?\" open>")
 
       const showModal = vi.spyOn(
         window.HTMLDialogElement.prototype,
@@ -1142,9 +1141,9 @@ describe("HtmlServer", { concurrent: false }, () => {
       yield* HtmlHydrate.hydrateEffect(Confirm, props, app, modal.state)
       yield* tick
       // The server's dialog is adopted and shown as a modal once it's live.
-      expect(app.querySelector("dialog")).toBe(dialog)
-      expect(showModal.mock.contexts).toEqual([dialog])
-      expect(dialog.open).toBe(true)
+      Assert.strictEquals(app.querySelector("dialog"), dialog)
+      Assert.equals(showModal.mock.contexts, [dialog])
+      Assert.strictEquals(dialog.open, true)
     }).pipe(Effect.scoped))
 
   it.effect("a hydrated open dialog's close belongs to that showing, not to a modal shown since", () =>
@@ -1159,7 +1158,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         app,
         rendered.state
       )
-      expect(app.querySelector("dialog")).toBe(dialog)
+      Assert.strictEquals(app.querySelector("dialog"), dialog)
       // Browsers report a close a task later; happy-dom reports it at once.
       const pending: Array<() => void> = []
       const close = vi.spyOn(dialog, "close").mockImplementation(() => {
@@ -1171,29 +1170,27 @@ describe("HtmlServer", { concurrent: false }, () => {
       dialog.close()
       root.send(ConfirmMessage.Mode({ state: "modal" }))
       yield* Effect.promise(() => Promise.resolve())
-      expect(dialog.open).toBe(true)
+      Assert.strictEquals(dialog.open, true)
       pending.shift()!()
-      expect(root.model()!.log).toEqual([])
+      Assert.equals(root.model()!.log, [])
       // The modal's own close still reaches the app.
       dialog.close()
       pending.shift()!()
-      expect(root.model()!.log).toEqual(["closed"])
+      Assert.equals(root.model()!.log, ["closed"])
     }).pipe(Effect.scoped))
 
   it.effect("renders a popover closed with its mode, and hydration shows it", () =>
     Effect.gen(function*() {
       const props = { mode: "manual", open: true, follow: false } as const
       const rendered = yield* HtmlServer.renderToHtml(Menu, props)
-      expect(rendered.html).toContain(
-        "<div aria-label=\"Menu\" role=\"menu\" popover=\"manual\">"
-      )
+      Assert.includes(rendered.html, "<div aria-label=\"Menu\" role=\"menu\" popover=\"manual\">")
       const stub = yield* popoverStub
       const app = yield* container(rendered.html)
       const menu = app.querySelector("[aria-label=Menu]")!
       yield* HtmlHydrate.hydrateEffect(Menu, props, app, rendered.state)
       yield* tick
-      expect(app.querySelector("[aria-label=Menu]")).toBe(menu)
-      expect(stub.calls).toEqual(["showPopover Menu"])
+      Assert.strictEquals(app.querySelector("[aria-label=Menu]"), menu)
+      Assert.equals(stub.calls, ["showPopover Menu"])
     }).pipe(Effect.scoped))
 
   it.effect("hydrates what missed the budget: a fetch in flight and a deferred Layer", () =>
@@ -1205,24 +1202,23 @@ describe("HtmlServer", { concurrent: false }, () => {
       }).pipe(
         Effect.provide([slowPeople, person.router])
       )
-      expect(missed.html).toContain("<p id=\"bio\">Loading</p>")
+      Assert.includes(missed.html, "<p id=\"bio\">Loading</p>")
       // The fetch in flight at the budget was interrupted and isn't shipped: the client fetches it.
-      expect(missed.misses).toEqual([{ query: "GetBio", logKey: "{\"id\":2}" }])
-      expect(missed.state["~query"]).toEqual({})
-      expect(
+      Assert.equals(missed.misses, [{ query: "GetBio", logKey: "{\"id\":2}" }])
+      Assert.equals(missed.state["~query"], {})
+      Assert.equals(
         missed.root.fetches().map((
           fetch
-        ) => [fetch.query, fetch.trigger, fetch.inWindow])
-      ).toEqual([
-        ["GetBio", "watch", false]
-      ])
+        ) => [fetch.query, fetch.trigger, fetch.inWindow]),
+        [
+          ["GetBio", "watch", false]
+        ]
+      )
       yield* TestClock.adjust("300 millis")
       yield* TestHost.settle
-      expect(missed.container.querySelector("#bio")!.textContent).toBe(
-        "Bio of person 2"
-      )
+      Assert.strictEquals(missed.container.querySelector("#bio")!.textContent, "Bio of person 2")
       // From the server's markup through hydration to the fetch the client made.
-      expect(missed.root.frames()).toEqual(["Loading", "Bio of person 2"])
+      Assert.equals(missed.root.frames(), ["Loading", "Bio of person 2"])
 
       const slow = yield* routed("/slow")
       const deferred = yield* ssr(App, slow.props, { budget: "50 millis" })
@@ -1230,14 +1226,14 @@ describe("HtmlServer", { concurrent: false }, () => {
           Effect.provide([People.layer, slow.router])
         )
       // A Layer that missed the budget ships its status with the Model, and the client adopts both.
-      expect(deferred.state["~deferred"]).toEqual([])
-      expect(deferred.state["~status"]).toEqual({
+      Assert.equals(deferred.state["~deferred"], [])
+      Assert.equals(deferred.state["~status"], {
         "/App/Slow[/slow]": "Pending"
       })
-      expect(deferred.state["/App/Slow[/slow]"]).toBeDefined()
+      Assert.defined(deferred.state["/App/Slow[/slow]"])
       yield* TestClock.adjust("1 second")
       yield* TestHost.settle
-      expect(deferred.container.querySelector("h1")!.textContent).toBe("Slow")
+      Assert.strictEquals(deferred.container.querySelector("h1")!.textContent, "Slow")
     })))
 
   it.effect("starts no fetch with a budget of 0, and the client fetches what missed it", () =>
@@ -1246,14 +1242,11 @@ describe("HtmlServer", { concurrent: false }, () => {
       const result = yield* ssr(App, props, { budget: 0 }).pipe(
         Effect.provide([People.layer, router])
       )
-      expect(result.html).toContain("<p id=\"bio\">Loading</p>")
-      expect(result.serverLog.filter((entry) => entry._tag === "FetchStarted"))
-        .toEqual([])
-      expect(result.misses).toEqual([{ query: "GetBio", logKey: "{\"id\":1}" }])
+      Assert.includes(result.html, "<p id=\"bio\">Loading</p>")
+      Assert.equals(result.serverLog.filter((entry) => entry._tag === "FetchStarted"), [])
+      Assert.equals(result.misses, [{ query: "GetBio", logKey: "{\"id\":1}" }])
       yield* TestHost.settle
-      expect(result.container.querySelector("#bio")!.textContent).toBe(
-        "Bio of person 1"
-      )
+      Assert.strictEquals(result.container.querySelector("#bio")!.textContent, "Bio of person 1")
     })))
 
   it.effect("keeps a server: false query off the server render, and the client fetches it once", () =>
@@ -1304,12 +1297,12 @@ describe("HtmlServer", { concurrent: false }, () => {
           ).pipe(Layer.provideMerge(GetPresence.toLayer(() => Effect.sync(() => ++joins + " present"))))
         ])
       )
-      assert.include(result.html, "<p>Roadmap · Initial · Initial</p>")
-      assert.deepStrictEqual(Object.keys(result.state["~query"]!), ["GetTitle"])
-      assert.deepStrictEqual(result.misses, [])
+      Assert.includes(result.html, "<p>Roadmap · Initial · Initial</p>")
+      Assert.equals(Object.keys(result.state["~query"]!), ["GetTitle"])
+      Assert.equals(result.misses, [])
       yield* TestHost.settle
-      assert.strictEqual(result.container.querySelector("p")!.textContent, "Roadmap · 1 present · seen 1 present")
-      assert.strictEqual(joins, 1)
+      Assert.strictEquals(result.container.querySelector("p")!.textContent, "Roadmap · 1 present · seen 1 present")
+      Assert.strictEquals(joins, 1)
     })))
 
   it.effect("runs no Command on the server, applies events, and defers failures and opted-out Layers", () =>
@@ -1418,19 +1411,17 @@ describe("HtmlServer", { concurrent: false }, () => {
           (problem) => problems.push(problem)
         )
       )
-      expect(result.html).toContain("<p>ready</p>")
-      expect(result.html).toContain("<span>loaded</span>")
-      expect(result.html).toContain(
-        "<!--[/Parent/Broken[b]--><p>broken</p><!--]/Parent/Broken[b]-->"
-      )
-      expect(result.state["~deferred"]).toEqual([
+      Assert.includes(result.html, "<p>ready</p>")
+      Assert.includes(result.html, "<span>loaded</span>")
+      Assert.includes(result.html, "<!--[/Parent/Broken[b]--><p>broken</p><!--]/Parent/Broken[b]-->")
+      Assert.equals(result.state["~deferred"], [
         "/Parent/Broken[b]",
         "/Parent/Live[c]"
       ])
       expect(result.failures).toEqual([
         expect.objectContaining({ path: "/Parent/Broken[b]", in: "view" })
       ])
-      expect(builds).toBe(0)
+      Assert.strictEquals(builds, 0)
       // Only update's Command is logged and reported. Its interrupt is ignored, and init's was dropped silently.
       const dropped = log.entries().filter((entry) => entry._tag === "CommandDropped")
       expect(dropped).toEqual([
@@ -1493,23 +1484,21 @@ describe("HtmlServer", { concurrent: false }, () => {
           (problem) => problems.push(problem)
         )
       )
-      expect(rendered.html).toContain("<p>2</p>")
-      expect(problems.map((problem) => problem._tag)).toEqual([
+      Assert.includes(rendered.html, "<p>2</p>")
+      Assert.equals(problems.map((problem) => problem._tag), [
         "ServerCommandIssued",
         "ServerCommandIssued"
       ])
 
       yield* hosted(Effect.gen(function*() {
         const error = yield* Effect.flip(ssr(Parent, {}))
-        expect(
-          error.problems.filter((problem) => problem.startsWith("ServerCommandIssued:"))
-        ).toHaveLength(2)
+        Assert.strictEquals((error.problems.filter((problem) => problem.startsWith("ServerCommandIssued:"))).length, 2)
         yield* TestHost.expectProblem("ServerCommandIssued")
       }))
       // init's Command on its own is no problem.
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(Page, {})
-        expect(result.commands).toEqual([{
+        Assert.equals(result.commands, [{
           path: "/Page",
           name: "Log",
           index: 0
@@ -1562,18 +1551,19 @@ describe("HtmlServer", { concurrent: false }, () => {
         Effect.provideService(MessageLog.MessageLog, log),
         Effect.provideService(Query.Problems, (problem) => problems.push(problem))
       )
-      expect(started).toEqual([])
+      Assert.equals(started, [])
       expect(problems).toEqual([
         expect.objectContaining({ _tag: "ServerCommandIssued", command: "Load" })
       ])
-      expect(
-        log.entries().flatMap((entry) => entry._tag === "CommandDropped" ? [entry.name] : [])
-      ).toEqual(["Track", "Load"])
+      Assert.equals(log.entries().flatMap((entry) => entry._tag === "CommandDropped" ? [entry.name] : []), [
+        "Track",
+        "Load"
+      ])
 
       yield* hosted(Effect.gen(function*() {
         yield* TestHost.mount(Parent, {})
         yield* TestHost.settle
-        expect(started).toEqual(["order-2"])
+        Assert.equals(started, ["order-2"])
       }))
     }))
 
@@ -1609,7 +1599,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Panel, {}))
       yield* TestClock.adjust("50 millis")
       const rendered = yield* Fiber.join(fiber)
-      expect(rendered.state["~deferred"]).toEqual([])
+      Assert.equals(rendered.state["~deferred"], [])
       const app = yield* container(rendered.html)
       const button = app.querySelector("button")!
       const log = MessageLog.makeMemory({ size: 1000 })
@@ -1623,14 +1613,14 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
       button.click()
       yield* tick
-      expect(button.textContent).toBe("0 server")
+      Assert.strictEquals(button.textContent, "0 server")
       // The log says what is on screen while it waits: the server's Model, and no Model of its own.
-      expect(log.entries().map((entry) => entry._tag)).toEqual([
+      Assert.equals(log.entries().map((entry) => entry._tag), [
         "SessionStarted",
         "Waiting",
         "LayerPending"
       ])
-      expect((log.entries()[1] as MessageLog.Waiting).model).toEqual({
+      Assert.equals((log.entries()[1] as MessageLog.Waiting).model, {
         mounted: false,
         clicks: 0
       })
@@ -1638,16 +1628,16 @@ describe("HtmlServer", { concurrent: false }, () => {
       yield* TestClock.adjust("50 millis")
       yield* root.adopted
       yield* tick
-      expect(log.entries().slice(3, 5).map((entry) => entry._tag)).toEqual([
+      Assert.equals(log.entries().slice(3, 5).map((entry) => entry._tag), [
         "LayerReady",
         "Mounted"
       ])
-      expect(app.querySelector("button")).toBe(button)
-      expect(button.textContent).toBe("0 mounted")
+      Assert.strictEquals(app.querySelector("button"), button)
+      Assert.strictEquals(button.textContent, "0 mounted")
       button.click()
       yield* tick
-      expect(button.textContent).toBe("1 mounted")
-      expect(app.innerHTML).not.toContain("<!--")
+      Assert.strictEquals(button.textContent, "1 mounted")
+      Assert.notIncludes(app.innerHTML, "<!--")
     }).pipe(Effect.scoped))
 
   describe("keeps what the user changed before adoption", () => {
@@ -1735,25 +1725,25 @@ describe("HtmlServer", { concurrent: false }, () => {
         note.value = ""
         note.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
-        expect(name.value).toBe("edited")
-        expect(agree.checked).toBe(true)
-        expect(seen).toEqual([])
+        Assert.strictEquals(name.value, "edited")
+        Assert.strictEquals(agree.checked, true)
+        Assert.equals(seen, [])
 
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(field(app, "Name")).toBe(name)
-        expect(name.value).toBe("edited")
-        expect(agree.checked).toBe(true)
-        expect(field<HTMLInputElement>(app, "Other").value).toBe("server")
-        expect(note.value).toBe("server")
+        Assert.strictEquals(field(app, "Name"), name)
+        Assert.strictEquals(name.value, "edited")
+        Assert.strictEquals(agree.checked, true)
+        Assert.strictEquals(field<HTMLInputElement>(app, "Other").value, "server")
+        Assert.strictEquals(note.value, "server")
         expect(root.model()).toMatchObject({
           name: "edited",
           other: "server",
           note: "server",
           agree: true
         })
-        expect(seen).toEqual([
+        Assert.equals(seen, [
           "Input name=edited",
           "Change name=edited",
           "Input note=",
@@ -1786,12 +1776,12 @@ describe("HtmlServer", { concurrent: false }, () => {
         name.value = "edited"
         name.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
-        expect(name.value).toBe("edited")
+        Assert.strictEquals(name.value, "edited")
 
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(name.value).toBe("server")
+        Assert.strictEquals(name.value, "server")
       }).pipe(Effect.scoped))
 
     it.effect("keeps an edit across re-renders while the instance waits for its Layer", () =>
@@ -1823,22 +1813,22 @@ describe("HtmlServer", { concurrent: false }, () => {
 
         root.setProps({ label: "Full name", preset: "a" })
         yield* tick
-        expect(name.getAttribute("aria-label")).toBe("Full name")
-        expect(name.value).toBe("edited")
+        Assert.strictEquals(name.getAttribute("aria-label"), "Full name")
+        Assert.strictEquals(name.value, "edited")
 
         // Returning to the old bound value must count as an edit against the new baseline.
         root.setProps({ label: "Full name", preset: "b" })
         yield* tick
-        expect(name.value).toBe("b")
+        Assert.strictEquals(name.value, "b")
         name.value = "a"
         name.dispatchEvent(new Event("input", { bubbles: true }))
         yield* tick
-        expect(name.value).toBe("a")
+        Assert.strictEquals(name.value, "a")
 
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(seen).toEqual(["a"])
+        Assert.equals(seen, ["a"])
       }).pipe(Effect.scoped))
 
     it.effect("reports a lazy child's edit once, after its handlers attach, while its parent waits for a Layer", () =>
@@ -1889,15 +1879,15 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* tick
         release()
         yield* tick
-        expect(field(app, "Child")).toBe(child)
-        expect(child.value).toBe("edited")
+        Assert.strictEquals(field(app, "Child"), child)
+        Assert.strictEquals(child.value, "edited")
 
         yield* TestClock.adjust("50 millis")
         yield* root.adopted
         yield* tick
-        expect(child.value).toBe("edited")
-        expect(seen).toEqual(["edited"])
-        expect(reported).toBe(1)
+        Assert.strictEquals(child.value, "edited")
+        Assert.equals(seen, ["edited"])
+        Assert.strictEquals(reported, 1)
       }).pipe(Effect.scoped))
 
     it.effect("reports edits made before the client mounts: a checkbox and a focused field", () =>
@@ -1920,11 +1910,11 @@ describe("HtmlServer", { concurrent: false }, () => {
         )
         yield* root.adopted
         yield* tick
-        expect(agree.checked).toBe(true)
-        expect(name.value).toBe("typed")
+        Assert.strictEquals(agree.checked, true)
+        Assert.strictEquals(name.value, "typed")
         expect(root.model()).toMatchObject({ name: "typed", agree: true })
         // The browser still fires the focused field's `change` when it loses focus.
-        expect(seen).toEqual(["Input name=typed", "Change agree=true"])
+        Assert.equals(seen, ["Input name=typed", "Change agree=true"])
       }).pipe(Effect.scoped))
 
     // The client Model picks what the server's HTML didn't, so the adoption writes reach the edited group.
@@ -1982,7 +1972,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           const app = yield* container(rendered.html)
           const radios = ["a", "b", "c"].map((label) => field<HTMLInputElement>(app, label))
           const pick = field<HTMLSelectElement>(app, "Pick")
-          expect(pick.value).toBe("b")
+          Assert.strictEquals(pick.value, "b")
           if (picked) radios[1].checked = true
           const expected = picked ? [false, true, false] : [false, false, true]
 
@@ -1990,16 +1980,16 @@ describe("HtmlServer", { concurrent: false }, () => {
             ...rendered.state,
             "/Choice": { choice: "c", pick: "c" }
           })
-          expect(radios.map((radio) => radio.checked)).toEqual(expected)
+          Assert.equals(radios.map((radio) => radio.checked), expected)
           yield* root.adopted
           yield* tick
-          expect(radios.map((radio) => radio.checked)).toEqual(expected)
-          expect(pick.value).toBe("c")
+          Assert.equals(radios.map((radio) => radio.checked), expected)
+          Assert.strictEquals(pick.value, "c")
           expect(root.model()).toMatchObject({
             choice: picked ? "b" : "c",
             pick: "c"
           })
-          expect(seen).toEqual(picked ? ["Change choice=b"] : [])
+          Assert.equals(seen, picked ? ["Change choice=b"] : [])
         }).pipe(Effect.scoped))
     }
   })
@@ -2033,7 +2023,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         }
       )
       const rendered = yield* HtmlServer.renderToHtml(Panel, {})
-      expect(rendered.html).toContain("<p>server:</p>")
+      Assert.includes(rendered.html, "<p>server:</p>")
       side = "client"
       const app = yield* container(rendered.html)
       const root = yield* HtmlHydrate.hydrateEffect(
@@ -2044,7 +2034,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
       yield* root.adopted
       yield* tick
-      expect(app.querySelector("p")!.textContent).toBe("server:server")
+      Assert.strictEquals(app.querySelector("p")!.textContent, "server:server")
     }).pipe(Effect.scoped))
 
   it.effect("a component that provides Query.layer() server-renders its query from the request cache", () =>
@@ -2077,7 +2067,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         layer: () => Layer.mergeAll(Query.layer(), Get.layer)
       })
       const rendered = yield* HtmlServer.renderToHtml(Scoped, { person: "a" })
-      expect(rendered.html).toContain("<p>loaded</p>")
+      Assert.includes(rendered.html, "<p>loaded</p>")
     }))
 
   it.effect("rebuilds nothing outside the instance whose nodes don't match", () =>
@@ -2112,17 +2102,17 @@ describe("HtmlServer", { concurrent: false }, () => {
       const second = app.querySelectorAll("li")[1]
       yield* HtmlHydrate.hydrateEffect(List, {}, app, rendered.state)
       const [a, b] = app.querySelectorAll("li")
-      expect(a.textContent).toBe("A")
-      expect(b).toBe(second)
-      expect(app.querySelector("ul")!.childNodes.length).toBe(2)
+      Assert.strictEquals(a.textContent, "A")
+      Assert.strictEquals(b, second)
+      Assert.strictEquals(app.querySelector("ul")!.childNodes.length, 2)
     }).pipe(Effect.scoped))
 
   it.effect("a mismatch after a row's own nodes keeps the rows beside it, and starts nothing twice", () =>
     Effect.gen(function*() {
       const { app, server, startedOnce } = yield* hydrateRows((html) => html.replace("</ul>", "<hr>$&"))
       const items = [...app.querySelectorAll("li")]
-      assert.strictEqual(items[0], server.items[0])
-      assert.strictEqual(items[1], server.items[1])
+      Assert.strictEquals(items[0], server.items[0])
+      Assert.strictEquals(items[1], server.items[1])
       yield* startedOnce
     }).pipe(Effect.scoped))
 
@@ -2253,7 +2243,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         yield* TestClock.adjust("50 millis")
         const rendered = yield* Fiber.join(fiber)
         const html = tamper(rendered.html)
-        assert.include(html, "<hr>")
+        Assert.includes(html, "<hr>")
         const app = yield* container(html)
         const server: Array<Node> = [...app.querySelectorAll("*")]
         const root = yield* HtmlHydrate.hydrateEffect(
@@ -2273,26 +2263,26 @@ describe("HtmlServer", { concurrent: false }, () => {
         root.send(Message.Look())
         yield* tick
         const nodes = [...(app.querySelector("main") ?? app).childNodes]
-        assert.deepStrictEqual(
+        Assert.equals(
           nodes.map((node) => node.textContent),
           [...order]
         )
         // Hydration keeps the nodes that match.
-        assert.deepStrictEqual(
+        Assert.equals(
           nodes.filter((node) => !server.includes(node)).map((node) => node.textContent),
           tamper === partly ? ["go"] : ["first", "go", "tail"]
         )
         const go = nodes[order.indexOf("go")]
-        assert.deepStrictEqual(mounted, [go])
-        assert.deepStrictEqual(looked, [Option.some(go)])
+        Assert.equals(mounted, [go])
+        Assert.equals(looked, [Option.some(go)])
       }).pipe(Effect.scoped))
   }
 
   it.effect("keeps the nodes before a mismatch in the view it's in", () =>
     Effect.gen(function*() {
       const { app, server, startedOnce } = yield* hydrateRows((html) => html.replace("row C", "stale"))
-      assert.deepStrictEqual([...app.querySelectorAll("li")], server.items)
-      assert.deepStrictEqual(
+      Assert.equals([...app.querySelectorAll("li")], server.items)
+      Assert.equals(
         [...app.querySelectorAll("button")],
         server.buttons
       )
@@ -2306,8 +2296,8 @@ describe("HtmlServer", { concurrent: false }, () => {
         // A stray element between the second row and the third, where the list's view has the third.
         const { app, server, startedOnce } = yield* hydrateRows((html) => html.replace("<li><button>C", "<hr>$&"))
         const items = [...app.querySelectorAll("li")]
-        assert.strictEqual(items[0], server.items[0])
-        assert.strictEqual(items[1], server.items[1])
+        Assert.strictEquals(items[0], server.items[0])
+        Assert.strictEquals(items[1], server.items[1])
         yield* startedOnce
       }).pipe(Effect.scoped)
   )
@@ -2351,7 +2341,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toContain("<li>B</li>")
+      Assert.includes(rendered.html, "<li>B</li>")
       client = true
       const app = yield* container(rendered.html)
       const log = MessageLog.makeMemory({ size: 1000 })
@@ -2359,14 +2349,12 @@ describe("HtmlServer", { concurrent: false }, () => {
         .pipe(
           Effect.provideService(MessageLog.MessageLog, log)
         )
-      expect(app.querySelector("main")!.innerHTML).toBe("<p>failed</p>")
+      Assert.strictEquals(app.querySelector("main")!.innerHTML, "<p>failed</p>")
       const failed = log.entries().filter((entry) => entry._tag === "Failed")
       expect(failed).toEqual([
         expect.objectContaining({ path: "/Page/List[l]", in: "view" })
       ])
-      expect(
-        log.entries().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path)
-      ).toEqual([
+      Assert.equals(log.entries().filter((entry) => entry._tag === "Mounted").map((entry) => entry.path), [
         "/Page",
         "/Page/List[l]"
       ])
@@ -2428,9 +2416,9 @@ describe("HtmlServer", { concurrent: false }, () => {
       yield* TestClock.adjust("20 millis")
       yield* TestClock.adjust("10 millis")
       const rendered = yield* Fiber.join(fiber)
-      expect(rendered.html).toContain("<p>data</p>")
-      expect(rendered.state["~deferred"]).toEqual([])
-      expect(rendered.state["~query"]).toEqual({
+      Assert.includes(rendered.html, "<p>data</p>")
+      Assert.equals(rendered.state["~deferred"], [])
+      Assert.equals(rendered.state["~query"], {
         GetText: [["{}", 0, "data", 30]]
       })
     }))
@@ -2469,11 +2457,9 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
 
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toContain(
-        "<!--[/Page/Doomed[d]--><p>failed</p><!--]/Page/Doomed[d]-->"
-      )
-      expect(rendered.state["~deferred"]).toEqual(["/Page/Doomed[d]"])
-      expect(rendered.state["~query"]).toEqual({})
+      Assert.includes(rendered.html, "<!--[/Page/Doomed[d]--><p>failed</p><!--]/Page/Doomed[d]-->")
+      Assert.equals(rendered.state["~deferred"], ["/Page/Doomed[d]"])
+      Assert.equals(rendered.state["~query"], {})
     }))
 
   it.effect(
@@ -2514,10 +2500,8 @@ describe("HtmlServer", { concurrent: false }, () => {
           rendered = yield* HtmlServer.renderToHtml(Page, {})
         }
         if (!rendered.html.includes("leaf")) {
-          expect(rendered.html).toContain(
-            "<!--[/Page/Deep[d]--><p>too deep</p><!--]/Page/Deep[d]-->"
-          )
-          expect(rendered.state["~deferred"]).toEqual(["/Page/Deep[d]"])
+          Assert.includes(rendered.html, "<!--[/Page/Deep[d]--><p>too deep</p><!--]/Page/Deep[d]-->")
+          Assert.equals(rendered.state["~deferred"], ["/Page/Deep[d]"])
         }
       }),
     60_000
@@ -2553,7 +2537,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const rendered = yield* HtmlServer.renderToHtml(Page, {})
-      expect(rendered.html).toContain("<p>inner</p>")
+      Assert.includes(rendered.html, "<p>inner</p>")
       serving = false
       const app = yield* container(rendered.html)
       const after = app.querySelector("span")
@@ -2564,9 +2548,11 @@ describe("HtmlServer", { concurrent: false }, () => {
         rendered.state
       )
       yield* root.adopted
-      expect(app.querySelector("main")!.innerHTML.replace(/<!--.*?-->/g, ""))
-        .toBe("<em>fallback</em><span>after</span>")
-      expect(app.querySelector("span")).toBe(after)
+      Assert.strictEquals(
+        app.querySelector("main")!.innerHTML.replace(/<!--.*?-->/g, ""),
+        "<em>fallback</em><span>after</span>"
+      )
+      Assert.strictEquals(app.querySelector("span"), after)
     }).pipe(Effect.scoped))
 
   /** What `Object.prototype` has under each reserved key as a render runs: setting one of them wouldn't add it. */
@@ -2690,7 +2676,7 @@ describe("HtmlServer", { concurrent: false }, () => {
           for (const key of reserved) delete (Object.prototype as any)[key]
         })))
         // A copy made from it, or its JSON, would be the same for any prototype, and for any order.
-        assert.strictEqual(Object.getPrototypeOf(state), Object.prototype)
+        Assert.strictEquals(Object.getPrototypeOf(state), Object.prototype)
         const entries: ReadonlyArray<readonly [string, unknown]> = [
           ["/Page", null],
           ["/Page/Slow[s]", null],
@@ -2706,11 +2692,11 @@ describe("HtmlServer", { concurrent: false }, () => {
           ["~reported", { "/Page/Group[g]": [true] }],
           ["~static", true]
         ]
-        assert.deepStrictEqual(
+        Assert.equals(
           Reflect.ownKeys(state),
           entries.map(([key]) => key)
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           Object.getOwnPropertyDescriptors(state),
           Object.fromEntries(
             entries.map((
@@ -2749,10 +2735,10 @@ describe("HtmlServer", { concurrent: false }, () => {
       }).pipe(Component.provide(Held))
       const fiber = yield* Effect.forkChild(HtmlServer.renderToHtml(Page, {}))
       yield* TestClock.adjust("20 millis")
-      expect([acquired, released]).toEqual([1, 0])
+      Assert.equals([acquired, released], [1, 0])
       yield* Fiber.interrupt(fiber)
       yield* TestClock.adjust("150 millis")
-      expect([acquired, released]).toEqual([1, 1])
+      Assert.equals([acquired, released], [1, 1])
     }))
 
   it.effect("writes only text inside a textarea, and hydration rebuilds just that text", () =>
@@ -2780,11 +2766,9 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Form, {})
-      expect(result.html).toBe(
-        "<!--[/Form--><div><textarea>hello</textarea><p>after</p></div><!--]/Form-->"
-      )
-      expect(result.adopted).toEqual(["/Form", "/Form/Word[a]"])
-      expect(result.container.querySelector("textarea")!.value).toBe("hello")
+      Assert.strictEquals(result.html, "<!--[/Form--><div><textarea>hello</textarea><p>after</p></div><!--]/Form-->")
+      Assert.equals(result.adopted, ["/Form", "/Form/Word[a]"])
+      Assert.strictEquals(result.container.querySelector("textarea")!.value, "hello")
     })))
 
   it.effect("judges adoption when it commits, before onMount updates replace nodes", () =>
@@ -2806,7 +2790,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
       const result = yield* ssr(Swap, {})
       yield* TestHost.settle
-      expect(result.container.textContent).toBe("mounted")
+      Assert.strictEquals(result.container.textContent, "mounted")
     })))
   it.effect("keeps marker paths through the parser's normalisation of CR, NUL and lone surrogates", () =>
     Effect.gen(function*() {
@@ -2836,12 +2820,12 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
         .replace(/\r\n?/g, "\n")
         .replaceAll("\u0000", "\ufffd")
-      expect(parsed).toBe(rendered.html)
+      Assert.strictEquals(parsed, rendered.html)
       const app = yield* container(parsed)
       const leaf = app.querySelector("p")
       yield* HtmlHydrate.hydrateEffect(Root, {}, app, rendered.state)
-      expect(app.querySelector("p")).toBe(leaf)
-      expect(app.innerHTML).toBe("<p>leaf</p>")
+      Assert.strictEquals(app.querySelector("p"), leaf)
+      Assert.strictEquals(app.innerHTML, "<p>leaf</p>")
     }).pipe(Effect.scoped))
 
   it.effect("compares the client's first fold, so a mount update while an instance waits isn't a mismatch", () =>
@@ -2875,9 +2859,9 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Titled, {})
-      expect(result.adopted).toEqual(["/Titled", "/Titled/Waiting[w]"])
+      Assert.equals(result.adopted, ["/Titled", "/Titled/Waiting[w]"])
       yield* TestHost.settle
-      expect(result.document.title).toBe("mounted")
+      Assert.strictEquals(result.document.title, "mounted")
     })))
   it.effect("adopts the server's Model when a beforeCommit mount updates a waiting instance, with a bounded log", () =>
     hosted(Effect.gen(function*() {
@@ -2896,7 +2880,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       }).pipe(Component.provide(Layer.empty))
       const result = yield* ssr(Sheet, {}, { logSize: 4 })
       // Replay starts from `Mounted`, so it must hold the live Model.
-      assert.isTrue(Story.fromLog(Sheet, result.log).model)
+      Assert.isTrue(Story.fromLog(Sheet, result.log).model)
     })))
   it.effect("compares the client's first fold, so a head that mounts while an instance waits isn't a mismatch", () =>
     hosted(Effect.gen(function*() {
@@ -2940,9 +2924,9 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Page, {})
-      expect(result.adopted).toEqual(["/Page", "/Page/Waiting[w]"])
+      Assert.equals(result.adopted, ["/Page", "/Page/Waiting[w]"])
       yield* TestHost.settle
-      expect(result.document.title).toBe("mounted")
+      Assert.strictEquals(result.document.title, "mounted")
     })))
   it.effect("compares the head the client evaluated, over the instance tree, not one rebuilt from paths", () =>
     hosted(Effect.gen(function*() {
@@ -2959,10 +2943,10 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.p("same")
       })
       const unstable = yield* Effect.flip(ssr(Unstable, {}))
-      expect(unstable.problems).toEqual([
+      Assert.equals(unstable.problems, [
         "head title: the server has \"server\", the client \"client\""
       ])
-      expect(runs).toBe(2)
+      Assert.strictEquals(runs, 2)
 
       // Siblings whose keys make one path look like the other's descendant: no template applies, and both
       // folds report the siblings' conflict rather than a head mismatch.
@@ -2998,7 +2982,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const siblings = yield* Effect.flip(ssr(Siblings, {}))
       const conflict = "HeadConflict: Head: /Siblings/Box[a] and /Siblings/Box[a]%2FBox[b] set title to different " +
         "values, so it's left unset"
-      expect(siblings.problems).toEqual([conflict, conflict])
+      Assert.equals(siblings.problems, [conflict, conflict])
       yield* TestHost.expectProblem("HeadConflict")
 
       // A template that really applies, and differs on the client, still fails.
@@ -3017,7 +3001,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.div(Box(h, { key: "a", props: { title: "Inner" } }))
       })
       const nested = yield* Effect.flip(ssr(Outer, {}))
-      expect(nested.problems).toEqual([
+      Assert.equals(nested.problems, [
         "head title: the server has \"Inner (server)\", the client \"Inner (client)\""
       ])
     })))
@@ -3074,22 +3058,22 @@ describe("HtmlServer", { concurrent: false }, () => {
       }
 
       const matching = yield* ssr(titled(() => ""), {})
-      expect(matching.adopted).toEqual([
+      Assert.equals(matching.adopted, [
         "/Parent",
         "/Parent/Child[c]",
         "/Parent/Child[c]/Grandchild[g]"
       ])
-      expect(matching.head.title).toBe("Server: Server")
+      Assert.strictEquals(matching.head.title, "Server: Server")
       yield* TestHost.settle
-      expect(matching.root.head<Head.Head>().title).toBe("Mounted: Mounted")
-      expect(matching.document.title).toBe("Mounted: Mounted")
-      expect(matching.container.textContent).toContain("Mounted")
+      Assert.strictEquals(matching.root.head<Head.Head>().title, "Mounted: Mounted")
+      Assert.strictEquals(matching.document.title, "Mounted: Mounted")
+      Assert.includes(matching.container.textContent, "Mounted")
 
       let calls = 0
       const drifting = yield* Effect.flip(
         ssr(titled(() => calls++ === 0 ? "" : "!"), {})
       )
-      expect(drifting.problems).toEqual([
+      Assert.equals(drifting.problems, [
         "head title: the server has \"Server: Server\", the client \"Server: Server!\""
       ])
     })))
@@ -3143,22 +3127,22 @@ describe("HtmlServer", { concurrent: false }, () => {
       }
 
       const matching = yield* ssr(titled(() => ""), {})
-      expect(matching.adopted).toEqual([
+      Assert.equals(matching.adopted, [
         "/Parent",
         "/Parent/Framed[c]",
         "/Parent/Framed[c]/[body]/Grandchild[g]"
       ])
-      expect(matching.head.title).toBe("Server")
+      Assert.strictEquals(matching.head.title, "Server")
       yield* TestHost.settle
-      expect(matching.root.head<Head.Head>().title).toBe("Mounted")
-      expect(matching.document.title).toBe("Mounted")
-      expect(matching.container.textContent).toBe("Mounted")
+      Assert.strictEquals(matching.root.head<Head.Head>().title, "Mounted")
+      Assert.strictEquals(matching.document.title, "Mounted")
+      Assert.strictEquals(matching.container.textContent, "Mounted")
 
       let calls = 0
       const drifting = yield* Effect.flip(
         ssr(titled(() => calls++ === 0 ? "" : "!"), {})
       )
-      expect(drifting.problems).toEqual([
+      Assert.equals(drifting.problems, [
         "head title: the server has \"Server\", the client \"Server!\""
       ])
     })))
@@ -3207,9 +3191,9 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
       const { container } = yield* ssr(Parent, {})
       yield* TestHost.settle
-      expect(container.textContent).toBe("Mounted")
+      Assert.strictEquals(container.textContent, "Mounted")
       // The parent's render holds the waiting child's view; its replay is a pair of its own.
-      expect(events).toEqual(["before:Server", "after:Server", "before:Server", "after:Mounted"])
+      Assert.equals(events, ["before:Server", "after:Server", "before:Server", "after:Mounted"])
     })))
 
   it.effect("compares the client's first fold, so removing an instance while another waits isn't a mismatch", () =>
@@ -3253,14 +3237,14 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Page, {})
-      expect(result.head.title).toBe("title")
-      expect(result.adopted).toEqual([
+      Assert.strictEquals(result.head.title, "title")
+      Assert.equals(result.adopted, [
         "/Page",
         "/Page/Titled[t]",
         "/Page/Waiting[w]"
       ])
       yield* TestHost.settle
-      expect(result.container.textContent).toBe("gonewaiting")
+      Assert.strictEquals(result.container.textContent, "gonewaiting")
     })))
 
   it.effect("an instance removed while it waits logs Waiting, then Unmounted, and nothing once its Layer would be ready", () =>
@@ -3305,7 +3289,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       yield* TestClock.adjust("50 millis")
       const rendered = yield* Fiber.join(fiber)
       const app = yield* container(rendered.html)
-      expect(app.textContent).toBe("panel a")
+      Assert.strictEquals(app.textContent, "panel a")
       const log = MessageLog.makeMemory({ size: 1000 })
       const root = yield* HtmlHydrate.hydrateEffect(
         Page,
@@ -3319,41 +3303,43 @@ describe("HtmlServer", { concurrent: false }, () => {
       // Removed while its Layer is still building, which then gets the time it would have needed.
       root.send(false)
       yield* tick
-      expect(app.textContent).toBe("gone")
+      Assert.strictEquals(app.textContent, "gone")
       yield* TestClock.adjust("50 millis")
       yield* tick
 
       const panel = log.entries().filter((
         entry
       ): entry is MessageLog.InstanceEntry => "path" in entry && entry.path === "/Page/Panel[p]")
-      expect(panel.map((entry) => entry._tag)).toEqual([
+      Assert.equals(panel.map((entry) => entry._tag), [
         "Waiting",
         "LayerPending",
         "Unmounted"
       ])
-      expect(new Set(panel.map((entry) => entry.instance)).size).toBe(1)
+      Assert.strictEquals(new Set(panel.map((entry) => entry.instance)).size, 1)
       // The only entry that says what the server's nodes showed: it crosses the Wire whole.
       const wire = MessageLog.makeEncoder().encode(panel[0]!) as Extract<
         MessageLog.Wire,
         { _tag: "Waiting" }
       >
-      expect(wire.props).toEqual({ id: "a" })
-      expect(wire.model).toEqual({ label: "panel a" })
-      expect(
+      Assert.equals(wire.props, { id: "a" })
+      Assert.equals(wire.model, { label: "panel a" })
+      Assert.equals(
         (wire.queries as { readonly text: ReadonlyArray<unknown> }).text.slice(
           0,
           3
-        )
-      ).toEqual([
-        "{}",
-        0,
-        "loaded"
-      ])
-      expect(
+        ),
+        [
+          "{}",
+          0,
+          "loaded"
+        ]
+      )
+      Assert.equals(
         Schema.decodeUnknownSync(MessageLog.Wire)(
           JSON.parse(JSON.stringify(wire))
-        )
-      ).toEqual(wire)
+        ),
+        wire
+      )
     }).pipe(Effect.scoped))
 
   it.effect("drops the placement held for a waiting instance its parent removes, and never applies it", () =>
@@ -3399,10 +3385,10 @@ describe("HtmlServer", { concurrent: false }, () => {
       // New props while it waits are held, not applied: the server's nodes stay as they are.
       root.send("b")
       yield* tick
-      expect(app.textContent).toBe("panel a")
+      Assert.strictEquals(app.textContent, "panel a")
       root.send("")
       yield* tick
-      expect(app.textContent).toBe("gone")
+      Assert.strictEquals(app.textContent, "gone")
       yield* TestClock.adjust("50 millis")
       yield* tick
       yield* root.adopted
@@ -3410,7 +3396,7 @@ describe("HtmlServer", { concurrent: false }, () => {
       const panel = log.entries().filter((
         entry
       ): entry is MessageLog.InstanceEntry => "path" in entry && entry.path === "/Page/Panel[p]")
-      expect(panel.map((entry) => entry._tag)).toEqual([
+      Assert.equals(panel.map((entry) => entry._tag), [
         "Waiting",
         "LayerPending",
         "Unmounted"
@@ -3448,15 +3434,15 @@ describe("HtmlServer", { concurrent: false }, () => {
       // client shows, so hydration agrees.
       const agrees = withTemplate((calls) => calls < 2 ? "server" : "client")
       const result = yield* ssr(agrees.Parent, {})
-      expect(agrees.calls()).toBe(2)
-      expect(result.head.title).toBe("server")
-      expect(result.document.title).toBe("server")
+      Assert.strictEquals(agrees.calls(), 2)
+      Assert.strictEquals(result.head.title, "server")
+      Assert.strictEquals(result.document.title, "server")
 
       // The client's one call differs from the server's, and the mismatch shows the client's result.
       const differs = withTemplate((calls) => calls < 1 ? "server" : "client")
       const error = yield* Effect.flip(ssr(differs.Parent, {}))
-      expect(differs.calls()).toBe(2)
-      expect(error.problems).toEqual([
+      Assert.strictEquals(differs.calls(), 2)
+      Assert.equals(error.problems, [
         "head title: the server has \"server\", the client \"client\""
       ])
     })))
@@ -3509,12 +3495,12 @@ describe("HtmlServer", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Parent, {})
-      expect(result.head.title).toBeUndefined()
-      expect(result.state["~deferred"]).toEqual([
+      Assert.isUndefined(result.head.title)
+      Assert.equals(result.state["~deferred"], [
         "/Parent/Broken[a]",
         "/Parent/Broken[b]"
       ])
-      expect(result.container.textContent).toBe("fallback afallback b")
+      Assert.strictEquals(result.container.textContent, "fallback afallback b")
     })))
 
   it.effect("calls a title template once per fold", () =>
@@ -3561,19 +3547,19 @@ describe("HtmlServer", { concurrent: false }, () => {
       const app = yield* container("")
       const mounted = yield* BrowserHost.mountEffect(Layout, {}, app)
       yield* bumpThrice(mounted)
-      expect(calls).toBe(4)
+      Assert.strictEquals(calls, 4)
 
       // Hydration: one call in the server's fold, one in the client's first, then one per update.
       calls = 0
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(Layout, {})
-        expect(calls).toBe(2)
+        Assert.strictEquals(calls, 2)
         for (let i = 0; i < 3; i++) {
           result.root.send(Message.Bump())
           yield* TestHost.settle
         }
-        expect(calls).toBe(5)
-        expect(result.document.title).toBe("leaf - App")
+        Assert.strictEquals(calls, 5)
+        Assert.strictEquals(result.document.title, "leaf - App")
       }))
     }).pipe(Effect.scoped))
 
@@ -3614,16 +3600,16 @@ describe("HtmlServer", { concurrent: false }, () => {
       const assertMatchesDeclared = (actual: Element, expected: Element) => {
         const actualNodes = [...actual.querySelector("ul")!.childNodes]
         const expectedNodes = [...expected.querySelector("ul")!.childNodes]
-        assert.strictEqual(actualNodes.length, expectedNodes.length)
+        Assert.strictEquals(actualNodes.length, expectedNodes.length)
         for (let i = 0; i < expectedNodes.length; i++) {
           const a = actualNodes[i]!
           const e = expectedNodes[i]!
-          assert.strictEqual(a.nodeType, e.nodeType)
-          assert.strictEqual(a.textContent, e.textContent)
+          Assert.strictEquals(a.nodeType, e.nodeType)
+          Assert.strictEquals(a.textContent, e.textContent)
           if (e.nodeType === 1) {
-            assert.strictEqual((a as Element).tagName, (e as Element).tagName)
+            Assert.strictEquals((a as Element).tagName, (e as Element).tagName)
             for (const attr of (e as Element).attributes) {
-              assert.strictEqual(
+              Assert.strictEquals(
                 (a as Element).getAttribute(attr.name),
                 attr.value
               )
@@ -3657,7 +3643,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         const List = makeList(order)
         client = false
         const rendered = yield* HtmlServer.renderToHtml(List, {})
-        assert.notInclude(rendered.html, "<!--[/List/Item[")
+        Assert.notIncludes(rendered.html, "<!--[/List/Item[")
         const fresh = yield* container("")
         client = true
         yield* BrowserHost.mountEffect(List, {}, fresh, {})
@@ -3671,17 +3657,17 @@ describe("HtmlServer", { concurrent: false }, () => {
         )
         yield* root.adopted
         yield* tick
-        if (exact) assert.strictEqual(app.innerHTML, fresh.innerHTML)
+        if (exact) Assert.strictEquals(app.innerHTML, fresh.innerHTML)
         else assertMatchesDeclared(app, fresh)
         const hydratedItems = [...app.querySelectorAll("li")]
         if (identity === "neighbors") {
-          assert.strictEqual(hydratedItems[0], serverItems[0])
-          assert.strictEqual(hydratedItems[1], serverItems[2])
+          Assert.strictEquals(hydratedItems[0], serverItems[0])
+          Assert.strictEquals(hydratedItems[1], serverItems[2])
         } else if (identity === "rebuilt") {
-          for (const item of hydratedItems) assert.notInclude(serverItems, item)
+          for (const item of hydratedItems) Assert.notContains(serverItems, item)
         } else {
-          assert.strictEqual(hydratedItems[0], serverItems[0])
-          assert.strictEqual(hydratedItems[1], serverItems[1])
+          Assert.strictEquals(hydratedItems[0], serverItems[0])
+          Assert.strictEquals(hydratedItems[1], serverItems[1])
         }
       }
     }).pipe(Effect.scoped))
@@ -3732,8 +3718,8 @@ describe("HtmlServer", { concurrent: false }, () => {
       )
       yield* root.adopted
       yield* tick
-      assert.deepStrictEqual([...app.querySelectorAll("li")], serverItems)
-      assert.notInclude(app.innerHTML, "<!--")
+      Assert.equals([...app.querySelectorAll("li")], serverItems)
+      Assert.notIncludes(app.innerHTML, "<!--")
     }).pipe(Effect.scoped))
 
   it.effect("ssr() includes the rebuilt node's tag when a marker-free child mismatches", () =>
@@ -3758,7 +3744,7 @@ describe("HtmlServer", { concurrent: false }, () => {
         view: (h) => h.ul(Item(h, { key: "a", props: {} }))
       })
       const error = yield* Effect.flip(ssr(List, {}))
-      assert.include(
+      Assert.includes(
         String(error),
         "/List: the client rebuilt the server's nodes instead of adopting them, starting at <li>"
       )
@@ -3801,7 +3787,8 @@ describe("HtmlServer", { concurrent: false }, () => {
       })
 
       const withOption = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "n0\"n<c&e" })
-      expect(withOption.head).toBe(
+      Assert.strictEquals(
+        withOption.head,
         "<link rel=\"stylesheet\" href=\"/app.css\" data-eui>" +
           "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.appear{opacity:0}</style>" +
           "<style nonce=\"n0&quot;n&lt;c&amp;e\" data-eui>.r{content:'<\\/STYLE>'}\n</style>" +
@@ -3811,22 +3798,22 @@ describe("HtmlServer", { concurrent: false }, () => {
       const withRef = yield* HtmlServer.renderToHtml(Page, {}).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
-      expect(withRef.head).toContain("<style nonce=\"ref-nonce\" data-eui>")
-      expect(withOption.nonce).toBe("n0\"n<c&e")
-      expect(withRef.nonce).toBe("ref-nonce")
+      Assert.includes(withRef.head, "<style nonce=\"ref-nonce\" data-eui>")
+      Assert.strictEquals(withOption.nonce, "n0\"n<c&e")
+      Assert.strictEquals(withRef.nonce, "ref-nonce")
       const optionWins = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "opt-nonce" }).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
-      expect(optionWins.head).toContain("<style nonce=\"opt-nonce\" data-eui>")
-      expect(optionWins.nonce).toBe("opt-nonce")
+      Assert.includes(optionWins.head, "<style nonce=\"opt-nonce\" data-eui>")
+      Assert.strictEquals(optionWins.nonce, "opt-nonce")
       const omitted = yield* HtmlServer.renderToHtml(Page, {})
-      expect(omitted.head).not.toContain("nonce")
-      expect(omitted.nonce).toBeUndefined()
+      Assert.notIncludes(omitted.head, "nonce")
+      Assert.isUndefined(omitted.nonce)
       const suppressed = yield* HtmlServer.renderToHtml(Page, {}, { nonce: "" }).pipe(
         Effect.provideService(HtmlServer.Nonce, "ref-nonce")
       )
-      expect(suppressed.head).not.toContain("nonce")
-      expect(suppressed.nonce).toBeUndefined()
+      Assert.notIncludes(suppressed.head, "nonce")
+      Assert.isUndefined(suppressed.nonce)
     }))
 
   it.effect("ssr() fails when the root crashes on both sides", () =>
@@ -3912,8 +3899,8 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           )
       })
       const result = yield* ssr(Page, {})
-      expect(result.html).toContain("<p>Item 1</p>")
-      expect(result.html).toContain("<p>failed</p>")
+      Assert.includes(result.html, "<p>Item 1</p>")
+      Assert.includes(result.html, "<p>failed</p>")
       expect(result.state["~query"]).toEqual({
         GetItem: expect.arrayContaining([["{\"id\":1}", 0, "Item 1", 0], [
           "{\"id\":404}",
@@ -3922,14 +3909,13 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           0
         ]])
       })
-      expect((result.state["~query"] as any).GetItem).toHaveLength(2)
+      Assert.strictEquals((result.state["~query"] as any).GetItem.length, 2)
       // The client adopts both entries without fetching, and each instance's hydrated results are on its Mounted.
-      expect(calls).toEqual([1, 404])
-      expect(result.root.fetches()).toEqual([])
-      expect(result.log.filter((entry) => entry._tag === "QueryChanged"))
-        .toEqual([])
-      expect(result.log.some((entry) => entry._tag === "Update")).toBe(false)
-      expect(result.container.textContent).toBe("Item 1Item 1failed")
+      Assert.equals(calls, [1, 404])
+      Assert.equals(result.root.fetches(), [])
+      Assert.equals(result.log.filter((entry) => entry._tag === "QueryChanged"), [])
+      Assert.isFalse(result.log.some((entry) => entry._tag === "Update"))
+      Assert.strictEquals(result.container.textContent, "Item 1Item 1failed")
     })))
 
   it.effect("runs rounds: an onChange message that changes the args fetches the next key", () =>
@@ -3955,18 +3941,19 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         view: (h) => h.p(show(h.queries.item))
       }).pipe(Component.provide(GetItem.layer))
       const result = yield* ssr(Pager, {})
-      expect(result.html).toContain("<p>Item 3</p>")
-      expect(calls).toEqual([1, 2, 3])
-      expect(
+      Assert.includes(result.html, "<p>Item 3</p>")
+      Assert.equals(calls, [1, 2, 3])
+      Assert.equals(
         (result.state["~query"] as any).GetItem.map((
           tuple: ReadonlyArray<unknown>
-        ) => tuple[0])
-      ).toEqual([
-        "{\"id\":1}",
-        "{\"id\":2}",
-        "{\"id\":3}"
-      ])
-      expect(result.root.fetches()).toEqual([])
+        ) => tuple[0]),
+        [
+          "{\"id\":1}",
+          "{\"id\":2}",
+          "{\"id\":3}"
+        ]
+      )
+      Assert.equals(result.root.fetches(), [])
     })))
 
   it.effect("ships the k of N keys of a keyed field that settled in budget, and the client fetches the rest", () =>
@@ -4020,11 +4007,9 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           )
       }).pipe(Component.provide(GetSlowItem.layer))
       const result = yield* ssr(List, {}, { budget: "50 millis" })
-      expect(result.html).toContain(
-        "<li>Item 1</li><li>failed</li><li>loading</li>"
-      )
+      Assert.includes(result.html, "<li>Item 1</li><li>failed</li><li>loading</li>")
       // The result is the settled keys' tuples; Successes reference `~query` and Failures stay inline.
-      expect(result.state["/List"]).toEqual({
+      Assert.equals(result.state["/List"], {
         model: {},
         queries: {
           items: [["{\"id\":1}", 2], ["{\"id\":404}", 1, [
@@ -4032,19 +4017,19 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           ], null]]
         }
       })
-      expect((result.state["~query"] as any).GetSlowItem).toHaveLength(2)
-      expect(result.misses).toEqual([{
+      Assert.strictEquals((result.state["~query"] as any).GetSlowItem.length, 2)
+      Assert.equals(result.misses, [{
         query: "GetSlowItem",
         logKey: "{\"id\":3}"
       }])
       // The client adopts the two settled keys and fetches only the third.
-      expect(result.root.fetches().map((fetch) => fetch.logKey)).toEqual([
+      Assert.equals(result.root.fetches().map((fetch) => fetch.logKey), [
         "{\"id\":3}"
       ])
       yield* TestClock.adjust("300 millis")
       yield* TestHost.settle
-      expect(result.container.textContent).toBe("Item 1failedItem 3")
-      expect(calls).toEqual([1, 404, 3, 3])
+      Assert.strictEquals(result.container.textContent, "Item 1failedItem 3")
+      Assert.equals(calls, [1, 404, 3, 3])
     })))
 
   it.effect("fails ssr when an entry doesn't encode, and doesn't ship it", () =>
@@ -4121,19 +4106,17 @@ describe("HtmlServer queries", { concurrent: false }, () => {
       }).pipe(Component.provide(Refresh.layer))
       yield* hosted(Effect.gen(function*() {
         const error = yield* Effect.flip(ssr(Page, {}))
-        expect(error.problems).toEqual([
+        Assert.equals(error.problems, [
           "GetItem {\"id\":1}: fetched inside the fetch-free window (invalidation)"
         ])
       }))
       calls.length = 0
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(Page, {}, { static: true })
-        expect(result.state["~static"]).toBe(true)
+        Assert.strictEquals(result.state["~static"], true)
         // Static HTML has no window, and its entry has an unknown age: stale, so it refetches once.
-        expect(calls).toEqual([1, 1])
-        expect(result.root.fetches().some((fetch) => fetch.inWindow)).toBe(
-          false
-        )
+        Assert.equals(calls, [1, 1])
+        Assert.isFalse(result.root.fetches().some((fetch) => fetch.inWindow))
       }))
     }))
 
@@ -4189,10 +4172,8 @@ describe("HtmlServer queries", { concurrent: false }, () => {
       const { router } = yield* routed("/")
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(Page, {}).pipe(Effect.provide(router))
-        expect(
-          result.root.fetches().map((fetch) => [fetch.trigger, fetch.inWindow])
-        ).toEqual([["invalidation", false]])
-        expect(calls).toEqual([1, 1])
+        Assert.equals(result.root.fetches().map((fetch) => [fetch.trigger, fetch.inWindow]), [["invalidation", false]])
+        Assert.equals(calls, [1, 1])
       }))
     }))
 
@@ -4275,13 +4256,14 @@ describe("HtmlServer queries", { concurrent: false }, () => {
       const { router } = yield* routed("/")
       yield* hosted(Effect.gen(function*() {
         const result = yield* ssr(Page, {}).pipe(Effect.provide(router))
-        expect(
+        Assert.equals(
           result.root.fetches().map((
             fetch
-          ) => [fetch.logKey, fetch.trigger, fetch.inWindow])
-        ).toEqual([
-          ["{\"id\":1}", "prefetch", false]
-        ])
+          ) => [fetch.logKey, fetch.trigger, fetch.inWindow]),
+          [
+            ["{\"id\":1}", "prefetch", false]
+          ]
+        )
       }))
     }))
 
@@ -4347,9 +4329,7 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         )
       )
       const result = yield* ssr(Page, {})
-      expect(
-        result.root.fetches().map((fetch) => [fetch.stored, fetch.inWindow])
-      ).toEqual([[false, true]])
+      Assert.equals(result.root.fetches().map((fetch) => [fetch.stored, fetch.inWindow]), [[false, true]])
     })))
 
   it.effect("spends the whole budget on the client before failing, for a sleep its clock didn't see", () =>
@@ -4383,7 +4363,7 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         view: (h) => Panel(h, { key: "p", props: {} })
       })
       const result = yield* ssr(Page, {}, { budget: "100 millis" })
-      expect(result.adopted).toEqual(["/Page", "/Page/Panel[p]"])
+      Assert.equals(result.adopted, ["/Page", "/Page/Panel[p]"])
     })))
 
   it.effect("fails ssr naming an unencodable Model and the instances still waiting for their Layer when the budget is spent", () =>
@@ -4470,8 +4450,8 @@ describe("HtmlServer queries", { concurrent: false }, () => {
           }
         }).pipe(Component.provide(GetText.layer))
         const rendered = yield* HtmlServer.renderToHtml(Page, {})
-        expect(rendered.html).toContain("<p>text 1, text 2, text 3</p>")
-        expect(renders).toBe(2)
+        Assert.includes(rendered.html, "<p>text 1, text 2, text 3</p>")
+        Assert.strictEquals(renders, 2)
       })
   )
 
@@ -4551,15 +4531,15 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         yield* root.adopted
 
         const adopted = [...app.querySelectorAll("p")]
-        expect(adopted).toHaveLength(2)
-        expect(adopted[0]).toBe(served[0])
-        expect(adopted[1]).toBe(served[1])
-        expect(adopted.map((node) => node.textContent)).toEqual([
+        Assert.strictEquals(adopted.length, 2)
+        Assert.strictEquals(adopted[0], served[0])
+        Assert.strictEquals(adopted[1], served[1])
+        Assert.equals(adopted.map((node) => node.textContent), [
           payload,
           payload
         ])
-        expect(fetches).toBe(1)
-        expect({ copies, encodes, decodes }).toEqual({
+        Assert.strictEquals(fetches, 1)
+        Assert.equals({ copies, encodes, decodes }, {
           copies: 1,
           encodes: 1,
           decodes: 1
@@ -4641,8 +4621,8 @@ describe("HtmlServer queries", { concurrent: false }, () => {
 
         const rendered = yield* HtmlServer.renderToHtml(Page, {})
         const serialized = HtmlServer.serializeState(rendered.state)
-        expect(serialized.split("note-1").length - 1).toBe(1)
-        expect(serialized.split("note-2").length - 1).toBe(1)
+        Assert.strictEquals(serialized.split("note-1").length - 1, 1)
+        Assert.strictEquals(serialized.split("note-2").length - 1, 1)
 
         const parsed = JSON.parse(serialized)
         parsed["~query"].GetAsyncNote.push(["{\"id\":\"3\"}", 0, "orphan", 0])
@@ -4662,15 +4642,15 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         yield* tick
 
         const adopted = [...app.querySelectorAll("p")]
-        expect(adopted).toHaveLength(2)
-        expect(adopted[0]).toBe(served[0])
-        expect(adopted[1]).toBe(served[1])
-        expect(adopted.map((node) => node.textContent)).toEqual([
+        Assert.strictEquals(adopted.length, 2)
+        Assert.strictEquals(adopted[0], served[0])
+        Assert.strictEquals(adopted[1], served[1])
+        Assert.equals(adopted.map((node) => node.textContent), [
           "note-1",
           "note-2"
         ])
-        expect(decodes).toEqual({ "note-1": 1, "note-2": 1, orphan: 1 })
-        expect(orphanCancelled).toBe(true)
+        Assert.equals(decodes, { "note-1": 1, "note-2": 1, orphan: 1 })
+        Assert.strictEquals(orphanCancelled, true)
       }).pipe(Effect.scoped)
   )
 
@@ -4715,7 +4695,7 @@ describe("HtmlServer queries", { concurrent: false }, () => {
         app.innerHTML = rendered.html
         seen.length = 0
         yield* Effect.scoped(Effect.flatMap(mount, (root) => root.adopted))
-        expect(seen[0]!.getUTCFullYear()).toBe(2026)
+        Assert.strictEquals(seen[0]!.getUTCFullYear(), 2026)
       }).pipe(Effect.scoped)
   )
 })
@@ -4736,7 +4716,8 @@ describe("HtmlServer.document", () => {
       "<body><div id=\"app\"><!--app-html--></div>" +
       "<script type=\"module\" src=\"/src/main.ts\"></script></body></html>"
 
-    expect(HtmlServer.document(template, rendered)).toBe(
+    Assert.strictEquals(
+      HtmlServer.document(template, rendered),
       "<!doctype html><html lang=\"en\" data-label=\"a>b\"><head><meta charset=\"utf-8\"><title>Home</title></head>" +
         "<body><div id=\"app\"><h1>Home</h1></div>" +
         "<script type=\"module\" src=\"/src/main.ts\"></script>" +
@@ -4746,7 +4727,8 @@ describe("HtmlServer.document", () => {
   })
 
   it("throws when the template has no app marker", () => {
-    expect(() => HtmlServer.document("<html><head></head><body></body></html>", rendered)).toThrowError(
+    Assert.match(
+      Assert.throws(() => HtmlServer.document("<html><head></head><body></body></html>", rendered), Error).message,
       /<!--app-html-->/
     )
   })
@@ -4764,10 +4746,11 @@ describe("HtmlServer.document", () => {
       bodyAttributes: "data-note=\"__CSP_NONCE__\""
     }
 
-    expect(HtmlServer.document(template, renderedWithPlaceholder, {
-      nonce: "abc$&\"'<>",
-      noncePlaceholder: "__CSP_NONCE__"
-    })).toBe(
+    Assert.strictEquals(
+      HtmlServer.document(template, renderedWithPlaceholder, {
+        nonce: "abc$&\"'<>",
+        noncePlaceholder: "__CSP_NONCE__"
+      }),
       "<!doctype html><html lang=\"en\" data-note=\"__CSP_NONCE__\"><head>" +
         "<style nonce='abc$&amp;&quot;&#39;&lt;&gt;'>h1 {color: red}</style>" +
         "<title>__CSP_NONCE__</title></head>" +
@@ -4781,16 +4764,18 @@ describe("HtmlServer.document", () => {
     const expectedNoPlaceholder = "<html lang=\"en\"><head><title>Home</title></head><body><h1>Home</h1>" +
       "<script type=\"application/json\" id=\"state\" nonce=\"request-1\">" +
       "{\"~static\":true,\"note\":\"\\u003c/script>\"}</script></body></html>"
-    expect(HtmlServer.document(plain, rendered, { nonce: "request-1" })).toBe(expectedNoPlaceholder)
-    expect(HtmlServer.document(plain, rendered, { nonce: "request-1", noncePlaceholder: "" })).toBe(
+    Assert.strictEquals(HtmlServer.document(plain, rendered, { nonce: "request-1" }), expectedNoPlaceholder)
+    Assert.strictEquals(
+      HtmlServer.document(plain, rendered, { nonce: "request-1", noncePlaceholder: "" }),
       expectedNoPlaceholder
     )
     const withNonce = { ...rendered, nonce: "request-1" }
-    expect(HtmlServer.document(plain, withNonce)).toBe(expectedNoPlaceholder)
-    expect(HtmlServer.document(plain, { ...rendered, nonce: "stale" }, { nonce: "request-1" })).toBe(
+    Assert.strictEquals(HtmlServer.document(plain, withNonce), expectedNoPlaceholder)
+    Assert.strictEquals(
+      HtmlServer.document(plain, { ...rendered, nonce: "stale" }, { nonce: "request-1" }),
       expectedNoPlaceholder
     )
-    expect(HtmlServer.document(plain, withNonce, { nonce: "" })).toBe(HtmlServer.document(plain, rendered))
+    Assert.strictEquals(HtmlServer.document(plain, withNonce, { nonce: "" }), HtmlServer.document(plain, rendered))
   })
 
   it("keeps output unchanged when the nonce is omitted or empty", () => {
@@ -4798,7 +4783,10 @@ describe("HtmlServer.document", () => {
       "<script nonce=\"__CSP_NONCE__\" src=\"/app.js\"></script></body></html>"
     const expected = HtmlServer.document(template, rendered)
 
-    expect(HtmlServer.document(template, rendered, { noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
-    expect(HtmlServer.document(template, rendered, { nonce: "", noncePlaceholder: "__CSP_NONCE__" })).toBe(expected)
+    Assert.strictEquals(HtmlServer.document(template, rendered, { noncePlaceholder: "__CSP_NONCE__" }), expected)
+    Assert.strictEquals(
+      HtmlServer.document(template, rendered, { nonce: "", noncePlaceholder: "__CSP_NONCE__" }),
+      expected
+    )
   })
 })

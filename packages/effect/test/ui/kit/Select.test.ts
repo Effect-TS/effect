@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, type Mount, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing"
@@ -149,8 +150,8 @@ describe("Select", () => {
         placeholder: "Pick one"
       }, standIn)
       const id = scene.get(trigger).attrs?.id
-      assert.isString(id)
-      assert.notStrictEqual(id, "mine")
+      Assert.isString(id)
+      Assert.notStrictEquals(id, "mine")
       assert.deepInclude(scene.get(trigger).attrs, {
         type: "button",
         role: "combobox",
@@ -160,21 +161,21 @@ describe("Select", () => {
         "data-placeholder": "",
         "data-note": "kept"
       })
-      assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
-      assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
       assert.deepInclude(scene.get(positioner).attrs, { role: "presentation" })
       assert.deepInclude(scene.get(popup).attrs, {
         role: "listbox",
         tabindex: "-1",
         "aria-labelledby": scene.get(label).attrs?.id
       })
-      assert.isUndefined(scene.get(item("dark")).attrs?.["data-selected"])
-      assert.isUndefined(scene.get(item("dark")).attrs?.["data-highlighted"])
-      assert.strictEqual(Locator.textOf(scene.get(value)), "Pick one")
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isUndefined(scene.get(item("dark")).attrs?.["data-selected"])
+      Assert.isUndefined(scene.get(item("dark")).attrs?.["data-highlighted"])
+      Assert.strictEquals(Locator.textOf(scene.get(value)), "Pick one")
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.props({ open: false, items, value: "dark" })
-      assert.strictEqual(Locator.textOf(scene.get(value)), "Dark")
-      assert.isUndefined(scene.get(trigger).attrs?.["data-placeholder"])
+      Assert.strictEquals(Locator.textOf(scene.get(value)), "Dark")
+      Assert.isUndefined(scene.get(trigger).attrs?.["data-placeholder"])
       assert.deepInclude(scene.get(item("dark")).attrs, {
         role: "option",
         "aria-selected": "true",
@@ -184,17 +185,17 @@ describe("Select", () => {
         role: "option",
         "aria-selected": "false"
       })
-      assert.isUndefined(scene.get(item("light")).attrs?.["data-selected"])
-      assert.strictEqual(partsOf(scene).selected, "dark")
+      Assert.isUndefined(scene.get(item("light")).attrs?.["data-selected"])
+      Assert.strictEquals(partsOf(scene).selected, "dark")
       scene.props({ open: false, items, value: "", placeholder: "Pick one" })
-      assert.strictEqual(Locator.textOf(scene.get(value)), "Pick one")
-      assert.isTrue(partsOf(scene).placeholder)
+      Assert.strictEquals(Locator.textOf(scene.get(value)), "Pick one")
+      Assert.isTrue(partsOf(scene).placeholder)
     }))
 
   it.effect("a mouse press on the trigger opens it, and the popup is a listbox of options", () =>
     Effect.gen(function*() {
       const scene = yield* open({ value: "system", dismissLabel: "Fermer" })
-      assert.isTrue(scene.get(positioner).props?.popoverOpen)
+      Assert.isTrue(scene.get(positioner).props?.popoverOpen)
       const popupId = scene.get(popup).attrs?.id
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
@@ -223,7 +224,7 @@ describe("Select", () => {
         "aria-disabled": "true",
         "data-disabled": ""
       })
-      assert.strictEqual(scene.all(Locator.attr("class", "check")).length, 1)
+      Assert.strictEquals(scene.all(Locator.attr("class", "check")).length, 1)
       assert.deepInclude(scene.get(Locator.attr("class", "group")).attrs, {
         role: "group",
         "aria-labelledby": scene.get(Locator.attr("class", "group-label")).attrs
@@ -232,8 +233,8 @@ describe("Select", () => {
       assert.deepInclude(scene.get(Locator.attr("class", "separator")).attrs, {
         role: "separator"
       })
-      assert.isUndefined(scene.query(arrow))
-      assert.strictEqual(partsOf(scene).openMethod, "mouse")
+      Assert.isUndefined(scene.query(arrow))
+      Assert.strictEquals(partsOf(scene).openMethod, "mouse")
       const close = Locator.attr("aria-label", "Fermer")
       assert.deepInclude(scene.get(close).attrs, { role: "button" })
       scene.fire(close, "click", pointer("")).emitted(dismissed("close-press"))
@@ -251,7 +252,7 @@ describe("Select", () => {
         opened("trigger-press")
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
-      assert.strictEqual(partsOf(scene).openMethod, "touch")
+      Assert.strictEquals(partsOf(scene).openMethod, "touch")
       assert.deepInclude(scene.get(popup).attrs, { "data-side": "bottom" })
       scene.mounted(
         tracked(scene),
@@ -274,9 +275,9 @@ describe("Select", () => {
   it.effect("falls back to placing the popup next to the trigger until it closes", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      assert.isUndefined(scene.query(arrow))
+      Assert.isUndefined(scene.query(arrow))
       scene.mounted(tracked(scene), sent("FellBack"))
-      assert.isDefined(scene.query(arrow))
+      Assert.defined(scene.query(arrow))
       assert.deepInclude(scene.get(popup).attrs, { "data-side": "bottom" })
       scene.mounted(tracked(scene), sent("ResizedWindow"))
       scene.fire(popup, "keydown", key("Escape")).emitted(
@@ -286,12 +287,12 @@ describe("Select", () => {
       scene.props({ open: false, items })
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted({ _tag: "Settled", open: false })
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
         opened("trigger-press")
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
-      assert.isUndefined(scene.query(arrow))
+      Assert.isUndefined(scene.query(arrow))
       scene.mounted(tracked(scene), sent("ResizedWindow")).emitted(
         dismissed("window-resize")
       )
@@ -312,8 +313,8 @@ describe("Select", () => {
         opened("list-navigation")
       ).expectDefaultPrevented()
       scene.props({ open: true, items }).expectMount(tracked(scene))
-      assert.strictEqual(partsOf(scene).highlighted, "light")
-      assert.strictEqual(partsOf(scene).openMethod, "keyboard")
+      Assert.strictEquals(partsOf(scene).highlighted, "light")
+      Assert.strictEquals(partsOf(scene).openMethod, "keyboard")
       scene.fire(popup, "keydown", key("Escape")).emitted(
         dismissed("escape-key")
       )
@@ -322,7 +323,7 @@ describe("Select", () => {
         opened("list-navigation")
       )
       scene.props({ open: true, items }).expectMount(tracked(scene))
-      assert.strictEqual(partsOf(scene).highlighted, "solar")
+      Assert.strictEquals(partsOf(scene).highlighted, "solar")
       scene.fire(trigger, "keydown", key("Escape", { ctrl: true }))
         .expectIgnored()
       scene.fire(trigger, "keydown", key("Escape")).emitted(
@@ -335,7 +336,7 @@ describe("Select", () => {
       const scene = yield* open({ value: "light" })
       const step = (k: string, expected: string) => {
         scene.fire(popup, "keydown", key(k)).expectDefaultPrevented()
-        assert.strictEqual(partsOf(scene).highlighted, expected)
+        Assert.strictEquals(partsOf(scene).highlighted, expected)
       }
       step("ArrowUp", "light")
       step("ArrowDown", "dark")
@@ -376,11 +377,11 @@ describe("Select", () => {
       const scene = yield* open({ value: "light" })
       const type = (k: string, expected: string | null) => {
         scene.fire(popup, "keydown", key(k))
-        assert.strictEqual(partsOf(scene).highlighted, expected)
+        Assert.strictEquals(partsOf(scene).highlighted, expected)
       }
       type("d", "dark")
       type("i", "dark")
-      assert.deepStrictEqual(
+      Assert.equals(
         scene.current.pending.map(({ command }) => command.name),
         ["Typeahead.waitReset"]
       )
@@ -450,9 +451,9 @@ describe("Select", () => {
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
       scene.fire(item("dark"), "pointerenter")
-      assert.strictEqual(partsOf(scene).highlighted, "dark")
+      Assert.strictEquals(partsOf(scene).highlighted, "dark")
       scene.fire(item("dark"), "pointerleave")
-      assert.isNull(partsOf(scene).highlighted)
+      Assert.isNull(partsOf(scene).highlighted)
       scene.props({
         open: true,
         items,
@@ -460,7 +461,7 @@ describe("Select", () => {
         highlightItemOnHover: false
       })
       scene.fire(item("system"), "pointerenter").expectIgnored()
-      assert.isNull(partsOf(scene).highlighted)
+      Assert.isNull(partsOf(scene).highlighted)
     }))
 
   it.effect("a multiple select toggles values and stays open", () =>
@@ -484,9 +485,9 @@ describe("Select", () => {
         name: "themes"
       })
       scene.fire(item("light"), "click", pointer("")).emitted(picked(["dark"]))
-      assert.strictEqual(Locator.textOf(scene.get(value)), "Light, Dark")
+      Assert.strictEquals(Locator.textOf(scene.get(value)), "Light, Dark")
       const hidden = scene.all(Locator.attr("type", "hidden"))
-      assert.deepStrictEqual(
+      Assert.equals(
         hidden.map((node) => [node.attrs?.name, node.attrs?.value]),
         [
           ["themes", "light"],
@@ -525,7 +526,7 @@ describe("Select", () => {
         "data-readonly": ""
       })
       scene.fire(popup, "keydown", key("ArrowDown"))
-      assert.strictEqual(partsOf(scene).highlighted, "dark")
+      Assert.strictEquals(partsOf(scene).highlighted, "dark")
       scene.fire(popup, "keydown", key("Enter"))
     }))
 
@@ -565,7 +566,7 @@ describe("Select", () => {
         value: "Dim",
         checked: false
       })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.fire(Locator.tag("input"), "change", {
         value: "nope",
         checked: false
@@ -575,22 +576,22 @@ describe("Select", () => {
   it.effect("reports its transitions and settles after the exit animation", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      assert.strictEqual(partsOf(scene).transitionStatus, "starting")
+      Assert.strictEquals(partsOf(scene).transitionStatus, "starting")
       scene.mounted(tracked(scene), sent("ShowedPopup"))
       scene.mounted(tracked(scene), sent("RenderedFirstFrame"))
-      assert.isNull(partsOf(scene).transitionStatus)
+      Assert.isNull(partsOf(scene).transitionStatus)
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: true }))
         .emitted({ _tag: "Settled", open: true })
       scene.props({ open: false, items })
-      assert.strictEqual(partsOf(scene).transitionStatus, "ending")
+      Assert.strictEquals(partsOf(scene).transitionStatus, "ending")
       assert.deepInclude(scene.get(positioner).attrs, {
         "data-ending-style": "",
         "data-closed": ""
       })
-      assert.isTrue(scene.get(positioner).props?.popoverOpen)
+      Assert.isTrue(scene.get(positioner).props?.popoverOpen)
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted({ _tag: "Settled", open: false })
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
     }))
 
   it.effect("keeps custom value children and validates hidden part tags", () =>
@@ -609,7 +610,7 @@ describe("Select", () => {
             )
           )
       })
-      assert.strictEqual(Locator.textOf(scene.get(value)), "Custom")
+      Assert.strictEquals(Locator.textOf(scene.get(value)), "Custom")
 
       const hiddenTagCases: ReadonlyArray<
         (select: Parts, h: H) => View.Content<never>
@@ -629,8 +630,8 @@ describe("Select", () => {
             view: render
           })
         )
-        if (exit._tag !== "Failure") assert.fail("expected failure")
-        assert.include(String(exit.cause), "a part for")
+        if (exit._tag !== "Failure") Assert.fail("expected failure")
+        Assert.includes(String(exit.cause), "a part for")
       }
     }))
 
@@ -701,7 +702,7 @@ describe("Select", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      assert.strictEqual(partsOf(scene).highlighted, "dark")
-      assert.strictEqual(partsOf(scene).openMethod, "mouse")
+      Assert.strictEquals(partsOf(scene).highlighted, "dark")
+      Assert.strictEquals(partsOf(scene).openMethod, "mouse")
     }))
 })

@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, Feature, type MessageLog, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -313,7 +314,7 @@ describe("headless components", () => {
       click(root, "toggle")
       click(root, "read []")
       yield* TestHost.settle
-      assert.include(root.text(), "read [1]")
+      Assert.includes(root.text(), "read [1]")
     })))
 
   it.effect("three owners on one element each get the event, deepest first and the author last", () =>
@@ -322,16 +323,16 @@ describe("headless components", () => {
       click(root, "Copy")
       yield* TestHost.settle
       // Menu and Dialog each run their own update, and what they emit reaches whoever declared them.
-      assert.deepStrictEqual(updates(root), [
+      Assert.equals(updates(root), [
         "/Picker/Dialog[confirm]/Menu[actions] DomEvent Pick",
         "/Picker Emit Picked",
         "/Picker/Dialog[confirm] DomEvent Close",
         "/Picker Emit Closed",
         "/Picker DomEvent Clicked"
       ])
-      assert.deepStrictEqual(root.model(), ["picked c", "closed", "clicked c"])
-      assert.include(root.text(), "picked c, closed, clicked c")
-      assert.deepStrictEqual(
+      Assert.equals(root.model(), ["picked c", "closed", "clicked c"])
+      Assert.includes(root.text(), "picked c, closed, clicked c")
+      Assert.equals(
         (root.get(
           Locator.text("Copy", { exact: true })
         ) as TestHost.TestElement).owners,
@@ -355,26 +356,26 @@ describe("headless components", () => {
       yield* TestHost.settle
       click(root, "break")
       yield* TestHost.settle
-      assert.deepStrictEqual(updates(root), [
+      Assert.equals(updates(root), [
         "/Shell/Board[board]/Menu[actions]/Bell[bell] DomEvent Ring",
         "/Shell/Board[board] Emit Rang",
         "/Shell/Board[board]/Menu[actions]/Bell[bell] DomEvent Ring",
         "/Shell/Board[board] Emit Rang",
         "/Shell/Board[board] Failure Failed"
       ])
-      assert.deepStrictEqual(failures(root), [
+      Assert.equals(failures(root), [
         "/Shell/Board[board]/Menu[actions]/Bell[bell] update"
       ])
-      assert.include(root.text(), "bell down")
-      assert.include(root.text(), "Rang, Rang, Failed")
+      Assert.includes(root.text(), "bell down")
+      Assert.includes(root.text(), "Rang, Rang, Failed")
     })))
 
   it.effect("a part adds its tokens to a token list, whenever the consumer set it", () =>
     provideHost(Effect.gen(function*() {
       const root = yield* TestHost.mount(Form, {})
       const input = root.get(Locator.tag("input")) as TestHost.TestElement
-      assert.strictEqual(input.attrs.class, "wide field")
-      assert.strictEqual(input.attrs["aria-describedby"], "note hint")
+      Assert.strictEquals(input.attrs.class, "wide field")
+      Assert.strictEquals(input.attrs["aria-describedby"], "note hint")
     })))
 
   it.effect("a part removes consumer attributes explicitly, without touching attributes it leaves alone", () =>
@@ -433,10 +434,10 @@ describe("headless components", () => {
         "aria-label": "Keep me",
         class: "consumer part"
       }
-      assert.deepStrictEqual(attrs(), kept)
+      Assert.equals(attrs(), kept)
       click(root, "toggle")
       yield* TestHost.settle
-      assert.deepStrictEqual(attrs(), {
+      Assert.equals(attrs(), {
         ...kept,
         disabled: "",
         "aria-readonly": "true",
@@ -444,7 +445,7 @@ describe("headless components", () => {
       })
       click(root, "toggle")
       yield* TestHost.settle
-      assert.deepStrictEqual(attrs(), kept)
+      Assert.equals(attrs(), kept)
     })))
 
   it.effect("an element written by hand leaves owned out", () =>
@@ -472,7 +473,7 @@ describe("headless components", () => {
       const root = yield* TestHost.mount(Hand, {})
       click(root, "hits 0")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "hits 1")
+      Assert.strictEquals(root.text(), "hits 1")
     })))
 
   it.effect("a fallback that throws inside the closure fails whoever wrote it", () =>
@@ -480,11 +481,11 @@ describe("headless components", () => {
       const root = yield* TestHost.mount(Shell, { fallbackThrows: true })
       click(root, "break")
       yield* TestHost.settle
-      assert.deepStrictEqual(failures(root), [
+      Assert.equals(failures(root), [
         "/Shell/Board[board]/Menu[actions]/Bell[bell] update",
         "/Shell/Board[board] fallback"
       ])
-      assert.strictEqual(root.text(), "board down")
+      Assert.strictEquals(root.text(), "board down")
     })))
 
   for (const when of ["mount", "re-render"] as const) {
@@ -493,14 +494,14 @@ describe("headless components", () => {
         const root = yield* TestHost.mount(Waiting, { throwsAt: when })
         yield* TestHost.settle
         if (when === "re-render") {
-          assert.strictEqual(root.text(), "breakloading")
+          Assert.strictEquals(root.text(), "breakloading")
           click(root, "break")
           yield* TestHost.settle
         }
-        assert.deepStrictEqual(failures(root), [
+        Assert.equals(failures(root), [
           "/Waiting/Consumer[c] fallback"
         ])
-        assert.strictEqual(root.text(), "consumer down")
+        Assert.strictEquals(root.text(), "consumer down")
       })))
   }
 })

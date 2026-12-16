@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { DateTime, Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -87,7 +88,7 @@ const picked = (date: DateTime.Utc | null) => DatePickerEvents.Picked({ date })
 const month = (iso: string) => DatePickerEvents.RequestedMonth({ month: utc(iso) })
 const quiet = (
   scene: { readonly current: { readonly emitted: ReadonlyArray<unknown> } }
-) => assert.deepStrictEqual(scene.current.emitted, [])
+) => Assert.equals(scene.current.emitted, [])
 
 describe("DatePicker", () => {
   it.effect("asks to open and close from the trigger, and to close on a picked day", () =>
@@ -99,15 +100,15 @@ describe("DatePicker", () => {
         "aria-expanded": "false",
         "aria-label": "Choose date"
       })
-      assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
-      assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
       assert.deepInclude(scene.get(positioner).attrs, {
         role: "presentation",
         "data-closed": "",
         "data-side": "bottom",
         "data-align": "start"
       })
-      assert.strictEqual(scene.get(popup).attrs?.role, "dialog")
+      Assert.strictEquals(scene.get(popup).attrs?.role, "dialog")
       scene.click(trigger).emitted(opened)
 
       scene.props(props({ open: true, unavailable: [utc("2026-11-20")] })).expectMount(tracked(scene))
@@ -171,8 +172,8 @@ describe("DatePicker", () => {
         disabled: "",
         "data-disabled": ""
       })
-      assert.strictEqual(scene.get(input).attrs?.disabled, "")
-      assert.strictEqual(scene.get(day("2026-11-20")).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(input).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(day("2026-11-20")).attrs?.disabled, "")
       scene.mounted(tracked(scene), dismissed("escape-key"))
       quiet(scene)
     }))
@@ -185,9 +186,9 @@ describe("DatePicker", () => {
         standIn
       )
       assert.deepInclude(scene.get(trigger).attrs, { "data-readonly": "" })
-      assert.isUndefined(scene.get(trigger).attrs?.disabled)
-      assert.strictEqual(scene.get(input).attrs?.readonly, "")
-      assert.strictEqual(scene.get(grid).attrs?.["aria-readonly"], "true")
+      Assert.isUndefined(scene.get(trigger).attrs?.disabled)
+      Assert.strictEquals(scene.get(input).attrs?.readonly, "")
+      Assert.strictEquals(scene.get(grid).attrs?.["aria-readonly"], "true")
       scene.click(trigger).emitted(opened)
     }))
 
@@ -200,7 +201,7 @@ describe("DatePicker", () => {
       )
 
       scene.parts((datePicker) => {
-        assert.strictEqual(datePicker.months.length, 2)
+        Assert.strictEquals(datePicker.months.length, 2)
       })
 
       // December is already visible alongside November

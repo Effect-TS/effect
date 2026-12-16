@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -100,24 +101,24 @@ describe("headless components in a story", () => {
         const active = () => Story.parts(Menu, scene.current).active
         // Block is disabled, so typing its first letter moves nowhere.
         scene.fire(trigger, "keydown", { key: "b" })
-        assert.isNull(active())
+        Assert.isNull(active())
         scene.fire(trigger, "keydown", { key: "c" }).fire(trigger, "keydown", {
           key: "o"
         })
-        assert.strictEqual(active(), "c")
+        Assert.strictEquals(active(), "c")
         // No label starts with "coa", so typing starts over from "a".
         scene.fire(trigger, "keydown", { key: "a" })
-        assert.strictEqual(active(), "a")
+        Assert.strictEquals(active(), "a")
         // Up from the first row wraps to the last, down wraps back, and from there skips Block.
         scene.fire(filter, "keydown", { key: "ArrowUp" })
-        assert.strictEqual(active(), "c")
+        Assert.strictEquals(active(), "c")
         scene.fire(filter, "keydown", { key: "ArrowDown" })
-        assert.strictEqual(active(), "a")
+        Assert.strictEquals(active(), "a")
         scene.fire(filter, "keydown", { key: "ArrowDown" })
-        assert.strictEqual(active(), "c")
+        Assert.strictEquals(active(), "c")
         scene.fire(filter, "keydown", { key: "ArrowUp" })
-        assert.strictEqual(active(), "a")
-        assert.strictEqual(
+        Assert.strictEquals(active(), "a")
+        Assert.strictEquals(
           scene.get(filter).attrs?.["aria-activedescendant"],
           scene.get(Locator.text("Archive")).attrs?.id
         )
@@ -130,12 +131,12 @@ describe("headless components in a story", () => {
     Effect.gen(function*() {
       const scene = yield* Scene.make(Menu, { items }, standIn)
       scene.fire(filter, "keydown", { key: "ArrowUp" })
-      assert.strictEqual(Story.parts(Menu, scene.current).active, "c")
+      Assert.strictEquals(Story.parts(Menu, scene.current).active, "c")
       scene.props({ items: [items[0]!] })
-      assert.isNull(Story.parts(Menu, scene.current).active)
-      assert.isUndefined(scene.get(filter).attrs?.["aria-activedescendant"])
+      Assert.isNull(Story.parts(Menu, scene.current).active)
+      Assert.isUndefined(scene.get(filter).attrs?.["aria-activedescendant"])
       scene.fire(filter, "keydown", { key: "Enter" })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it("parts need no runtime, and an id outside a mount is under the component's own name", () => {
@@ -144,7 +145,7 @@ describe("headless components in a story", () => {
       model: Menu.init({ items }).model,
       props: { items }
     })
-    assert.deepStrictEqual(menu.visible, items)
+    Assert.equals(menu.visible, items)
     const Bare = Html.component({
       name: "Bare",
       model: Schema.Null,
@@ -160,8 +161,8 @@ describe("headless components in a story", () => {
     })
     const view = Bare.view(null, {}) as View.Element<never>
     const [button, span] = view.children as ReadonlyArray<View.Element<never>>
-    assert.strictEqual(button!.attrs["aria-controls"], "_1b_Menu-popup")
-    assert.strictEqual(span!.attrs.id, "_1b_Bare-label")
+    Assert.strictEquals(button!.attrs["aria-controls"], "_1b_Menu-popup")
+    Assert.strictEquals(span!.attrs.id, "_1b_Bare-label")
   })
 
   it("a part checks the tag name it's given, as its type does", () => {
@@ -170,19 +171,16 @@ describe("headless components in a story", () => {
       props: { label: "Confirm" }
     })
     const h = View.makeHelper<never, {}, Html.Elements>({}, Html)
-    assert.strictEqual(dialog.title(h.h2).tag, "h2")
+    Assert.strictEquals(dialog.title(h.h2).tag, "h2")
     // Both are HTMLHeadingElement, but the part was declared for <h2>.
-    assert.throws(
-      () => dialog.title(h.h3 as any),
-      /a part for <h2> was given <h3>/
-    )
+    Assert.match(Assert.throws(() => dialog.title(h.h3 as any), Error).message, /a part for <h2> was given <h3>/)
   })
 
   it.effect("ids of one instance differ whenever the name or the key does", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Ids, {})
       const ids = scene.all(Locator.tag("span")).map((span) => span.attrs?.id)
-      assert.strictEqual(new Set(ids).size, 3, ids.join(" "))
+      Assert.strictEquals(new Set(ids).size, 3, ids.join(" "))
     }))
 
   it.effect("an author's story runs the component with a stand-in view, and reads its parts", () =>
@@ -200,30 +198,30 @@ describe("headless components in a story", () => {
           )
       })
       scene.click("Actions")
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.text("Actions")).attrs?.["aria-expanded"],
         "true"
       )
       scene.fire(filter, "input", { value: "co", checked: false })
       const menu = Story.parts(Menu, scene.current)
-      assert.deepStrictEqual(menu.visible.map((item) => item.label), ["Copy"])
-      assert.strictEqual(menu.active, "c")
-      assert.deepStrictEqual(labels(scene), ["Copy"])
+      Assert.equals(menu.visible.map((item) => item.label), ["Copy"])
+      Assert.strictEquals(menu.active, "c")
+      Assert.equals(labels(scene), ["Copy"])
       scene.fire(filter, "keydown", { key: "Enter" })
-      assert.isTrue(scene.defaultPrevented)
+      Assert.isTrue(scene.defaultPrevented)
       scene.emitted({ _tag: "Picked", id: "c" })
-      assert.isFalse(Story.parts(Menu, scene.current).open)
+      Assert.isFalse(Story.parts(Menu, scene.current).open)
     }))
 
   it.effect("a consumer's story shows the child expanded, and runs only the consumer's layer", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Toolbar, {})
       // Expanded from the Menu's init Model.
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.text("Actions")).attrs?.["aria-expanded"],
         "false"
       )
-      assert.deepStrictEqual(labels(scene), ["Archive", "Block", "Copy"])
+      Assert.equals(labels(scene), ["Archive", "Block", "Copy"])
       scene.givenChild(Menu, "actions", {
         open: true,
         query: "co",
@@ -231,18 +229,18 @@ describe("headless components in a story", () => {
         typed: "",
         focused: []
       })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.text("Actions")).attrs?.["aria-expanded"],
         "true"
       )
-      assert.deepStrictEqual(labels(scene), ["Copy"])
+      Assert.equals(labels(scene), ["Copy"])
       // The row has the Menu's layer and the Toolbar's: the story runs the Toolbar's.
       scene.click("Copy")
         .childEmit(Menu, "actions", { _tag: "Picked", id: "c" })
         .expect(Locator.tag("output")).toHaveText("Clicked c, Picked c")
       // Only the Menu handles a click on its trigger, and a story doesn't run the Menu's update.
-      assert.throws(
-        () => scene.click("Actions"),
+      Assert.match(
+        Assert.throws(() => scene.click("Actions"), Error).message,
         /only \/Toolbar\/Menu\[actions\] handles "click" at text "Actions"\. .*test what Toolbar does with the child's events with childEmit, or the interaction itself in a Play\.$/
       )
     }))
@@ -263,7 +261,7 @@ describe("headless components in a story", () => {
         elements: Html,
         view: (neutral, h) => neutral.root(h.button).children("neutral")
       })
-      assert.strictEqual(scene.get(Locator.text("neutral")).tag, "button")
+      Assert.strictEquals(scene.get(Locator.text("neutral")).tag, "button")
     }))
 
   it.effect("an author's story runs every part layer of one event, and each layer's own preventDefault", () =>
@@ -291,8 +289,8 @@ describe("headless components in a story", () => {
             preventDefault: false
           }).children("both")
       })
-      scene.click("both").parts((dual) => assert.strictEqual(dual.count, 11))
-      assert.isTrue(scene.defaultPrevented)
+      scene.click("both").parts((dual) => Assert.strictEquals(dual.count, 11))
+      Assert.isTrue(scene.defaultPrevented)
     }))
 
   it.effect("a consumer's story cancels the default when a child's layer always does", () =>
@@ -333,7 +331,7 @@ describe("headless components in a story", () => {
       const scene = yield* Scene.make(Page, {})
       // Clicked is Page's only message.
       scene.click("go").expectHandled()
-      assert.isTrue(scene.defaultPrevented)
+      Assert.isTrue(scene.defaultPrevented)
     }))
 
   it.effect("an author's story runs its own layers around and inside a headless child's closure", () =>
@@ -376,10 +374,10 @@ describe("headless components in a story", () => {
           )
       })
       scene.click("hit")
-      scene.parts((outer) => assert.strictEqual(outer.count, 11))
-      assert.isTrue(scene.defaultPrevented)
+      scene.parts((outer) => Assert.strictEquals(outer.count, 11))
+      Assert.isTrue(scene.defaultPrevented)
       scene.click("inside")
-      scene.parts((outer) => assert.strictEqual(outer.count, 111))
+      scene.parts((outer) => Assert.strictEquals(outer.count, 111))
     }))
 
   it.effect("an author's story drops on a part's drop target", () =>
@@ -407,7 +405,7 @@ describe("headless components in a story", () => {
         view: (zone, h) => zone.zone(h.div).children("zone")
       })
       scene.drop(Locator.text("zone"), { data: { "text/plain": "milk" } })
-        .parts((zone) => assert.strictEqual(zone.dropped, "milk"))
-      assert.isTrue(scene.defaultPrevented)
+        .parts((zone) => Assert.strictEquals(zone.dropped, "milk"))
+      Assert.isTrue(scene.defaultPrevented)
     }))
 })

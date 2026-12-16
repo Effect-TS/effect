@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { BrowserHost, Html, HtmlServer } from "effect/ui/html"
 import { Field, Fieldset, type FieldsetProps } from "effect/ui/kit"
@@ -86,10 +87,10 @@ describe("Fieldset", { concurrent: false }, () => {
       enabled.legend(h.div.attrs({ id: "mine", "data-disabled": "stale" }))
     )
     const legendId = legendAttrs.id
-    assert.isString(legendId)
-    assert.notStrictEqual(legendId, "mine")
-    assert.deepStrictEqual(legendAttrs, { id: legendId })
-    assert.deepStrictEqual(
+    Assert.isString(legendId)
+    Assert.notStrictEquals(legendId, "mine")
+    Assert.equals(legendAttrs, { id: legendId })
+    Assert.equals(
       attrsOf(
         enabled.root(
           h.fieldset.class("mine").attrs({
@@ -101,22 +102,22 @@ describe("Fieldset", { concurrent: false }, () => {
       ),
       { class: "mine", "aria-labelledby": `heading ${legendId}` }
     )
-    assert.isFalse(enabled.disabled)
+    Assert.isFalse(enabled.disabled)
 
     const disabled = parts({ disabled: true })
-    assert.deepStrictEqual(attrsOf(disabled.root(h.fieldset.disabled(false))), {
+    Assert.equals(attrsOf(disabled.root(h.fieldset.disabled(false))), {
       "aria-labelledby": legendId,
       "data-disabled": "",
       disabled: ""
     })
-    assert.deepStrictEqual(attrsOf(disabled.legend(h.div)), {
+    Assert.equals(attrsOf(disabled.legend(h.div)), {
       id: legendId,
       "data-disabled": ""
     })
-    assert.isTrue(disabled.disabled)
+    Assert.isTrue(disabled.disabled)
 
-    assert.throws(
-      () => enabled.root(h.div as any),
+    Assert.match(
+      Assert.throws(() => enabled.root(h.div as any), Error).message,
       /a part for <fieldset> was given <div>/
     )
   })
@@ -138,32 +139,32 @@ describe("Fieldset", { concurrent: false }, () => {
 
       company.focus()
       yield* tick
-      assert.deepStrictEqual(state("company"), ["data-focused"])
-      assert.deepStrictEqual(submitted(), ["company", "city"])
-      assert.strictEqual(app.querySelectorAll("span").length, 2)
+      Assert.equals(state("company"), ["data-focused"])
+      Assert.equals(submitted(), ["company", "city"])
+      Assert.strictEquals(app.querySelectorAll("span").length, 2)
 
       yield* toggleLock(app)
-      assert.isTrue(
+      Assert.isTrue(
         app.querySelector<HTMLFieldSetElement>(".billing")!.disabled
       )
-      assert.isTrue(
+      Assert.isTrue(
         app.querySelector<HTMLFieldSetElement>(".address")!.disabled
       )
-      assert.isTrue(
+      Assert.isTrue(
         app.querySelector(".address-legend")!.hasAttribute("data-disabled")
       )
-      assert.deepStrictEqual(state("company"), ["data-disabled"])
-      assert.deepStrictEqual(state("city"), ["data-disabled"])
+      Assert.equals(state("company"), ["data-disabled"])
+      Assert.equals(state("city"), ["data-disabled"])
       for (const input of app.querySelectorAll("input")) {
-        assert.isTrue(input.hasAttribute("disabled"))
-        assert.isTrue(input.hasAttribute("data-disabled"))
-        assert.isFalse(input.hasAttribute("aria-invalid"))
+        Assert.isTrue(input.hasAttribute("disabled"))
+        Assert.isTrue(input.hasAttribute("data-disabled"))
+        Assert.isFalse(input.hasAttribute("aria-invalid"))
       }
-      assert.strictEqual(app.querySelectorAll("span").length, 0)
-      assert.deepStrictEqual(submitted(), [])
+      Assert.strictEquals(app.querySelectorAll("span").length, 0)
+      Assert.equals(submitted(), [])
 
       yield* toggleLock(app)
-      assert.deepStrictEqual(state("company"), [])
+      Assert.equals(state("company"), [])
     }).pipe(Effect.scoped))
 
   it.effect("a nested fieldset and its fields are disabled by the fieldset around it from the first render", () =>
@@ -171,11 +172,11 @@ describe("Fieldset", { concurrent: false }, () => {
       const { html } = yield* HtmlServer.renderToHtml(Billing, { locked: true })
       const app = document.createElement("div")
       app.innerHTML = html
-      assert.isTrue(app.querySelector(".city")!.hasAttribute("data-disabled"))
-      assert.isTrue(
+      Assert.isTrue(app.querySelector(".city")!.hasAttribute("data-disabled"))
+      Assert.isTrue(
         app.querySelector(".address-legend")!.hasAttribute("data-disabled")
       )
-      assert.strictEqual(app.querySelectorAll("span").length, 0)
+      Assert.strictEquals(app.querySelectorAll("span").length, 0)
     }))
 
   it.effect("a blur sent while an outer fieldset is being disabled leaves a nested field's touched state alone", () =>
@@ -189,19 +190,19 @@ describe("Fieldset", { concurrent: false }, () => {
         city.focus()
         yield* tick
         yield* toggleLock(app)
-        assert.notStrictEqual(document.activeElement, city)
+        Assert.notStrictEquals(document.activeElement, city)
         yield* toggleLock(app)
-        assert.isFalse(field.hasAttribute("data-focused"))
+        Assert.isFalse(field.hasAttribute("data-focused"))
       })
       yield* fieldsetDisabled
       blurOnDisable(app.querySelector<HTMLFieldSetElement>(".billing")!)
 
       yield* lockWhileFocused
-      assert.isFalse(field.hasAttribute("data-touched"))
+      Assert.isFalse(field.hasAttribute("data-touched"))
 
       city.focus()
       city.blur()
       yield* lockWhileFocused
-      assert.isTrue(field.hasAttribute("data-touched"))
+      Assert.isTrue(field.hasAttribute("data-touched"))
     }).pipe(Effect.scoped))
 })

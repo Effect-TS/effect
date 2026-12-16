@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { Deferred, Effect, Exit, Layer, Redacted, Schema, SchemaGetter, Scope } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, Feature, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 
@@ -122,10 +123,10 @@ describe("hot reload", { concurrent: false }, () => {
             for (const button of el.querySelectorAll("button")) button.click()
             root.send(Msg.Hide())
             yield* tick
-            assert.include(el.textContent ?? "", "count=2")
-            assert.include(el.textContent ?? "", "ada@example.com|secret")
-            assert.include(el.textContent ?? "", "ephemeral=1")
-            assert.include(el.textContent ?? "", "lazy=1")
+            Assert.includes(el.textContent ?? "", "count=2")
+            Assert.includes(el.textContent ?? "", "ada@example.com|secret")
+            Assert.includes(el.textContent ?? "", "ephemeral=1")
+            Assert.includes(el.textContent ?? "", "lazy=1")
             triggerHotSave()
           }))
 
@@ -139,25 +140,25 @@ describe("hot reload", { concurrent: false }, () => {
                 yield* BrowserHost.mountEffect(App, {}, anon)
                 const root = yield* BrowserHost.mountEffect(App, {}, el)
                 yield* tick
-                assert.include(other.textContent ?? "", "count=0")
-                assert.include(anon.textContent ?? "", "count=0")
-                assert.include(el.textContent ?? "", "count=2")
-                assert.include(el.textContent ?? "", "ada@example.com|")
-                assert.notInclude(el.textContent ?? "", "secret")
-                assert.include(el.textContent ?? "", "ephemeral=0")
-                assert.include(el.textContent ?? "", "lazy=1")
+                Assert.includes(other.textContent ?? "", "count=0")
+                Assert.includes(anon.textContent ?? "", "count=0")
+                Assert.includes(el.textContent ?? "", "count=2")
+                Assert.includes(el.textContent ?? "", "ada@example.com|")
+                Assert.notIncludes(el.textContent ?? "", "secret")
+                Assert.includes(el.textContent ?? "", "ephemeral=0")
+                Assert.includes(el.textContent ?? "", "lazy=1")
                 root.send(Msg.Hide())
                 yield* tick
-                assert.include(el.textContent ?? "", "kept=1")
+                Assert.includes(el.textContent ?? "", "kept=1")
               }))))
 
         yield* inContainer("app", (el) =>
           Effect.gen(function*() {
             yield* BrowserHost.mountEffect(App, {}, el)
             yield* tick
-            assert.include(el.textContent ?? "", "count=0")
-            assert.include(el.textContent ?? "", "lazy=0")
-            assert.include(el.textContent ?? "", "kept=0")
+            Assert.includes(el.textContent ?? "", "count=0")
+            Assert.includes(el.textContent ?? "", "lazy=0")
+            Assert.includes(el.textContent ?? "", "kept=0")
           }))
       })
   )
@@ -233,7 +234,7 @@ describe("hot reload", { concurrent: false }, () => {
             triggerHotSave()
           }))
 
-        assert.notInclude(
+        Assert.notIncludes(
           sessionStorage.getItem("effect/ui/hot") ?? "",
           "tok_123"
         )
@@ -245,16 +246,16 @@ describe("hot reload", { concurrent: false }, () => {
                 Effect.provide(SlowWork.layer)
               )
               yield* tick
-              assert.include(el.textContent ?? "", "parent=2")
-              assert.include(el.textContent ?? "", "child=fresh")
+              Assert.includes(el.textContent ?? "", "parent=2")
+              Assert.includes(el.textContent ?? "", "child=fresh")
             }))
         )
 
         const joined = warnings.join("\n")
-        assert.include(joined, "/Parent/Child[c] restarted from init")
-        assert.include(joined, "Schema.Redacted")
-        assert.include(joined, "interrupted in-flight Commands")
-        assert.include(joined, "test/SlowWork")
+        Assert.includes(joined, "/Parent/Child[c] restarted from init")
+        Assert.includes(joined, "Schema.Redacted")
+        Assert.includes(joined, "interrupted in-flight Commands")
+        Assert.includes(joined, "test/SlowWork")
       })
   )
 
@@ -282,7 +283,7 @@ describe("hot reload", { concurrent: false }, () => {
             root.send(Msg.Inc())
             root.send(Msg.Inc())
             yield* tick
-            assert.strictEqual(el.textContent, "count=2")
+            Assert.strictEquals(el.textContent, "count=2")
             triggerHotSave()
           }))
 
@@ -297,8 +298,8 @@ describe("hot reload", { concurrent: false }, () => {
             )
             yield* root.adopted
             yield* tick
-            assert.strictEqual(el.textContent, "count=2")
-            assert.strictEqual(el.querySelectorAll("p").length, 1)
+            Assert.strictEquals(el.textContent, "count=2")
+            Assert.strictEquals(el.querySelectorAll("p").length, 1)
           }))
       })
   )
@@ -334,8 +335,8 @@ describe("hot reload", { concurrent: false }, () => {
               rendered.state
             )
           )
-          assert.isTrue(Schema.isSchemaError(error))
-          assert.strictEqual(el.innerHTML, rendered.html)
+          Assert.isTrue(Schema.isSchemaError(error))
+          Assert.strictEquals(el.innerHTML, rendered.html)
         }))
     }))
 
@@ -400,7 +401,7 @@ describe("hot reload", { concurrent: false }, () => {
             yield* tick
             el.querySelector("button")!.click()
             yield* tick
-            assert.include(el.textContent ?? "", "field=typed")
+            Assert.includes(el.textContent ?? "", "field=typed")
             triggerHotSave()
           }))
 
@@ -408,8 +409,8 @@ describe("hot reload", { concurrent: false }, () => {
           Effect.gen(function*() {
             yield* BrowserHost.mountEffect(V1, {}, el)
             yield* Effect.sleep("40 millis")
-            assert.include(el.textContent ?? "", "parent=saved-parent")
-            assert.include(el.textContent ?? "", "field=typed")
+            Assert.includes(el.textContent ?? "", "parent=saved-parent")
+            Assert.includes(el.textContent ?? "", "field=typed")
             triggerHotSave()
           }))
 
@@ -418,11 +419,11 @@ describe("hot reload", { concurrent: false }, () => {
             Effect.gen(function*() {
               yield* BrowserHost.mountEffect(V2Incompatible, {}, el)
               yield* Effect.sleep("40 millis")
-              assert.include(el.textContent ?? "", "parent=99")
-              assert.include(el.textContent ?? "", "field=typed")
+              Assert.includes(el.textContent ?? "", "parent=99")
+              Assert.includes(el.textContent ?? "", "field=typed")
             }))
         )
-        assert.include(
+        Assert.includes(
           warnings.join("\n"),
           "/AsyncRoot/AsyncParent[p] restarted from init"
         )
@@ -496,14 +497,14 @@ describe("hot reload", { concurrent: false }, () => {
             yield* tick
             el.querySelectorAll("button")[0]!.click()
             yield* tick
-            assert.include(el.textContent ?? "", "draft=history")
+            Assert.includes(el.textContent ?? "", "draft=history")
             root.send(AppMsg.Go({ route: AppRoute.Next() }))
             yield* tick
             window.history.back()
             yield* Effect.sleep("20 millis")
             el.querySelectorAll("button")[1]!.click()
             yield* tick
-            assert.include(el.textContent ?? "", "draft=hot")
+            Assert.includes(el.textContent ?? "", "draft=hot")
             triggerHotSave()
           }).pipe(Effect.provide(BrowserRouter.layer({ routes: AppRoute }))))
 
@@ -515,12 +516,12 @@ describe("hot reload", { concurrent: false }, () => {
               el
             )
             yield* tick
-            assert.include(el.textContent ?? "", "draft=hot")
+            Assert.includes(el.textContent ?? "", "draft=hot")
             root.send(AppMsg.Toggle())
             yield* tick
             root.send(AppMsg.Go({ route: AppRoute.Next() }))
             yield* tick
-            assert.include(el.textContent ?? "", "draft=init")
+            Assert.includes(el.textContent ?? "", "draft=init")
           }).pipe(Effect.provide(BrowserRouter.layer({ routes: AppRoute }))))
       })
   )
@@ -554,7 +555,7 @@ describe("hot reload", { concurrent: false }, () => {
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(Game, {}, el)
           yield* tick
-          assert.strictEqual(el.textContent, "apple=10")
+          Assert.strictEquals(el.textContent, "apple=10")
           triggerHotSave()
         }))
 
@@ -562,8 +563,8 @@ describe("hot reload", { concurrent: false }, () => {
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(Game, {}, el)
           yield* tick
-          assert.strictEqual(runs, 1)
-          assert.strictEqual(el.textContent, "apple=10")
+          Assert.strictEquals(runs, 1)
+          Assert.strictEquals(el.textContent, "apple=10")
         }))
     }))
 
@@ -622,19 +623,19 @@ describe("hot reload", { concurrent: false }, () => {
           const button = el.querySelector("button")!
           button.click()
           yield* tick
-          assert.strictEqual(el.textContent, "app=1a=1rowfailed")
+          Assert.strictEquals(el.textContent, "app=1a=1rowfailed")
 
           const Edited = counter("b")
-          assert.isTrue(
+          Assert.isTrue(
             hotSwap(first, { App: app("edited", Edited), Counter: Edited })
           )
-          assert.isTrue(hotSwap(first, { App: app("edited2", Edited) }))
+          Assert.isTrue(hotSwap(first, { App: app("edited2", Edited) }))
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=1rowfailed")
-          assert.strictEqual(el.querySelector("button"), button)
+          Assert.strictEquals(el.textContent, "edited2=1b=1rowfailed")
+          Assert.strictEquals(el.querySelector("button"), button)
           button.click()
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
+          Assert.strictEquals(el.textContent, "edited2=1b=2rowfailed")
 
           const Text = Html.component({
             name: "Counter",
@@ -645,24 +646,24 @@ describe("hot reload", { concurrent: false }, () => {
             update: ($) => $.model,
             view: (h) => h.b()
           })
-          assert.isFalse(hotSwap(first, { Counter: Text }))
-          assert.isFalse(
+          Assert.isFalse(hotSwap(first, { Counter: Text }))
+          Assert.isFalse(
             hotSwap(first, {
               Counter: counter("c").pipe(Component.provide(Layer.empty))
             })
           )
           // A re-run module makes its unexported Row again.
-          assert.isFalse(
+          Assert.isFalse(
             hotSwap(first, { App: app("c", Counter, fixed("Row", () => "")) })
           )
           // A child wrapped in a new element would be made again.
-          assert.isFalse(hotSwap(first, { App: app("c", Counter, Row, true) }))
+          Assert.isFalse(hotSwap(first, { App: app("c", Counter, Row, true) }))
           // A failed child takes its fix by reload.
-          assert.isFalse(
+          Assert.isFalse(
             hotSwap({ Broken }, { Broken: fixed("Broken", () => "fixed") })
           )
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
+          Assert.strictEquals(el.textContent, "edited2=1b=2rowfailed")
 
           triggerHotSave()
         }))
@@ -671,7 +672,7 @@ describe("hot reload", { concurrent: false }, () => {
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(first.App, {}, el)
           yield* tick
-          assert.strictEqual(el.textContent, "edited2=1b=2rowfailed")
+          Assert.strictEquals(el.textContent, "edited2=1b=2rowfailed")
         }))
 
       // A component that binds children takes an edit in place when it binds
@@ -694,18 +695,18 @@ describe("hot reload", { concurrent: false }, () => {
           const root = yield* BrowserHost.mountEffect(Binder, {}, el)
           root.send(Msg.Inc())
           yield* tick
-          assert.strictEqual(el.textContent, "a=1loading")
-          assert.isFalse(hotSwap({ Binder }, { Binder: binder("b", "q") }))
-          assert.isTrue(hotSwap({ Binder }, { Binder: binder("c") }))
+          Assert.strictEquals(el.textContent, "a=1loading")
+          Assert.isFalse(hotSwap({ Binder }, { Binder: binder("b", "q") }))
+          Assert.isTrue(hotSwap({ Binder }, { Binder: binder("c") }))
           yield* tick
-          assert.strictEqual(el.textContent, "c=1loading")
+          Assert.strictEquals(el.textContent, "c=1loading")
           triggerHotSave()
         }))
       yield* inContainer("swap-bound", (el) =>
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(Binder, {}, el)
           yield* tick
-          assert.strictEqual(el.textContent, "c=1loading")
+          Assert.strictEquals(el.textContent, "c=1loading")
         }))
 
       // A fallback on show that holds a child is drawn again, child included.
@@ -725,8 +726,8 @@ describe("hot reload", { concurrent: false }, () => {
         Effect.gen(function*() {
           yield* BrowserHost.mountEffect(Shell, {}, el)
           yield* tick
-          assert.strictEqual(el.textContent, "arow")
-          assert.isFalse(hotSwap({ Shell }, { Shell: shell("b") }))
+          Assert.strictEquals(el.textContent, "arow")
+          Assert.isFalse(hotSwap({ Shell }, { Shell: shell("b") }))
         }))
     }))
 
@@ -756,7 +757,7 @@ describe("hot reload", { concurrent: false }, () => {
             yield* BrowserHost.mountEffect(Section, {}, el)
             // Re-rendering after the Layer builds can take several scheduler turns.
             yield* Effect.promise(() =>
-              vi.waitFor(() => assert.strictEqual(el.textContent, "panelpanel"), { timeout: 2000, interval: 5 })
+              vi.waitFor(() => Assert.strictEquals(el.textContent, "panelpanel"), { timeout: 2000, interval: 5 })
             )
             triggerHotSave()
           }))
@@ -795,9 +796,9 @@ describe("hot reload", { concurrent: false }, () => {
                 Scope.provide(scopeA)
               )
               yield* Host.mountEffect(app(Html2, "CopyB"), {}, b)
-              assert.include(saved(), "/CopyA")
+              Assert.includes(saved(), "/CopyA")
               yield* Scope.close(scopeA, Exit.void)
-              assert.include(saved(), "/CopyB")
+              Assert.includes(saved(), "/CopyB")
             }))
       )
     }))

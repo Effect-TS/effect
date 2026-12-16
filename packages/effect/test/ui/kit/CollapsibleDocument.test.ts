@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Collapsible } from "effect/ui/kit"
@@ -207,15 +208,15 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       byId("trigger").click()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(seen, ["starting auto", "starting 120px", "120px"])
-      assert.include(
+      Assert.equals(seen, ["starting auto", "starting 120px", "120px"])
+      Assert.includes(
         byId("panel").getAttribute("style") ?? "",
         "--collapsible-panel-width:200px"
       )
       finish()
       yield* tick
-      assert.strictEqual(seen.at(-1), "auto")
-      assert.deepStrictEqual(log(), [
+      Assert.strictEquals(seen.at(-1), "auto")
+      Assert.equals(log(), [
         "Toggled true trigger-press",
         "Settled true"
       ])
@@ -224,15 +225,15 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       byId("trigger").click()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(seen, ["auto", "120px", "ending 120px"])
-      assert.isTrue(byId("panel").hasAttribute("inert"))
-      assert.isTrue(byId("root").hasAttribute("data-ending-style"))
-      assert.isTrue(byId("trigger").hasAttribute("data-ending-style"))
+      Assert.equals(seen, ["auto", "120px", "ending 120px"])
+      Assert.isTrue(byId("panel").hasAttribute("inert"))
+      Assert.isTrue(byId("root").hasAttribute("data-ending-style"))
+      Assert.isTrue(byId("trigger").hasAttribute("data-ending-style"))
 
       finish()
       yield* tick
-      assert.isNotNull(document.getElementById("panel"))
-      assert.deepStrictEqual(log(), [
+      Assert.notNull(document.getElementById("panel"))
+      Assert.equals(log(), [
         "Toggled true trigger-press",
         "Settled true",
         "Toggled false trigger-press"
@@ -243,8 +244,8 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       finish()
       yield* tick
       stop()
-      assert.strictEqual(seen.at(-1), "gone")
-      assert.deepStrictEqual(log().slice(2), [
+      Assert.strictEquals(seen.at(-1), "gone")
+      Assert.equals(log().slice(2), [
         "Toggled false trigger-press",
         "Settled false"
       ])
@@ -255,13 +256,13 @@ describe("Collapsible in a document", { concurrent: false }, () => {
           style: "animation-name:slide-in"
         })
         const panel = byId("panel")
-        assert.isFalse(panel.hasAttribute("data-starting-style"))
-        assert.strictEqual(panel.style.animationName, "none")
-        assert.include(
+        Assert.isFalse(panel.hasAttribute("data-starting-style"))
+        Assert.strictEquals(panel.style.animationName, "none")
+        Assert.includes(
           panel.getAttribute("style") ?? "",
           "--collapsible-panel-height:auto"
         )
-        assert.deepStrictEqual(opened.log(), [])
+        Assert.equals(opened.log(), [])
       }))
     }))
 
@@ -287,18 +288,18 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       byId("trigger").click()
       yield* tick
       yield* next
-      assert.isFalse(panel().hasAttribute("data-ending-style"))
-      assert.strictEqual(
+      Assert.isFalse(panel().hasAttribute("data-ending-style"))
+      Assert.strictEquals(
         panel().style.getPropertyValue("justify-content"),
         "flex-end"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         panel().style.getPropertyPriority("justify-content"),
         "important"
       )
 
       yield* next
-      assert.isTrue(panel().hasAttribute("data-ending-style"))
+      Assert.isTrue(panel().hasAttribute("data-ending-style"))
     }))
 
   it.effect("ignores bubbled child matches and opens immediately on the panel's own match", () =>
@@ -313,15 +314,15 @@ describe("Collapsible in a document", { concurrent: false }, () => {
         yield* tick
         yield* tick
         const panel = byId("panel")
-        assert.isTrue(panel.hasAttribute("data-ending-style"))
+        Assert.isTrue(panel.hasAttribute("data-ending-style"))
         byId("child").dispatchEvent(new Event("beforematch", { bubbles: true }))
         yield* tick
         yield* tick
-        assert.deepStrictEqual(log(), [
+        Assert.equals(log(), [
           "Toggled true trigger-press",
           "Toggled false trigger-press"
         ])
-        assert.isTrue(panel.hasAttribute("data-ending-style"))
+        Assert.isTrue(panel.hasAttribute("data-ending-style"))
       }))
 
       const { finish } = yield* animations
@@ -330,32 +331,32 @@ describe("Collapsible in a document", { concurrent: false }, () => {
         style: "transition-duration:150ms;animation-duration:150ms"
       })
       const panel = byId("panel")
-      assert.strictEqual(panel.getAttribute("hidden"), "until-found")
-      assert.isTrue(panel.hasAttribute("data-starting-style"))
+      Assert.strictEquals(panel.getAttribute("hidden"), "until-found")
+      Assert.isTrue(panel.hasAttribute("data-starting-style"))
 
       byId("child").dispatchEvent(new Event("beforematch", { bubbles: true }))
       yield* tick
-      assert.deepStrictEqual(log(), [])
-      assert.isTrue(panel.hasAttribute("data-starting-style"))
+      Assert.equals(log(), [])
+      Assert.isTrue(panel.hasAttribute("data-starting-style"))
 
       panel.dispatchEvent(new Event("beforematch", { bubbles: true }))
       panel.removeAttribute("hidden")
-      assert.isFalse(panel.hasAttribute("data-starting-style"))
+      Assert.isFalse(panel.hasAttribute("data-starting-style"))
       yield* tick
-      assert.strictEqual(panel.style.transitionDuration, "0s")
-      assert.strictEqual(panel.style.animationDuration, "0s")
-      assert.deepStrictEqual(log(), ["Toggled true find-in-page"])
+      Assert.strictEquals(panel.style.transitionDuration, "0s")
+      Assert.strictEquals(panel.style.animationDuration, "0s")
+      Assert.equals(log(), ["Toggled true find-in-page"])
 
       finish()
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "Toggled true find-in-page",
         "Settled true"
       ])
-      assert.isFalse(panel.hasAttribute("hidden"))
-      assert.isFalse(panel.hasAttribute("data-starting-style"))
-      assert.strictEqual(panel.style.transitionDuration, "150ms")
-      assert.strictEqual(panel.style.animationDuration, "150ms")
+      Assert.isFalse(panel.hasAttribute("hidden"))
+      Assert.isFalse(panel.hasAttribute("data-starting-style"))
+      Assert.strictEquals(panel.style.transitionDuration, "150ms")
+      Assert.strictEquals(panel.style.animationDuration, "150ms")
     }))
 
   it.effect("refused, overlapping, and disabled reveals restore hidden until found and starting style", () =>
@@ -371,13 +372,13 @@ describe("Collapsible in a document", { concurrent: false }, () => {
         panel.removeAttribute("hidden")
         yield* tick
         yield* tick
-        assert.deepStrictEqual(log(), [
+        Assert.equals(log(), [
           "Toggled true find-in-page",
           "Toggled true find-in-page"
         ])
-        assert.strictEqual(panel.getAttribute("hidden"), "until-found")
-        assert.isTrue(panel.hasAttribute("data-starting-style"))
-        assert.notInclude(panel.getAttribute("style") ?? "", "duration")
+        Assert.strictEquals(panel.getAttribute("hidden"), "until-found")
+        Assert.isTrue(panel.hasAttribute("data-starting-style"))
+        Assert.notIncludes(panel.getAttribute("style") ?? "", "duration")
       }))
 
       const { log } = yield* mountPage({
@@ -389,9 +390,9 @@ describe("Collapsible in a document", { concurrent: false }, () => {
       panel.removeAttribute("hidden")
       yield* tick
       yield* tick
-      assert.deepStrictEqual(log(), [])
-      assert.strictEqual(panel.getAttribute("hidden"), "until-found")
-      assert.isTrue(panel.hasAttribute("data-starting-style"))
-      assert.notInclude(panel.getAttribute("style") ?? "", "duration")
+      Assert.equals(log(), [])
+      Assert.strictEquals(panel.getAttribute("hidden"), "until-found")
+      Assert.isTrue(panel.hasAttribute("data-starting-style"))
+      Assert.notIncludes(panel.getAttribute("style") ?? "", "duration")
     }))
 })

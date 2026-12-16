@@ -2,9 +2,9 @@
  * The experiments of the query spec's worked example (§5.7), run on the app
  * in `fixtures/users.ts`.
  */
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { type Component, Router } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Locator, Story, TestHost } from "effect/ui/testing"
@@ -86,14 +86,14 @@ describe("the worked example", () => {
         const frames = root.frames()
         const first = frames.findIndex((frame) => frame.includes("Bob"))
         // The list row and the card heading, and the form already saving.
-        assert.strictEqual(count(frames[first], "Bob"), 2)
-        assert.include(frames[first], "Saving…")
-        assert.isTrue(
+        Assert.strictEquals(count(frames[first], "Bob"), 2)
+        Assert.includes(frames[first], "Saving…")
+        Assert.isTrue(
           frames.every((frame) => count(frame, "Bob") === 0 || count(frame, "Bob") === 2)
         )
         yield* TestClock.adjust("100 millis")
         yield* TestHost.settle
-        assert.strictEqual(count(root.text(), "Bob"), 2)
+        Assert.strictEquals(count(root.text(), "Bob"), 2)
       })
     )
   })
@@ -120,10 +120,10 @@ describe("the worked example", () => {
         yield* TestClock.adjust("100 millis")
         yield* TestHost.settle
         shown.push(cardName(root))
-        assert.deepStrictEqual(shown, ["B", "C", "C", "C"])
-        assert.strictEqual(server.calls.rename, 2)
-        assert.strictEqual(server.calls.get, gets)
-        assert.deepStrictEqual(fetchesOf(root, "users/GetUser").length, 1)
+        Assert.equals(shown, ["B", "C", "C", "C"])
+        Assert.strictEquals(server.calls.rename, 2)
+        Assert.strictEquals(server.calls.get, gets)
+        Assert.equals(fetchesOf(root, "users/GetUser").length, 1)
       })
     )
   })
@@ -140,21 +140,21 @@ describe("the worked example", () => {
         yield* TestClock.adjust("31 seconds")
         click(root, "♥ 0")
         yield* TestHost.settle
-        assert.include(root.text(), "♥ 1")
+        Assert.includes(root.text(), "♥ 1")
         // The edge finds the entry stale, and the refetch waits for the run.
         yield* TestHost.setVisible(false)
         yield* TestHost.setVisible(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           root.entry(users.GetUser, { id: "1" })?.fetch,
           "held"
         )
         yield* TestClock.adjust("100 millis")
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
-        assert.strictEqual(server.users.get("1")?.likes, 1)
-        assert.include(root.text(), "♥ 1")
-        assert.isFalse(root.frames().some((frame) => frame.includes("♥ 2")))
+        Assert.strictEquals(server.users.get("1")?.likes, 1)
+        Assert.includes(root.text(), "♥ 1")
+        Assert.isFalse(root.frames().some((frame) => frame.includes("♥ 2")))
       })
     )
   })
@@ -173,20 +173,20 @@ describe("the worked example", () => {
         const before = root.frames().length
         yield* navigate("/users/1")
         // The card's watch is a zero-to-one over a stale entry.
-        assert.deepStrictEqual(
+        Assert.equals(
           fetchesOf(root, "users/GetUser").map((fetch) => fetch.trigger),
           ["watch", "watch"]
         )
         yield* TestClock.adjust("10 millis")
         // No "Loading" frame over a warm entry.
-        assert.isFalse(
+        Assert.isFalse(
           root.frames().slice(before).some((frame) => frame.includes("Loading"))
         )
         yield* TestClock.adjust("31 seconds")
         click(root, "Rename")
         yield* TestHost.settle
-        assert.strictEqual(root.entry(users.GetUser, { id: "1" })?.watchers, 2)
-        assert.strictEqual(fetchesOf(root, "users/GetUser").length, 2)
+        Assert.strictEquals(root.entry(users.GetUser, { id: "1" })?.watchers, 2)
+        Assert.strictEquals(fetchesOf(root, "users/GetUser").length, 2)
       })
     )
   })
@@ -199,7 +199,7 @@ describe("the worked example", () => {
         const root = yield* mount
         yield* TestHost.settle
         yield* TestClock.adjust("10 millis")
-        assert.include(root.text(), "Ann")
+        Assert.includes(root.text(), "Ann")
         yield* navigate("/users/1")
         yield* TestClock.adjust("10 millis")
         click(root, "Rename")
@@ -213,10 +213,10 @@ describe("the worked example", () => {
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
         const after = root.frames().slice(before)
-        assert.isTrue(after.some((frame) => frame.includes("Bob")))
-        assert.isFalse(after.some((frame) => frame.includes("Ann")))
+        Assert.isTrue(after.some((frame) => frame.includes("Bob")))
+        Assert.isFalse(after.some((frame) => frame.includes("Ann")))
         // The invalidated list refetched when it was watched again.
-        assert.deepStrictEqual(
+        Assert.equals(
           fetchesOf(root, "users/ListUsers").map((fetch) => fetch.trigger),
           ["watch", "watch"]
         )
@@ -242,11 +242,11 @@ describe("the worked example", () => {
         yield* TestHost.settle
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           fetchesOf(root, "users/GetUser").map((fetch) => fetch.trigger),
           ["watch", "visibility"]
         )
-        assert.strictEqual(nameInput(root).props.value, "Zed")
+        Assert.strictEquals(nameInput(root).props.value, "Zed")
       })
     )
   })
@@ -265,17 +265,17 @@ describe("the worked example", () => {
         rename(root, "C")
         click(root, "Close")
         yield* TestHost.settle
-        assert.isUndefined(root.query(Locator.tag("form")))
+        Assert.isUndefined(root.query(Locator.tag("form")))
         // The user the first save patched is fetched again.
-        assert.deepStrictEqual(
+        Assert.equals(
           root.pending().map((pending) => pending._tag),
           ["Fetch"]
         )
         yield* TestClock.adjust("200 millis")
         yield* TestHost.settle
         // Neither save reached the server: the first was cut mid-request.
-        assert.strictEqual(server.calls.rename, 0)
-        assert.notInclude(["B", "C"], server.users.get("1")?.name)
+        Assert.strictEquals(server.calls.rename, 0)
+        Assert.notContains(["B", "C"], server.users.get("1")?.name)
       }),
       "queued"
     )
@@ -304,7 +304,7 @@ describe("the worked example", () => {
         yield* TestHost.settle
         const log = root.log()
         const mounted = log.filter((entry) => entry._tag === "Mounted")
-        assert.isAbove(mounted.length, 3)
+        Assert.greaterThan(mounted.length, 3)
         for (const entry of mounted) {
           const replay = Story.fromLog(
             entry.component as Component.Component<
@@ -321,7 +321,7 @@ describe("the worked example", () => {
             log,
             { path: entry.path }
           )
-          assert.isUndefined(replay.divergence, entry.path)
+          Assert.isUndefined(replay.divergence, entry.path)
         }
         return {
           text: root.text(),
@@ -338,11 +338,11 @@ describe("the worked example", () => {
   it.effect("one script replays and gives one timeline, whenever the render flush runs", () =>
     Effect.gen(function*() {
       const expected = yield* timelineOf("queued")
-      assert.include(expected.timeline, "Update")
+      Assert.includes(expected.timeline, "Update")
       for (const flush of ["first", "last", { seed: 1 }] as const) {
         const actual = yield* timelineOf(flush)
-        assert.strictEqual(actual.text, expected.text, JSON.stringify(flush))
-        assert.strictEqual(
+        Assert.strictEquals(actual.text, expected.text, JSON.stringify(flush))
+        Assert.strictEquals(
           actual.timeline,
           expected.timeline,
           JSON.stringify(flush)

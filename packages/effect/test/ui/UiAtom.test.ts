@@ -1,6 +1,7 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Schema } from "effect"
 import { Atom, AtomRegistry } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Component, MessageLog, UiAtom, UiSchema } from "effect/ui"
 import { Locator, Story, TestHost } from "effect/ui/testing"
 
@@ -69,18 +70,18 @@ it.effect("an Atom shared with UiAtom.share is read and written in the reader's 
     })
     yield* Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
-      assert.strictEqual(root.text(), "a:5:-1;b:1:-1;")
+      Assert.strictEquals(root.text(), "a:5:-1;b:1:-1;")
 
       Locator.fire(root.get(Locator.text("b:1:-1;")), "click")
       yield* TestHost.settle
-      assert.strictEqual(inner.get(countAtom), 2)
-      assert.strictEqual(outer.get(countAtom), 5)
-      assert.strictEqual(root.text(), "a:5:-1;b:2:2;")
+      Assert.strictEquals(inner.get(countAtom), 2)
+      Assert.strictEquals(outer.get(countAtom), 5)
+      Assert.strictEquals(root.text(), "a:5:-1;b:2:2;")
 
       outer.set(countAtom, 9)
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "a:9:9;b:2:2;")
-      assert.deepStrictEqual([listeners(outer), listeners(inner)], [1, 1])
+      Assert.strictEquals(root.text(), "a:9:9;b:2:2;")
+      Assert.equals([listeners(outer), listeners(inner)], [1, 1])
 
       // Each reader's `Update` records the value it read, so a replay needs no registry.
       const log = root.log()
@@ -88,15 +89,15 @@ it.effect("an Atom shared with UiAtom.share is read and written in the reader's 
         const replay = Story.fromLog(Counter, entries, {
           path: "/App/Counter[a]"
         })
-        assert.isUndefined(replay.divergence)
-        assert.strictEqual(replay.model, 9)
+        Assert.isUndefined(replay.divergence)
+        Assert.strictEquals(replay.model, 9)
       }
     }).pipe(
       Effect.scoped,
       Effect.provide(TestHost.layer()),
       Effect.provide(Layer.succeed(AtomRegistry.AtomRegistry, outer))
     )
-    assert.deepStrictEqual([listeners(outer), listeners(inner)], [0, 0])
+    Assert.equals([listeners(outer), listeners(inner)], [0, 0])
   }))
 
 it.effect("a reader under a pending Layer reads the registry above until the Layer's own is ready", () =>
@@ -121,17 +122,17 @@ it.effect("a reader under a pending Layer reads the registry above until the Lay
     )
     yield* Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
-      assert.strictEqual(root.text(), "b:5:-1;")
+      Assert.strictEquals(root.text(), "b:5:-1;")
       Locator.fire(root.get(Locator.text("b:5:-1;")), "click")
       yield* Deferred.succeed(ready, undefined)
       yield* TestHost.settle
       // The read moved to the Layer's registry, where the write went.
-      assert.deepStrictEqual([outer.get(countAtom), inner.get(countAtom)], [
+      Assert.equals([outer.get(countAtom), inner.get(countAtom)], [
         5,
         6
       ])
-      assert.strictEqual(root.text(), "b:6:6;")
-      assert.deepStrictEqual([listeners(outer), listeners(inner)], [0, 1])
+      Assert.strictEquals(root.text(), "b:6:6;")
+      Assert.equals([listeners(outer), listeners(inner)], [0, 1])
     }).pipe(
       Effect.scoped,
       Effect.provide(TestHost.layer()),
@@ -145,7 +146,7 @@ it.effect("a reader that fails to bind shows its fallback and leaves no subscrip
       throw new Error("boom")
     })
     const Boom = UiAtom.share(boomAtom, { name: "Boom" })
-    assert.notProperty(Boom, "set")
+    Assert.notHasProperty(Boom, "set")
     const Throws = Component.define({
       name: "Throws",
       model: Schema.Null,
@@ -185,9 +186,9 @@ it.effect("a reader that fails to bind shows its fallback and leaves no subscrip
     const registry = AtomRegistry.make()
     yield* Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
-      assert.strictEqual(root.text(), "throws;unowned;")
-      assert.strictEqual(listeners(registry), 0)
-      assert.strictEqual(
+      Assert.strictEquals(root.text(), "throws;unowned;")
+      Assert.strictEquals(listeners(registry), 0)
+      Assert.strictEquals(
         registry.getNodes().get(boomAtom)?.listeners.size ?? 0,
         0
       )
@@ -234,14 +235,14 @@ it.effect("a reader whose own keyed Layer changes registry reads and writes the 
     )
     yield* Effect.gen(function*() {
       const root = yield* TestHost.mount(Reader, {})
-      assert.strictEqual(root.text(), "switcha:1")
+      Assert.strictEquals(root.text(), "switcha:1")
       Locator.fire(root.get(Locator.text("switch")), "click")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "switchb:5")
+      Assert.strictEquals(root.text(), "switchb:5")
       Locator.fire(root.get(Locator.text("b:5")), "click")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "switchb:99")
-      assert.deepStrictEqual(
+      Assert.strictEquals(root.text(), "switchb:99")
+      Assert.equals(
         [listeners(registries.a), listeners(registries.b)],
         [0, 1]
       )
@@ -321,15 +322,15 @@ it.effect("a reader of UiAtom.family moves to the member its props or Model pick
     yield* Effect.gen(function*() {
       const root = yield* TestHost.mount(App, {})
       const click = (text: string) => Locator.fire(root.get(Locator.text(text)), "click")
-      assert.deepStrictEqual(memberListeners(registry), [1, 1, 0, 0])
+      Assert.equals(memberListeners(registry), [1, 1, 0, 0])
       const rendersB = renders.b
 
       // The parent passes another id.
       click("move")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "movec:open:0;pin cb:open:0;pin b")
-      assert.deepStrictEqual(memberListeners(registry), [0, 1, 1, 0])
-      assert.strictEqual(renders.b, rendersB)
+      Assert.strictEquals(root.text(), "movec:open:0;pin cb:open:0;pin b")
+      Assert.equals(memberListeners(registry), [0, 1, 1, 0])
+      Assert.strictEquals(renders.b, rendersB)
       click("c:open:0;")
       click("b:open:0;")
       yield* TestHost.settle
@@ -337,18 +338,18 @@ it.effect("a reader of UiAtom.family moves to the member its props or Model pick
       // One of its own messages pins another id in its Model.
       click("pin c")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "moved:open:1;pin cb:done:1;pin b")
-      assert.deepStrictEqual(memberListeners(registry), [0, 1, 0, 1])
+      Assert.strictEquals(root.text(), "moved:open:1;pin cb:done:1;pin b")
+      Assert.equals(memberListeners(registry), [0, 1, 0, 1])
       click("d:open:1;")
       yield* TestHost.settle
       // A's writes followed its member and left `a` alone.
-      assert.deepStrictEqual(
+      Assert.equals(
         ["a", "b", "c", "d"].map((id) => registry.get(todoAtom(id)).done),
         [false, true, true, true]
       )
 
       const log = root.log()
-      assert.strictEqual(
+      Assert.strictEquals(
         log.filter((entry) => entry._tag === "Mounted" && entry.path === "/App/TodoView[A]").length,
         1
       )
@@ -356,13 +357,13 @@ it.effect("a reader of UiAtom.family moves to the member its props or Model pick
         const replay = Story.fromLog(TodoView, entries, {
           path: "/App/TodoView[A]"
         })
-        assert.isUndefined(replay.divergence)
-        assert.deepStrictEqual(replay.model, { pinned: "d", toggles: 2 })
+        Assert.isUndefined(replay.divergence)
+        Assert.equals(replay.model, { pinned: "d", toggles: 2 })
       }
     }).pipe(
       Effect.scoped,
       Effect.provide(TestHost.layer()),
       Effect.provide(Layer.succeed(AtomRegistry.AtomRegistry, registry))
     )
-    assert.deepStrictEqual(memberListeners(registry), [0, 0, 0, 0])
+    Assert.equals(memberListeners(registry), [0, 0, 0, 0])
   }))

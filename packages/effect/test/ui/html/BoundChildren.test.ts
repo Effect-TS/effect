@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Schema, SchemaGetter } from "effect"
+import { Assert } from "effect/testing"
 import { Component } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 
@@ -81,44 +82,44 @@ describe("bound children in the browser", { concurrent: false }, () => {
 
       root.send("aside")
       yield* tick
-      assert.strictEqual(app.querySelector("main")!.childElementCount, 0)
-      assert.strictEqual(app.querySelector("aside input"), input)
-      assert.strictEqual(input.value, "typed")
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(app.querySelector("main")!.childElementCount, 0)
+      Assert.strictEquals(app.querySelector("aside input"), input)
+      Assert.strictEquals(input.value, "typed")
+      Assert.strictEquals(document.activeElement, input)
 
       root.send("direct")
       yield* tick
-      assert.strictEqual(app.querySelector("aside")!.childElementCount, 0)
-      assert.strictEqual(app.querySelector("main > form > input"), input)
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(app.querySelector("aside")!.childElementCount, 0)
+      Assert.strictEquals(app.querySelector("main > form > input"), input)
+      Assert.strictEquals(document.activeElement, input)
 
       root.send("wrapped")
       yield* tick
-      assert.strictEqual(app.querySelector("main > section > form > input"), input)
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(app.querySelector("main > section > form > input"), input)
+      Assert.strictEquals(document.activeElement, input)
 
       root.send("direct")
       yield* tick
-      assert.isNull(app.querySelector("section"))
-      assert.strictEqual(app.querySelector("main > form > input"), input)
-      assert.strictEqual(document.activeElement, input)
+      Assert.isNull(app.querySelector("section"))
+      Assert.strictEquals(app.querySelector("main > form > input"), input)
+      Assert.strictEquals(document.activeElement, input)
 
       root.send("wrapped")
       yield* tick
       root.send("aside")
       yield* tick
-      assert.strictEqual(app.querySelector("main")!.childElementCount, 0)
-      assert.strictEqual(app.querySelector("aside > form > input"), input)
-      assert.strictEqual(input.value, "typed")
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(app.querySelector("main")!.childElementCount, 0)
+      Assert.strictEquals(app.querySelector("aside > form > input"), input)
+      Assert.strictEquals(input.value, "typed")
+      Assert.strictEquals(document.activeElement, input)
 
       // Its new place precedes the old parent, which becomes empty.
       root.send("first")
       yield* tick
-      assert.strictEqual(app.querySelector("div > form > input"), input)
-      assert.strictEqual(app.querySelector("aside")!.childNodes.length, 0)
-      assert.strictEqual(input.value, "typed")
-      assert.strictEqual(document.activeElement, input)
+      Assert.strictEquals(app.querySelector("div > form > input"), input)
+      Assert.strictEquals(app.querySelector("aside")!.childNodes.length, 0)
+      Assert.strictEquals(input.value, "typed")
+      Assert.strictEquals(document.activeElement, input)
     }).pipe(Effect.scoped))
 
   it.effect("draw new nodes with the same Model when moved across a namespace, and keep them otherwise", () =>
@@ -151,20 +152,20 @@ describe("bound children in the browser", { concurrent: false }, () => {
       const root = yield* BrowserHost.mountEffect(Mover, {}, app)
       yield* tick
       const first = app.querySelector("a")!
-      assert.strictEqual(first.namespaceURI, HTML)
+      Assert.strictEquals(first.namespaceURI, HTML)
       root.send("svg")
       yield* tick
-      assert.strictEqual(app.querySelectorAll("a").length, 1)
-      assert.strictEqual(app.querySelector("g > a")!.namespaceURI, SVG)
+      Assert.strictEquals(app.querySelectorAll("a").length, 1)
+      Assert.strictEquals(app.querySelector("g > a")!.namespaceURI, SVG)
       root.send("html")
       yield* tick
-      assert.strictEqual(app.querySelectorAll("a").length, 1)
+      Assert.strictEquals(app.querySelectorAll("a").length, 1)
       const back = app.querySelector("p > a")!
-      assert.strictEqual(back.namespaceURI, HTML)
+      Assert.strictEquals(back.namespaceURI, HTML)
       root.send("section")
       yield* tick
-      assert.strictEqual(app.querySelector("section > a"), back)
-      assert.strictEqual(inits, 1)
+      Assert.strictEquals(app.querySelector("section > a"), back)
+      Assert.strictEquals(inits, 1)
     }).pipe(Effect.scoped))
 
   it.effect("drop their nodes when unplaced, and draw new ones with the same Model when placed again", () =>
@@ -177,13 +178,13 @@ describe("bound children in the browser", { concurrent: false }, () => {
       input.value = "typed"
       root.send("none")
       yield* tick
-      assert.strictEqual(app.querySelector("form"), null)
+      Assert.isNull(app.querySelector("form"))
       root.send("main")
       yield* tick
-      assert.notStrictEqual(app.querySelector("input"), input)
-      assert.strictEqual(app.querySelector("input")!.value, "")
-      assert.strictEqual(app.querySelector("p")!.textContent, "draft from the server")
-      assert.strictEqual(drafts(), 1)
+      Assert.notStrictEquals(app.querySelector("input"), input)
+      Assert.strictEquals(app.querySelector("input")!.value, "")
+      Assert.strictEquals(app.querySelector("p")!.textContent, "draft from the server")
+      Assert.strictEquals(drafts(), 1)
     }).pipe(Effect.scoped))
 })
 
@@ -202,26 +203,26 @@ describe("bound children rendered on the server", () => {
   it.effect("adopt the server's nodes and Model where both place them", () =>
     Effect.gen(function*() {
       const { app, form } = yield* hydrate("main", "main")
-      assert.isNotNull(form)
-      assert.strictEqual(app.querySelector("form"), form)
-      assert.strictEqual(app.querySelector("p")!.textContent, "draft from the server")
+      Assert.notNull(form)
+      Assert.strictEquals(app.querySelector("form"), form)
+      Assert.strictEquals(app.querySelector("p")!.textContent, "draft from the server")
     }).pipe(Effect.scoped))
 
   it.effect("send the state of one the server doesn't place, and the client takes it when it places it", () =>
     Effect.gen(function*() {
       const { app, html, root } = yield* hydrate("none", "none")
-      assert.notInclude(html, "draft from")
-      assert.strictEqual(app.querySelector("form"), null)
+      Assert.notIncludes(html, "draft from")
+      Assert.isNull(app.querySelector("form"))
       root.send("aside")
       yield* tick
-      assert.strictEqual(app.querySelector("aside p")!.textContent, "draft from the server")
+      Assert.strictEquals(app.querySelector("aside p")!.textContent, "draft from the server")
     }).pipe(Effect.scoped))
 
   it.effect("keep the server's Model when the client places them somewhere else", () =>
     Effect.gen(function*() {
       const { app } = yield* hydrate("main", "aside")
-      assert.strictEqual(app.querySelector("main form"), null)
-      assert.strictEqual(app.querySelector("aside p")!.textContent, "draft from the server")
+      Assert.isNull(app.querySelector("main form"))
+      Assert.strictEquals(app.querySelector("aside p")!.textContent, "draft from the server")
     }).pipe(Effect.scoped))
 })
 
@@ -267,12 +268,12 @@ describe("bound children whose served state decodes asynchronously", () => {
       late.setGate(Deferred.await(latch))
       const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
-      assert.strictEqual(app.querySelector("input"), input)
+      Assert.strictEquals(app.querySelector("input"), input)
       yield* Deferred.succeed(latch, undefined)
       yield* root.adopted
       yield* tick
-      assert.strictEqual(app.querySelector("input"), input)
-      assert.strictEqual(input.value, "server")
+      Assert.strictEquals(app.querySelector("input"), input)
+      Assert.strictEquals(input.value, "server")
     }).pipe(Effect.scoped))
 
   it.effect("finish hydrating when the binding goes before its state decodes", () =>
@@ -347,17 +348,17 @@ describe("lazy bound children on hydration", () => {
       late.setGate(Deferred.await(decoding))
       const root = yield* HtmlHydrate.hydrateEffect(holder(() => loaded.then(() => Field)), {}, app, rendered.state)
       yield* tick
-      assert.strictEqual(app.querySelector("input"), input)
+      Assert.strictEquals(app.querySelector("input"), input)
       release()
       yield* tick
-      assert.strictEqual(app.querySelector("input"), input)
+      Assert.strictEquals(app.querySelector("input"), input)
       yield* Deferred.succeed(decoding, undefined)
       yield* root.adopted
       yield* tick
-      assert.strictEqual(app.querySelector("input"), input)
-      assert.strictEqual(app.querySelector("span"), span)
-      assert.strictEqual(input.value, "server")
-      assert.strictEqual(span.textContent, "leaf-server")
+      Assert.strictEquals(app.querySelector("input"), input)
+      Assert.strictEquals(app.querySelector("span"), span)
+      Assert.strictEquals(input.value, "server")
+      Assert.strictEquals(span.textContent, "leaf-server")
     }).pipe(Effect.scoped))
 
   it.effect("take the server's Model for one no view places whose module loads after the pass", () =>
@@ -393,7 +394,7 @@ describe("lazy bound children on hydration", () => {
       yield* tick
       root.send(true)
       yield* tick
-      assert.strictEqual(app.querySelector("p")!.textContent, "server")
+      Assert.strictEquals(app.querySelector("p")!.textContent, "server")
     }).pipe(Effect.scoped))
 
   it.effect("show the failure in place of the server's nodes when the module fails to load", () =>
@@ -426,14 +427,14 @@ describe("lazy bound children on hydration", () => {
       const Holder = holder(() => loads++ === 0 ? failing : Promise.resolve(Field))
       const root = yield* HtmlHydrate.hydrateEffect(Holder, {}, app, rendered.state)
       yield* tick
-      assert.isNotNull(app.querySelector("input"))
+      Assert.notNull(app.querySelector("input"))
       fail()
       yield* root.adopted
       yield* tick
-      assert.strictEqual(app.querySelector("div")!.innerHTML, "<p>failed</p>")
+      Assert.strictEquals(app.querySelector("div")!.innerHTML, "<p>failed</p>")
       // Another root retries the module, and this one shows it too.
       yield* BrowserHost.mountEffect(Holder, {}, yield* container)
       yield* tick
-      assert.isNotNull(app.querySelector("input"))
+      Assert.notNull(app.querySelector("input"))
     }).pipe(Effect.scoped))
 })

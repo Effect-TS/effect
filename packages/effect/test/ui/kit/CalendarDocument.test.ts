@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, UiSchema, type View } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Calendar, Field } from "effect/ui/kit"
@@ -221,7 +222,7 @@ const focusLands = Effect.fnUntraced(function*(id: string) {
   for (let i = 0; i < 20 && document.activeElement?.id !== id; i++) {
     yield* tick
   }
-  assert.strictEqual(document.activeElement?.id, id)
+  Assert.strictEquals(document.activeElement?.id, id)
 })
 
 const keydown = (id: string, key: string) =>
@@ -255,7 +256,7 @@ describe("Calendar in a document", { concurrent: false }, () => {
         change()
         yield* tick
         yield* focusLands("2026-12-01")
-        assert.strictEqual(byId("2026-12-01").getAttribute("tabindex"), "0")
+        Assert.strictEquals(byId("2026-12-01").getAttribute("tabindex"), "0")
         click(byId("reset"))
         yield* tick
       })
@@ -278,17 +279,17 @@ describe("Calendar in a document", { concurrent: false }, () => {
       click(byId("apply"))
       yield* tick
       yield* focusLands("2027-01-15")
-      assert.isFalse(byId("group").hasAttribute("data-touched"))
+      Assert.isFalse(byId("group").hasAttribute("data-touched"))
 
       keydown("2027-01-15", "PageDown")
       yield* tick
       byId("apply").focus()
       yield* tick
-      assert.isTrue(byId("group").hasAttribute("data-touched"))
+      Assert.isTrue(byId("group").hasAttribute("data-touched"))
       click(byId("apply"))
       yield* tick
-      assert.isNotNull(document.getElementById("2027-02-15"))
-      assert.strictEqual(document.activeElement?.id, "apply")
+      Assert.notNull(document.getElementById("2027-02-15"))
+      Assert.strictEquals(document.activeElement?.id, "apply")
     }).pipe(Effect.scoped))
 
   it.effect("rapid keys move from the day just reached, Enter picks it, and a non-focusing click keeps keyboard focus", () =>
@@ -299,16 +300,16 @@ describe("Calendar in a document", { concurrent: false }, () => {
       yield* tick
       yield* rapidly(arrowRight, arrowRight, enter)
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "2026-11-17")
-      assert.strictEqual(byId("picked").textContent, "2026-11-17")
+      Assert.strictEquals(document.activeElement?.id, "2026-11-17")
+      Assert.strictEquals(byId("picked").textContent, "2026-11-17")
 
       byId("2026-11-21").click()
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "2026-11-17")
-      assert.strictEqual(byId("picked").textContent, "2026-11-17 2026-11-21")
+      Assert.strictEquals(document.activeElement?.id, "2026-11-17")
+      Assert.strictEquals(byId("picked").textContent, "2026-11-17 2026-11-21")
       arrowRight()
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "2026-11-18")
+      Assert.strictEquals(document.activeElement?.id, "2026-11-18")
     }).pipe(Effect.scoped))
 
   it.effect("rapid keys across a month change handle reversals, pointer clicks, and Enter", () =>
@@ -319,20 +320,20 @@ describe("Calendar in a document", { concurrent: false }, () => {
       yield* tick
       yield* rapidly(arrowRight, arrowUp, enter)
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "2026-11-24")
-      assert.strictEqual(byId("picked").textContent, "2026-11-24")
+      Assert.strictEquals(document.activeElement?.id, "2026-11-24")
+      Assert.strictEquals(byId("picked").textContent, "2026-11-24")
 
       byId("2026-11-30").focus()
       yield* tick
       yield* rapidly(arrowRight, () => click(byId("2026-11-30")))
       yield* tick
-      assert.strictEqual(byId("picked").textContent, "2026-11-24 2026-11-30")
+      Assert.strictEquals(byId("picked").textContent, "2026-11-24 2026-11-30")
 
       byId("2026-12-31").focus()
       yield* tick
       yield* rapidly(arrowRight, arrowRight, enter)
       yield* tick
-      assert.strictEqual(document.activeElement?.id, "2027-01-02")
-      assert.strictEqual(byId("picked").textContent, "2026-11-24 2026-11-30")
+      Assert.strictEquals(document.activeElement?.id, "2027-01-02")
+      Assert.strictEquals(byId("picked").textContent, "2026-11-24 2026-11-30")
     }).pipe(Effect.scoped))
 })

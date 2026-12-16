@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Redacted, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Component, Feature, Mount, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -33,16 +34,16 @@ describe("Scene", () => {
     Effect.gen(function*() {
       const scene = Scene.start(Note, {})
       scene.click(save)
-      assert.throws(
-        () => scene.click(saveAgain),
+      Assert.match(
+        Assert.throws(() => scene.click(saveAgain), Error).message,
         /^Scene\.click: earlier work isn't settled or acknowledged:\n {2}- notes\/SaveNote\(\{"text":""\}\) \[running\] is pending: settle it with resolve or fail, or keep it with keepPending/
       )
       scene.keepPending(SaveNote).click(saveAgain).expectExact(
         SaveNote.make({ text: "" }),
         SaveNote.make({ text: "" })
       )
-      assert.throws(
-        () => scene.childEmit(Badge, "Badge", { _tag: "Opened", count: 1 }),
+      Assert.match(
+        Assert.throws(() => scene.childEmit(Badge, "Badge", { _tag: "Opened", count: 1 }), Error).message,
         /^Scene\.childEmit: earlier work/
       )
       // Kept or not, the end of make checks it.
@@ -50,7 +51,7 @@ describe("Scene", () => {
         const scene = yield* Scene.make(Note, {})
         scene.click(save).keepPending(SaveNote)
       }))
-      assert.match(
+      Assert.match(
         message,
         /^Scene\.make: the test ends with work not settled or acknowledged:\n {2}- notes\/SaveNote/
       )
@@ -63,25 +64,25 @@ describe("Scene", () => {
         saved: true
       }))
       scene.click(saveAgain)
-      assert.throws(
-        () => scene.expectHandled(),
+      Assert.match(
+        Assert.throws(() => scene.expectHandled(), Error).message,
         /^Scene\.expectHandled: the last interaction produced no message/
       )
-      assert.throws(
-        () => scene.fire(text, "input", { value: "x", checked: false }),
+      Assert.match(
+        Assert.throws(() => scene.fire(text, "input", { value: "x", checked: false }), Error).message,
         /the last interaction produced no message: acknowledge it with expectIgnored/
       )
       scene.expectIgnored().fire(text, "input", { value: "x", checked: false })
         .expectHandled()
-      assert.throws(
-        () => scene.expectIgnored(),
+      Assert.match(
+        Assert.throws(() => scene.expectIgnored(), Error).message,
         /^Scene\.expectIgnored: the last interaction produced a message/
       )
       const message = yield* defect(Effect.gen(function*() {
         const scene = yield* Scene.make(Note, {})
         scene.given((model) => ({ ...model, saved: true })).click(saveAgain)
       }))
-      assert.match(
+      Assert.match(
         message,
         /^Scene\.make: .*\n {2}- the last interaction produced no message: acknowledge it with expectIgnored/
       )
@@ -93,24 +94,24 @@ describe("Scene", () => {
       .expect(Locator.text("missing")).toBeAbsent()
       .expect(Locator.tag("button")).toHaveCount(2)
       .expect(save).toHaveText(/^save$/)
-    assert.throws(
-      () => scene.expect(Locator.text("missing")).toExist(),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.text("missing")).toExist(), Error).message,
       /^Scene\.expect\(text "missing"\)\.toExist\(\): nothing matches; elements:\n {2}<div>savesave again\n {2}<input aria-label="Text">/
     )
-    assert.throws(
-      () => scene.expect(Locator.tag("button")).toHaveText("save"),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.tag("button")).toHaveText("save"), Error).message,
       /toHaveText\("save"\): 2 elements match/
     )
-    assert.throws(
-      () => scene.expect(save).toHaveText("saving"),
+    Assert.match(
+      Assert.throws(() => scene.expect(save).toHaveText("saving"), Error).message,
       /toHaveText\("saving"\): its text is "save"/
     )
-    assert.throws(
-      () => scene.expect(Locator.tag("button")).toHaveCount(1),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.tag("button")).toHaveCount(1), Error).message,
       /toHaveCount\(1\): 2 elements match/
     )
-    assert.throws(
-      () => scene.expect(save).toBeAbsent(),
+    Assert.match(
+      Assert.throws(() => scene.expect(save).toBeAbsent(), Error).message,
       /toBeAbsent\(\): 1 elements match/
     )
   })
@@ -144,32 +145,32 @@ describe("Scene", () => {
       .expect(off).toHaveAttribute("disabled", "")
       .expect(on).toHaveAttribute("disabled", false)
 
-    assert.throws(
-      () => scene.expect(on).toHaveAttribute("disabled"),
+    Assert.match(
+      Assert.throws(() => scene.expect(on).toHaveAttribute("disabled"), Error).message,
       /^Scene\.expect\(text "On"\)\.toHaveAttribute\("disabled"\): it has no "disabled" attribute; elements:/
     )
-    assert.throws(
-      () => scene.expect(on).toHaveAttribute("disabled", ""),
+    Assert.match(
+      Assert.throws(() => scene.expect(on).toHaveAttribute("disabled", ""), Error).message,
       /toHaveAttribute\("disabled", ""\): it has no "disabled" attribute; elements:/
     )
-    assert.throws(
-      () => scene.expect(on).toHaveAttribute("constructor"),
+    Assert.match(
+      Assert.throws(() => scene.expect(on).toHaveAttribute("constructor"), Error).message,
       /toHaveAttribute\("constructor"\): it has no "constructor" attribute; elements:/
     )
-    assert.throws(
-      () => scene.expect(link).toHaveAttribute("href", "/other"),
+    Assert.match(
+      Assert.throws(() => scene.expect(link).toHaveAttribute("href", "/other"), Error).message,
       /toHaveAttribute\("href", "\/other"\): its "href" attribute is "\/docs"; elements:/
     )
-    assert.throws(
-      () => scene.expect(off).toHaveAttribute("disabled", false),
+    Assert.match(
+      Assert.throws(() => scene.expect(off).toHaveAttribute("disabled", false), Error).message,
       /toHaveAttribute\("disabled", false\): its "disabled" attribute is ""; elements:/
     )
-    assert.throws(
-      () => scene.expect(Locator.text("missing")).toHaveAttribute("href", false),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.text("missing")).toHaveAttribute("href", false), Error).message,
       /toHaveAttribute\("href", false\): 0 elements match/
     )
-    assert.throws(
-      () => scene.expect(Locator.tag("button")).toHaveAttribute("disabled"),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.tag("button")).toHaveAttribute("disabled"), Error).message,
       /toHaveAttribute\("disabled"\): 2 elements match/
     )
   })
@@ -204,39 +205,36 @@ describe("Scene", () => {
       constructor: false as const
     })
 
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         scene.expect(meter).toHaveAttributes({
           "aria-valuenow": "30",
           "aria-valuemax": /^200/,
           "aria-label": "CPU",
           "data-active": false
-        }),
+        }), Error).message,
       /Scene\.expect\(role "meter"\)\.toHaveAttributes\(.*\/\^200\/.*\): its "aria-valuenow" attribute is "40", its "aria-valuemax" attribute is "100", it has no "aria-label" attribute, its "data-active" attribute is ""; elements:/
     )
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         scene.expect(meter).toHaveAttributes({
           "aria-valuenow": undefined as any
-        }),
+        }), Error).message,
       /false/
     )
-    assert.throws(
-      () => scene.expect(Locator.text("missing")).toHaveAttributes({ id: "x" }),
+    Assert.match(
+      Assert.throws(() => scene.expect(Locator.text("missing")).toHaveAttributes({ id: "x" }), Error).message,
       /toHaveAttributes\(.+\): 0 elements match/
     )
   })
 
   it("fire throws when nothing handles the event, submit included", () => {
     const scene = Scene.start(Note, {})
-    assert.throws(
-      () => scene.fire(status, "submit"),
+    Assert.match(
+      Assert.throws(() => scene.fire(status, "submit"), Error).message,
       /^Scene\.fire: nothing handles "submit" at role "status"/
     )
-    assert.throws(
-      () => scene.click(status),
-      /^Scene\.click: nothing handles "click"/
-    )
+    Assert.match(Assert.throws(() => scene.click(status), Error).message, /^Scene\.click: nothing handles "click"/)
   })
 
   it.effect("childEmit is typed by the child, and finds only a child of that component", () =>
@@ -246,12 +244,12 @@ describe("Scene", () => {
         status
       )
         .toHaveText("opened 2")
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           Scene.start(Note, {}).childEmit(Note, "Badge", {
             _tag: "Saved",
             text: ""
-          }),
+          }), Error).message,
         /^Scene\.childEmit: no child Note with key "Badge"; children: Badge\[Badge\]$/
       )
     }))
@@ -285,12 +283,12 @@ describe("Scene", () => {
       scene.childEmit(Panel, "panel", { _tag: "Changed", to: "dark" }).expect(
         Locator.tag("p")
       ).toHaveText("dark")
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           Scene.start(Page, {}).childEmit(Badge, "panel", {
             _tag: "Opened",
             count: 1
-          }),
+          }), Error).message,
         /^Scene\.childEmit: no child Badge with key "panel"; children: Panel\[panel\]$/
       )
     }))
@@ -323,16 +321,16 @@ describe("Scene", () => {
         .toHaveText("badge")
         .childFailure(Badge, Cause.fail("boom")).expect(Locator.tag("p"))
         .toHaveText("badge failed")
-      assert.deepStrictEqual(
+      Assert.equals(
         Scene.fallback(scene.view, Badge, AsyncResult.initial()),
         { _tag: "Text", text: "no badge" }
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           Scene.start(Page, {}).childEmit(Badge, "b", {
             _tag: "Opened",
             count: 1
-          }),
+          }), Error).message,
         /^Scene\.childEmit: no child Badge with key "b"; children: Note\[\], Badge\[\]$/
       )
     }))
@@ -373,11 +371,11 @@ describe("Scene", () => {
           })
       })
       const texts = (scene: Scene.Steps.Any) => scene.all(Locator.tag("p")).map((node) => Locator.textOf(node))
-      assert.deepStrictEqual(
+      Assert.equals(
         texts(Scene.start(Page, {}).givenChild(Disclosure, "outer", true)),
         ["open", "closed"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         texts(Scene.start(Page, {}).givenChild(Disclosure, "inner", true)),
         ["closed", "open"]
       )
@@ -399,7 +397,7 @@ describe("Scene", () => {
           )
       })
       const view = Scene.start(Page, {}).view
-      assert.deepStrictEqual(
+      Assert.equals(
         Scene.fallback(view, Note, AsyncResult.initial()),
         { _tag: "Text", text: "no note" }
       )
@@ -424,7 +422,7 @@ describe("Scene", () => {
         Note,
         AsyncResult.initial()
       )
-      assert.strictEqual((fallback as View.Child<never, any>).component, Badge)
+      Assert.strictEquals((fallback as View.Child<never, any>).component, Badge)
     })
 
     it("givenChild in one scene uses that scene's path for a child node another scene shows", () => {
@@ -501,12 +499,12 @@ describe("Scene", () => {
     it.effect("mounted ends the one mount matching a definition or its args, through the view's Mount.map", () =>
       Effect.gen(function*() {
         const scene = yield* Scene.make(Rows, { shown: true })
-        assert.throws(
-          () => scene.mounted(Measure, 40),
+        Assert.match(
+          Assert.throws(() => scene.mounted(Measure, 40), Error).message,
           /^Scene\.mounted: 2 rendered mounts match Measure; mounts: Hello\(\{\}\), Measure\(\{"id":"a"\}\), Measure\(\{"id":"b"\}\); pass a locator first to pick the mount on one element$/
         )
-        assert.throws(
-          () => scene.expectMount(Measure({ id: "c" })),
+        Assert.match(
+          Assert.throws(() => scene.expectMount(Measure({ id: "c" })), Error).message,
           /^Scene\.expectMount: no rendered mount matches Measure\(\{"id":"c"\}\)/
         )
         scene.mounted(Measure({ id: "b" }), 40).mounted(
@@ -520,23 +518,23 @@ describe("Scene", () => {
     it.effect("a new mount blocks a message step and the end of make until a step names it, and ends once", () =>
       Effect.gen(function*() {
         const scene = Scene.start(Rows, { shown: true })
-        assert.throws(
-          () => scene.click(go),
+        Assert.match(
+          Assert.throws(() => scene.click(go), Error).message,
           /^Scene\.click: earlier work isn't settled or acknowledged:\n {2}- the mount Hello\(\{\}\) on <ul> started/
         )
         const message = yield* defect(Effect.gen(function*() {
           const scene = yield* Scene.make(Rows, { shown: true })
           scene.mounted(Hello)
         }))
-        assert.match(
+        Assert.match(
           message,
           /^Scene\.make: the test ends with work not settled or acknowledged:\n {2}- the mount Measure\(\{"id":"a"\}\) on <li> started/
         )
         scene.mounted(Hello).expectMount(Measure({ id: "a" })).expectMount(
           Measure({ id: "b" })
         ).click(go)
-        assert.throws(
-          () => scene.mounted(Hello),
+        Assert.match(
+          Assert.throws(() => scene.mounted(Hello), Error).message,
           /^Scene\.mounted: the mount Hello\(\{\}\) already ended/
         )
       }))
@@ -547,8 +545,8 @@ describe("Scene", () => {
           scene.mounted(Hello).expectMount(Measure({ id: "a" })).expectMount(
             Measure({ id: "b" })
           )
-        assert.throws(
-          () => Scene.start(Rows, { shown: true }).props({ shown: false }),
+        Assert.match(
+          Assert.throws(() => Scene.start(Rows, { shown: true }).props({ shown: false }), Error).message,
           /^Scene\.props: the step removed a mount nothing acknowledged:\n {2}- Hello\(\{\}\) on <ul>/
         )
         // A patch keeps a mount running, acknowledged: removing it then is fine.
@@ -558,7 +556,7 @@ describe("Scene", () => {
           const scene = yield* Scene.make(Rows, { shown: true })
           ack(scene).given(["x"])
         }))
-        assert.match(
+        Assert.match(
           message,
           /^Scene\.make: .*\n {2}- the mount Hello\(\{\}\) on <ul> started/
         )
@@ -669,7 +667,7 @@ describe("Scene", () => {
             const scene = yield* Scene.make(Root, { childKey: "a" })
             scene.expectMount(Hello()).props({ childKey: "b" })
           }))
-          assert.match(
+          Assert.match(
             message,
             /^Scene\.make: .*\n {2}- the mount Hello\(\{\}\) on <div> started/
           )
@@ -694,10 +692,10 @@ describe("Scene", () => {
             view: (h) => h.div.onMount(Connect({ token: Redacted.make("secret") }))
           })
         const scene = yield* Scene.make(Socket, {})
-        const error = assert.throws(() => scene.expectMount(Connect({ token: Redacted.make("other") })))
-        assert.include(String(error), "no rendered mount matches Connect(")
-        assert.notInclude(String(error), "secret")
-        assert.notInclude(String(error), "other")
+        const error = Assert.throws(() => scene.expectMount(Connect({ token: Redacted.make("other") })))
+        Assert.includes(String(error), "no rendered mount matches Connect(")
+        Assert.notIncludes(String(error), "secret")
+        Assert.notIncludes(String(error), "other")
         // Two Redacted values aren't Equal, but the Schema's equivalence compares what they hold.
         scene.expectMount(Connect({ token: Redacted.make("secret") }))
       }))
@@ -778,8 +776,8 @@ describe("Scene", () => {
         const frame = yield* Scene.make(Frame, {}, {
           slots: (h) => ({ body: h.div.onMount(Hello()) })
         })
-        assert.throws(
-          () => frame.mounted(Hello),
+        Assert.match(
+          Assert.throws(() => frame.mounted(Hello), Error).message,
           /no rendered mount matches Hello; mounts: nothing/
         )
       }))
@@ -803,12 +801,12 @@ describe("Scene", () => {
             )
         })
         const scene = yield* Scene.make(Gallery, {})
-        assert.throws(
-          () => scene.expectMount(Reveal()),
+        Assert.match(
+          Assert.throws(() => scene.expectMount(Reveal()), Error).message,
           /^Scene\.expectMount: 2 rendered mounts match Reveal\(\{\}\); mounts: Reveal\(\{\}\), Reveal\(\{\}\); pass a locator first to pick the mount on one element$/
         )
-        assert.throws(
-          () => scene.expectMount(Locator.attr("src", "/c.jpg"), Reveal()),
+        Assert.match(
+          Assert.throws(() => scene.expectMount(Locator.attr("src", "/c.jpg"), Reveal()), Error).message,
           /^Scene\.expectMount: no rendered mount on \[src="\/c\.jpg"\] matches Reveal\(\{\}\)/
         )
         scene
@@ -820,23 +818,23 @@ describe("Scene", () => {
 
   it("has no send, no Model and no query results", () => {
     const scene = Scene.start(Note, {})
-    assert.isUndefined((scene as any).send)
-    assert.isUndefined((scene as any).model)
-    assert.notProperty(scene.current, "model")
-    assert.notProperty(scene.current, "results")
-    assert.notProperty(scene.current, "queries")
+    Assert.isUndefined((scene as any).send)
+    Assert.isUndefined((scene as any).model)
+    Assert.notHasProperty(scene.current, "model")
+    Assert.notHasProperty(scene.current, "results")
+    Assert.notHasProperty(scene.current, "queries")
   })
 
   it.effect("lists the queries on the record from make, current and check", () =>
     Effect.gen(function*() {
       const names = (record: Scene.Scene<any, any, any, any>) => record.queryInfo().map((info) => info.name)
       const scene = yield* Scene.make(Note, {})
-      assert.deepStrictEqual(names(scene.current), ["author"])
-      assert.deepStrictEqual(scene.queryInfo, scene.current.queryInfo())
-      scene.check((scene) => assert.deepStrictEqual(names(scene), ["author"]))
+      Assert.equals(names(scene.current), ["author"])
+      Assert.equals(scene.queryInfo, scene.current.queryInfo())
+      scene.check((scene) => Assert.equals(names(scene), ["author"]))
       // A scene's cursor has no query results either: they are a story's.
-      assert.isUndefined((scene as any).results)
-      assert.isUndefined((scene as any).queries)
+      Assert.isUndefined((scene as any).results)
+      Assert.isUndefined((scene as any).queries)
     }))
 
   describe("expectLazyReused", () => {
@@ -950,29 +948,25 @@ describe("Scene", () => {
           {}
         ).expectLazyReused()
 
-        assert.throws(
-          () => Scene.start(grid((h) => h.p("plain")), {}).expectLazyReused(),
+        Assert.match(
+          Assert.throws(() => Scene.start(grid((h) => h.p("plain")), {}).expectLazyReused(), Error).message,
           /Scene\.expectLazyReused:.*h\.lazy/i
         )
       }))
 
     it("reports each miss reason and groups repeated misses across rows", () => {
-      const unstable = String(
-        assert.throws(
-          () =>
-            Scene.start(
-              grid((h, model) =>
-                h.ul(
-                  model.rows.map((row) => h.lazy(hoursCell, row, [...model.shifts], model.weekStart))
-                )
-              ),
-              {}
-            ).expectLazyReused(),
-          /Scene\.expectLazyReused:/
-        )
-      )
-      assert.match(unstable, /hoursCell.*argument 1\b.*\b3\b/i)
-      assert.strictEqual(unstable.match(/hoursCell/g)?.length, 1)
+      const unstable = Assert.throws(() =>
+        Scene.start(
+          grid((h, model) =>
+            h.ul(
+              model.rows.map((row) => h.lazy(hoursCell, row, [...model.shifts], model.weekStart))
+            )
+          ),
+          {}
+        ).expectLazyReused(), Error).message
+      Assert.match(unstable, /Scene\.expectLazyReused:/)
+      Assert.match(unstable, /hoursCell.*argument 1\b.*\b3\b/i)
+      Assert.strictEquals(unstable.match(/hoursCell/g)?.length, 1)
 
       let render = 0
       const optCell = (
@@ -980,23 +974,19 @@ describe("Scene", () => {
         row: typeof Row.Type,
         extra?: string
       ) => h.li(extra ?? row.id)
-      const arity = String(
-        assert.throws(
-          () =>
-            Scene.start(
-              grid((h, model) =>
-                h.ul(
-                  render++ % 2 === 0
-                    ? h.lazy(optCell, model.rows[0]!)
-                    : h.lazy(optCell, model.rows[0]!, undefined)
-                )
-              ),
-              {}
-            ).expectLazyReused(),
-          /Scene\.expectLazyReused:/
-        )
-      )
-      assert.match(arity, /optCell.*argument 1\b/i)
+      const arity = Assert.throws(() =>
+        Scene.start(
+          grid((h, model) =>
+            h.ul(
+              render++ % 2 === 0
+                ? h.lazy(optCell, model.rows[0]!)
+                : h.lazy(optCell, model.rows[0]!, undefined)
+            )
+          ),
+          {}
+        ).expectLazyReused(), Error).message
+      Assert.match(arity, /Scene\.expectLazyReused:/)
+      Assert.match(arity, /optCell.*argument 1\b/i)
 
       let tick = 0
       const cell = (h: Html.H<never>, _key: unknown, a: number, b: number) => h.li(`${a}:${b}`)
@@ -1054,10 +1044,7 @@ describe("Scene", () => {
         ]
       ]
       for (const [view, expected] of cases) {
-        assert.throws(
-          () => Scene.start(grid(view), {}).expectLazyReused(),
-          expected
-        )
+        Assert.match(Assert.throws(() => Scene.start(grid(view), {}).expectLazyReused(), Error).message, expected)
       }
     })
   })

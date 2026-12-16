@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, type Mount, UiSchema, type View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Dialog, Drawer, type DrawerEvents, type DrawerProps, DrawerProvider } from "effect/ui/kit"
@@ -88,7 +89,7 @@ describe("Drawer", () => {
       const scene = yield* Scene.make(Drawer, { open: true }, standIn)
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
         .mounted(tracked(scene), sent("StartedSwipe"))
-      assert.strictEqual(scene.get(popup).attrs?.["data-swiping"], "")
+      Assert.strictEquals(scene.get(popup).attrs?.["data-swiping"], "")
       for (
         const settled of [
           release({ deltaY: 50, velocityY: 0.1, releaseVelocityY: 0.1 }),
@@ -102,14 +103,14 @@ describe("Drawer", () => {
         ]
       ) {
         scene.mounted(tracked(scene), settled)
-        assert.deepStrictEqual(scene.current.emitted, [])
+        Assert.equals(scene.current.emitted, [])
       }
       scene.mounted(tracked(scene), release({ deltaY: 30, velocityY: 0.5 }))
         .emitted(swiped)
       scene.mounted(tracked(scene), sent("StartedSwipe"))
       scene.mounted(tracked(scene), release({ deltaY: 150, velocityY: 0.3 }))
         .emitted(swiped)
-      assert.isUndefined(scene.get(popup).attrs?.["data-swiping"])
+      Assert.isUndefined(scene.get(popup).attrs?.["data-swiping"])
     }))
 
   it.effect("dismisses to the left, the right and up", () =>
@@ -124,13 +125,13 @@ describe("Drawer", () => {
           open: true,
           swipeDirection: direction
         }, standIn)
-        assert.strictEqual(
+        Assert.strictEquals(
           scene.get(popup).attrs?.["data-swipe-direction"],
           direction
         )
         scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
           .mounted(tracked(scene), release({ direction, ...short }))
-        assert.deepStrictEqual(scene.current.emitted, [])
+        Assert.equals(scene.current.emitted, [])
         scene.expectMount(tracked(scene)).mounted(
           tracked(scene),
           release({ direction, ...long })
@@ -155,7 +156,7 @@ describe("Drawer", () => {
         tracked(scene),
         measured
       )
-      assert.match(
+      Assert.match(
         scene.get(popup).attrs?.style ?? "",
         /--drawer-height:800px;.*--drawer-snap-point-offset:600px;/
       )
@@ -228,12 +229,12 @@ describe("Drawer", () => {
         "data-disabled": ""
       })
       scene.click(snapTrigger)
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.props({ open: true, snapPoints, snapPoint: 0.5 })
         .expectMount(tracked(scene))
-      assert.isUndefined(scene.get(snapTrigger).attrs?.disabled)
-      assert.isUndefined(scene.get(snapTrigger).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(snapTrigger).attrs?.disabled)
+      Assert.isUndefined(scene.get(snapTrigger).attrs?.["aria-disabled"])
       scene.click(snapTrigger).emitted(snapped("240px"))
         .mounted(tracked(scene), measured)
         .expectMount(tracked(scene))
@@ -245,7 +246,7 @@ describe("Drawer", () => {
       // Horizontal drawers and collapsed snap points disable the trigger.
       scene.props({ open: true, snapPoints, swipeDirection: "left" })
         .expectMount(tracked(scene))
-      assert.strictEqual(scene.get(snapTrigger).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(snapTrigger).attrs?.disabled, "")
 
       scene.props({ open: true, snapPoints: [0.5, 1] })
         .expectMount(tracked(scene))
@@ -253,7 +254,7 @@ describe("Drawer", () => {
           tracked(scene),
           sent("Measured", { height: 400, viewport: 800, fontSize: 16 })
         )
-      assert.strictEqual(scene.get(snapTrigger).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(snapTrigger).attrs?.disabled, "")
       scene.expectMount(tracked(scene))
     }))
 
@@ -266,25 +267,25 @@ describe("Drawer", () => {
           release({ deltaY: 150, velocityY: 1, releaseVelocityY: 1 })
         )
         .emitted(swiped)
-      assert.isTrue(argsOf(tracked(scene)).dismissed)
-      assert.notInclude(
-        scene.get(popup).attrs?.style,
+      Assert.isTrue(argsOf(tracked(scene)).dismissed)
+      Assert.notIncludes(
+        scene.get(popup).attrs!.style!,
         "--drawer-swipe-strength:1;"
       )
       scene.props({ open: false })
-      assert.strictEqual(scene.get(popup).attrs?.["data-swipe-dismiss"], "")
+      Assert.strictEquals(scene.get(popup).attrs?.["data-swipe-dismiss"], "")
       scene.props({ open: true })
       scene.expectMount(tracked(scene)).mounted(
         tracked(scene),
         sent("RefusedSwipe")
       )
-      assert.isFalse(argsOf(tracked(scene)).dismissed)
-      assert.include(
-        scene.get(popup).attrs?.style,
+      Assert.isFalse(argsOf(tracked(scene)).dismissed)
+      Assert.includes(
+        scene.get(popup).attrs?.style ?? "",
         "--drawer-swipe-strength:1;"
       )
       scene.props({ open: false })
-      assert.isUndefined(scene.get(popup).attrs?.["data-swipe-dismiss"])
+      Assert.isUndefined(scene.get(popup).attrs?.["data-swipe-dismiss"])
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
     }))
 
@@ -316,15 +317,15 @@ describe("Drawer", () => {
         "data-nested-drawer-open": "",
         "data-nested-drawer-swiping": ""
       })
-      assert.include(scene.get(popup).attrs?.style, "--nested-drawers:2;")
-      assert.include(
-        scene.get(popup).attrs?.style,
+      Assert.includes(scene.get(popup).attrs?.style ?? "", "--nested-drawers:2;")
+      Assert.includes(
+        scene.get(popup).attrs?.style ?? "",
         "--drawer-frontmost-height:300px;"
       )
-      assert.isFalse(argsOf(tracked(scene)).enabled)
+      Assert.isFalse(argsOf(tracked(scene)).enabled)
       scene.parts((drawer) => {
-        assert.strictEqual(drawer.nestedDrawers, 2)
-        assert.isTrue(drawer.nestedDrawerSwiping)
+        Assert.strictEquals(drawer.nestedDrawers, 2)
+        Assert.isTrue(drawer.nestedDrawerSwiping)
       })
       scene.expectMount(tracked(scene))
     }))
@@ -334,10 +335,10 @@ describe("Drawer", () => {
       const scene = yield* Scene.make(Drawer, { open: true }, standIn)
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
       scene.shared(DrawerProvider, { indent: "page" }).shared(Drawer, { open: false })
-      assert.strictEqual(argsOf(tracked(scene)).indent, "page")
+      Assert.strictEquals(argsOf(tracked(scene)).indent, "page")
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
       scene.shared(Drawer, { open: true })
-      assert.isNull(argsOf(tracked(scene)).indent)
+      Assert.isNull(argsOf(tracked(scene)).indent)
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
     }))
 
@@ -351,24 +352,24 @@ describe("Drawer", () => {
       scene.expectMount(tracked(scene)).expectMount(trackedArea(scene))
       const attrs = scene.get(popup).attrs
       assert.deepInclude(attrs, { "data-swipe-direction": "left" })
-      assert.isUndefined(attrs?.["data-swiping"])
-      assert.isUndefined(attrs?.["data-nested-drawer-open"])
-      assert.match(attrs?.style ?? "", /^color:red;--nested-drawers:0;/)
-      assert.isUndefined(
+      Assert.isUndefined(attrs?.["data-swiping"])
+      Assert.isUndefined(attrs?.["data-nested-drawer-open"])
+      Assert.match(attrs?.style ?? "", /^color:red;--nested-drawers:0;/)
+      Assert.isUndefined(
         scene.get(Locator.attr("class", "backdrop")).attrs?.["data-swiping"]
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(area).attrs?.style,
         "z-index:1;touch-action:pan-y;pointer-events:none"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "content")).attrs
           ?.["data-drawer-content"],
         ""
       )
       scene.parts((drawer) => {
-        assert.strictEqual(drawer.swipeDirection, "left")
-        assert.isTrue(drawer.expanded)
+        Assert.strictEquals(drawer.swipeDirection, "left")
+        Assert.isTrue(drawer.expanded)
       })
     }))
 
@@ -386,7 +387,7 @@ describe("Drawer", () => {
       )
         .emitted(opened)
       assert.deepInclude(scene.get(area).attrs, { "data-swiping": "" })
-      assert.strictEqual(scene.get(popup).attrs?.["data-swiping"], "")
+      Assert.strictEquals(scene.get(popup).attrs?.["data-swiping"], "")
       scene.props({ open: true }).expectMount(tracked(scene)).expectMount(
         trackedArea(scene)
       )
@@ -405,7 +406,7 @@ describe("Drawer", () => {
         trackedArea(long),
         sent("ReleasedAreaSwipe", { displacement: 200, velocity: 0, size: 400 })
       )
-      assert.deepStrictEqual(long.current.emitted, [])
+      Assert.equals(long.current.emitted, [])
       long.expectMount(tracked(long)).expectMount(trackedArea(long))
 
       const fast = yield* openedByArea
@@ -417,7 +418,7 @@ describe("Drawer", () => {
           size: null
         })
       )
-      assert.deepStrictEqual(fast.current.emitted, [])
+      Assert.equals(fast.current.emitted, [])
       fast.expectMount(tracked(fast)).expectMount(trackedArea(fast))
     }))
 
@@ -435,7 +436,7 @@ describe("Drawer", () => {
           )
       })
       scene.expectMount(trackedArea(scene))
-      assert.isTrue(argsOf(trackedArea(scene)).disabled)
+      Assert.isTrue(argsOf(trackedArea(scene)).disabled)
       assert.deepInclude(scene.get(area).attrs, {
         "data-disabled": "",
         "data-swipe-direction": "left",
@@ -493,18 +494,18 @@ describe("DrawerProvider", () => {
       ]
       const expectActive = (active: boolean) => {
         for (const part of parts) {
-          assert.strictEqual(
+          Assert.strictEquals(
             root.get(part).attrs?.["data-active"],
             active ? "" : undefined
           )
-          assert.strictEqual(
+          Assert.strictEquals(
             root.get(part).attrs?.["data-inactive"],
             active ? undefined : ""
           )
         }
       }
       expectActive(false)
-      assert.strictEqual(
+      Assert.strictEquals(
         root.get(parts[0]!).attrs?.style,
         "--drawer-swipe-progress:0"
       )
@@ -565,15 +566,15 @@ describe("a Drawer among Dialogs", () => {
       const root = yield* TestHost.mount(Mixed, {})
       yield* TestHost.settle
       const attrsOf = (name: string) => root.get(Locator.attr("class", name)).attrs
-      assert.include(attrsOf("outer")?.style, "--nested-dialogs:2")
-      assert.isUndefined(attrsOf("outer")?.["data-nested"])
+      Assert.includes(attrsOf("outer")?.style ?? "", "--nested-dialogs:2")
+      Assert.isUndefined(attrsOf("outer")?.["data-nested"])
       assert.deepInclude(attrsOf("middle"), {
         "data-nested": "",
         "data-nested-dialog-open": ""
       })
-      assert.include(attrsOf("middle")?.style, "--nested-dialogs:1")
-      assert.isUndefined(attrsOf("middle")?.["data-nested-drawer-open"])
-      assert.strictEqual(attrsOf("inner")?.["data-nested"], "")
+      Assert.includes(attrsOf("middle")?.style ?? "", "--nested-dialogs:1")
+      Assert.isUndefined(attrsOf("middle")?.["data-nested-drawer-open"])
+      Assert.strictEquals(attrsOf("inner")?.["data-nested"], "")
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("an open drawer counts the one beside a closed drawer's popup in its view", () =>
@@ -613,15 +614,15 @@ describe("a Drawer among Dialogs", () => {
       })
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
-      assert.include(root.get(Locator.attr("class", "outer")).attrs?.style, "--nested-drawers:1;")
-      assert.strictEqual(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
+      Assert.includes(root.get(Locator.attr("class", "outer")).attrs?.style ?? "", "--nested-drawers:1;")
+      Assert.strictEquals(Locator.textOf(root.get(Locator.attr("class", "status"))), "false")
       const { host } = yield* TestHost.TestHost
       const args = (mount: TestHost.TestMount) => mount.mount.args as Record<string, unknown>
       host.mounts().find((mount) => args(mount).id === "page")!.answer(sent("MountedIndent", { id: "page" }))
       yield* TestHost.settle
       // Only the outer drawer moves the page indent.
       const indents = host.mounts().flatMap((mount) => "drawerId" in args(mount) ? [args(mount).indent] : [])
-      assert.deepStrictEqual(indents, ["page", null])
+      Assert.equals(indents, ["page", null])
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 
   it.effect("a child drawer with nested: false keeps its backdrop and isn't counted by its parent", () =>
@@ -660,8 +661,8 @@ describe("a Drawer among Dialogs", () => {
       const root = yield* TestHost.mount(Page, {})
       yield* TestHost.settle
       const outer = root.get(Locator.attr("class", "outer")).attrs
-      assert.isUndefined(outer?.["data-nested-drawer-open"])
-      assert.isUndefined(outer?.["data-nested-dialog-open"])
-      assert.isDefined(root.query(Locator.attr("class", "inner-backdrop")))
+      Assert.isUndefined(outer?.["data-nested-drawer-open"])
+      Assert.isUndefined(outer?.["data-nested-dialog-open"])
+      Assert.defined(root.query(Locator.attr("class", "inner-backdrop")))
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer())))
 })

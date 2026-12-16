@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Sortable } from "effect/ui/kit"
@@ -95,8 +96,8 @@ describe("Sortable in a document", { concurrent: false }, () => {
       pointer(handleA, "pointermove", 270, 260)
       pointer(handleA, "pointerup", 270, 260)
       yield* tick
-      assert.deepStrictEqual(root.model()!.log, ["Started:a", "Over:a", "Dropped:a"])
-      assert.deepStrictEqual(cards(), { todo: ["b"], doing: ["a"], done: ["c", "d"] })
+      Assert.equals(root.model()!.log, ["Started:a", "Over:a", "Dropped:a"])
+      Assert.equals(cards(), { todo: ["b"], doing: ["a"], done: ["c", "d"] })
 
       // Out of every list and back: a release where the row started is no move.
       lay()
@@ -104,11 +105,11 @@ describe("Sortable in a document", { concurrent: false }, () => {
       pointer(handleC, "pointerdown", 390, 210)
       pointer(handleC, "pointermove", 600, 210)
       yield* tick
-      assert.strictEqual(root.model()!.log.at(-1), "Out:c")
+      Assert.strictEquals(root.model()!.log.at(-1), "Out:c")
       pointer(handleC, "pointermove", 390, 212)
       pointer(handleC, "pointerup", 390, 212)
       yield* tick
-      assert.strictEqual(root.model()!.log.at(-1), "Cancelled:c")
+      Assert.strictEquals(root.model()!.log.at(-1), "Cancelled:c")
 
       // Rows reordered under a drag would make its `from` name another row,
       // so its release cancels.
@@ -121,7 +122,7 @@ describe("Sortable in a document", { concurrent: false }, () => {
       yield* tick
       pointer(handleC, "pointerup", 150, 220)
       yield* tick
-      assert.strictEqual(root.model()!.log.at(-1), "Cancelled:c")
+      Assert.strictEquals(root.model()!.log.at(-1), "Cancelled:c")
 
       // Changed args cancel a drag, and its release still doesn't click.
       lay()
@@ -133,9 +134,9 @@ describe("Sortable in a document", { concurrent: false }, () => {
       pointer(movedA, "pointermove", 270, 300)
       root.send(Message.Locked())
       yield* tick
-      assert.strictEqual(root.model()!.log.at(-1), "Cancelled:a")
+      Assert.strictEquals(root.model()!.log.at(-1), "Cancelled:a")
       pointer(movedA, "pointerup", 270, 300)
       activate(movedA, "touch")
-      assert.strictEqual(clicks, 0)
+      Assert.strictEquals(clicks, 0)
     }).pipe(Effect.scoped))
 })

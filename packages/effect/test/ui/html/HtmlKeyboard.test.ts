@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Html, HtmlKeyboard, HtmlSubscription } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
@@ -34,34 +35,25 @@ describe("HtmlKeyboard.shortcuts", () => {
       { key: "k", meta: true, message: "cmd-k" },
       { key: "o", mod: true, message: "open" }
     ])
-    assert.strictEqual(handle(key({ key: "?", shift: true })), "help")
-    assert.strictEqual(handle(key({ key: "?", ctrl: true })), undefined)
-    assert.strictEqual(handle(key({ key: "?", editable: true })), undefined)
-    assert.strictEqual(handle(key({ key: "?", repeat: true })), undefined)
-    assert.strictEqual(handle(key({ key: "?", composing: true })), undefined)
-    assert.strictEqual(
-      handle(key({ key: "?", defaultPrevented: true })),
-      undefined
-    )
-    assert.strictEqual(handle(key({ key: "Escape", editable: true })), "close")
-    assert.strictEqual(handle(key({ key: "ArrowDown", repeat: true })), "down")
-    assert.strictEqual(
+    Assert.strictEquals(handle(key({ key: "?", shift: true })), "help")
+    Assert.isUndefined(handle(key({ key: "?", ctrl: true })))
+    Assert.isUndefined(handle(key({ key: "?", editable: true })))
+    Assert.isUndefined(handle(key({ key: "?", repeat: true })))
+    Assert.isUndefined(handle(key({ key: "?", composing: true })))
+    Assert.isUndefined(handle(key({ key: "?", defaultPrevented: true })))
+    Assert.strictEquals(handle(key({ key: "Escape", editable: true })), "close")
+    Assert.strictEquals(handle(key({ key: "ArrowDown", repeat: true })), "down")
+    Assert.strictEquals(
       handle(key({ key: "k", meta: true, shift: true })),
       "cmd-shift-k"
     )
-    assert.strictEqual(handle(key({ key: "k", meta: true })), "cmd-k")
-    assert.strictEqual(handle(key({ key: "o", ctrl: true })), "open")
-    assert.strictEqual(handle(key({ key: "o", meta: true })), "open")
-    assert.strictEqual(
-      handle(key({ key: "o", ctrl: true, meta: true })),
-      undefined
-    )
-    assert.strictEqual(
-      handle(key({ key: "o", ctrl: true, alt: true })),
-      undefined
-    )
-    assert.strictEqual(handle(key({ key: "o" })), undefined)
-    assert.strictEqual(handle(key({ key: "x" })), undefined)
+    Assert.strictEquals(handle(key({ key: "k", meta: true })), "cmd-k")
+    Assert.strictEquals(handle(key({ key: "o", ctrl: true })), "open")
+    Assert.strictEquals(handle(key({ key: "o", meta: true })), "open")
+    Assert.isUndefined(handle(key({ key: "o", ctrl: true, meta: true })))
+    Assert.isUndefined(handle(key({ key: "o", ctrl: true, alt: true })))
+    Assert.isUndefined(handle(key({ key: "o" })))
+    Assert.isUndefined(handle(key({ key: "x" })))
   })
 
   it("skips rows while a modal is open, unless they opt in with whileModal", () => {
@@ -69,8 +61,8 @@ describe("HtmlKeyboard.shortcuts", () => {
       { key: "?", message: "help" },
       { key: "Escape", message: "close", whileModal: true }
     ])
-    assert.strictEqual(handle(key({ key: "?", modal: true })), undefined)
-    assert.strictEqual(handle(key({ key: "Escape", modal: true })), "close")
+    Assert.isUndefined(handle(key({ key: "?", modal: true })))
+    Assert.strictEquals(handle(key({ key: "Escape", modal: true })), "close")
   })
 
   it.effect("works with both an element's keydown handler and HtmlSubscription.onDocument", () =>

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Redacted, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { MessageLog, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -210,26 +211,26 @@ describe("OTPField in a document", { concurrent: false }, () => {
       yield* tick
       enter(0, "a")
       yield* tick
-      assert.strictEqual(slots[0]!.value, "A")
-      assert.strictEqual(focusedSlot(slots), 1)
+      Assert.strictEquals(slots[0]!.value, "A")
+      Assert.strictEquals(focusedSlot(slots), 1)
       enter(1, "!")
       yield* tick
-      assert.strictEqual(slots[1]!.value, "")
-      assert.strictEqual(focusedSlot(slots), 1)
+      Assert.strictEquals(slots[1]!.value, "")
+      Assert.strictEquals(focusedSlot(slots), 1)
       enter(1, "b2")
       yield* tick
-      assert.strictEqual(focusedSlot(slots), 3)
-      assert.deepStrictEqual(log(), ["rejected !"])
+      Assert.strictEquals(focusedSlot(slots), 3)
+      Assert.equals(log(), ["rejected !"])
       enter(3, "c")
       yield* tick
-      assert.deepStrictEqual(slots.map((slot) => slot.value), [
+      Assert.equals(slots.map((slot) => slot.value), [
         "A",
         "B",
         "2",
         "C"
       ])
-      assert.strictEqual(hidden.value, "AB2C")
-      assert.deepStrictEqual(log(), [
+      Assert.strictEquals(hidden.value, "AB2C")
+      Assert.equals(log(), [
         "rejected !",
         "completed AB2C input-change",
         "submitted AB2C"
@@ -242,8 +243,8 @@ describe("OTPField in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.strictEqual(focusedSlot(slots), 2)
-      assert.deepStrictEqual(
+      Assert.strictEquals(focusedSlot(slots), 2)
+      Assert.equals(
         [slots[2]!.selectionStart, slots[2]!.selectionEnd],
         [0, 1]
       )
@@ -255,41 +256,41 @@ describe("OTPField in a document", { concurrent: false }, () => {
       const field = app.querySelector("#field")!
       const group = app.querySelector("#otp")!
       const label = group.getAttribute("aria-labelledby")
-      assert.strictEqual(
+      Assert.strictEquals(
         app.querySelector("#" + label)?.textContent,
         "Verification code"
       )
       for (const [index, slot] of slots.entries()) {
-        assert.strictEqual(
+        Assert.strictEquals(
           HtmlLocator.nameOf(app, slot),
           "Verification code " + (index + 1) + " of 4"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           slot.getAttribute("aria-describedby"),
           app.querySelector("p")!.id
         )
       }
-      assert.isFalse(
+      Assert.isFalse(
         app.querySelector("input[name=code]")!.hasAttribute("aria-labelledby")
       )
       slots[0]!.focus()
       yield* tick
       enter(0, "7")
       yield* tick
-      assert.strictEqual(focusedSlot(slots), 1)
+      Assert.strictEquals(focusedSlot(slots), 1)
       for (const part of [field, group, ...slots]) {
-        assert.isTrue(part.hasAttribute("data-focused"))
-        assert.isFalse(part.hasAttribute("data-touched"))
+        Assert.isTrue(part.hasAttribute("data-focused"))
+        Assert.isFalse(part.hasAttribute("data-touched"))
       }
-      assert.deepStrictEqual(
+      Assert.equals(
         [field, group, ...slots].map((part) => part.hasAttribute("data-filled")),
         [true, true, true, false, false, false]
       )
       app.querySelector("button")!.focus()
       yield* tick
       for (const part of [field, group, ...slots]) {
-        assert.isFalse(part.hasAttribute("data-focused"))
-        assert.isTrue(part.hasAttribute("data-touched"))
+        Assert.isFalse(part.hasAttribute("data-focused"))
+        Assert.isTrue(part.hasAttribute("data-touched"))
       }
     }).pipe(Effect.scoped))
 
@@ -303,34 +304,34 @@ describe("OTPField in a document", { concurrent: false }, () => {
       yield* tick
       root.send(Message.Stored({ value: Redacted.make("9876") }))
       yield* tick
-      assert.deepStrictEqual(slots.map((slot) => slot.value), [
+      Assert.equals(slots.map((slot) => slot.value), [
         "9",
         "8",
         "7",
         "6"
       ])
-      assert.deepStrictEqual(log(), [])
+      Assert.equals(log(), [])
       root.send(Message.Stored({ value: Redacted.make("1234") }))
       yield* tick
-      assert.deepStrictEqual(log(), [])
+      Assert.equals(log(), [])
 
       paste("4321")
       yield* tick
-      assert.deepStrictEqual(log(), [])
+      Assert.equals(log(), [])
       root.send(Message.Stored({ value: Redacted.make("4321") }))
       yield* tick
-      assert.deepStrictEqual(slots.map((slot) => slot.value), [
+      Assert.equals(slots.map((slot) => slot.value), [
         "4",
         "3",
         "2",
         "1"
       ])
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "completed 4321 input-paste",
         "submitted 4321"
       ])
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "completed 4321 input-paste",
         "submitted 4321"
       ])
@@ -343,13 +344,13 @@ describe("OTPField in a document", { concurrent: false }, () => {
       yield* tick
       root.send(Message.Stored({ value: Redacted.make("5678") }))
       yield* tick
-      assert.deepStrictEqual(slots.map((slot) => slot.value), [
+      Assert.equals(slots.map((slot) => slot.value), [
         "5",
         "6",
         "7",
         "8"
       ])
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "completed 4321 input-paste",
         "submitted 4321"
       ])
@@ -366,7 +367,7 @@ describe("OTPField in a document", { concurrent: false }, () => {
           named
         )
         yield* tick
-        assert.deepStrictEqual(
+        Assert.equals(
           HtmlLocator.queryAllByRole(named, "textbox").map((slot) => HtmlLocator.nameOf(named, slot)),
           [
             "One-time code 1 of 5",
@@ -389,18 +390,18 @@ describe("OTPField in a document", { concurrent: false }, () => {
         "Fourth digit",
         "Verification code 5 of 5"
       ]
-      assert.deepStrictEqual(names(), expected)
-      assert.strictEqual(
+      Assert.equals(names(), expected)
+      Assert.strictEquals(
         HtmlLocator.nameOf(app, HtmlLocator.getByRole(app, "group")),
         "Verification code"
       )
       app.querySelector("span")!.click()
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         app.querySelector("span")!.getAttribute("data-presses"),
         "1"
       )
-      assert.deepStrictEqual(names(), expected)
+      Assert.equals(names(), expected)
     }).pipe(Effect.scoped))
 
   it.effect("message log Wire entries redact the code and use non-secret settled subscription deps", () =>
@@ -459,26 +460,26 @@ describe("OTPField in a document", { concurrent: false }, () => {
       yield* tick
       paste(first, rejectedText)
       yield* tick
-      assert.isFalse(root.model()?.done)
-      assert.strictEqual(Redacted.value(root.model()!.code), typed)
+      Assert.isFalse(root.model()?.done)
+      Assert.strictEquals(Redacted.value(root.model()!.code), typed)
       paste(first, secret)
       yield* tick
-      assert.isTrue(root.model()?.done)
-      assert.strictEqual(Redacted.value(root.model()!.code), secret)
+      Assert.isTrue(root.model()?.done)
+      Assert.strictEquals(Redacted.value(root.model()!.code), secret)
       const encoder = MessageLog.makeEncoder()
       const wire = memory.entries().map((entry) => encoder.encode(entry))
       const json = JSON.stringify(wire)
-      assert.notInclude(json, typed)
-      assert.notInclude(json, rejectedText)
-      assert.notInclude(json, secret)
+      Assert.notIncludes(json, typed)
+      Assert.notIncludes(json, rejectedText)
+      Assert.notIncludes(json, secret)
       const settled = wire.flatMap((entry) =>
         entry._tag === "SubscriptionStarted" && entry.name === "settled"
           ? [entry.deps]
           : []
       )
-      assert.isNotEmpty(settled)
+      Assert.greaterThan(settled.length, 0)
       for (const deps of settled) {
-        assert.deepStrictEqual(deps?.map((dep) => typeof dep), [
+        Assert.equals(deps?.map((dep) => typeof dep), [
           "number",
           "number",
           "boolean"

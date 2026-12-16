@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as Typeahead from "effect/ui/kit/Typeahead"
 
 describe("Typeahead", () => {
@@ -14,8 +14,8 @@ describe("Typeahead", () => {
       })
     }
     const fruits = [{ label: "Apple" }, { label: "Avocado" }, { label: "Eel" }]
-    assert.deepStrictEqual(indexes(fruits, "aaa"), [0, 1, 0])
-    assert.deepStrictEqual(
+    Assert.equals(indexes(fruits, "aaa"), [0, 1, 0])
+    Assert.equals(
       indexes([{ label: "Aaron" }, { label: "Apple" }], "aa"),
       [0, 0]
     )
@@ -25,8 +25,8 @@ describe("Typeahead", () => {
     Effect.gen(function*() {
       const fiber = yield* Effect.forkChild(Typeahead.WaitReset.make().effect)
       yield* TestClock.adjust("749 millis")
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust("1 millis")
-      assert.isDefined(fiber.pollUnsafe())
+      Assert.defined(fiber.pollUnsafe())
     }))
 })

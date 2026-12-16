@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Result } from "effect"
+import { Assert } from "effect/testing"
 import { Markdown, MarkdownParser } from "effect/ui/html"
 import { createRequire } from "node:module"
 
@@ -27,7 +28,7 @@ describe("CommonMark spec", () => {
       })
     )
 
-    expect(spec).toHaveLength(652)
+    Assert.strictEquals(spec.length, 652)
     await expect(lines.join("\n") + "\n").toMatchFileSnapshot(
       "./fixtures/commonmark.jsonl"
     )

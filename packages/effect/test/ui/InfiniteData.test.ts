@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Layer, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
@@ -113,25 +113,25 @@ describe("Infinite queries", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Chat, { room: "r" })
         yield* page
-        assert.strictEqual(root.text(), "r0 /1 Available")
+        Assert.strictEquals(root.text(), "r0 /1 Available")
         root.send(app.ChatMessage.More())
         yield* TestHost.settle
         // A change of `more` is a result write of its own.
-        assert.strictEqual(root.text(), "r0 /1 Loading")
+        Assert.strictEquals(root.text(), "r0 /1 Loading")
         yield* page
         // The second page repeats m0: the first stays.
-        assert.strictEqual(root.text(), "r0,r1 /2 Available")
+        Assert.strictEquals(root.text(), "r0,r1 /2 Available")
         root.send(app.ChatMessage.More())
         yield* page
-        assert.strictEqual(root.text(), "r0,r1,r2 /3 End")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "r0,r1,r2 /3 End")
+        Assert.equals(
           root.entry(app.ListMessages, { room: "r" })?.more,
           { _tag: "End" }
         )
         root.send(app.ChatMessage.Refresh())
         yield* page
-        assert.strictEqual(root.text(), "r0 /1 Available")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "r0 /1 Available")
+        Assert.equals(
           root.fetches().map((fetch) => fetch.trigger + "@" + fetch.page),
           ["watch@0", "loadMore@1", "loadMore@2", "reset@0"]
         )
@@ -141,7 +141,7 @@ describe("Infinite queries", () => {
             ? (entry as MessageLog.Update).lists ?? []
             : []
         )
-        assert.deepStrictEqual(lists, [
+        Assert.equals(lists, [
           { name: "messages", op: "loadMore" },
           { name: "messages", op: "loadMore" },
           { name: "messages", op: "reset" }
@@ -197,7 +197,7 @@ describe("Infinite queries", () => {
         yield* TestHost.settle
         yield* TestClock.adjust("20 millis")
         yield* page
-        assert.deepStrictEqual(
+        Assert.equals(
           root.fetches().map((fetch) => [fetch.trigger, fetch.page, fetch.watcher]),
           [["watch", 0, "/Chat"], ["invalidation", 0, undefined], ["invalidation", 1, undefined]]
         )
@@ -222,12 +222,12 @@ describe("Infinite queries", () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Room, {})
         yield* page
-        assert.strictEqual(root.text(), "a0 /1 Available")
+        Assert.strictEquals(root.text(), "a0 /1 Available")
         root.send(RoomMessage.Moved({ room: "b" }))
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a0 /1 Loading")
+        Assert.strictEquals(root.text(), "a0 /1 Loading")
         yield* page
-        assert.strictEqual(root.text(), "b0 /1 Available")
+        Assert.strictEquals(root.text(), "b0 /1 Available")
       })
     )
   })
@@ -242,13 +242,13 @@ describe("Infinite queries", () => {
         app.db.fail.add(1)
         root.send(app.ChatMessage.More())
         yield* page
-        assert.strictEqual(root.text(), "r0 /1 Failed")
+        Assert.strictEquals(root.text(), "r0 /1 Failed")
         app.db.fail.clear()
         root.send(app.ChatMessage.More())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "r0 /1 Loading")
+        Assert.strictEquals(root.text(), "r0 /1 Loading")
         yield* page
-        assert.strictEqual(root.text(), "r0,r1 /2 Available")
+        Assert.strictEquals(root.text(), "r0,r1 /2 Available")
       })
     )
   })
@@ -308,22 +308,22 @@ describe("Infinite queries", () => {
         yield* TestHost.settle
         root.send(CodesMessage.Look())
         yield* TestHost.settle
-        assert.strictEqual(root.model(), "failed 42")
+        Assert.strictEquals(root.model(), "failed 42")
 
         const wire = root.log().map(encoder.encode)
-        assert.deepStrictEqual(warnings, [])
+        Assert.equals(warnings, [])
         const changed = wire.filter((entry) => entry._tag === "QueryChanged") as ReadonlyArray<
           { readonly result: ReadonlyArray<unknown> }
         >
-        assert.deepStrictEqual(changed.at(-1)!.result.at(-1), [false, {
+        Assert.equals(changed.at(-1)!.result.at(-1), [false, {
           Failed: "42"
         }])
         const replay = Story.fromLog(Codes, wire)
-        assert.isUndefined(replay.divergence)
-        assert.strictEqual(replay.model, "failed 42")
+        Assert.isUndefined(replay.divergence)
+        Assert.strictEquals(replay.model, "failed 42")
         const codes = replay.queries().codes
-        assert.isTrue(AsyncResult.isSuccess(codes))
-        assert.deepStrictEqual(
+        Assert.isTrue(AsyncResult.isSuccess(codes))
+        Assert.equals(
           AsyncResult.isSuccess(codes) ? codes.value.more : undefined,
           {
             _tag: "Failed",
@@ -342,8 +342,8 @@ describe("Infinite queries", () => {
         const root = yield* TestHost.mount(app.Chat, { room: "" })
         root.send(app.ChatMessage.More())
         yield* page
-        assert.deepStrictEqual(root.fetches(), [])
-        assert.strictEqual(root.text(), "loading")
+        Assert.equals(root.fetches(), [])
+        Assert.strictEquals(root.text(), "loading")
       })
     )
   })
@@ -388,30 +388,30 @@ describe("Infinite queries", () => {
         root.send(app.ChatMessage.More())
         yield* TestHost.settle
         const loading = lastResult(root)
-        assert.deepStrictEqual(Query.snapshotData(loading.result)?.more, {
+        Assert.equals(Query.snapshotData(loading.result)?.more, {
           _tag: "Loading"
         })
-        assert.strictEqual(loading.encoded.length, 6)
-        assert.strictEqual(loading.encoded[5], true)
-        assert.deepStrictEqual(Query.snapshotData(loading.decoded)?.more, {
+        Assert.strictEquals(loading.encoded.length, 6)
+        Assert.strictEquals(loading.encoded[5], true)
+        Assert.equals(Query.snapshotData(loading.decoded)?.more, {
           _tag: "Available"
         })
         // The log's form ends with [waiting, more], so a replayed update reads the load more as in flight.
-        assert.strictEqual(loading.wire.length, 7)
-        assert.deepStrictEqual(loading.wire[6], [false, "Loading"])
-        assert.deepStrictEqual(Query.snapshotData(loading.replayed)?.more, {
+        Assert.strictEquals(loading.wire.length, 7)
+        Assert.equals(loading.wire[6], [false, "Loading"])
+        Assert.equals(Query.snapshotData(loading.replayed)?.more, {
           _tag: "Loading"
         })
         yield* page
         root.send(app.ChatMessage.More())
         yield* page
         const ended = lastResult(root)
-        assert.strictEqual(ended.encoded[5], false)
-        assert.deepStrictEqual(Query.snapshotData(ended.decoded)?.more, {
+        Assert.strictEquals(ended.encoded[5], false)
+        Assert.equals(Query.snapshotData(ended.decoded)?.more, {
           _tag: "End"
         })
-        assert.deepStrictEqual(ended.wire[6], [false, "End"])
-        assert.deepStrictEqual(Query.snapshotData(ended.replayed)?.more, {
+        Assert.equals(ended.wire[6], [false, "End"])
+        Assert.equals(Query.snapshotData(ended.replayed)?.more, {
           _tag: "End"
         })
       })
@@ -437,12 +437,12 @@ describe("Infinite queries", () => {
           (problem) => problems.push(problem)
         )
       )
-      assert.include(result.html, "ssr0 /1 Available")
-      assert.deepStrictEqual(problems.map((problem) => problem._tag), [
+      Assert.includes(result.html, "ssr0 /1 Available")
+      Assert.equals(problems.map((problem) => problem._tag), [
         "ServerCommandIssued"
       ])
-      assert.include(JSON.stringify(result.state["~query"]), "ssr0")
-      assert.notInclude(JSON.stringify(result.state["~query"]), "ssr1")
+      Assert.includes(JSON.stringify(result.state["~query"]), "ssr0")
+      Assert.notIncludes(JSON.stringify(result.state["~query"]), "ssr1")
     })
   })
 
@@ -456,25 +456,19 @@ describe("Infinite queries", () => {
       const story = yield* Story.make(app.Chat, { room: "r" })
       story.loaded("messages", [pageAt(0, 1), pageAt(1, 2)], { waiting: true })
         .send(app.ChatMessage.More())
-      assert.deepStrictEqual(story.loadingMore, ["messages"])
+      Assert.equals(story.loadingMore, ["messages"])
       // Still walking: the load more waits on.
       story.loaded("messages", [pageAt(0, 1), pageAt(1, 2)], { waiting: true })
-      assert.deepStrictEqual(story.loadingMore, ["messages"])
+      Assert.equals(story.loadingMore, ["messages"])
       story.loadFailed("messages", "nope")
-      assert.deepStrictEqual(story.loadingMore, [])
+      Assert.equals(story.loadingMore, [])
       story.send(app.ChatMessage.Refresh())
       const result = story.queries.messages
-      assert.strictEqual(result._tag, "Failure")
+      Assert.strictEquals(result._tag, "Failure")
       if (result._tag === "Failure") {
-        assert.isTrue(result.waiting)
-        assert.deepStrictEqual(
-          Cause.findErrorOption(result.cause),
-          Option.some("nope")
-        )
-        assert.deepStrictEqual(
-          Option.map(result.previousSuccess, (success) => success.value.pages),
-          Option.some([pageAt(0, 1)])
-        )
+        Assert.isTrue(result.waiting)
+        Assert.some(Cause.findErrorOption(result.cause), "nope")
+        Assert.some(Option.map(result.previousSuccess, (success) => success.value.pages), [pageAt(0, 1)])
       }
       // The view shows the Failure, and still does after the reset.
       const scene = yield* Scene.make(app.Chat, { room: "r" })
@@ -502,7 +496,7 @@ describe("Infinite queries", () => {
       const story = yield* Story.make(app.Chat, { room: "r" })
       story.given({}, { messages: [pageAt(0, 1), pageAt(1, null)] })
       const messages = story.queries.messages
-      assert.deepStrictEqual(
+      Assert.equals(
         AsyncResult.isSuccess(messages) ? messages.value.more : undefined,
         { _tag: "End" }
       )
@@ -521,7 +515,7 @@ describe("Infinite queries", () => {
       scene.loaded("messages", [pageAt(0, 1)])
         .pipe(shows("r0 /1 Available"))
         .click("r0 /1 Available")
-      assert.deepStrictEqual(scene.loadingMore, ["messages"])
+      Assert.equals(scene.loadingMore, ["messages"])
       scene.pipe(shows("r0 /1 Loading"))
         .loadedMore("messages", pageAt(1, 2))
         .pipe(shows("r0,r1 /2 Available"))
@@ -535,13 +529,13 @@ describe("Infinite queries", () => {
       const story = yield* Story.make(app.Chat, { room: "r" })
       story.loaded("messages", [pageAt(0, 1)])
         .send(app.ChatMessage.More())
-      assert.deepStrictEqual(story.loadingMore, ["messages"])
+      Assert.equals(story.loadingMore, ["messages"])
       story.loadedMore("messages", pageAt(1, 2))
         .send(app.ChatMessage.More())
         .loadMoreFailed("messages", "nope")
         .send(app.ChatMessage.Refresh())
       const messages = story.queries.messages
-      assert.deepStrictEqual(
+      Assert.equals(
         AsyncResult.isSuccess(messages)
           ? [messages.value.pages, messages.value.more]
           : undefined,
@@ -551,15 +545,15 @@ describe("Infinite queries", () => {
         const pending = yield* Story.make(app.Chat, { room: "r" })
         pending.loaded("messages", [pageAt(0, 1)]).send(app.ChatMessage.More())
       }))
-      assert.match(message, /a load more of "messages" is pending/)
-      assert.throws(
-        () =>
+      Assert.match(message, /a load more of "messages" is pending/)
+      Assert.match(
+        Assert.throws(() =>
           Story.start(app.Chat, { room: "r" }).loaded("messages", [
             pageAt(0, 1)
           ]).loadedMore(
             "messages",
             pageAt(1, null)
-          ),
+          ), Error).message,
         /no load more of "messages" is pending/
       )
     }))
@@ -624,10 +618,10 @@ describe("Infinite queries", () => {
           "click"
         )
         yield* page
-        assert.strictEqual(root.text(), "r0,r1 /2 Available")
+        Assert.strictEquals(root.text(), "r0,r1 /2 Available")
         root.send(ShellMessage.Go())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "home")
+        Assert.strictEquals(root.text(), "home")
       }))
       yield* hosted(Effect.gen(function*() {
         const root = yield* mount
@@ -635,11 +629,11 @@ describe("Infinite queries", () => {
         history.go(-1)
         yield* TestHost.settle
         // The two pages show at once, from the restored result, while they load again.
-        assert.strictEqual(root.text(), "r0,r1 /2 Available")
+        Assert.strictEquals(root.text(), "r0,r1 /2 Available")
         yield* page
         yield* page
-        assert.strictEqual(root.text(), "r0,r1 /2 Available")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "r0,r1 /2 Available")
+        Assert.equals(
           root.fetches().map((fetch) => fetch.trigger + "@" + fetch.page),
           ["watch@0", "watch@1"]
         )

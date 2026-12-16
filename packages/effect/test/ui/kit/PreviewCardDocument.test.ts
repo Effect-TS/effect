@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { PreviewCard, PreviewCardTrigger } from "effect/ui/kit"
@@ -145,18 +145,18 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       box(a, 100, 100, 40, 20)
       mouse(a, "mouseenter", 130, 110)
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen a trigger-hover"])
       box(part("positioner"), 0, 120, 400, 200)
       mouse(a, "mouseleave", 141, 118)
       mouse(document.body, "mousemove", 145, 119.5)
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen a trigger-hover"])
       mouse(part("popup"), "mousemove", 300, 200)
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen a trigger-hover"])
       mouse(document.body, "mousemove", 600, 50)
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen a trigger-hover",
         "RequestedClose trigger-hover"
       ])
@@ -168,7 +168,7 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       mouse(a, "mouseleave", 120, 99)
       mouse(document.body, "mousemove", 120, 90)
       yield* tick
-      assert.deepStrictEqual(log().slice(2), [
+      Assert.equals(log().slice(2), [
         "RequestedOpen a trigger-hover",
         "RequestedClose trigger-hover"
       ])
@@ -179,16 +179,16 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage()
       byId("a").focus()
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-focus"])
-      assert.strictEqual(part("popup").getAttribute("data-instant"), "focus")
-      assert.strictEqual(part("popup").getAttribute("tabindex"), "-1")
-      assert.notStrictEqual(document.activeElement, part("popup"))
+      Assert.equals(log(), ["RequestedOpen a trigger-focus"])
+      Assert.strictEquals(part("popup").getAttribute("data-instant"), "focus")
+      Assert.strictEquals(part("popup").getAttribute("tabindex"), "-1")
+      Assert.notStrictEquals(document.activeElement, part("popup"))
       byId("inner").focus()
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-focus"])
+      Assert.equals(log(), ["RequestedOpen a trigger-focus"])
       byId("outside").focus()
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen a trigger-focus",
         "RequestedClose trigger-focus"
       ])
@@ -198,7 +198,7 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       )
       yield* tick
-      assert.deepStrictEqual(log().slice(2), [
+      Assert.equals(log().slice(2), [
         "RequestedOpen a trigger-focus",
         "RequestedClose escape-key"
       ])
@@ -213,20 +213,20 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       byId("inner").focus()
       yield* tick
-      assert.isNull(byId("card").getAttribute("inert"))
+      Assert.isNull(byId("card").getAttribute("inert"))
       byId("inner").dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       )
       yield* tick
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen a trigger-focus",
         "RequestedClose escape-key"
       ])
-      assert.strictEqual(document.activeElement?.id, "a")
-      assert.deepStrictEqual(calls.at(-1), ["a", true])
-      assert.isTrue(byId("card").isConnected)
-      assert.isTrue(byId("card").inert)
+      Assert.strictEquals(document.activeElement?.id, "a")
+      Assert.equals(calls.at(-1), ["a", true])
+      Assert.isTrue(byId("card").isConnected)
+      Assert.isTrue(byId("card").inert)
     }))
 
   it.effect("a press on the link keeps it open, and a press outside closes it", () =>
@@ -236,10 +236,10 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       press(byId("a"))
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen a trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen a trigger-hover"])
       press(byId("outside"))
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen a trigger-hover",
         "RequestedClose outside-press"
       ])
@@ -250,11 +250,11 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage()
       mouse(byId("b"), "mouseenter", 1, 1)
       yield* tick
-      assert.strictEqual(byId("b").getAttribute("data-popup-open"), "")
+      Assert.strictEquals(byId("b").getAttribute("data-popup-open"), "")
       byId("outside").click()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen b trigger-hover",
         "RequestedClose trigger-removed"
       ])
@@ -270,11 +270,11 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const twin = yield* container
       twin.id = "b"
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen b trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen b trigger-hover"])
       ;(shadow.getElementById("outside") as HTMLElement).click()
       yield* tick
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen b trigger-hover",
         "RequestedClose trigger-removed"
       ])
@@ -284,10 +284,10 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       mouse(byId("far"), "mouseenter", 1, 1)
       yield* tick
-      assert.deepStrictEqual(log().slice(2), ["RequestedOpen far trigger-hover"])
+      Assert.equals(log().slice(2), ["RequestedOpen far trigger-hover"])
       page.remove()
       yield* tick
-      assert.deepStrictEqual(log().slice(2), [
+      Assert.equals(log().slice(2), [
         "RequestedOpen far trigger-hover",
         "RequestedClose trigger-removed"
       ])
@@ -299,13 +299,13 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       const detached = byId("detached")
       mouse(detached, "mouseenter", 1, 1)
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen detached trigger-hover"])
-      assert.strictEqual(detached.getAttribute("data-popup-open"), "")
-      assert.strictEqual(part("popup").textContent, "More on detached")
+      Assert.equals(log(), ["RequestedOpen detached trigger-hover"])
+      Assert.strictEquals(detached.getAttribute("data-popup-open"), "")
+      Assert.strictEquals(part("popup").textContent, "More on detached")
       mouse(detached, "mouseleave", 1, -5)
       mouse(document.body, "mousemove", 1, -10)
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "RequestedOpen detached trigger-hover",
         "RequestedClose trigger-hover"
       ])
@@ -327,13 +327,13 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       yield* tick
       yield* TestClock.adjust("100 millis")
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen wrapped trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen wrapped trigger-hover"])
       const positioner = part("positioner") as HTMLElement
-      assert.strictEqual(
+      Assert.strictEquals(
         positioner.style.getPropertyValue("--anchor-width"),
         "100px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         positioner.style.getPropertyValue("--anchor-height"),
         "20px"
       )
@@ -350,13 +350,13 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
       lines = [new DOMRect(300, 120, 200, 20), new DOMRect(0, 140, 100, 20)]
       yield* TestClock.adjust("100 millis")
       yield* tick
-      assert.deepStrictEqual(log(), ["RequestedOpen wrapped trigger-hover"])
+      Assert.equals(log(), ["RequestedOpen wrapped trigger-hover"])
       const positioner = part("positioner") as HTMLElement
-      assert.strictEqual(
+      Assert.strictEquals(
         positioner.style.getPropertyValue("--anchor-width"),
         "200px"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         positioner.style.getPropertyValue("--anchor-height"),
         "20px"
       )
@@ -378,6 +378,6 @@ describe("PreviewCard in a document", { concurrent: false }, () => {
         byId("outside").focus()
         yield* tick
       }
-      assert.deepStrictEqual(log(), [])
+      Assert.equals(log(), [])
     }))
 })

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { DateTime, Effect, Redacted, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import {
@@ -136,7 +137,7 @@ it.effect("a DirectionProvider or `dir` spares the CSS direction reads, which st
     app.className = "changed"
     for (const input of app.querySelectorAll("input")) input.focus()
     yield* tick
-    assert.strictEqual(count.reads, 0)
+    Assert.strictEquals(count.reads, 0)
 
     // The Comboboxes keep their mounts as `dir` goes.
     root.send(Message.SetMode({ mode: "dir" }))
@@ -144,5 +145,5 @@ it.effect("a DirectionProvider or `dir` spares the CSS direction reads, which st
     count.reads = 0
     root.send(Message.SetMode({ mode: "css" }))
     yield* tick
-    assert.isAbove(count.reads, 0)
+    Assert.greaterThan(count.reads, 0)
   }).pipe(Effect.scoped))

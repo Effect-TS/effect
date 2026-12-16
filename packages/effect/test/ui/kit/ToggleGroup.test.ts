@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount } from "effect/ui"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -83,25 +84,25 @@ describe("ToggleGroup", () => {
       scene.fire(item("center"), "click")
       scene.props(props({ disabled: true }))
       scene.fire(item("left"), "click")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it.effect("the root and items carry the state, and a disabled item leaves the tab order", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: ["left"] })
-      assert.deepStrictEqual(scene.get(root).attrs, {
+      Assert.equals(scene.get(root).attrs, {
         class: "group",
         role: "group",
         "data-orientation": "horizontal"
       })
-      assert.deepStrictEqual(scene.get(item("left")).attrs, {
+      Assert.equals(scene.get(item("left")).attrs, {
         "aria-label": "left",
         type: "button",
         "aria-pressed": "true",
         "data-pressed": "",
         tabindex: "0"
       })
-      assert.deepStrictEqual(scene.get(item("center")).attrs, {
+      Assert.equals(scene.get(item("center")).attrs, {
         "aria-label": "center",
         type: "button",
         "aria-pressed": "false",
@@ -125,7 +126,7 @@ describe("ToggleGroup", () => {
         "data-disabled": "",
         tabindex: "-1"
       })
-      assert.deepStrictEqual(tabStops(scene), [])
+      Assert.equals(tabStops(scene), [])
     }))
 
   it.effect("the tab stop is the first enabled item, follows focus, and falls back when its item is disabled or removed", () =>
@@ -135,9 +136,9 @@ describe("ToggleGroup", () => {
           value: "right"
         }]
       })
-      assert.deepStrictEqual(tabStops(scene), ["center"])
+      Assert.equals(tabStops(scene), ["center"])
       scene.focus(item("right"))
-      assert.deepStrictEqual(tabStops(scene), ["right"])
+      Assert.equals(tabStops(scene), ["right"])
       scene.props(
         props({
           items: [{ value: "left" }, { value: "center" }, {
@@ -146,11 +147,11 @@ describe("ToggleGroup", () => {
           }]
         })
       )
-      assert.deepStrictEqual(tabStops(scene), ["left"])
+      Assert.equals(tabStops(scene), ["left"])
       scene.props(props())
-      assert.deepStrictEqual(tabStops(scene), ["right"])
+      Assert.equals(tabStops(scene), ["right"])
       scene.props(props({ items: [{ value: "center" }, { value: "left" }] }))
-      assert.deepStrictEqual(tabStops(scene, ["center", "left"]), ["center"])
+      Assert.equals(tabStops(scene, ["center", "left"]), ["center"])
     }))
 
   it.effect("the arrow keys of the orientation, Home and End move focus over the enabled items", () =>
@@ -166,17 +167,17 @@ describe("ToggleGroup", () => {
         details?: Parameters<Scene["keydown"]>[2]
       ) => focused(scene.keydown(item(from), key, details))
 
-      assert.deepStrictEqual(
+      Assert.equals(
         focused(
           scene.keydown(item("left"), "ArrowRight").expectDefaultPrevented()
         ),
         focusOn("right")
       )
-      assert.deepStrictEqual(tabStops(scene), ["right"])
-      assert.deepStrictEqual(press("right", "ArrowRight"), focusOn("left"))
-      assert.deepStrictEqual(press("left", "ArrowLeft"), focusOn("right"))
-      assert.deepStrictEqual(press("right", "Home"), focusOn("left"))
-      assert.deepStrictEqual(press("left", "End"), focusOn("right"))
+      Assert.equals(tabStops(scene), ["right"])
+      Assert.equals(press("right", "ArrowRight"), focusOn("left"))
+      Assert.equals(press("left", "ArrowLeft"), focusOn("right"))
+      Assert.equals(press("right", "Home"), focusOn("left"))
+      Assert.equals(press("left", "End"), focusOn("right"))
       scene.keydown(item("left"), "ArrowDown").expectIgnored()
         .expectDefaultPrevented(false)
       scene.keydown(item("left"), "ArrowRight", { shift: true }).expectIgnored()
@@ -186,24 +187,24 @@ describe("ToggleGroup", () => {
       )
 
       scene.props(props({ orientation: "vertical", loopFocus: false }))
-      assert.deepStrictEqual(press("left", "ArrowDown"), focusOn("center"))
-      assert.deepStrictEqual(press("right", "ArrowDown"), [])
-      assert.deepStrictEqual(press("left", "ArrowUp"), [])
+      Assert.equals(press("left", "ArrowDown"), focusOn("center"))
+      Assert.equals(press("right", "ArrowDown"), [])
+      Assert.equals(press("left", "ArrowUp"), [])
       scene.keydown(item("center"), "ArrowRight").expectIgnored()
 
       scene.props(props()).shared(DirectionProvider, { direction: "rtl" })
-      assert.deepStrictEqual(press("center", "ArrowLeft"), focusOn("right"))
-      assert.deepStrictEqual(press("center", "ArrowRight"), focusOn("left"))
+      Assert.equals(press("center", "ArrowLeft"), focusOn("right"))
+      Assert.equals(press("center", "ArrowRight"), focusOn("left"))
 
       // Without a provider, the root's CSS direction decides.
       const css = yield* makeScene()
       css.mounted(trackDirection(css), true as never)
-      assert.deepStrictEqual(
+      Assert.equals(
         focused(css.keydown(item("center"), "ArrowLeft")),
         focusOn("right")
       )
       css.shared(DirectionProvider, { direction: "ltr" })
-      assert.deepStrictEqual(
+      Assert.equals(
         focused(css.keydown(item("center"), "ArrowLeft")),
         focusOn("left")
       )
@@ -216,14 +217,14 @@ describe("ToggleGroup", () => {
         orientation: "horizontal",
         disabledItems: []
       })
-      assert.deepStrictEqual(scene.get(item("left")).attrs, {
+      Assert.equals(scene.get(item("left")).attrs, {
         "aria-label": "left",
         type: "button",
         "aria-pressed": "true",
         "data-pressed": ""
       })
-      assert.throws(
-        () => scene.keydown(item("left"), "ArrowRight"),
+      Assert.match(
+        Assert.throws(() => scene.keydown(item("left"), "ArrowRight"), Error).message,
         /nothing handles "keydown"/
       )
       scene.click(item("center")).emitted({
@@ -236,13 +237,13 @@ describe("ToggleGroup", () => {
         orientation: "horizontal",
         disabledItems: ["center"]
       })
-      assert.isUndefined(scene.get(root).attrs?.["data-disabled"])
+      Assert.isUndefined(scene.get(root).attrs?.["data-disabled"])
       assert.deepInclude(scene.get(item("center")).attrs, {
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(item("left")).attrs?.["data-disabled"])
+      Assert.isUndefined(scene.get(item("left")).attrs?.["data-disabled"])
       scene.fire(item("center"), "click")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.click(item("right")).emitted({ _tag: "Toggled", value: ["right"] })
 
       scene.shared(Toolbar, {
@@ -256,7 +257,7 @@ describe("ToggleGroup", () => {
         "data-disabled": ""
       })
       scene.fire(item("left"), "click")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it("the parts' own attributes win over the consumer's, whose class and others stay", () => {
@@ -277,7 +278,7 @@ describe("ToggleGroup", () => {
         "data-disabled": "x"
       })
       .disabled(true)
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(parts().item({ element: own, value: "center" }), []).attrs,
       {
         class: "tool",
@@ -295,13 +296,13 @@ describe("ToggleGroup", () => {
         "data-disabled": "x",
         "data-multiple": "x"
       })
-    assert.deepStrictEqual(View.build(parts().root(group), []).attrs, {
+    Assert.equals(View.build(parts().root(group), []).attrs, {
       class: "group",
       role: "group",
       "data-orientation": "horizontal"
     })
-    assert.throws(
-      () => parts().item({ element: h.button, value: "justify" }),
+    Assert.match(
+      Assert.throws(() => parts().item({ element: h.button, value: "justify" }), Error).message,
       /no item with value "justify"/
     )
   })

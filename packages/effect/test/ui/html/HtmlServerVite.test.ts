@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "@effect/vitest"
 import { Context, Logger } from "effect"
+import { Assert } from "effect/testing"
 import { HtmlServer } from "effect/ui/html"
 import { plugin } from "effect/ui/html/HtmlServerVite"
 import { once } from "node:events"
@@ -66,25 +67,25 @@ describe("HtmlServerVite.plugin", () => {
           })
 
         const home = await get("/")
-        expect(home.status).toBe(200)
+        Assert.strictEquals(home.status, 200)
         const html = await home.text()
-        expect(html).toContain("<h1>Home</h1>")
-        expect(html).toContain("/@vite/client")
+        Assert.includes(html, "<h1>Home</h1>")
+        Assert.includes(html, "/@vite/client")
 
         const missing = await get("/nowhere")
-        expect(missing.status).toBe(404)
-        expect(await missing.text()).toContain("<h1>Not found</h1>")
+        Assert.strictEquals(missing.status, 404)
+        Assert.includes(await missing.text(), "<h1>Not found</h1>")
 
         const module = await get("/src/entry.client.ts")
-        expect(module.status).toBe(200)
-        expect(module.headers.get("content-type")).toContain("javascript")
+        Assert.strictEquals(module.status, 200)
+        Assert.includes(module.headers.get("content-type")!, "javascript")
         await module.text()
 
         // Closing the old server leaves the restarted one serving pages.
         await server.restart()
         const restarted = await get("/")
-        expect(restarted.status).toBe(200)
-        expect(await restarted.text()).toContain("<h1>Home</h1>")
+        Assert.strictEquals(restarted.status, 200)
+        Assert.includes(await restarted.text(), "<h1>Home</h1>")
       } finally {
         await server.close()
       }
@@ -121,8 +122,8 @@ describe("HtmlServerVite.plugin", () => {
       await server.listen()
       try {
         const home = await fetch(server.resolvedUrls!.local[0]!)
-        expect(home.status).toBe(200)
-        expect(await home.text()).toContain("/@vite/client")
+        Assert.strictEquals(home.status, 200)
+        Assert.includes(await home.text(), "/@vite/client")
       } finally {
         await server.close()
       }
@@ -140,15 +141,11 @@ describe("HtmlServerVite.plugin", () => {
       const page = (file: string) => fs.readFile(path.join(outDir, file), "utf8")
 
       const home = await page("index.html")
-      expect(home).toContain("<h1>Home</h1>")
-      expect(home).toMatch(
-        /<script type="module" crossorigin src="\/assets\/[^"]+\.js">/
-      )
-      expect(home).toMatch(
-        /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/
-      )
-      expect(await page("people/1.html")).toContain("Bio of person 1")
-      expect(await page("404.html")).toContain("<h1>Not found</h1>")
+      Assert.includes(home, "<h1>Home</h1>")
+      Assert.match(home, /<script type="module" crossorigin src="\/assets\/[^"]+\.js">/)
+      Assert.match(home, /<link rel="stylesheet" crossorigin href="\/assets\/[^"]+\.css">/)
+      Assert.includes(await page("people/1.html"), "Bio of person 1")
+      Assert.includes(await page("404.html"), "<h1>Not found</h1>")
     } finally {
       await fs.rm(outDir, { recursive: true, force: true })
     }
@@ -176,9 +173,7 @@ describe("HtmlServerVite.plugin", () => {
         )
         await builder.buildApp()
 
-        expect(
-          await fs.readFile(path.join(clientOutDir, "robots.txt"), "utf8")
-        ).toBe("User-agent: *\n")
+        Assert.strictEquals(await fs.readFile(path.join(clientOutDir, "robots.txt"), "utf8"), "User-agent: *\n")
         await expect(
           fs.access(path.join(serverOutDir, "robots.txt"))
         ).rejects.toThrow()
@@ -187,14 +182,14 @@ describe("HtmlServerVite.plugin", () => {
           path.join(clientOutDir, "index.html"),
           "utf8"
         )
-        expect(home).toContain("\"~static\":true")
+        Assert.includes(home, "\"~static\":true")
 
         const dts = await fs.readFile(
           path.join(serverOutDir, "index.d.ts"),
           "utf8"
         )
-        expect(dts).toContain("handler")
-        expect(dts).toContain("dispose")
+        Assert.includes(dts, "handler")
+        Assert.includes(dts, "dispose")
 
         const server = (await import(
           pathToFileURL(path.join(serverOutDir, "index.js")).href
@@ -209,13 +204,11 @@ describe("HtmlServerVite.plugin", () => {
           const live = await server.handler(
             new Request("http://localhost/people/2")
           )
-          expect(live.status).toBe(200)
+          Assert.strictEquals(live.status, 200)
           const html = await live.text()
-          expect(html).toContain("Bio of person 2")
-          expect(html).toMatch(
-            /<script type="module" crossorigin src="\/assets\/[^"]+\.js">/
-          )
-          expect(html).not.toContain("\"~static\"")
+          Assert.includes(html, "Bio of person 2")
+          Assert.match(html, /<script type="module" crossorigin src="\/assets\/[^"]+\.js">/)
+          Assert.notIncludes(html, "\"~static\"")
 
           const logs: Array<unknown> = []
           const staticLive = await server.handler(
@@ -228,14 +221,14 @@ describe("HtmlServerVite.plugin", () => {
               })])
             )
           )
-          expect(await staticLive.text()).toContain("\"~static\":true")
-          expect(logs.length).toBeGreaterThan(0)
+          Assert.includes(await staticLive.text(), "\"~static\":true")
+          Assert.greaterThan(logs.length, 0)
 
           const missing = await server.handler(
             new Request("http://localhost/nowhere")
           )
-          expect(missing.status).toBe(404)
-          expect(await missing.text()).toContain("<h1>Not found</h1>")
+          Assert.strictEquals(missing.status, 404)
+          Assert.includes(await missing.text(), "<h1>Not found</h1>")
         } finally {
           await server.dispose()
         }
@@ -264,9 +257,7 @@ describe("HtmlServerVite.plugin", () => {
         await expect(
           fs.access(path.join(clientOutDir, "index.html"))
         ).rejects.toThrow()
-        expect(
-          await fs.readFile(path.join(clientOutDir, "people/1.html"), "utf8")
-        ).toContain("Bio of person 1")
+        Assert.includes(await fs.readFile(path.join(clientOutDir, "people/1.html"), "utf8"), "Bio of person 1")
 
         const server = (await import(
           pathToFileURL(path.join(serverOutDir, "index.js")).href
@@ -276,8 +267,8 @@ describe("HtmlServerVite.plugin", () => {
         }
         try {
           const home = await server.handler(new Request("http://localhost/"))
-          expect(home.status).toBe(200)
-          expect(await home.text()).toContain("<h1>Home</h1>")
+          Assert.strictEquals(home.status, 200)
+          Assert.includes(await home.text(), "<h1>Home</h1>")
         } finally {
           await server.dispose()
         }
@@ -330,7 +321,7 @@ describe("HtmlServerVite.plugin", () => {
             }
           }]
         })
-        expect(writeHtml).toContain("<footer>Custom home</footer>")
+        Assert.includes(writeHtml, "<footer>Custom home</footer>")
 
         const landing = "<!doctype html><html><body><h1>Landing</h1></body></html>"
         const bundleHtml = await run("bundle", {
@@ -344,7 +335,7 @@ describe("HtmlServerVite.plugin", () => {
             }
           }]
         })
-        expect(bundleHtml).toBe(landing)
+        Assert.strictEquals(bundleHtml, landing)
 
         // Seed a matching shell to detect cleanup during a no-write build.
         const noWriteHtml = await run("nowrite", {
@@ -364,7 +355,7 @@ describe("HtmlServerVite.plugin", () => {
             }
           }]
         })
-        expect(noWriteHtml).toContain("<!--app-html-->")
+        Assert.includes(noWriteHtml, "<!--app-html-->")
       } finally {
         await fs.rm(dir, { recursive: true, force: true })
       }
@@ -392,13 +383,13 @@ describe("HtmlServerVite.plugin", () => {
         const get = (url: string) => fetch(new URL(url, `http://localhost:${port}`))
 
         const person = await get("/docs/people/1")
-        expect(person.status).toBe(200)
+        Assert.strictEquals(person.status, 200)
         const html = await person.text()
-        expect(html).toContain("href=\"/docs/people/1\"")
-        expect(html).toContain("/docs/src/entry.client.ts")
-        expect(html).not.toContain("/docs/docs/")
+        Assert.includes(html, "href=\"/docs/people/1\"")
+        Assert.includes(html, "/docs/src/entry.client.ts")
+        Assert.notIncludes(html, "/docs/docs/")
 
-        expect((await get("/docs-other/people/1")).status).toBe(418)
+        Assert.strictEquals((await get("/docs-other/people/1")).status, 418)
       } finally {
         http.close()
         await server.close()
@@ -480,9 +471,9 @@ describe("HtmlServerVite.plugin", () => {
         const page = (file: string) => fs.readFile(path.join(outDir, file), "utf8")
 
         const home = await page("index.html")
-        expect(home).toContain("href=\"/docs/people/1\"")
-        expect(home).toMatch(/src="\/docs\/assets\/[^"]+\.js"/)
-        expect(await page("people/1.html")).toContain("href=\"/docs\"")
+        Assert.includes(home, "href=\"/docs/people/1\"")
+        Assert.match(home, /src="\/docs\/assets\/[^"]+\.js"/)
+        Assert.includes(await page("people/1.html"), "href=\"/docs\"")
 
         // The emitted handler gets the browser URL, base included.
         const server = (await import(
@@ -495,10 +486,10 @@ describe("HtmlServerVite.plugin", () => {
           const live = await server.handler(
             new Request("http://localhost/docs/people/1")
           )
-          expect(live.status).toBe(200)
+          Assert.strictEquals(live.status, 200)
           const html = await live.text()
-          expect(html).toContain("href=\"/docs/people/1\"")
-          expect(html).toMatch(/src="\/docs\/assets\/[^"]+\.js"/)
+          Assert.includes(html, "href=\"/docs/people/1\"")
+          Assert.match(html, /src="\/docs\/assets\/[^"]+\.js"/)
         } finally {
           await server.dispose()
         }
@@ -524,11 +515,13 @@ describe("HtmlServerVite.plugin", () => {
     const placeholder = "__TEST_CSP_NONCE__"
     const entry = "/src/entry.nonce.ts"
     const expectNonce = (page: string, nonce: string) => {
-      expect(page.match(/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc=")[^>]*>/)?.[0])
-        .toContain(`nonce="${nonce}"`)
-      expect(page.match(/<link\b(?=[^>]*\brel="stylesheet")[^>]*>/)?.[0]).toContain(`nonce="${nonce}"`)
-      expect(page).toContain(`<script type="application/json" id="state" nonce="${nonce}">`)
-      expect(page).not.toContain(placeholder)
+      Assert.includes(
+        page.match(/<script\b(?=[^>]*\btype="module")(?=[^>]*\bsrc=")[^>]*>/)?.[0] ?? "",
+        `nonce="${nonce}"`
+      )
+      Assert.includes(page.match(/<link\b(?=[^>]*\brel="stylesheet")[^>]*>/)?.[0] ?? "", `nonce="${nonce}"`)
+      Assert.includes(page, `<script type="application/json" id="state" nonce="${nonce}">`)
+      Assert.notIncludes(page, placeholder)
     }
 
     const dir = await fs.mkdtemp(path.join(fixtureRoot, ".out-nonce-"))
@@ -545,13 +538,13 @@ describe("HtmlServerVite.plugin", () => {
           const response = await fetch(server.resolvedUrls!.local[0]!, {
             headers: { connection: "close", "x-nonce": nonce }
           })
-          expect(response.status).toBe(200)
+          Assert.strictEquals(response.status, 200)
           return response.text()
         }
         expectNonce(await get("dev-1"), "dev-1")
         const second = await get("dev-2")
         expectNonce(second, "dev-2")
-        expect(second).not.toContain("nonce=\"dev-1\"")
+        Assert.notIncludes(second, "nonce=\"dev-1\"")
       } finally {
         await server.close()
       }
@@ -571,14 +564,14 @@ describe("HtmlServerVite.plugin", () => {
       }
       try {
         const response = await built.handler(new Request("http://localhost/", { headers: { "x-nonce": "prod-1" } }))
-        expect(response.status).toBe(200)
+        Assert.strictEquals(response.status, 200)
         expectNonce(await response.text(), "prod-1")
 
         const omitted = await built.handler(new Request("http://localhost/"))
-        expect(omitted.status).toBe(200)
+        Assert.strictEquals(omitted.status, 200)
         const omittedHtml = await omitted.text()
-        expect(omittedHtml).toContain("<script type=\"application/json\" id=\"state\">")
-        expect(omittedHtml).toContain(placeholder)
+        Assert.includes(omittedHtml, "<script type=\"application/json\" id=\"state\">")
+        Assert.includes(omittedHtml, placeholder)
       } finally {
         await built.dispose()
       }
@@ -648,7 +641,7 @@ describe("HtmlServerVite.plugin", () => {
       await left
       await firstClosed.promise
       resume.resolve()
-      expect(await get()).toBe("v1")
+      Assert.strictEquals(await get(), "v1")
 
       const ssr = server.environments.ssr
       const entry = await ssr.moduleGraph.getModuleByUrl(
@@ -665,7 +658,7 @@ describe("HtmlServerVite.plugin", () => {
       await server.close()
       events.push("closed")
       await held
-      expect(events).toEqual([
+      Assert.equals(events, [
         "finalizing v1",
         "finalized v1",
         "handled v2",

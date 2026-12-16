@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Effect, Schema, Stream } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Story } from "effect/ui/testing"
 
@@ -51,9 +52,9 @@ describe("machine host", () => {
     Effect.gen(function*() {
       const story = yield* Story.make(Checkout, {})
       story.send(Message.Paid())
-      assert.deepStrictEqual(story.pending.map((pending) => pending.status), ["running", "queued"])
+      Assert.equals(story.pending.map((pending) => pending.status), ["running", "queued"])
       story.resolve(Actions, Component.noop).resolve(Actions, Component.noop)
         .subscription(Subscription.keyOf("~machine/checkout", "k1"), Message.Invoked({ result: "ok" }))
-      assert.strictEqual(story.model.result, "ok")
+      Assert.strictEquals(story.model.result, "ok")
     }))
 })

@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Command, Component, Feature, MessageLog, UiSchema, type View } from "effect/ui"
 import * as replay from "effect/ui/internal/replay"
 import { Scene, Story, TestHost } from "effect/ui/testing"
@@ -106,15 +107,15 @@ describe("slot status", () => {
       }, { onFailure: () => Message.Failed() })
       const root = yield* TestHost.mount(Keyed, {})
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "a:loading")
+      Assert.strictEquals(root.text(), "a:loading")
       root.send(Message.Move({ room: "b" }))
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "b:editor")
-      assert.isTrue(showsChild(replayed(Keyed, root.log()), Editor))
+      Assert.strictEquals(root.text(), "b:editor")
+      Assert.isTrue(showsChild(replayed(Keyed, root.log()), Editor))
       root.send(Message.Move({ room: "c" }))
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "c:loading")
-      assert.deepStrictEqual(
+      Assert.strictEquals(root.text(), "c:loading")
+      Assert.equals(
         root.log().flatMap((entry) => entry._tag === "LayerPending" ? [entry.status] : []),
         [
           "Pending",
@@ -123,11 +124,11 @@ describe("slot status", () => {
       )
       yield* Deferred.fail(gates.c, "offline")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "c:down")
-      assert.strictEqual(textOf(replayed(Keyed, root.log())), "c:down")
+      Assert.strictEquals(root.text(), "c:down")
+      Assert.strictEquals(textOf(replayed(Keyed, root.log())), "c:down")
       root.send(Message.Move({ room: "b" }))
       yield* TestHost.settle
-      assert.isTrue(showsChild(replayed(Keyed, root.log()), Editor))
+      Assert.isTrue(showsChild(replayed(Keyed, root.log()), Editor))
     })))
 
   it.effect("Story.fromLog renders each slot against its provider before and after LayerReady", () =>
@@ -195,24 +196,24 @@ describe("slot status", () => {
       )
       const root = yield* TestHost.mount(Outer, {})
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "doc:loadingspinner:editor")
+      Assert.strictEquals(root.text(), "doc:loadingspinner:editor")
       const log = root.log()
       const encode = MessageLog.makeEncoder().encode
       for (const entries of [log, log.map(encode)]) {
-        assert.strictEqual(textOf(replayed(Doc, entries)), "doc:loading")
+        Assert.strictEquals(textOf(replayed(Doc, entries)), "doc:loading")
         // Below the pending provider's path, yet its slot shows the feature: it reads Outer's Layer.
         const spinner = replayed(Spinner, entries)
-        assert.isTrue(showsChild(spinner, Editor))
+        Assert.isTrue(showsChild(spinner, Editor))
       }
       yield* Deferred.succeed(gate, undefined)
       yield* TestHost.settle
-      assert.isTrue(showsChild(replayed(Doc, root.log()), Editor))
+      Assert.isTrue(showsChild(replayed(Doc, root.log()), Editor))
     })))
 
   it("Scene's childPending shows a slot's pending branch, and childFailure its failure branch", () => {
     const pending = Scene.start(Doc, {}).childPending(Editor, "e")
-    assert.strictEqual(textOf(pending.view), "doc:loading")
-    assert.strictEqual(
+    Assert.strictEquals(textOf(pending.view), "doc:loading")
+    Assert.strictEquals(
       textOf(pending.childFailure(Editor, "e", Cause.fail("offline")).view),
       "doc:down"
     )
@@ -247,9 +248,9 @@ describe("slot status", () => {
       // Stopping: interrupted, and its cleanup is still running.
       root.send(Msg.Stop())
       yield* TestHost.settle
-      assert.deepStrictEqual(both(), ["running", "running"])
+      Assert.equals(both(), ["running", "running"])
       Deferred.doneUnsafe(cleanup, Exit.void)
       yield* TestHost.settle
-      assert.deepStrictEqual(both(), ["idle", "idle"])
+      Assert.equals(both(), ["idle", "idle"])
     })))
 })

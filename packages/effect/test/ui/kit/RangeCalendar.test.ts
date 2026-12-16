@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { DateTime, Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
@@ -118,7 +119,7 @@ const shows = (
   shown: ReadonlyArray<number>
 ) => {
   const marked = (name: string) => november.filter((n) => play.root.get(day(n)).attrs?.[name] !== undefined)
-  assert.deepStrictEqual({
+  Assert.equals({
     selected: november.filter((n) =>
       play.root.get(Locator.attr("class", "cell-" + n)).attrs?.[
         "aria-selected"
@@ -142,7 +143,7 @@ describe("RangeCalendar", () => {
     Effect.gen(function*() {
       const play = yield* HtmlPlay.make(Stay, {})
       shows(play, span(2, 4), span(2, 4))
-      assert.strictEqual(
+      Assert.strictEquals(
         play.root.get(Locator.attr("class", "grid")).attrs?.[
           "aria-multiselectable"
         ],
@@ -267,15 +268,15 @@ describe("RangeCalendar", () => {
       yield* play.click(dayIn(0, "2026-11-28"))
       yield* play.fire(dayIn(1, "2026-12-03"), "pointerenter")
 
-      assert.strictEqual(
+      Assert.strictEquals(
         play.root.get(dayIn(0, "2026-11-30")).attrs?.["data-in-range"],
         ""
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         play.root.get(dayIn(1, "2026-12-01")).attrs?.["data-in-range"],
         ""
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         play.root.get(dayIn(1, "2026-12-03")).attrs?.["data-range-end"],
         ""
       )

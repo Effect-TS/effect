@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, expect, it } from "@effect/vitest"
+import { expect, it } from "@effect/vitest"
 import { Context, Effect, Exit, Layer, Option, Scheduler, Schema, Scope } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { BrowserHost, BrowserRouter, Html, HtmlHydrate, HtmlScheduler, HtmlServer } from "effect/ui/html"
 import { HtmlLocator } from "effect/ui/html/testing"
@@ -345,9 +345,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
           )
       )
       yield* tick
-      assert.strictEqual(app.querySelector("h1"), heading)
-      assert.strictEqual(heading?.textContent, "Person 1")
-      assert.deepStrictEqual(problems, [])
+      Assert.strictEquals(app.querySelector("h1"), heading)
+      Assert.strictEquals(heading?.textContent, "Person 1")
+      Assert.equals(problems, [])
     }).pipe(
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
     )
@@ -371,10 +371,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
             rendered.state
           )
       ).pipe(Effect.provideContext(context))
-      assert.strictEqual(hydratedContainer.querySelector("h1"), home)
+      Assert.strictEquals(hydratedContainer.querySelector("h1"), home)
       yield* tick
-      assert.strictEqual(hydrated.model()?.route._tag, "Person")
-      assert.deepStrictEqual(problems, [])
+      Assert.strictEquals(hydrated.model()?.route._tag, "Person")
+      Assert.equals(problems, [])
       const clientContainer = yield* container
       const client = yield* BrowserHost.mountEffect(
         App,
@@ -384,9 +384,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
         Effect.provideContext(context)
       )
       yield* tick
-      assert.strictEqual(client.model()?.route._tag, "Person")
-      assert.strictEqual(problems.length, 1)
-      assert.strictEqual(problems[0]._tag, "RouteMismatch")
+      Assert.strictEquals(client.model()?.route._tag, "Person")
+      Assert.strictEquals(problems.length, 1)
+      Assert.strictEquals(problems[0]._tag, "RouteMismatch")
     }).pipe(
       Effect.provide(People.layer),
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
@@ -408,27 +408,27 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       // Static, search only: no report, and the route is delivered.
       const root = yield* hydrate(context, prerendered)
-      assert.deepStrictEqual(
+      Assert.equals(
         root.model(),
         SearchRoute.Search({ search: { q: "x" } })
       )
-      assert.strictEqual(mismatches(), 0)
+      Assert.strictEquals(mismatches(), 0)
 
       // A dynamic render with another search is the bug the check exists for.
       const fromDynamic = yield* hydrate(context, dynamic)
-      assert.deepStrictEqual(
+      Assert.equals(
         fromDynamic.model(),
         SearchRoute.Search({ search: { q: "x" } })
       )
-      assert.strictEqual(mismatches(), 1)
+      Assert.strictEquals(mismatches(), 1)
 
       // A static render of another path still reports.
       const fromOther = yield* hydrate(context, other)
-      assert.deepStrictEqual(
+      Assert.equals(
         fromOther.model(),
         SearchRoute.Search({ search: { q: "x" } })
       )
-      assert.strictEqual(mismatches(), 2)
+      Assert.strictEquals(mismatches(), 2)
     }).pipe(
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
     )
@@ -449,11 +449,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
         BrowserRouter.layer({ routes: SearchRoute })
       )
       const root = yield* hydrate(context, rendered)
-      assert.deepStrictEqual(
+      Assert.equals(
         root.model(),
         SearchRoute.NotFound({ params: { "*": "other/" } })
       )
-      assert.deepStrictEqual(problems, [])
+      Assert.equals(problems, [])
     }).pipe(
       Effect.provideService(Query.Problems, (problem) => problems.push(problem))
     )
@@ -485,8 +485,8 @@ describe("BrowserRouter", { concurrent: false }, () => {
           Effect.provideContext(context)
         )
         yield* tick
-        assert.strictEqual(root.model()?.route._tag, "Person")
-        assert.strictEqual(
+        Assert.strictEquals(root.model()?.route._tag, "Person")
+        Assert.strictEquals(
           problems.filter((problem) => problem._tag === "RouteMismatch").length,
           1
         )
@@ -501,44 +501,40 @@ describe("BrowserRouter", { concurrent: false }, () => {
   it.effect("navigates by link, back and forward, and the head and announcement follow", () =>
     Effect.gen(function*() {
       const { app, root } = yield* start("/")
-      expect(document.title).toBe("Home · App")
-      expect(document.documentElement.getAttribute("lang")).toBe("en")
-      expect(document.documentElement.getAttribute("data-eui")).toBe(
-        "lang class"
-      )
-      expect(description()).toBe("Home page")
+      Assert.strictEquals(document.title, "Home · App")
+      Assert.strictEquals(document.documentElement.getAttribute("lang"), "en")
+      Assert.strictEquals(document.documentElement.getAttribute("data-eui"), "lang class")
+      Assert.strictEquals(description(), "Home page")
       // Nothing is announced on first load.
-      expect(region()?.textContent).toBe("")
+      Assert.strictEquals(region()?.textContent, "")
 
-      expect(clickReporting(link(app, "Person 1"))).toBe(true)
+      Assert.isTrue(clickReporting(link(app, "Person 1")))
       yield* tick
-      expect(window.location.pathname).toBe("/people/1")
-      expect(root.model()?.route._tag).toBe("Person")
-      expect(HtmlLocator.getByRole(app, "heading").textContent).toBe("Person 1")
-      expect(document.title).toBe("Person 1 · App")
-      expect(description()).toBe("About person 1")
-      expect(
+      Assert.strictEquals(window.location.pathname, "/people/1")
+      Assert.strictEquals(root.model()?.route._tag, "Person")
+      Assert.strictEquals(HtmlLocator.getByRole(app, "heading").textContent, "Person 1")
+      Assert.strictEquals(document.title, "Person 1 · App")
+      Assert.strictEquals(description(), "About person 1")
+      Assert.strictEquals(
         document.head.querySelector(
           "script[type='application/ld+json'][data-eui]"
-        )?.textContent
-      ).toBe(
+        )?.textContent,
         "{\"@type\":\"Person\",\"identifier\":1}"
       )
-      expect(region()?.textContent).toBe("Person 1 · App")
+      Assert.strictEquals(region()?.textContent, "Person 1 · App")
 
       window.history.back()
       yield* tick
-      expect(window.location.pathname).toBe("/")
-      expect(document.title).toBe("Home · App")
-      expect(description()).toBe("Home page")
-      expect(document.head.querySelector("script[type='application/ld+json']"))
-        .toBeNull()
-      expect(region()?.textContent).toBe("Home · App")
+      Assert.strictEquals(window.location.pathname, "/")
+      Assert.strictEquals(document.title, "Home · App")
+      Assert.strictEquals(description(), "Home page")
+      Assert.isNull(document.head.querySelector("script[type='application/ld+json']"))
+      Assert.strictEquals(region()?.textContent, "Home · App")
 
       window.history.forward()
       yield* tick
-      expect(window.location.pathname).toBe("/people/1")
-      expect(document.title).toBe("Person 1 · App")
+      Assert.strictEquals(window.location.pathname, "/people/1")
+      Assert.strictEquals(document.title, "Person 1 · App")
     }).pipe(Effect.scoped))
 
   it.effect("clicking the current route notifies subscribers without scrolling, announcing or adding history", () =>
@@ -549,18 +545,15 @@ describe("BrowserRouter", { concurrent: false }, () => {
       )
       const entries = window.history.length
       window.scrollTo(0, 80)
-      expect(clickReporting(link(app, "Home"))).toBe(true)
+      Assert.isTrue(clickReporting(link(app, "Home")))
       yield* tick
-      expect(window.location.pathname + window.location.search).toBe(
-        "/?utm_source=news"
-      )
-      expect(window.history.length).toBe(entries)
-      expect(window.scrollY).toBe(80)
-      expect(region()?.textContent).toBe("")
-      expect(
-        log.entries().flatMap((entry) => entry._tag === "Update" ? [entry.message] : [])
-      )
-        .toEqual([Message.ChangedRoute({ route: homeRoute })])
+      Assert.strictEquals(window.location.pathname + window.location.search, "/?utm_source=news")
+      Assert.strictEquals(window.history.length, entries)
+      Assert.strictEquals(window.scrollY, 80)
+      Assert.strictEquals(region()?.textContent, "")
+      Assert.equals(log.entries().flatMap((entry) => entry._tag === "Update" ? [entry.message] : []), [
+        Message.ChangedRoute({ route: homeRoute })
+      ])
     }).pipe(Effect.scoped))
 
   it.effect("repeating Slow after Back preserves the entry's pending scroll restoration", () =>
@@ -571,17 +564,17 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.scrollTo(0, 90)
       clickReporting(link(app, "Home"))
       yield* tick
-      expect(window.scrollY).toBe(0)
+      Assert.strictEquals(window.scrollY, 0)
       window.history.back()
       yield* tick
-      expect(window.location.pathname).toBe("/slow")
+      Assert.strictEquals(window.location.pathname, "/slow")
       window.scrollTo(0, 40)
       clickReporting(link(app, "Slow"))
       yield* tick
-      expect(window.scrollY).toBe(40)
+      Assert.strictEquals(window.scrollY, 40)
       yield* TestClock.adjust("1 second")
       yield* tick
-      expect(window.scrollY).toBe(90)
+      Assert.strictEquals(window.scrollY, 90)
     }).pipe(Effect.scoped))
 
   /**
@@ -626,9 +619,9 @@ describe("BrowserRouter", { concurrent: false }, () => {
   it.effect("finishes a Back scroll that loading web fonts held short once they load", () =>
     Effect.gen(function*() {
       const load = yield* backWhileFontsLoad
-      expect(window.scrollY).toBe(1972)
+      Assert.strictEquals(window.scrollY, 1972)
       yield* load()
-      expect(window.scrollY).toBe(2000)
+      Assert.strictEquals(window.scrollY, 2000)
     }).pipe(Effect.scoped))
 
   it.effect("leaves a short Back scroll alone once the page scrolls elsewhere, even if it comes back", () =>
@@ -639,7 +632,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.dispatchEvent(new Event("scroll"))
       window.scrollTo(0, 1972)
       yield* load()
-      expect(window.scrollY).toBe(1972)
+      Assert.strictEquals(window.scrollY, 1972)
     }).pipe(Effect.scoped))
 
   it.effect("a redirect reusing its route object announces only after the new visit settles", () =>
@@ -659,13 +652,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       yield* TestClock.adjust("1 second")
       yield* tick
-      expect(document.title).toBe("Slow · App")
+      Assert.strictEquals(document.title, "Slow · App")
 
       // Keep the first visit's announcement frame queued across both navigations.
       yield* router.navigate("/")
       yield* router.navigate("/old-slow")
       frames.run()
-      expect(region()?.textContent).toBe("")
+      Assert.strictEquals(region()?.textContent, "")
 
       yield* tick
       yield* TestClock.adjust("1 second")
@@ -674,34 +667,34 @@ describe("BrowserRouter", { concurrent: false }, () => {
       clickReporting(link(app, "Slow"))
       yield* tick
       frames.run()
-      expect(region()?.textContent).toBe("Slow · App")
+      Assert.strictEquals(region()?.textContent, "Slow · App")
     }).pipe(Effect.scoped))
 
   it.effect("leaves modified clicks, targets, downloads, rel=external and other origins to the browser", () =>
     Effect.gen(function*() {
       const { app } = yield* start("/")
       const person = link(app, "Person 1")
-      expect(clickReporting(person, { ctrlKey: true })).toBe(false)
-      expect(clickReporting(person, { metaKey: true })).toBe(false)
+      Assert.isFalse(clickReporting(person, { ctrlKey: true }))
+      Assert.isFalse(clickReporting(person, { metaKey: true }))
       person.setAttribute("target", "_blank")
-      expect(clickReporting(person)).toBe(false)
+      Assert.isFalse(clickReporting(person))
       person.removeAttribute("target")
       person.setAttribute("download", "")
-      expect(clickReporting(person)).toBe(false)
+      Assert.isFalse(clickReporting(person))
       person.removeAttribute("download")
       person.setAttribute("rel", "noopener EXTERNAL")
-      expect(clickReporting(person)).toBe(false)
+      Assert.isFalse(clickReporting(person))
       person.removeAttribute("rel")
       const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
       search.setAttribute("rel", "external")
       const formData = vi.spyOn(globalThis, "FormData")
       yield* Effect.addFinalizer(() => Effect.sync(() => formData.mockRestore()))
-      expect(submitForm(app, "Search")).toBe(false)
+      Assert.isFalse(submitForm(app, "Search"))
       expect(formData).not.toHaveBeenCalled()
       search.removeAttribute("rel")
-      expect(clickReporting(link(app, "Elsewhere"))).toBe(false)
+      Assert.isFalse(clickReporting(link(app, "Elsewhere")))
       yield* tick
-      expect(window.location.pathname).toBe("/")
+      Assert.strictEquals(window.location.pathname, "/")
     }).pipe(Effect.scoped))
 
   it.effect("doesn't follow a routed link whose click handler cancelled the default", () =>
@@ -722,10 +715,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       })
       const app = yield* container
       const root = yield* BrowserHost.mountEffect(Peek, {}, app)
-      expect(clickReporting(link(app, "Person 1"))).toBe(true)
+      Assert.isTrue(clickReporting(link(app, "Person 1")))
       yield* tick
-      expect(window.location.pathname).toBe("/")
-      expect(root.model()).toBe(1)
+      Assert.strictEquals(window.location.pathname, "/")
+      Assert.strictEquals(root.model(), 1)
     }).pipe(Effect.scoped))
 
   it.effect("reports link intent after 50 ms of hover or focus, at once on touch, for the links a click follows", () =>
@@ -748,15 +741,15 @@ describe("BrowserRouter", { concurrent: false }, () => {
       fire(person, "mouseout", inner)
       fire(inner, "mouseover", person)
       yield* TestClock.adjust("19 millis")
-      expect(intents).toEqual([])
+      Assert.equals(intents, [])
       yield* TestClock.adjust("1 millis")
-      expect(intents).toEqual(["/people/1"])
+      Assert.equals(intents, ["/people/1"])
       // Leaving the anchor cancels the wait.
       fire(inner, "mouseout", document.body)
       fire(link(app, "Slow"), "mouseover")
       fire(link(app, "Slow"), "mouseout", document.body)
       yield* TestClock.adjust("1 second")
-      expect(intents).toEqual(["/people/1"])
+      Assert.equals(intents, ["/people/1"])
       // Focus waits too, and touch doesn't.
       link(app, "Slow").dispatchEvent(
         new FocusEvent("focusin", { bubbles: true })
@@ -765,7 +758,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       link(app, "Home").dispatchEvent(
         new Event("touchstart", { bubbles: true })
       )
-      expect(intents).toEqual(["/people/1", "/slow", "/"])
+      Assert.equals(intents, ["/people/1", "/slow", "/"])
       // The links a click leaves to the browser show no intent.
       person.setAttribute("target", "_blank")
       person.dispatchEvent(new Event("touchstart", { bubbles: true }))
@@ -779,21 +772,21 @@ describe("BrowserRouter", { concurrent: false }, () => {
       link(app, "Elsewhere").dispatchEvent(
         new Event("touchstart", { bubbles: true })
       )
-      expect(intents).toEqual(["/people/1", "/slow", "/"])
+      Assert.equals(intents, ["/people/1", "/slow", "/"])
       // Non-ASCII whitespace does not separate HTML rel tokens.
       person.setAttribute("rel", "noopener\u00a0external")
       person.dispatchEvent(new Event("touchstart", { bubbles: true }))
       person.removeAttribute("rel")
-      expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
+      Assert.equals(intents, ["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
     Effect.gen(function*() {
       const { app, root } = yield* start("/")
-      expect(submitForm(app, "Filter")).toBe(true)
-      expect(submitForm(app, "Sign out")).toBe(false)
+      Assert.isTrue(submitForm(app, "Filter"))
+      Assert.isFalse(submitForm(app, "Sign out"))
       yield* tick
-      expect(window.location.pathname).toBe("/")
+      Assert.strictEquals(window.location.pathname, "/")
       // A control named `getAttribute` shadows the form's method in a browser.
       // happy-dom reads `id` through it for its own form lookups.
       const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
@@ -807,21 +800,17 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const event = new Event("submit", { bubbles: true, cancelable: true })
       search.dispatchEvent(event)
       delete (search as { getAttribute?: unknown }).getAttribute
-      expect(event.defaultPrevented).toBe(true)
+      Assert.strictEquals(event.defaultPrevented, true)
       yield* tick
-      expect(window.location.pathname + window.location.search).toBe(
-        "/search?q=ada"
-      )
-      expect(root.model()?.route._tag).toBe("Search")
-      expect(HtmlLocator.getByRole(app, "heading").textContent).toBe(
-        "Search ada"
-      )
+      Assert.strictEquals(window.location.pathname + window.location.search, "/search?q=ada")
+      Assert.strictEquals(root.model()?.route._tag, "Search")
+      Assert.strictEquals(HtmlLocator.getByRole(app, "heading").textContent, "Search ada")
       // The same event dispatched again on a handled form isn't the Router's.
       HtmlLocator.getByRole(app, "form", { name: "Filter" }).dispatchEvent(
         event
       )
       yield* tick
-      expect(window.location.search).toBe("?q=ada")
+      Assert.strictEquals(window.location.search, "?q=ada")
     }).pipe(Effect.scoped))
 
   it.effect("follows GET forms and reports each composed touch intent once in a closed shadow root", () =>
@@ -830,14 +819,12 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const intents = intentsOf(router)
       const touch = new Event("touchstart", { bubbles: true, composed: true })
       link(app, "Person 1").dispatchEvent(touch)
-      expect(intents).toEqual(["/people/1"])
+      Assert.equals(intents, ["/people/1"])
       link(app, "Person 1").dispatchEvent(touch)
-      expect(intents).toEqual(["/people/1", "/people/1"])
+      Assert.equals(intents, ["/people/1", "/people/1"])
       submitForm(app, "Search")
       yield* tick
-      expect(window.location.pathname + window.location.search).toBe(
-        "/search?q=ada"
-      )
+      Assert.strictEquals(window.location.pathname + window.location.search, "/search?q=ada")
     }).pipe(Effect.scoped))
 
   it.effect("restores the scroll position on back and forward between #hash entries", () =>
@@ -851,7 +838,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       // Clicking the current #hash again scrolls back to it.
       clickReporting(link(app, "Person 2 bio"))
       yield* tick
-      expect(window.scrollY).toBe(300)
+      Assert.strictEquals(window.scrollY, 300)
       window.scrollTo(0, 100)
       yield* router.navigate("/people/2#top")
       yield* tick
@@ -860,14 +847,14 @@ describe("BrowserRouter", { concurrent: false }, () => {
 
       window.history.back()
       yield* tick
-      expect(window.location.hash).toBe("#bio")
-      expect(window.scrollY).toBe(100)
+      Assert.strictEquals(window.location.hash, "#bio")
+      Assert.strictEquals(window.scrollY, 100)
       window.history.forward()
       yield* tick
-      expect(window.location.hash).toBe("#top")
-      expect(window.scrollY).toBe(40)
+      Assert.strictEquals(window.location.hash, "#top")
+      Assert.strictEquals(window.scrollY, 40)
       // Traversing entries that differ only by hash announces nothing.
-      expect(region()?.textContent).toBe(announced)
+      Assert.strictEquals(region()?.textContent, announced)
 
       // A fragment the browser pushes itself, as for `location.hash = ...`, keeps the left entry's position.
       window.scrollTo(0, 600)
@@ -876,8 +863,8 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       window.history.back()
       yield* tick
-      expect(window.location.hash).toBe("#top")
-      expect(window.scrollY).toBe(600)
+      Assert.strictEquals(window.location.hash, "#top")
+      Assert.strictEquals(window.scrollY, 600)
     }).pipe(Effect.scoped))
 
   it.effect("goes to a link's #hash and moves focus there, and to the top for a bare #", () =>
@@ -885,12 +872,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const { app } = yield* start("/")
       clickReporting(link(app, "Person 2 bio"))
       yield* tick
-      expect(window.location.pathname + window.location.hash).toBe(
-        "/people/2#bio"
-      )
+      Assert.strictEquals(window.location.pathname + window.location.hash, "/people/2#bio")
       const bio = document.getElementById("bio")!
-      expect(document.activeElement).toBe(bio)
-      expect(bio.getAttribute("tabindex")).toBe("-1")
+      Assert.strictEquals(document.activeElement, bio)
+      Assert.strictEquals(bio.getAttribute("tabindex"), "-1")
 
       const follow = (href: string) => {
         const anchor = app.appendChild(document.createElement("a"))
@@ -900,11 +885,11 @@ describe("BrowserRouter", { concurrent: false }, () => {
       }
       // A fragment ending in # isn't bare.
       yield* follow("#bio#")
-      expect(window.location.hash).toBe("#bio#")
+      Assert.strictEquals(window.location.hash, "#bio#")
       window.scrollTo(0, 1500)
       yield* follow("#")
-      expect(window.location.href).toBe(`${window.location.origin}/people/2#`)
-      expect(window.scrollY).toBe(0)
+      Assert.strictEquals(window.location.href, `${window.location.origin}/people/2#`)
+      Assert.strictEquals(window.scrollY, 0)
     }).pipe(Effect.scoped))
 
   // In a closed shadow root, where the document only sees the host.
@@ -919,7 +904,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       yield* router.navigate("/people/2")
       yield* tick
-      expect(root.activeElement).toBe(home)
+      Assert.strictEquals(root.activeElement, home)
 
       const person = link(app, "Person 1") as HTMLElement
       person.focus()
@@ -927,7 +912,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       // A repeat while it renders leaves the navigation to it.
       clickReporting(person)
       yield* tick
-      expect(document.activeElement).toBe(document.body)
+      Assert.strictEquals(document.activeElement, document.body)
 
       home.focus()
       clickReporting(home)
@@ -935,7 +920,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const field = app.querySelector("input")!
       field.focus()
       yield* tick
-      expect(root.activeElement).toBe(field)
+      Assert.strictEquals(root.activeElement, field)
     }).pipe(Effect.scoped))
 
   /** Appends `<h2 id="late">` to `app`, as data arriving after load would render it. */
@@ -953,8 +938,8 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const { app } = yield* start("/people/1#late")
       const late = renderLate(app)
       yield* tick
-      expect(window.scrollY).toBe(300)
-      expect(document.activeElement).toBe(late)
+      Assert.strictEquals(window.scrollY, 300)
+      Assert.strictEquals(document.activeElement, late)
     }).pipe(Effect.scoped))
 
   it.effect("leaves a late initial #hash alone once the reader has interacted", () =>
@@ -964,8 +949,8 @@ describe("BrowserRouter", { concurrent: false }, () => {
       app.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
       const late = renderLate(app)
       yield* tick
-      expect(window.scrollY).toBe(0)
-      expect(document.activeElement).not.toBe(late)
+      Assert.strictEquals(window.scrollY, 0)
+      Assert.notStrictEquals(document.activeElement, late)
     }).pipe(Effect.scoped))
 
   it.effect("stops waiting for a late initial #hash when the hash changes", () =>
@@ -989,20 +974,20 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.scrollTo(0, 900)
       yield* router.patchSearch(search, { q: "a" })
       yield* tick
-      assert.strictEqual(window.location.search, "?q=a")
+      Assert.strictEquals(window.location.search, "?q=a")
 
       window.history.back()
       yield* tick
-      assert.strictEqual(window.scrollY, 300)
+      Assert.strictEquals(window.scrollY, 300)
       window.scrollTo(0, 400)
       window.history.forward()
       yield* tick
-      assert.strictEqual(window.scrollY, 900)
+      Assert.strictEquals(window.scrollY, 900)
 
       yield* reload
       window.history.back()
       yield* tick
-      assert.strictEqual(window.scrollY, 400)
+      Assert.strictEquals(window.scrollY, 400)
     }))
 
   it.effect("restores the scroll position after a reload, and on back to an entry left before it", () =>
@@ -1018,14 +1003,14 @@ describe("BrowserRouter", { concurrent: false }, () => {
       // The saved position wins over a late initial #hash.
       renderLate(app)
       yield* tick
-      expect(window.scrollY).toBe(600)
+      Assert.strictEquals(window.scrollY, 600)
       window.history.back()
       yield* tick
-      expect(window.scrollY).toBe(120)
+      Assert.strictEquals(window.scrollY, 120)
       // A new visit to the same URL starts at the top.
       window.history.replaceState(null, "", "/")
       yield* reload
-      expect(window.scrollY).toBe(0)
+      Assert.strictEquals(window.scrollY, 0)
     }))
 
   it.effect("saves the position of an entry written without a scroll key, and drops a replaced page's pending one", () =>
@@ -1039,7 +1024,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       window.scrollTo(0, 250)
       const { router } = yield* reload
-      expect(window.scrollY).toBe(250)
+      Assert.strictEquals(window.scrollY, 250)
 
       // Slow settles after a second, so its saved position is still pending when it is replaced.
       yield* router.navigate("/slow")
@@ -1048,7 +1033,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const reloaded = yield* reload
       yield* reloaded.router.replace(AppRoute.Person({ params: { id: 1 } }))
       yield* reload
-      expect(window.scrollY).toBe(0)
+      Assert.strictEquals(window.scrollY, 0)
     }))
 
   it.effect("restores the scroll position on back when sessionStorage is blocked", () =>
@@ -1067,7 +1052,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       window.dispatchEvent(new Event("pagehide"))
       window.history.back()
       yield* tick
-      expect(window.scrollY).toBe(70)
+      Assert.strictEquals(window.scrollY, 70)
     }).pipe(Effect.scoped))
 
   it.effect("ignores links and reverts back and forward while blocked", () =>
@@ -1079,18 +1064,18 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       region()!.textContent = ""
 
-      expect(clickReporting(link(app, "Home"))).toBe(true)
+      Assert.isTrue(clickReporting(link(app, "Home")))
       // Without a mapper, a link the routes don't follow stays with the browser.
-      expect(clickReporting(link(app, "Elsewhere"))).toBe(false)
+      Assert.isFalse(clickReporting(link(app, "Elsewhere")))
       yield* tick
-      expect(window.location.pathname).toBe("/people/1")
+      Assert.strictEquals(window.location.pathname, "/people/1")
 
       window.history.back()
       yield* tick
       yield* tick
-      expect(window.location.pathname).toBe("/people/1")
-      expect(root.model()?.route._tag).toBe("Person")
-      expect(region()?.textContent).toBe("")
+      Assert.strictEquals(window.location.pathname, "/people/1")
+      Assert.strictEquals(root.model()?.route._tag, "Person")
+      Assert.strictEquals(region()?.textContent, "")
     }).pipe(Effect.scoped))
 
   it.effect("stops and reports links, other sites' too, while a block with a mapper is held", () =>
@@ -1099,13 +1084,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
       HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Guard" }))
       yield* tick
       const person = link(app, "Person 1")
-      expect(clickReporting(person)).toBe(true)
+      Assert.isTrue(clickReporting(person))
       person.setAttribute("rel", "external")
-      expect(clickReporting(person)).toBe(true)
+      Assert.isTrue(clickReporting(person))
       person.removeAttribute("rel")
-      expect(clickReporting(link(app, "Elsewhere"))).toBe(true)
+      Assert.isTrue(clickReporting(link(app, "Elsewhere")))
       yield* tick
-      expect(window.location.pathname).toBe("/")
+      Assert.strictEquals(window.location.pathname, "/")
       // A GET form keeps its fragment and sends a file's name.
       const form = app.appendChild(document.createElement("form"))
       form.method = "get"
@@ -1114,19 +1099,19 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const file = form.appendChild(document.createElement("input"))
       file.type = "file"
       file.name = "f"
-      expect(submitForm(app, "External")).toBe(true)
+      Assert.isTrue(submitForm(app, "External"))
       const search = HtmlLocator.getByRole(app, "form", { name: "Search" })
       search.setAttribute("rel", "external")
-      expect(submitForm(app, "Search")).toBe(true)
+      Assert.isTrue(submitForm(app, "Search"))
       search.removeAttribute("rel")
       // A link a `<base target>` opens elsewhere stays with the browser.
       const base = document.head.appendChild(document.createElement("base"))
       base.target = "_blank"
       yield* Effect.addFinalizer(() => Effect.sync(() => base.remove()))
-      expect(clickReporting(link(app, "Elsewhere"))).toBe(false)
+      Assert.isFalse(clickReporting(link(app, "Elsewhere")))
       yield* tick
-      expect(window.location.pathname).toBe("/")
-      expect(root.model()?.attempts).toEqual([
+      Assert.strictEquals(window.location.pathname, "/")
+      Assert.equals(root.model()?.attempts, [
         { _tag: "Navigate", href: "/people/1", replace: false },
         {
           _tag: "Navigate",
@@ -1166,32 +1151,32 @@ describe("BrowserRouter", { concurrent: false }, () => {
       ).pipe(Scope.provide(routerScope))
       const router = Context.get(context, Router.Router)
 
-      expect(beforeUnload()).toBe(false)
-      expect(listening.size).toBe(0)
+      Assert.isFalse(beforeUnload())
+      Assert.strictEquals(listening.size, 0)
 
       const scopeA = yield* Scope.fork(outer)
       yield* router.block("a").pipe(Scope.provide(scopeA))
-      expect(beforeUnload()).toBe(true)
-      expect(listening.size).toBe(1)
+      Assert.isTrue(beforeUnload())
+      Assert.strictEquals(listening.size, 1)
 
       const scopeB = yield* Scope.fork(outer)
       yield* router.block("b").pipe(Scope.provide(scopeB))
-      expect(listening.size).toBe(1)
+      Assert.strictEquals(listening.size, 1)
       yield* Scope.close(scopeA, Exit.void)
-      expect(beforeUnload()).toBe(true)
-      expect(listening.size).toBe(1)
+      Assert.isTrue(beforeUnload())
+      Assert.strictEquals(listening.size, 1)
 
       yield* Scope.close(scopeB, Exit.void)
-      expect(beforeUnload()).toBe(false)
-      expect(listening.size).toBe(0)
+      Assert.isFalse(beforeUnload())
+      Assert.strictEquals(listening.size, 0)
 
       // Closing the Router's Scope removes the listener even if a block is still held.
       const scopeC = yield* Scope.fork(outer)
       yield* router.block("c").pipe(Scope.provide(scopeC))
-      expect(listening.size).toBe(1)
+      Assert.strictEquals(listening.size, 1)
       yield* Scope.close(routerScope, Exit.void)
-      expect(beforeUnload()).toBe(false)
-      expect(listening.size).toBe(0)
+      Assert.isFalse(beforeUnload())
+      Assert.strictEquals(listening.size, 0)
 
       const optOut = yield* Layer.build(
         BrowserRouter.layer({
@@ -1201,8 +1186,8 @@ describe("BrowserRouter", { concurrent: false }, () => {
         })
       )
       yield* Context.get(optOut, Router.Router).block("form")
-      expect(beforeUnload()).toBe(false)
-      expect(listening.size).toBe(0)
+      Assert.isFalse(beforeUnload())
+      Assert.strictEquals(listening.size, 0)
     }).pipe(Effect.scoped))
 
   it.effect("navigates when an update releases the block and retries while the Scheduler has work queued", () =>
@@ -1239,13 +1224,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
         Effect.provideService(Scheduler.Scheduler, scheduler)
       )
       yield* tick
-      expect(yield* router.push(AppRoute.Home())).toBe("blocked")
+      Assert.strictEquals(yield* router.push(AppRoute.Home()), "blocked")
       yield* tick
 
       scheduler.makeDispatcher().scheduleTask(() => {}, 0)
       HtmlLocator.click(HtmlLocator.getByRole(app, "button", { name: "Leave" }))
       yield* tick
-      expect(window.location.pathname).toBe("/")
+      Assert.strictEquals(window.location.pathname, "/")
     }).pipe(Effect.scoped))
 
   it.effect("puts the shell's title back and removes the region when it closes", () =>
@@ -1253,16 +1238,16 @@ describe("BrowserRouter", { concurrent: false }, () => {
       document.title = "Shell"
       const scope = yield* Scope.make()
       yield* start("/").pipe(Scope.provide(scope))
-      expect(document.title).toBe("Home · App")
-      expect(region()).not.toBeNull()
+      Assert.strictEquals(document.title, "Home · App")
+      Assert.notNull(region())
       yield* Scope.close(scope, Exit.void)
       yield* tick
-      expect(region()).toBeNull()
-      expect(document.title).toBe("Shell")
-      expect(document.documentElement.hasAttribute("lang")).toBe(false)
-      expect(document.documentElement.hasAttribute("data-eui")).toBe(false)
-      expect(document.documentElement.classList.contains("routed")).toBe(false)
-      expect(document.head.querySelector("[data-eui]")).toBeNull()
+      Assert.isNull(region())
+      Assert.strictEquals(document.title, "Shell")
+      Assert.isFalse(document.documentElement.hasAttribute("lang"))
+      Assert.isFalse(document.documentElement.hasAttribute("data-eui"))
+      Assert.isFalse(document.documentElement.classList.contains("routed"))
+      Assert.isNull(document.head.querySelector("[data-eui]"))
     }))
 
   it.effect("allows one Router per document", () =>
@@ -1271,7 +1256,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       const second = yield* Effect.exit(
         Layer.build(BrowserRouter.layer({ routes: AppRoute }))
       )
-      expect(Exit.isFailure(second)).toBe(true)
+      Assert.isTrue(Exit.isFailure(second))
     }).pipe(Effect.scoped))
 
   describe("quiet navigations", () => {
@@ -1303,10 +1288,10 @@ describe("BrowserRouter", { concurrent: false }, () => {
         field.focus()
         HtmlLocator.type(field, "ab")
         yield* tick
-        expect(url()).toBe("/list?q=ab&utm_source=news")
-        expect(document.activeElement).toBe(field)
-        expect(window.scrollY).toBe(50)
-        expect(region()?.textContent).toBe("marker")
+        Assert.strictEquals(url(), "/list?q=ab&utm_source=news")
+        Assert.strictEquals(document.activeElement, field)
+        Assert.strictEquals(window.scrollY, 50)
+        Assert.strictEquals(region()?.textContent, "marker")
       }).pipe(Effect.scoped))
 
     it.effect("a quiet push scrolls to the top when asked, and back restores the position, both quietly", () =>
@@ -1317,26 +1302,20 @@ describe("BrowserRouter", { concurrent: false }, () => {
         next.focus()
         HtmlLocator.click(next)
         yield* tick
-        expect(url()).toBe("/list?page=2")
-        expect(HtmlLocator.getByRole(app, "heading").textContent).toBe(
-          "List page 2"
-        )
-        expect(window.scrollY).toBe(0)
-        expect(document.activeElement).toBe(next)
+        Assert.strictEquals(url(), "/list?page=2")
+        Assert.strictEquals(HtmlLocator.getByRole(app, "heading").textContent, "List page 2")
+        Assert.strictEquals(window.scrollY, 0)
+        Assert.strictEquals(document.activeElement, next)
         window.scrollTo(0, 30)
         window.history.back()
         yield* tick
-        expect(url()).toBe("/list")
-        expect(HtmlLocator.getByRole(app, "heading").textContent).toBe(
-          "List page 1"
-        )
-        expect(window.scrollY).toBe(80)
-        expect(document.activeElement).toBe(next)
-        expect(region()?.textContent).toBe("marker")
+        Assert.strictEquals(url(), "/list")
+        Assert.strictEquals(HtmlLocator.getByRole(app, "heading").textContent, "List page 1")
+        Assert.strictEquals(window.scrollY, 80)
+        Assert.strictEquals(document.activeElement, next)
+        Assert.strictEquals(region()?.textContent, "marker")
         // The page keyed by its path stayed mounted.
-        expect(HtmlLocator.getByRole(app, "textbox", { name: "Search" })).toBe(
-          field
-        )
+        Assert.strictEquals(HtmlLocator.getByRole(app, "textbox", { name: "Search" }), field)
       }).pipe(Effect.scoped))
 
     it.effect("throttles the search writes of typing to one per 200 ms, writing the latest", () =>
@@ -1347,16 +1326,17 @@ describe("BrowserRouter", { concurrent: false }, () => {
           yield* tick
         }
         // The page shows the latest search at once; the address bar has the first.
-        expect(url()).toBe("/list?q=a")
-        expect(
+        Assert.strictEquals(url(), "/list?q=a")
+        Assert.strictEquals(
           (HtmlLocator.getByRole(app, "textbox", {
             name: "Search"
-          }) as HTMLInputElement).value
-        ).toBe("abc")
+          }) as HTMLInputElement).value,
+          "abc"
+        )
         yield* TestClock.adjust("199 millis")
-        expect(url()).toBe("/list?q=a")
+        Assert.strictEquals(url(), "/list?q=a")
         yield* TestClock.adjust("1 millis")
-        expect(url()).toBe("/list?q=abc")
+        Assert.strictEquals(url(), "/list?q=abc")
       }).pipe(Effect.scoped))
 
     it.effect("writes the pending search on pagehide, and stops listening when its Scope closes", () =>
@@ -1373,12 +1353,12 @@ describe("BrowserRouter", { concurrent: false }, () => {
           const held = ListOnly.List()
           yield* router.patchSearch(held, { q: "a" })
           yield* router.patchSearch(held, { q: "ab" })
-          expect(url()).toBe("/list?q=a")
-          expect(listening.size).toBe(1)
+          Assert.strictEquals(url(), "/list?q=a")
+          Assert.strictEquals(listening.size, 1)
           window.dispatchEvent(new Event("pagehide"))
-          expect(url()).toBe("/list?q=ab")
+          Assert.strictEquals(url(), "/list?q=ab")
         }).pipe(Effect.scoped)
-        expect(listening.size).toBe(0)
+        Assert.strictEquals(listening.size, 0)
       }))
 
     it.effect("writes the pending search before following an in-page #hash link", () =>
@@ -1388,16 +1368,17 @@ describe("BrowserRouter", { concurrent: false }, () => {
         yield* tick
         HtmlLocator.type(field, "ab")
         yield* tick
-        expect(url()).toBe("/list?q=a")
+        Assert.strictEquals(url(), "/list?q=a")
         // The link resolves against the document's URL, which must be the Router's.
-        expect(clickReporting(link(app, "Results"))).toBe(true)
+        Assert.isTrue(clickReporting(link(app, "Results")))
         yield* tick
-        expect(url() + window.location.hash).toBe("/list?q=ab#results")
-        expect(
+        Assert.strictEquals(url() + window.location.hash, "/list?q=ab#results")
+        Assert.strictEquals(
           (HtmlLocator.getByRole(app, "textbox", {
             name: "Search"
-          }) as HTMLInputElement).value
-        ).toBe("ab")
+          }) as HTMLInputElement).value,
+          "ab"
+        )
       }).pipe(Effect.scoped))
 
     it.effect("keeps a #hash cleared outside the Router in the entries it writes", () =>
@@ -1411,24 +1392,24 @@ describe("BrowserRouter", { concurrent: false }, () => {
         const clear = () => window.history.replaceState(window.history.state, "", url())
         clear()
         yield* router.patchSearch(ListOnly.List(), { q: "a" })
-        expect(url() + window.location.hash).toBe("/list?q=a")
+        Assert.strictEquals(url() + window.location.hash, "/list?q=a")
         yield* router.navigate("/list?q=a#token")
         clear()
         yield* router.navigate("/other")
         window.history.back()
         yield* tick
-        expect(url() + window.location.hash).toBe("/list?q=a")
+        Assert.strictEquals(url() + window.location.hash, "/list?q=a")
       }).pipe(Effect.scoped))
 
     it.effect("a link to its own page's search is loud", () =>
       Effect.gen(function*() {
         const { app } = yield* startList("/list")
         window.scrollTo(0, 80)
-        expect(clickReporting(link(app, "Page 2"))).toBe(true)
+        Assert.isTrue(clickReporting(link(app, "Page 2")))
         yield* tick
-        expect(url()).toBe("/list?page=2")
-        expect(window.scrollY).toBe(0)
-        expect(region()?.textContent).toBe("List page 2")
+        Assert.strictEquals(url(), "/list?page=2")
+        Assert.strictEquals(window.scrollY, 0)
+        Assert.strictEquals(region()?.textContent, "List page 2")
       }).pipe(Effect.scoped))
   })
 
@@ -1440,20 +1421,14 @@ describe("BrowserRouter", { concurrent: false }, () => {
           BrowserRouter.layerHash({ routes: AppRoute })
         )
         const router = Context.get(context, Router.Router)
-        expect(window.location.hash).toBe("#/")
-        expect(router.location().route._tag).toBe("Home")
-        expect(yield* router.push(AppRoute.Person({ params: { id: 3 } }))).toBe(
-          "navigated"
-        )
-        expect(window.location.pathname + window.location.hash).toBe(
-          "/#/people/3"
-        )
-        expect(Option.getOrThrow(AppRoute.parse("#/people/3"))._tag).toBe(
-          "Person"
-        )
+        Assert.strictEquals(window.location.hash, "#/")
+        Assert.strictEquals(router.location().route._tag, "Home")
+        Assert.strictEquals(yield* router.push(AppRoute.Person({ params: { id: 3 } })), "navigated")
+        Assert.strictEquals(window.location.pathname + window.location.hash, "/#/people/3")
+        Assert.strictEquals(Option.getOrThrow(AppRoute.parse("#/people/3"))._tag, "Person")
       }).pipe(Effect.scoped)
       // Closing the Scope restores the union's previous base.
-      expect(AppRoute.base()).toBe("")
+      Assert.strictEquals(AppRoute.base(), "")
     }))
 
   it.effect("restore: false writes only the entry index and ignores saved snapshots", () =>
@@ -1475,13 +1450,13 @@ describe("BrowserRouter", { concurrent: false }, () => {
         yield* tick
         window.history.back()
         yield* tick
-        expect(window.history.state["effect/ui"]).toEqual({ index: 0 })
+        Assert.equals(window.history.state["effect/ui"], { index: 0 })
       }).pipe(Effect.scoped)
 
       window.history.replaceState({ "effect/ui": { index: 0, snapshot: { "/Draft": "unsent" } } }, "", "/")
       yield* Effect.gen(function*() {
         const { root } = yield* mount
-        expect(root.model()).toBe("")
+        Assert.strictEquals(root.model(), "")
       }).pipe(Effect.scoped)
     }))
 
@@ -1541,7 +1516,7 @@ describe("BrowserRouter", { concurrent: false }, () => {
       nativeHashPush("#/people/7")
       yield* tick
       yield* tick
-      expect(window.location.hash).toBe("#/people/2")
+      Assert.strictEquals(window.location.hash, "#/people/2")
       yield* Scope.close(block, Exit.void)
 
       nativeHashPush("#/people/5")
@@ -1551,15 +1526,15 @@ describe("BrowserRouter", { concurrent: false }, () => {
       yield* tick
       yield* router.push(HashRoute.Person({ params: { id: 9 } }))
       yield* tick
-      expect(router.location().index).toBe(5)
+      Assert.strictEquals(router.location().index, 5)
 
       yield* back
-      expect(window.location.hash).toBe("#/unknown")
+      Assert.strictEquals(window.location.hash, "#/unknown")
       yield* back
       yield* back
-      expect(router.location().index).toBe(2)
-      expect(input().value).toBe("draft 2")
+      Assert.strictEquals(router.location().index, 2)
+      Assert.strictEquals(input().value, "draft 2")
       yield* back
-      expect(input().value).toBe("draft 1")
+      Assert.strictEquals(input().value, "draft 1")
     }).pipe(Effect.scoped))
 })

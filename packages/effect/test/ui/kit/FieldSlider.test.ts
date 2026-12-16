@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Field, Slider } from "effect/ui/kit"
 import { container, tick } from "./utils/document.ts"
@@ -57,30 +58,30 @@ it.effect("a range slider in a field is named by the legend, described, and focu
     const [minimum, maximum] = Array.from(app.querySelectorAll("input"))
     const ids = [app.querySelector("p")!.id, app.querySelector("span")!.id]
       .join(" ")
-    assert.strictEqual(
+    Assert.strictEquals(
       app.querySelector(`#${group.getAttribute("aria-labelledby")}`)
         ?.textContent,
       "Price"
     )
-    assert.isFalse(group.hasAttribute("aria-invalid"))
+    Assert.isFalse(group.hasAttribute("aria-invalid"))
     for (const input of [minimum!, maximum!]) {
-      assert.isFalse(input.hasAttribute("id"))
-      assert.strictEqual(input.getAttribute("aria-describedby"), ids)
-      assert.strictEqual(input.getAttribute("aria-invalid"), "true")
+      Assert.isFalse(input.hasAttribute("id"))
+      Assert.strictEquals(input.getAttribute("aria-describedby"), ids)
+      Assert.strictEquals(input.getAttribute("aria-invalid"), "true")
     }
     const assertState = (focused: boolean, touched: boolean) => {
       for (const part of [field, group, minimum!, maximum!]) {
-        assert.strictEqual(part.hasAttribute("data-focused"), focused)
-        assert.strictEqual(part.hasAttribute("data-touched"), touched)
+        Assert.strictEquals(part.hasAttribute("data-focused"), focused)
+        Assert.strictEquals(part.hasAttribute("data-touched"), touched)
       }
     }
     minimum!.focus()
     yield* tick
-    assert.strictEqual(document.activeElement, minimum)
+    Assert.strictEquals(document.activeElement, minimum)
     assertState(true, false)
     maximum!.focus()
     yield* tick
-    assert.strictEqual(document.activeElement, maximum)
+    Assert.strictEquals(document.activeElement, maximum)
     assertState(true, false)
     app.querySelector("button")!.focus()
     yield* tick

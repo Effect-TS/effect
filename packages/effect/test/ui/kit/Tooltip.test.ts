@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, type Component, type Mount, Route, Router, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -350,24 +350,24 @@ describe("Tooltip", () => {
       const scene = yield* HtmlScene.make(Tooltip, { open: false }, standIn)
       scene.fire(trigger, "pointerenter")
       const [opening] = scene.current.pending
-      assert.deepStrictEqual(opening?.command.args, { delay: 600 })
+      Assert.equals(opening?.command.args, { delay: 600 })
       scene.resolve(opening!.command, completed("CompletedWaitBeforeOpening"))
         .emitted({ _tag: "RequestedOpen" })
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
       scene.props({ open: true, side: "bottom", sideOffset: 8 })
       scene.mounted(tracking(scene), placed())
 
-      assert.isTrue(scene.get(positioner).props?.popoverOpen)
+      Assert.isTrue(scene.get(positioner).props?.popoverOpen)
       // Each part draws the children it was given.
-      assert.strictEqual(Locator.textOf(scene.get(positioner)), "Bold")
+      Assert.strictEquals(Locator.textOf(scene.get(positioner)), "Bold")
 
       // Leaving the trigger toward the popup doesn't close it: the
       // positioner's mount says when the pointer has left the hover area.
       scene.fire(trigger, "pointerleave")
-      assert.deepStrictEqual(scene.current.pending, [])
+      Assert.equals(scene.current.pending, [])
       scene.mounted(tracking(scene), sent("LeftHoverArea"))
       scene.mounted(tracking(scene), sent("ReturnedToHoverArea"))
-      assert.deepStrictEqual(scene.current.interrupted.map((c) => c.name), [
+      Assert.equals(scene.current.interrupted.map((c) => c.name), [
         "WaitBeforeClosing"
       ])
       // A close the consumer declines keeps the pointer in the hover area.
@@ -399,7 +399,7 @@ describe("Tooltip", () => {
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Tooltip, { open: false }, standIn)
       scene.fire(trigger, "focus", { focusVisible: false })
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.props({ open: true })
       scene.mounted(tracking(scene), placed())
         .fire(trigger, "pointerenter")
@@ -422,8 +422,8 @@ describe("Tooltip", () => {
 
       scene.focus(trigger)
       leave()
-      assert.deepStrictEqual(scene.current.pending, [])
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.pending, [])
+      Assert.equals(scene.current.emitted, [])
 
       scene.props({ open: true, keepOpenWhenFocused: false })
       leave()
@@ -440,10 +440,10 @@ describe("Tooltip", () => {
       scene.fire(trigger, "click")
         .emitted({ _tag: "RequestedClose" })
       scene.fire(trigger, "mousedown")
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.props({ open: true, closeOnClick: false })
-      assert.throws(() => scene.fire(trigger, "click"))
-      assert.throws(() => scene.fire(trigger, "mousedown"))
+      Assert.throws(() => scene.fire(trigger, "click"))
+      Assert.throws(() => scene.fire(trigger, "mousedown"))
     }))
 
   it.effect("a press outside closes the tooltip at once, while focus or the close delay holds it open", () =>
@@ -466,7 +466,7 @@ describe("Tooltip", () => {
         .blur(trigger)
         .fire(trigger, "pointerleave")
         .mounted(tracking(scene), sent("LeftHoverArea"))
-      assert.deepStrictEqual(
+      Assert.equals(
         scene.current.pending.map((run) => run.command.args),
         [
           { delay: 300 }
@@ -474,7 +474,7 @@ describe("Tooltip", () => {
       )
       scene.mounted(tracking(scene), sent("PressedOutside"))
         .emitted({ _tag: "RequestedClose" })
-      assert.deepStrictEqual(scene.current.pending, [])
+      Assert.equals(scene.current.pending, [])
     }))
 
   it.effect("a disabled tooltip never shows and emits nothing", () =>
@@ -484,16 +484,16 @@ describe("Tooltip", () => {
         { open: true, disabled: true },
         standIn
       )
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
-      assert.isUndefined(scene.get(trigger).attrs?.disabled)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isUndefined(scene.get(trigger).attrs?.disabled)
       scene.fire(trigger, "pointerenter")
         .fire(trigger, "focus")
         .fire(trigger, "mousedown")
         .fire(trigger, "click")
       // It doesn't listen on the document either.
-      assert.deepStrictEqual(scene.subscriptions, [])
-      assert.deepStrictEqual(scene.current.pending, [])
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.subscriptions, [])
+      Assert.equals(scene.current.pending, [])
+      Assert.equals(scene.current.emitted, [])
     }))
 
   it("parts clear stale state and add their styles after the consumer's", () => {
@@ -513,12 +513,12 @@ describe("Tooltip", () => {
       tooltip.trigger(h.button.attr("data-popup-open", "")),
       []
     )
-    assert.isUndefined(trigger.attrs["data-popup-open"])
+    Assert.isUndefined(trigger.attrs["data-popup-open"])
     const positioner = View.build(
       tooltip.positioner(h.div).style({ zIndex: "10" }),
       []
     )
-    assert.match(
+    Assert.match(
       positioner.attrs.style ?? "",
       /^z-index:10;position:fixed;inset:auto;margin:0;/
     )
@@ -537,15 +537,15 @@ describe("Tooltip", () => {
           )
       })
       const popup = Locator.attr("class", "popup")
-      assert.strictEqual(scene.get(trigger).attrs?.["aria-describedby"], "hint")
-      assert.isUndefined(scene.get(popup).attrs?.id)
-      assert.isUndefined(scene.get(popup).attrs?.role)
+      Assert.strictEquals(scene.get(trigger).attrs?.["aria-describedby"], "hint")
+      Assert.isUndefined(scene.get(popup).attrs?.id)
+      Assert.isUndefined(scene.get(popup).attrs?.role)
       // Closed too: a hidden popover still describes the trigger.
       scene.props({ open: false, describesTrigger: true })
       const id = scene.get(popup).attrs?.id
-      assert.isString(id)
-      assert.strictEqual(scene.get(popup).attrs?.role, "tooltip")
-      assert.strictEqual(
+      Assert.isString(id)
+      Assert.strictEquals(scene.get(popup).attrs?.role, "tooltip")
+      Assert.strictEquals(
         scene.get(trigger).attrs?.["aria-describedby"],
         `hint ${id}`
       )
@@ -562,7 +562,7 @@ describe("Tooltip", () => {
           )
       })
       const link = Locator.tag("a")
-      assert.strictEqual(scene.get(link).attrs?.href, "#retention")
+      Assert.strictEquals(scene.get(link).attrs?.href, "#retention")
       scene.mounted(tracking(scene), placed())
         .fire(link, "click")
         .expectDefaultPrevented(false)
@@ -579,7 +579,7 @@ describe("Tooltip", () => {
       const popup = Locator.attr("class", "popup")
       const arrow = Locator.attr("aria-hidden", "true")
       scene.props({ open: true, side: "bottom" })
-      assert.strictEqual(scene.get(popup).attrs?.["data-side"], "bottom")
+      Assert.strictEquals(scene.get(popup).attrs?.["data-side"], "bottom")
       scene.mounted(
         tracking(scene),
         placed({
@@ -590,33 +590,33 @@ describe("Tooltip", () => {
         })
       )
       for (const part of [positioner, popup, arrow]) {
-        assert.strictEqual(scene.get(part).attrs?.["data-side"], "left")
-        assert.strictEqual(scene.get(part).attrs?.["data-align"], "end")
+        Assert.strictEquals(scene.get(part).attrs?.["data-side"], "left")
+        Assert.strictEquals(scene.get(part).attrs?.["data-align"], "end")
       }
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(positioner).attrs?.["data-anchor-hidden"],
         ""
       )
-      assert.strictEqual(scene.get(arrow).attrs?.["data-uncentered"], "")
-      assert.include(scene.get(arrow).attrs?.style, "top:var(")
+      Assert.strictEquals(scene.get(arrow).attrs?.["data-uncentered"], "")
+      Assert.includes(scene.get(arrow).attrs?.style ?? "", "top:var(")
     }))
 
   it.effect("one click on a trigger stacked under a styled Button reaches both the Button and the tooltip", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Toolbar, {})
       const button = root.get(trigger)
-      assert.strictEqual(button.attrs?.class, "tool")
-      assert.strictEqual(button.attrs?.type, "button")
-      assert.strictEqual(button.attrs?.["data-popup-open"], "")
+      Assert.strictEquals(button.attrs?.class, "tool")
+      Assert.strictEquals(button.attrs?.type, "button")
+      Assert.strictEquals(button.attrs?.["data-popup-open"], "")
 
       Locator.fire(button, "click")
       yield* TestHost.settle
       // The parent got Button's press and the tooltip's dismissal, once each.
-      assert.strictEqual(
+      Assert.strictEquals(
         Locator.textOf(root.get(Locator.tag("output"))),
         "pressed 1, dismissed 1"
       )
-      assert.isUndefined(root.get(trigger).attrs?.["data-popup-open"])
+      Assert.isUndefined(root.get(trigger).attrs?.["data-popup-open"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("after one tooltip of a group closes, another opens at once inside the timeout and waits outside it", () =>
@@ -638,27 +638,27 @@ describe("Tooltip", () => {
       // A opens after its hover delay, then the consumer accepts its close.
       hover("bold")
       yield* wait(600)
-      assert.strictEqual(openTip(), "bold")
+      Assert.strictEquals(openTip(), "bold")
       leave("bold")
       yield* wait(0)
-      assert.isUndefined(open())
+      Assert.isUndefined(open())
 
       // Inside the window, B opens on the hover itself, marked `delay`.
       yield* wait(399)
       hover("italic")
       yield* settle
-      assert.strictEqual(openTip(), "italic")
-      assert.strictEqual(instant("italic"), "delay")
+      Assert.strictEquals(openTip(), "italic")
+      Assert.strictEquals(instant("italic"), "delay")
 
       // Outside the window, B waits its full delay again.
       leave("italic")
       yield* wait(400)
       hover("italic")
       yield* wait(599)
-      assert.isUndefined(open())
+      Assert.isUndefined(open())
       yield* wait(1)
-      assert.strictEqual(openTip(), "italic")
-      assert.isUndefined(instant("italic"))
+      Assert.strictEquals(openTip(), "italic")
+      Assert.isUndefined(instant("italic"))
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("activating the trigger closes a tooltip that Back brought back open", () => {
@@ -671,18 +671,18 @@ describe("Tooltip", () => {
       yield* TestHost.settle
       yield* TestClock.adjust("600 millis")
       yield* TestHost.settle
-      assert.strictEqual(Locator.textOf(open()!), "bold")
+      Assert.strictEquals(Locator.textOf(open()!), "bold")
 
       Locator.fire(root.get(Locator.tag("a")), "click")
       yield* TestHost.settle
-      assert.isUndefined(open())
+      Assert.isUndefined(open())
       history.go(-1)
       yield* TestHost.settle
-      assert.strictEqual(Locator.textOf(open()!), "bold")
+      Assert.strictEquals(Locator.textOf(open()!), "bold")
 
       Locator.fire(root.get(Locator.attr("aria-label", "bold")), "click")
       yield* TestHost.settle
-      assert.isUndefined(open())
+      Assert.isUndefined(open())
     }).pipe(
       Effect.provide(Router.make({ routes: PageRoute, history })),
       Effect.provide(TestHost.layer())
@@ -719,13 +719,13 @@ describe("Tooltip", () => {
       yield* wait(0)
       held.fire("italic", "pointerenter")
       yield* wait(0)
-      assert.isTrue(held.shows("italic"))
-      assert.strictEqual(held.requests(), "1")
-      assert.isTrue(held.shows("bold"))
+      Assert.isTrue(held.shows("italic"))
+      Assert.strictEquals(held.requests(), "1")
+      Assert.isTrue(held.shows("bold"))
       // No repeated request while both stay open.
       yield* wait(1000)
-      assert.strictEqual(held.requests(), "1")
-      assert.isTrue(held.shows("bold"))
+      Assert.strictEquals(held.requests(), "1")
+      Assert.isTrue(held.shows("bold"))
 
       // A close delay holds bold open, and the consumer accepts at once.
       const delayed = scene(
@@ -736,9 +736,9 @@ describe("Tooltip", () => {
       delayed.fire("bold", "pointerleave")
       delayed.fire("italic", "pointerenter")
       yield* wait(0)
-      assert.isTrue(delayed.shows("italic"))
-      assert.strictEqual(delayed.requests(), "1")
-      assert.isFalse(delayed.shows("bold"))
+      Assert.isTrue(delayed.shows("italic"))
+      Assert.strictEquals(delayed.requests(), "1")
+      Assert.isFalse(delayed.shows("bold"))
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("both opens requested before either is accepted: the one accepted later still replaces the other", () =>
@@ -761,15 +761,15 @@ describe("Tooltip", () => {
       yield* wait(600)
       root.send(DeferredMessage.AcceptedOpen({ tip: "bold" }))
       yield* wait(0)
-      assert.strictEqual(requests(), "0")
+      Assert.strictEquals(requests(), "0")
       root.send(DeferredMessage.AcceptedOpen({ tip: "italic" }))
       yield* wait(0)
-      assert.isTrue(shows("italic"))
-      assert.strictEqual(requests(), "1")
+      Assert.isTrue(shows("italic"))
+      Assert.strictEquals(requests(), "1")
       // Refused: bold stays, and isn't asked again.
       yield* wait(1000)
-      assert.isTrue(shows("bold"))
-      assert.strictEqual(requests(), "1")
+      Assert.isTrue(shows("bold"))
+      Assert.strictEquals(requests(), "1")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("tooltips the consumer opens through props, with no request, replace each other too", () =>
@@ -795,25 +795,25 @@ describe("Tooltip", () => {
       yield* wait(0)
       accept("italic", true)
       yield* wait(0)
-      assert.strictEqual(requests(), "1")
+      Assert.strictEquals(requests(), "1")
       yield* wait(1000)
-      assert.isTrue(shows("bold"))
-      assert.strictEqual(requests(), "1")
+      Assert.isTrue(shows("bold"))
+      Assert.strictEquals(requests(), "1")
 
       // Underline shown: bold asks again, once, for the new tooltip, and
       // italic closes.
       accept("underline", true)
       yield* wait(0)
-      assert.strictEqual(requests(), "2")
-      assert.isFalse(shows("italic"))
+      Assert.strictEquals(requests(), "2")
+      Assert.isFalse(shows("italic"))
 
       // Bold closed and shown again is the newest, so underline gives way.
       accept("bold", false)
       yield* wait(0)
       accept("bold", true)
       yield* wait(0)
-      assert.isTrue(shows("bold"))
-      assert.isFalse(shows("underline"))
-      assert.strictEqual(requests(), "2")
+      Assert.isTrue(shows("bold"))
+      Assert.isFalse(shows("underline"))
+      Assert.strictEquals(requests(), "2")
     }).pipe(Effect.provide(TestHost.layer())))
 })

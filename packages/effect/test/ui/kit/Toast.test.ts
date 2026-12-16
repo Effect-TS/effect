@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Mount, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlSubscription } from "effect/ui/html"
 import { TestGlobalEvents } from "effect/ui/html/testing"
@@ -213,22 +213,22 @@ describe("ToastProvider", { concurrent: false }, () => {
 
       // The urgent region is there before the toast whose text it announces.
       const urgent = Locator.attr("aria-live", "assertive")
-      assert.strictEqual(Locator.textOf(root.get(urgent)), "")
+      Assert.strictEquals(Locator.textOf(root.get(urgent)), "")
       fire("post")
       yield* wait(2000)
-      assert.strictEqual(Locator.textOf(root.get(urgent)), "Toast")
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(Locator.textOf(root.get(urgent)), "Toast")
+      Assert.strictEquals(dismissed(), "")
       fire("complete")
       yield* wait(999)
       const viewport = Locator.attr("role", "region")
       Locator.fire(root.get(viewport), "pointerenter")
       yield* wait(2000)
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
       Locator.fire(root.get(viewport), "pointerleave")
       yield* wait(999)
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
       yield* wait(1)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("the timers pause while the window doesn't have focus or the page is hidden, and restart in full when it's back", () =>
@@ -247,24 +247,24 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(500)
       yield* TestGlobalEvents.fire("window", "blur")
       yield* wait(2000)
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
       yield* TestGlobalEvents.fire("window", "focus")
       yield* wait(999)
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
       yield* wait(1)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
 
       // Hidden without a blur, as a tab sent to the background.
       fire("post")
       yield* wait(500)
       yield* TestHost.setVisible(false)
       yield* wait(2000)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
       yield* TestHost.setVisible(true)
       yield* wait(999)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
       yield* wait(1)
-      assert.strictEqual(dismissed(), "t2")
+      Assert.strictEquals(dismissed(), "t2")
 
       // A custom GlobalEvents host omitting `within` still compiles and pauses toasts.
       let blurLegacy = () => {}
@@ -285,7 +285,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* wait(500)
       blurLegacy()
       yield* wait(2000)
-      assert.strictEqual(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
+      Assert.strictEquals(Locator.textOf(legacyRoot.get(Locator.tag("output"))), "")
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))
     ))
@@ -312,7 +312,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       iframe.focus()
       window.dispatchEvent(new FocusEvent("blur"))
       yield* wait(500)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
 
       // Hiding from the frame sends no blur; returning visible while unfocused
       // keeps the timer paused.
@@ -321,11 +321,11 @@ describe("ToastProvider", { concurrent: false }, () => {
       page.focused = page.visible = false
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(2000)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
       page.visible = true
       document.dispatchEvent(new Event("visibilitychange"))
       yield* wait(2000)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
 
       // After a genuine blur and hide, returning straight to the frame sends
       // only visibilitychange; Chromium updates hasFocus() on the next frame.
@@ -338,9 +338,9 @@ describe("ToastProvider", { concurrent: false }, () => {
       page.focused = true
       yield* tick
       yield* wait(999)
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
       yield* wait(1)
-      assert.strictEqual(dismissed(), "t2")
+      Assert.strictEquals(dismissed(), "t2")
     }))
 
   it.effect("toasts and their Close stay exposed to screen readers, and only user dismissals are reported", () =>
@@ -352,19 +352,19 @@ describe("ToastProvider", { concurrent: false }, () => {
         fire("post", "click")
         yield* TestHost.settle
       }
-      assert.strictEqual(get("t1").attrs?.inert, "")
+      Assert.strictEquals(get("t1").attrs?.inert, "")
       fire("drop", "click")
       yield* TestHost.settle
-      assert.isUndefined(get("t1").attrs?.inert)
-      assert.strictEqual(Locator.textOf(root.get(Locator.tag("output"))), "")
+      Assert.isUndefined(get("t1").attrs?.inert)
+      Assert.strictEquals(Locator.textOf(root.get(Locator.tag("output"))), "")
       // t1 is high priority: its alert copy is what announces it.
-      assert.strictEqual(get("t1").attrs?.["aria-live"], "off")
+      Assert.strictEquals(get("t1").attrs?.["aria-live"], "off")
       for (const id of ["t1", "close-t1", "t2", "close-t2"]) {
-        assert.isUndefined(get(id).attrs?.["aria-hidden"])
+        Assert.isUndefined(get(id).attrs?.["aria-hidden"])
       }
       fire("close-t2", "click")
       yield* TestHost.settle
-      assert.strictEqual(Locator.textOf(root.get(Locator.tag("output"))), "t2")
+      Assert.strictEquals(Locator.textOf(root.get(Locator.tag("output"))), "t2")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("F6 moves focus into the stack and back", () =>
@@ -374,15 +374,15 @@ describe("ToastProvider", { concurrent: false }, () => {
       post.focus()
 
       // No toast: F6 is the page's.
-      assert.isFalse(press(post, "F6"))
+      Assert.isFalse(press(post, "F6"))
       post.click()
       post.click()
       yield* tick
 
-      assert.isTrue(press(post, "F6"))
-      assert.strictEqual(document.activeElement, region)
-      assert.isTrue(press(region, "F6"))
-      assert.strictEqual(document.activeElement, post)
+      Assert.isTrue(press(post, "F6"))
+      Assert.strictEquals(document.activeElement, region)
+      Assert.isTrue(press(region, "F6"))
+      Assert.strictEquals(document.activeElement, post)
     }))
 
   it.effect("focus that lands on a closing toast moves on in the direction it came from", () =>
@@ -400,23 +400,23 @@ describe("ToastProvider", { concurrent: false }, () => {
       t2.focus()
       press(t2, "Escape")
       yield* tick
-      assert.strictEqual(document.activeElement, byId("t1"))
+      Assert.strictEquals(document.activeElement, byId("t1"))
 
       // Shift+Tab from t1 skips back over t2, Tab from the page forward.
       t2.focus()
-      assert.strictEqual(document.activeElement, byId("t3"))
+      Assert.strictEquals(document.activeElement, byId("t3"))
       post.focus()
       t2.focus()
-      assert.strictEqual(document.activeElement, byId("t1"))
+      Assert.strictEquals(document.activeElement, byId("t1"))
 
       // t1 closes while focused: back to t3. Tab from t3 into the closing
       // t1, with no toast after it, leaves the stack.
       const t1 = byId("t1")!
       press(t1, "Escape")
       yield* tick
-      assert.strictEqual(document.activeElement, byId("t3"))
+      Assert.strictEquals(document.activeElement, byId("t3"))
       t1.focus()
-      assert.strictEqual(document.activeElement, post)
+      Assert.strictEquals(document.activeElement, post)
 
       // An exit inside a toast that shows isn't the toast's, even on a dialog.
       const nested = byId("t3")!.appendChild(document.createElement("div"))
@@ -425,10 +425,10 @@ describe("ToastProvider", { concurrent: false }, () => {
       inner.focus()
       nested.setAttribute("data-ending-style", "")
       yield* tick
-      assert.strictEqual(document.activeElement, inner)
+      Assert.strictEquals(document.activeElement, inner)
       post.focus()
       inner.focus()
-      assert.strictEqual(document.activeElement, inner)
+      Assert.strictEquals(document.activeElement, inner)
     }))
 
   it.effect("F6 then Escape moves focus into the stack and back inside a closed shadow root", () =>
@@ -440,10 +440,10 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       const shadow = region.getRootNode() as ShadowRoot
 
-      assert.isTrue(press(post, "F6"))
-      assert.strictEqual(shadow.activeElement, region)
-      assert.isTrue(press(region, "Escape"))
-      assert.strictEqual(shadow.activeElement, post)
+      Assert.isTrue(press(post, "F6"))
+      Assert.strictEquals(shadow.activeElement, region)
+      Assert.isTrue(press(region, "Escape"))
+      Assert.strictEquals(shadow.activeElement, post)
     }))
 
   it.effect("a closing toast leaves despite an infinite animation on its root, or a cancelled one while its host is detached", () =>
@@ -485,7 +485,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       document.body.appendChild(host)
       yield* tick
-      assert.isNull(byId("t1"))
+      Assert.isNull(byId("t1"))
     }))
 
   // Measuring writes `height: auto`, which would cut a consumer's height
@@ -502,14 +502,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       const height = () => t1.style.getPropertyValue("--toast-height")
       resize(100)
       yield* tick
-      assert.strictEqual(height(), "40px")
+      Assert.strictEquals(height(), "40px")
       offsetHeight = 80
       resize(100)
       yield* tick
-      assert.strictEqual(height(), "40px")
+      Assert.strictEquals(height(), "40px")
       resize(200)
       yield* tick
-      assert.strictEqual(height(), "80px")
+      Assert.strictEquals(height(), "80px")
     }))
 
   it.effect("closing the last focused toast never leaves focus on the empty stack, so later toasts time out", () =>
@@ -524,7 +524,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("t1")!.focus()
       press(byId("t1")!, "Escape")
       yield* tick
-      assert.strictEqual(document.activeElement, post)
+      Assert.strictEquals(document.activeElement, post)
 
       // Focus that came from nowhere leaves the stack for the page.
       post.blur()
@@ -533,28 +533,28 @@ describe("ToastProvider", { concurrent: false }, () => {
       byId("t2")!.focus()
       press(byId("t2")!, "Escape")
       yield* tick
-      assert.strictEqual(document.activeElement, document.body)
+      Assert.strictEquals(document.activeElement, document.body)
 
       // F6 focuses the viewport itself, then the app closes the only toast.
       post.focus()
       post.click()
       yield* tick
       press(post, "F6")
-      assert.strictEqual(document.activeElement, region)
+      Assert.strictEquals(document.activeElement, region)
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.isNotNull(byId("t3"))
+      Assert.notNull(byId("t3"))
       byId("drop")!.click()
       yield* tick
-      assert.strictEqual(document.activeElement, post)
+      Assert.strictEquals(document.activeElement, post)
 
       // A toast the app posts afterwards closes on its own.
       post.click()
       yield* tick
-      assert.isNotNull(byId("t4"))
+      Assert.notNull(byId("t4"))
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.isNull(byId("t4"))
+      Assert.isNull(byId("t4"))
     }))
 
   it.effect("a tap neither pauses the timers nor resumes them under the mouse", () =>
@@ -572,7 +572,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.isNull(byId("t1"))
+      Assert.isNull(byId("t1"))
 
       // A tap beside the stack doesn't end the mouse's hover; the mouse
       // moving over the page does, even with no pointerleave.
@@ -590,14 +590,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.isNotNull(byId("t2"))
+      Assert.notNull(byId("t2"))
       document.body.dispatchEvent(
         new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })
       )
       yield* tick
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.isNull(byId("t2"))
+      Assert.isNull(byId("t2"))
     }))
 
   it.effect("any tap in the viewport holds toasts open and paused until a press outside or none remain", () =>
@@ -615,14 +615,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       tap(byId("t1")!, "pen")
       region.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "pen" }))
       yield* tick
-      assert.isTrue(expanded())
+      Assert.isTrue(expanded())
       yield* wait
-      assert.isNotNull(byId("t1"))
+      Assert.notNull(byId("t1"))
       pointer(document.body, "pointerdown", 0, 1, 0, "mouse")
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
       yield* wait
-      assert.isNull(byId("t1"))
+      Assert.isNull(byId("t1"))
 
       // Dismissing through an action holds the remaining toasts open, even just one.
       post.click()
@@ -631,44 +631,44 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       tap(byId("undo-t4")!)
       yield* tick
-      assert.isNull(byId("t4"))
-      assert.isTrue(expanded())
+      Assert.isNull(byId("t4"))
+      Assert.isTrue(expanded())
       yield* wait
-      assert.isNotNull(byId("t3"))
-      assert.isNotNull(byId("t2"))
+      Assert.notNull(byId("t3"))
+      Assert.notNull(byId("t2"))
 
       tap(byId("close-t3")!)
       yield* tick
-      assert.isNull(byId("t3"))
-      assert.isTrue(expanded())
+      Assert.isNull(byId("t3"))
+      Assert.isTrue(expanded())
 
       // Closing the last toast must not leave the next toast paused.
       tap(byId("close-t2")!)
       yield* tick
-      assert.isNull(byId("t2"))
-      assert.isFalse(expanded())
+      Assert.isNull(byId("t2"))
+      Assert.isFalse(expanded())
       post.click()
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
       byId("t5")!.click()
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
 
       // An outside touch or a zero limit releases tap expansion.
       tap(byId("t5")!)
       yield* tick
-      assert.isTrue(expanded())
+      Assert.isTrue(expanded())
       pointer(document.body, "pointerdown", 0)
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
       tap(byId("t5")!)
       yield* tick
-      assert.isTrue(expanded())
+      Assert.isTrue(expanded())
       root.setProps({ timeout: 200, limit: 0 })
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
       yield* wait
-      assert.isNull(byId("t5"))
+      Assert.isNull(byId("t5"))
     }))
 
   it.effect("a swipe that snaps back, a cancelled press or a release with no click isn't a tap, and a press in a closed shadow root's stack stays inside", () =>
@@ -688,14 +688,14 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t2, 7)
       t2.click()
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
 
       // A cancelled press cannot turn a later click into a tap.
       pointer(t2, "pointerdown", 0)
       pointer(t2, "pointercancel", 0, 0)
       t2.click()
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
 
       // Discard a released press if no click follows within 400 ms.
       pointer(t2, "pointerdown", 0)
@@ -703,7 +703,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 450)))
       t2.click()
       yield* tick
-      assert.isFalse(expanded())
+      Assert.isFalse(expanded())
 
       // Enter must clear the press before the delayed-click timeout expires.
       pointer(t2, "pointerdown", 0)
@@ -712,12 +712,12 @@ describe("ToastProvider", { concurrent: false }, () => {
       press(undo, "Enter")
       undo.click()
       yield* tick
-      assert.isNull(byId("t1"))
-      assert.isFalse(expanded())
+      Assert.isNull(byId("t1"))
+      Assert.isFalse(expanded())
 
       tap(t2)
       yield* tick
-      assert.isTrue(expanded())
+      Assert.isTrue(expanded())
       // Outside a closed shadow root, a browser shows the host as the target
       // and leaves the shadow tree out of the path. happy-dom doesn't.
       const down = new PointerEvent("pointerdown", {
@@ -737,7 +737,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       })
       t2.dispatchEvent(down)
       yield* tick
-      assert.isTrue(expanded())
+      Assert.isTrue(expanded())
     }))
 
   it.effect("a drag writes its movement and pauses the timers, and a release at 40px or 0.5px/ms in an allowed direction dismisses", () =>
@@ -749,22 +749,22 @@ describe("ToastProvider", { concurrent: false }, () => {
       post.click()
       yield* tick
       const t1 = byId("t1")!
-      assert.strictEqual(t1.style.getPropertyValue("touch-action"), "pan-y")
+      Assert.strictEquals(t1.style.getPropertyValue("touch-action"), "pan-y")
 
       // 30px, slowly: too short and too slow. The drag shows on the root.
       drag(t1, 30, 20)
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         "30px"
       )
-      assert.strictEqual(t1.style.getPropertyValue("transition"), "none")
-      assert.strictEqual(t1.getAttribute("data-swiping"), "")
+      Assert.strictEquals(t1.style.getPropertyValue("transition"), "none")
+      Assert.strictEquals(t1.getAttribute("data-swiping"), "")
       release(t1, 30)
       yield* tick
-      assert.isNull(t1.getAttribute("data-swiping"))
-      assert.strictEqual(t1.style.getPropertyValue("transition"), "")
-      assert.strictEqual(dismissed(), "")
+      Assert.isNull(t1.getAttribute("data-swiping"))
+      Assert.strictEquals(t1.style.getPropertyValue("transition"), "")
+      Assert.strictEquals(dismissed(), "")
 
       // Far enough, but from a button, against the allowed direction, or
       // cancelled.
@@ -781,9 +781,9 @@ describe("ToastProvider", { concurrent: false }, () => {
       drag(t1, 60, 20)
       pointer(t1, "pointercancel", 60, 0)
       yield* tick
-      assert.strictEqual(dismissed(), "")
-      assert.isNull(t1.getAttribute("data-swiping"))
-      assert.strictEqual(
+      Assert.strictEquals(dismissed(), "")
+      Assert.isNull(t1.getAttribute("data-swiping"))
+      Assert.strictEquals(
         t1.style.getPropertyValue("--toast-swipe-movement-x"),
         ""
       )
@@ -792,7 +792,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       t1.parentElement!.setAttribute("data-swipe-ignore", "")
       drag(text, 30, 20)
       yield* tick
-      assert.strictEqual(t1.getAttribute("data-swiping"), "")
+      Assert.strictEquals(t1.getAttribute("data-swiping"), "")
       release(text, 30)
       t1.parentElement!.removeAttribute("data-swipe-ignore")
 
@@ -803,8 +803,8 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(t1, "pointermove", 30)
       release(t1, 30)
       yield* tick
-      assert.strictEqual(dismissed(), "t1")
-      assert.strictEqual(t1.getAttribute("data-swipe-direction"), "right")
+      Assert.strictEquals(dismissed(), "t1")
+      Assert.strictEquals(t1.getAttribute("data-swipe-direction"), "right")
 
       // 20px, held past the timeout, then a slow release at 55px.
       post.click()
@@ -814,11 +814,11 @@ describe("ToastProvider", { concurrent: false }, () => {
       yield* tick
       yield* TestClock.adjust("200 millis")
       yield* tick
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
       time += 300
       release(t2, 55)
       yield* tick
-      assert.strictEqual(dismissed(), "t2")
+      Assert.strictEquals(dismissed(), "t2")
     }))
 
   it.effect("swipeDistance and swipeVelocity override the dismissal thresholds", () =>
@@ -838,13 +838,13 @@ describe("ToastProvider", { concurrent: false }, () => {
       drag(t1, 42, 42)
       release(t1, 42)
       yield* tick
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
 
       // 0.15625px/ms: exceeds the speed threshold alone.
       drag(t1, 20, 8)
       release(t1, 20)
       yield* tick
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
 
       // 0.0625px/ms: reaches the distance threshold alone.
       post.click()
@@ -853,7 +853,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       drag(t2, 45, 45)
       release(t2, 45)
       yield* tick
-      assert.strictEqual(dismissed(), "t2")
+      Assert.strictEquals(dismissed(), "t2")
     }))
 
   it.effect("swipeLock, swipeVelocityType and swipeResistance configure lock, speed and resistance", () =>
@@ -873,20 +873,20 @@ describe("ToastProvider", { concurrent: false }, () => {
       const t1 = byId("t1")!
 
       drag(t1, 2, 1)
-      assert.strictEqual(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
+      Assert.strictEquals(t1.style.getPropertyValue("--toast-swipe-movement-x"), "2px")
       release(t1, 2)
       drag(t1, -40, 2)
-      assert.closeTo(Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")), -11.43, 0.01)
+      Assert.closeTo(Number.parseFloat(t1.style.getPropertyValue("--toast-swipe-movement-x")), -11.43, 0.01)
       release(t1, -40)
       yield* tick
-      assert.strictEqual(dismissed(), "")
+      Assert.strictEquals(dismissed(), "")
 
       // Hold drops release speed to 0; average speed still dismisses.
       drag(t1, 35, 2)
       time += 100
       release(t1, 35)
       yield* tick
-      assert.strictEqual(dismissed(), "t1")
+      Assert.strictEquals(dismissed(), "t1")
 
       // Below the 10px release-speed minimum.
       post.click()
@@ -895,7 +895,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       drag(t2, 8, 2)
       release(t2, 8)
       yield* tick
-      assert.strictEqual(dismissed(), "t2")
+      Assert.strictEquals(dismissed(), "t2")
 
       // Stationary move before a vertical drag with swipeLock: 0.
       root.setProps({ timeout: 0, swipeDirections: ["up"], swipeLock: 0 })
@@ -907,7 +907,7 @@ describe("ToastProvider", { concurrent: false }, () => {
       pointer(t3, "pointermove", 0, 1, -45)
       pointer(t3, "pointerup", 0, 0, -45)
       yield* tick
-      assert.strictEqual(dismissed(), "t3")
+      Assert.strictEquals(dismissed(), "t3")
     }))
 })
 
@@ -996,19 +996,19 @@ describe("ToastProvider above a dialog", { concurrent: false }, () => {
       yield* BrowserHost.mountEffect(Above, {}, container)
       yield* tick
       const viewport = container.querySelector<HTMLElement>("#toasts")!
-      assert.strictEqual(viewport.getAttribute("popover"), "manual")
-      assert.isTrue(viewport.matches(":popover-open"))
+      Assert.strictEquals(viewport.getAttribute("popover"), "manual")
+      Assert.isTrue(viewport.matches(":popover-open"))
       shown.length = 0
       container.querySelector<HTMLElement>("#open")!.click()
       yield* tick
-      assert.deepStrictEqual(shown, ["portal", "toasts"])
+      Assert.equals(shown, ["portal", "toasts"])
       shown.length = 0
       // The new portal shows only once the held transition runs its update.
       container.querySelector<HTMLElement>("#replace")!.click()
       yield* tick
-      assert.deepStrictEqual(shown, [])
+      Assert.equals(shown, [])
       transitions.shift()!()
       yield* tick
-      assert.deepStrictEqual(shown, ["portal", "toasts"])
+      Assert.equals(shown, ["portal", "toasts"])
     }))
 })

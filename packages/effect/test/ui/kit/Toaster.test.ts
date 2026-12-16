@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Html } from "effect/ui/html"
 import { Toaster, ToasterRelay, ToastProvider } from "effect/ui/kit"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -37,7 +38,7 @@ describe("Toaster", () => {
       yield* toaster.update({ id: "offline", title: "Back online" })
       yield* toaster.add({ id: "synced", title: "Synced" })
       yield* TestHost.settle
-      assert.strictEqual(
+      Assert.strictEquals(
         Locator.textOf(root.get(Locator.attr("role", "region"))),
         "SyncedBack online"
       )

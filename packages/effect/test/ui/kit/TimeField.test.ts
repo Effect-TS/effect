@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -36,7 +37,7 @@ const committed = (time: string | null): TimeFieldEvents => ({
 })
 const quiet = (
   scene: { readonly current: { readonly emitted: ReadonlyArray<unknown> } }
-) => assert.deepStrictEqual(scene.current.emitted, [])
+) => Assert.equals(scene.current.emitted, [])
 const text = (
   scene: { readonly get: (locator: Locator.Locator) => Locator.Node }
 ) => scene.get(input).props?.value
@@ -44,7 +45,7 @@ const text = (
 describe("TimeField", () => {
   it("TimeOfDay has one spelling per time", () => {
     for (const valid of ["00:00", "09:30:15", "23:59:59"]) {
-      assert.isTrue(Schema.is(TimeOfDay)(valid), valid)
+      Assert.isTrue(Schema.is(TimeOfDay)(valid), valid)
     }
     // Zero seconds are spelled "09:30", as <input type="time"> submits them.
     for (
@@ -57,9 +58,9 @@ describe("TimeField", () => {
         "09:30Z"
       ]
     ) {
-      assert.isFalse(Schema.is(TimeOfDay)(invalid), invalid)
+      Assert.isFalse(Schema.is(TimeOfDay)(invalid), invalid)
     }
-    assert.deepStrictEqual(timeOfDayParts(t("09:30:15")), {
+    Assert.equals(timeOfDayParts(t("09:30:15")), {
       hour: 9,
       minute: 30,
       second: 15
@@ -78,9 +79,9 @@ describe("TimeField", () => {
       scene.blur(input).emitted(committed("14:05"))
 
       const shown = formatTimeOfDay(t("14:05"), { locale: "en-US" })
-      assert.match(shown, /^2:05[ \u202f]PM$/)
+      Assert.match(shown, /^2:05[ \u202f]PM$/)
       scene.props({ value: t("14:05"), locale: "en-US" })
-      assert.strictEqual(text(scene), shown)
+      Assert.strictEquals(text(scene), shown)
 
       for (
         const [typed, time] of [
@@ -99,11 +100,11 @@ describe("TimeField", () => {
         scene.keydown(input, "Enter")
         scene.blur(input)
         quiet(scene)
-        assert.strictEqual(text(scene), shown)
+        Assert.strictEquals(text(scene), shown)
       }
 
       scene.props({ value: t("14:05"), locale: "en-US", hourCycle: "h23" })
-      assert.strictEqual(text(scene), "14:05")
+      Assert.strictEquals(text(scene), "14:05")
 
       scene.type(input, "")
       scene.blur(input).emitted(committed(null))
@@ -116,13 +117,13 @@ describe("TimeField", () => {
         { value: t("14:05"), locale: "fi-FI" },
         standIn
       )
-      assert.strictEqual(text(scene), "14.05")
+      Assert.strictEquals(text(scene), "14.05")
       scene.type(input, "9.30")
       scene.blur(input).emitted(committed("09:30"))
 
       // Korean puts the AM/PM label before the time.
       scene.props({ value: t("14:05"), locale: "ko-KR" })
-      assert.strictEqual(text(scene), "오후 2:05")
+      Assert.strictEquals(text(scene), "오후 2:05")
       scene.type(input, "오전 9:30")
       scene.blur(input).emitted(committed("09:30"))
 
@@ -139,8 +140,8 @@ describe("TimeField", () => {
         { value: t("14:05:09"), locale: "en-GB", name: "at" },
         standIn
       )
-      assert.strictEqual(text(scene), "14:05")
-      assert.strictEqual(scene.get(input).attrs?.placeholder, "hh:mm")
+      Assert.strictEquals(text(scene), "14:05")
+      Assert.strictEquals(scene.get(input).attrs?.placeholder, "hh:mm")
       assert.deepInclude(scene.get(hiddenInput).attrs, {
         name: "at",
         value: "14:05:09"
@@ -155,8 +156,8 @@ describe("TimeField", () => {
       scene.blur(input).emitted(committed("14:06"))
 
       scene.props({ value: t("14:05:09"), locale: "en-GB", seconds: true })
-      assert.strictEqual(text(scene), "14:05:09")
-      assert.strictEqual(scene.get(input).attrs?.placeholder, "hh:mm:ss")
+      Assert.strictEquals(text(scene), "14:05:09")
+      Assert.strictEquals(scene.get(input).attrs?.placeholder, "hh:mm:ss")
       scene.type(input, "14:06:30")
       scene.blur(input).emitted(committed("14:06:30"))
       scene.type(input, "14:07:00")

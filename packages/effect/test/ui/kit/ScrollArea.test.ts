@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ScrollArea, type ScrollAreaProps } from "effect/ui/kit"
@@ -98,49 +99,49 @@ describe("ScrollArea", () => {
       )
       scene.expectMount(tracked(scene))
 
-      assert.strictEqual(scene.get(rootLoc).attrs?.role, "presentation")
-      assert.strictEqual(scene.get(rootLoc).attrs?.["data-custom"], "kept")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(rootLoc).attrs?.role, "presentation")
+      Assert.strictEquals(scene.get(rootLoc).attrs?.["data-custom"], "kept")
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-has-overflow-y"],
         undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.style,
         "color:red;position:relative"
       )
 
-      assert.strictEqual(scene.get(viewportLoc).attrs?.tabindex, "-1")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(viewportLoc).attrs?.tabindex, "-1")
+      Assert.strictEquals(
         scene.get(viewportLoc).attrs?.["data-overflow-y-end"],
         undefined
       )
-      assert.include(
+      Assert.includes(
         scene.get(viewportLoc).attrs?.style ?? "",
         "height:100px;overflow:scroll;scrollbar-width:none"
       )
 
-      assert.strictEqual(scene.get(contentLoc).attrs?.role, "presentation")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(contentLoc).attrs?.role, "presentation")
+      Assert.strictEquals(
         scene.get(contentLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(contentLoc).attrs?.style,
         "min-width:fit-content"
       )
 
-      assert.strictEqual(scene.query(barYLoc), undefined)
-      assert.strictEqual(scene.query(cornerLoc), undefined)
-      assert.isDefined(scene.query(barXLoc))
-      assert.include(
+      Assert.isUndefined(scene.query(barYLoc))
+      Assert.isUndefined(scene.query(cornerLoc))
+      Assert.defined(scene.query(barXLoc))
+      Assert.includes(
         scene.get(thumbXLoc).attrs?.style ?? "",
         "visibility:hidden"
       )
-      assert.strictEqual(latest.cornerHidden, true)
+      Assert.strictEquals(latest.cornerHidden, true)
 
       scene.mounted(
         tracked(scene),
@@ -154,13 +155,13 @@ describe("ScrollArea", () => {
         })
       )
 
-      assert.notInclude(
+      Assert.notIncludes(
         scene.get(thumbXLoc).attrs?.style ?? "",
         "visibility:hidden"
       )
-      assert.strictEqual(scene.get(viewportLoc).attrs?.tabindex, "-1")
-      assert.strictEqual(scene.query(barYLoc), undefined)
-      assert.strictEqual(scene.query(cornerLoc), undefined)
+      Assert.strictEquals(scene.get(viewportLoc).attrs?.tabindex, "-1")
+      Assert.isUndefined(scene.query(barYLoc))
+      Assert.isUndefined(scene.query(cornerLoc))
 
       scene.mounted(
         tracked(scene),
@@ -174,132 +175,132 @@ describe("ScrollArea", () => {
         })
       )
 
-      assert.strictEqual(scene.get(viewportLoc).attrs?.tabindex, "0")
-      assert.strictEqual(scene.get(rootLoc).attrs?.["data-has-overflow-x"], "")
-      assert.strictEqual(scene.get(rootLoc).attrs?.["data-has-overflow-y"], "")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(viewportLoc).attrs?.tabindex, "0")
+      Assert.strictEquals(scene.get(rootLoc).attrs?.["data-has-overflow-x"], "")
+      Assert.strictEquals(scene.get(rootLoc).attrs?.["data-has-overflow-y"], "")
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-overflow-x-start"],
         undefined
       )
-      assert.strictEqual(scene.get(rootLoc).attrs?.["data-overflow-x-end"], "")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(rootLoc).attrs?.["data-overflow-x-end"], "")
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-overflow-y-start"],
         ""
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-overflow-y-end"],
         undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(contentLoc).attrs?.["data-has-overflow-y"],
         ""
       )
 
-      assert.strictEqual(scene.get(barYLoc).attrs?.["aria-hidden"], "true")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(barYLoc).attrs?.["aria-hidden"], "true")
+      Assert.strictEquals(
         scene.get(barYLoc).attrs?.["data-orientation"],
         "vertical"
       )
-      assert.strictEqual(scene.get(barYLoc).attrs?.["data-hovering"], undefined)
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(barYLoc).attrs?.["data-hovering"], undefined)
+      Assert.strictEquals(
         scene.get(barYLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.include(
+      Assert.includes(
         scene.get(barYLoc).attrs?.style ?? "",
         "width:8px;position:absolute"
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumbYLoc).attrs?.["data-orientation"],
         "vertical"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumbYLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.notInclude(
+      Assert.notIncludes(
         scene.get(thumbYLoc).attrs?.style ?? "",
         "visibility:hidden"
       )
-      assert.notInclude(
+      Assert.notIncludes(
         scene.get(thumbXLoc).attrs?.style ?? "",
         "visibility:hidden"
       )
 
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(barXLoc).attrs?.["data-orientation"],
         "horizontal"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumbXLoc).attrs?.["data-orientation"],
         "horizontal"
       )
-      assert.isString(
+      Assert.isString(
         scene.get(barYLoc).attrs?.["data-scroll-area-scrollbar-y"]
       )
-      assert.isUndefined(
+      Assert.isUndefined(
         scene.get(barYLoc).attrs?.["data-scroll-area-scrollbar-x"]
       )
-      assert.isString(scene.get(thumbYLoc).attrs?.["data-scroll-area-thumb-y"])
-      assert.isUndefined(
+      Assert.isString(scene.get(thumbYLoc).attrs?.["data-scroll-area-thumb-y"])
+      Assert.isUndefined(
         scene.get(thumbYLoc).attrs?.["data-scroll-area-thumb-x"]
       )
-      assert.isString(
+      Assert.isString(
         scene.get(barXLoc).attrs?.["data-scroll-area-scrollbar-x"]
       )
-      assert.isUndefined(
+      Assert.isUndefined(
         scene.get(barXLoc).attrs?.["data-scroll-area-scrollbar-y"]
       )
-      assert.isString(scene.get(thumbXLoc).attrs?.["data-scroll-area-thumb-x"])
-      assert.isUndefined(
+      Assert.isString(scene.get(thumbXLoc).attrs?.["data-scroll-area-thumb-x"])
+      Assert.isUndefined(
         scene.get(thumbXLoc).attrs?.["data-scroll-area-thumb-y"]
       )
-      assert.strictEqual(scene.get(cornerLoc).attrs?.["aria-hidden"], "true")
-      assert.include(
+      Assert.strictEquals(scene.get(cornerLoc).attrs?.["aria-hidden"], "true")
+      Assert.includes(
         scene.get(cornerLoc).attrs?.style ?? "",
         "background:gray;position:absolute"
       )
-      assert.strictEqual(latest.cornerHidden, false)
+      Assert.strictEquals(latest.cornerHidden, false)
 
       scene.mounted(tracked(scene), sent("EnteredPointer"))
-      assert.strictEqual(scene.get(barYLoc).attrs?.["data-hovering"], "")
-      assert.strictEqual(scene.get(barXLoc).attrs?.["data-hovering"], "")
-      assert.strictEqual(latest.hovering, true)
+      Assert.strictEquals(scene.get(barYLoc).attrs?.["data-hovering"], "")
+      Assert.strictEquals(scene.get(barXLoc).attrs?.["data-hovering"], "")
+      Assert.strictEquals(latest.hovering, true)
 
       scene.mounted(
         tracked(scene),
         sent("StartedScrolling", { orientation: "vertical" })
       )
-      assert.strictEqual(scene.get(rootLoc).attrs?.["data-scrolling"], "")
-      assert.strictEqual(scene.get(viewportLoc).attrs?.["data-scrolling"], "")
-      assert.strictEqual(scene.get(contentLoc).attrs?.["data-scrolling"], "")
-      assert.strictEqual(scene.get(barYLoc).attrs?.["data-scrolling"], "")
-      assert.strictEqual(scene.get(thumbYLoc).attrs?.["data-scrolling"], "")
-      assert.strictEqual(
+      Assert.strictEquals(scene.get(rootLoc).attrs?.["data-scrolling"], "")
+      Assert.strictEquals(scene.get(viewportLoc).attrs?.["data-scrolling"], "")
+      Assert.strictEquals(scene.get(contentLoc).attrs?.["data-scrolling"], "")
+      Assert.strictEquals(scene.get(barYLoc).attrs?.["data-scrolling"], "")
+      Assert.strictEquals(scene.get(thumbYLoc).attrs?.["data-scrolling"], "")
+      Assert.strictEquals(
         scene.get(barXLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumbXLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.strictEqual(latest.scrolling, true)
-      assert.strictEqual(latest.scrollingY, true)
-      assert.strictEqual(latest.scrollingX, false)
+      Assert.strictEquals(latest.scrolling, true)
+      Assert.strictEquals(latest.scrollingY, true)
+      Assert.strictEquals(latest.scrollingX, false)
 
       scene.mounted(
         tracked(scene),
         sent("StoppedScrolling", { orientation: "vertical" })
       )
       scene.mounted(tracked(scene), sent("LeftPointer"))
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(rootLoc).attrs?.["data-scrolling"],
         undefined
       )
-      assert.strictEqual(scene.get(barYLoc).attrs?.["data-hovering"], undefined)
-      assert.strictEqual(latest.scrolling, false)
-      assert.strictEqual(latest.hovering, false)
+      Assert.strictEquals(scene.get(barYLoc).attrs?.["data-hovering"], undefined)
+      Assert.strictEquals(latest.scrolling, false)
+      Assert.strictEquals(latest.hovering, false)
     }))
 
   it.effect("rejects non-div tags on every part even when hidden", () =>
@@ -324,7 +325,7 @@ describe("ScrollArea", () => {
         const exit = yield* Effect.exit(
           Scene.make(ScrollArea, {}, { elements: Html, view: render })
         )
-        assert.strictEqual(exit._tag, "Failure")
+        Assert.strictEquals(exit._tag, "Failure")
       }
     }))
 })

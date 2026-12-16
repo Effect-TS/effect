@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, type MessageLog, Route, Router, UiSchema } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 
@@ -321,18 +322,18 @@ describe("restore", () => {
         const since = root.log().slice(start)
         root.get(Locator.text("login ada@example.com|", { exact: true }))
         root.get(Locator.text("counter 0", { exact: true }))
-        assert.notInclude(JSON.stringify(history.current().state), "hunter2")
-        assert.notInclude(
+        Assert.notIncludes(JSON.stringify(history.current().state), "hunter2")
+        Assert.notIncludes(
           JSON.stringify(history.current().state),
           "/App/Page[page]/Counter[counter]"
         )
-        assert.strictEqual(textOf(root, "Kept"), "Kept on=true picks=1")
-        assert.strictEqual(collectedAt(since, "/App/Page[page]/Group[kept]"), 0)
-        assert.strictEqual(
+        Assert.strictEquals(textOf(root, "Kept"), "Kept on=true picks=1")
+        Assert.strictEquals(collectedAt(since, "/App/Page[page]/Group[kept]"), 0)
+        Assert.strictEquals(
           collectedAt(since, "/App/Page[page]/Group[fresh]"),
           1
         )
-        assert.strictEqual(textOf(root, "Fresh"), "Fresh on=false picks=0")
+        Assert.strictEquals(textOf(root, "Fresh"), "Fresh on=false picks=0")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: AppRoute, history }))
@@ -352,7 +353,7 @@ describe("restore", () => {
         history.go(-1)
         yield* TestHost.settle
         root.get(Locator.text("login |", { exact: true }))
-        assert.notInclude(JSON.stringify(history.current().state), "Login")
+        Assert.notIncludes(JSON.stringify(history.current().state), "Login")
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -383,7 +384,7 @@ describe("restore", () => {
         history.go(-1)
         yield* TestHost.settle
         yield* router.replace(AppRoute.Page())
-        assert.strictEqual(history.current().url, "/page")
+        Assert.strictEquals(history.current().url, "/page")
       }).pipe(
         Effect.scoped,
         Effect.provide(Router.make({ routes: AppRoute, history }))
@@ -403,12 +404,12 @@ describe("restore", () => {
       const [first, again] = yield* Effect.all([mountBoth, mountBoth]).pipe(
         Effect.provide(Router.make({ routes: AppRoute, history }))
       )
-      assert.deepStrictEqual(first, [
+      Assert.equals(first, [
         "login ada@example.com|",
         "shell 1",
         "login |"
       ])
-      assert.deepStrictEqual(again, ["login |", "shell 0", "login |"])
+      Assert.equals(again, ["login |", "shell 0", "login |"])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("a bound child with restore: false ignores what an older entry saved of it, and restores its children", () =>
@@ -417,7 +418,7 @@ describe("restore", () => {
       const office = yield* shown(TestHost.mount(OptedOffice, {})).pipe(
         Effect.provide(Router.make({ routes: AppRoute, history }))
       )
-      assert.strictEqual(office, "desk 0 login ada@example.com|")
+      Assert.strictEquals(office, "desk 0 login ada@example.com|")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect.each(["Office", "App"] as const)(
@@ -434,7 +435,7 @@ describe("restore", () => {
           Effect.provide(Router.make({ routes: AppRoute, history }))
         )
         const restored = "desk 1 login ada@example.com|"
-        assert.deepStrictEqual(
+        Assert.equals(
           texts,
           first === "Office"
             ? [restored, "desk 0 login |", "login ada@example.com|"]

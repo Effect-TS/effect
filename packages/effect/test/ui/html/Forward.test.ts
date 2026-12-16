@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Mount, UiSchema, View } from "effect/ui"
 import { BrowserHost, Html, HtmlCommand, HtmlServer } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
@@ -107,19 +108,19 @@ describe("children", () => {
     const base = h.ul.children(h.li("shared")).class("list")
     const left = base.children(h.li("left"), h.li("more"))
     const right = base.children(h.li("right"))
-    assert.deepStrictEqual(texts(left), [
+    Assert.equals(texts(left), [
       View.text("shared"),
       View.text("left"),
       View.text("more")
     ])
-    assert.deepStrictEqual(texts(right), [
+    Assert.equals(texts(right), [
       View.text("shared"),
       View.text("right")
     ])
-    assert.deepStrictEqual(texts(base), [View.text("shared")])
-    assert.deepStrictEqual(View.build(left, []).attrs, { class: "list" })
+    Assert.equals(texts(base), [View.text("shared")])
+    Assert.equals(View.build(left, []).attrs, { class: "list" })
     // Text on either side of a call joins, as adjacent text always does.
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(h.p("Hello").children(", ", "world"), []).children,
       [View.text("Hello, world")]
     )
@@ -141,11 +142,11 @@ describe("children", () => {
               })
           })
         )
-      assert.match(
+      Assert.match(
         yield* stacked("checkbox inside"),
         /^<button class="box"[^>]*><input type="hidden" name="terms" value="on"><i>why<\/i>Terms<\/button>$/
       )
-      assert.match(
+      Assert.match(
         yield* stacked("described inside"),
         /^<button[^>]*><i>why<\/i><input type="hidden" name="terms" value="on">Terms<\/button>$/
       )
@@ -155,7 +156,7 @@ describe("children", () => {
 describe("forward", () => {
   it.effect("renders around the element, and what the caller chains and its children land on the element", () =>
     Effect.gen(function*() {
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* render((h) =>
           framed(h.button.class("pick"), "amount").attr("title", "Pick")
             .children("Pick ", h.b("one"))
@@ -164,7 +165,7 @@ describe("forward", () => {
           `<input type="hidden" name="amount" value="on"></div>`
       )
       // Without children of its own, as a child, and on a void element.
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* render((h) =>
           h.p.children(
             framed(h.button, "a"),
@@ -177,7 +178,7 @@ describe("forward", () => {
           `<label>Amount<input value="1"></label></p>`
       )
       // A part takes the forwarded builder, and checks its tag when applied.
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* render((h) =>
           Checkbox(h, {
             props: { name: "terms" },
@@ -191,8 +192,8 @@ describe("forward", () => {
         model: {},
         props: { name: "terms" }
       })
-      assert.throws(
-        () => checkbox.root(h.span.forward((node) => node) as never),
+      Assert.match(
+        Assert.throws(() => checkbox.root(h.span.forward((node) => node) as never), Error).message,
         /a part for <button> was given <span>/
       )
     }))
@@ -205,28 +206,28 @@ describe("forward", () => {
       }
       return node.attr("type", "button")
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       View.build(guarded.attrs({ type: "submit", title: "Go" }), []).attrs,
       {
         title: "Go",
         type: "button"
       }
     )
-    assert.throws(
-      () => View.build(guarded.on("click", clicked), []),
+    Assert.match(
+      Assert.throws(() => View.build(guarded.on("click", clicked), []), Error).message,
       /already handles click/
     )
 
     const both = h.b.forward((node) => h.i.children(node)).forward((node) => h.u.children(node))
     const outer = View.build(both.children("x"), [])
     const middle = outer.children[0]
-    assert.deepStrictEqual([
+    Assert.equals([
       outer.tag,
       middle?._tag === "Element" && middle.tag
     ], ["u", "i"])
 
-    assert.throws(
-      () => View.build(h.div.forward(() => View.text("no") as never), []),
+    Assert.match(
+      Assert.throws(() => View.build(h.div.forward(() => View.text("no") as never), []), Error).message,
       /has to return an element/
     )
   })
@@ -246,7 +247,7 @@ describe("forward", () => {
       []
     )
     const button = frame.children[0] as View.Element<Message>
-    assert.deepStrictEqual([
+    Assert.equals([
       frame.tag,
       frame.elementKey,
       frame.refKey,
@@ -259,7 +260,7 @@ describe("forward", () => {
       undefined,
       undefined
     ])
-    assert.deepStrictEqual([
+    Assert.equals([
       button.tag,
       button.elementKey,
       button.refKey,
@@ -385,16 +386,16 @@ describe("forward on BrowserHost", { concurrent: false }, () => {
       root.send(Message.Focus())
       yield* tick
       const after = frames()
-      assert.deepStrictEqual(after.map((frame) => frame.textContent), [
+      Assert.equals(after.map((frame) => frame.textContent), [
         "c",
         "b",
         "a"
       ])
-      assert.isTrue(after[0] === before[2] && after[2] === before[0])
-      assert.isTrue(after[0]?.querySelector("button") === buttons[2])
-      assert.strictEqual(document.activeElement, buttons[0])
+      Assert.isTrue(after[0] === before[2] && after[2] === before[0])
+      Assert.isTrue(after[0]?.querySelector("button") === buttons[2])
+      Assert.strictEquals(document.activeElement, buttons[0])
       // The mounts got the buttons, once each: a reorder moves them.
-      assert.deepStrictEqual([...(root.model()?.log ?? [])].sort(), [
+      Assert.equals([...(root.model()?.log ?? [])].sort(), [
         "found true",
         "mounted a on button",
         "mounted b on button",

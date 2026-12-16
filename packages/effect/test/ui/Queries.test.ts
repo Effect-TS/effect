@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema, Stream, Tracer } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, Head, MessageLog, Query, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -193,12 +193,12 @@ describe("a query without onChange", { concurrent: false }, () => {
       app.layer,
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Note, { id: "1" })
-        assert.strictEqual(root.text(), "loadingclicks 0")
+        Assert.strictEquals(root.text(), "loadingclicks 0")
         yield* load
-        assert.strictEqual(root.text(), "Note 1clicks 0")
-        assert.strictEqual(app.server.calls, 1)
+        Assert.strictEquals(root.text(), "Note 1clicks 0")
+        Assert.strictEquals(app.server.calls, 1)
         // The result is written by the runtime: one QueryChanged entry holding the Success, and no update.
-        assert.deepStrictEqual(
+        Assert.equals(
           queryChanges(root.log(), "/Note").map((entry) => [
             entry.name,
             entry.component.definition.name,
@@ -206,11 +206,11 @@ describe("a query without onChange", { concurrent: false }, () => {
           ]),
           [["note", "Note", "Success"]]
         )
-        assert.deepStrictEqual(updates(root.log(), "/Note"), [])
+        Assert.equals(updates(root.log(), "/Note"), [])
         click(root, "clicks 0")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), { clicks: 1, last: "Note 1" })
-        assert.strictEqual(root.text(), "Note 1clicks 1")
+        Assert.equals(root.model(), { clicks: 1, last: "Note 1" })
+        Assert.strictEquals(root.text(), "Note 1clicks 1")
       })
     )
   })
@@ -221,7 +221,7 @@ describe("a query without onChange", { concurrent: false }, () => {
       const request = yield* Effect.currentSpan
       const result = yield* ssr(app.Note, { id: "1" })
       // The server's fetch stays under the request's span, and its log entry says so.
-      assert.deepStrictEqual(
+      Assert.equals(
         result.serverLog.flatMap((entry) =>
           entry._tag === "FetchStarted"
             ? [[entry.traceId, entry.parentSpanId]]
@@ -234,30 +234,30 @@ describe("a query without onChange", { concurrent: false }, () => {
         readonly model: unknown
         readonly queries: { readonly note: ReadonlyArray<unknown> }
       }
-      assert.deepStrictEqual(Object.keys(state).sort(), ["model", "queries"])
-      assert.deepStrictEqual(state.model, { clicks: 0, last: "none" })
-      assert.deepStrictEqual(Object.keys(state.queries), ["note"])
-      assert.deepStrictEqual(state.queries.note, [`{"id":"1"}`, 2])
-      assert.deepStrictEqual(result.adopted, ["/Note"])
+      Assert.equals(Object.keys(state).sort(), ["model", "queries"])
+      Assert.equals(state.model, { clicks: 0, last: "none" })
+      Assert.equals(Object.keys(state.queries), ["note"])
+      Assert.equals(state.queries.note, [`{"id":"1"}`, 2])
+      Assert.equals(result.adopted, ["/Note"])
       // Only the server fetched.
-      assert.deepStrictEqual(result.root.fetches(), [])
-      assert.strictEqual(app.server.calls, 1)
-      assert.strictEqual(result.container.textContent, "Note 1clicks 0")
+      Assert.equals(result.root.fetches(), [])
+      Assert.strictEquals(app.server.calls, 1)
+      Assert.strictEquals(result.container.textContent, "Note 1clicks 0")
       // Mounted holds the hydrated results, so a replay from it alone has the note. The watch's first value
       // equals it, so it isn't written again.
       const index = result.log.findIndex((entry) => entry._tag === "Mounted" && entry.path === "/Note")
-      assert.isTrue((result.log[index] as MessageLog.Mounted).adopted)
-      assert.strictEqual(
+      Assert.isTrue((result.log[index] as MessageLog.Mounted).adopted)
+      Assert.strictEquals(
         noteOf(Story.fromLog(app.Note, result.log.slice(index, index + 1))),
         "Note 1"
       )
-      assert.strictEqual(queryChanges(result.log, "/Note").length, 0)
-      assert.deepStrictEqual(updates(result.log, "/Note"), [])
+      Assert.strictEquals(queryChanges(result.log, "/Note").length, 0)
+      Assert.equals(updates(result.log, "/Note"), [])
       // update sees the hydrated result.
       result.root.send(app.NoteMessage.Click())
       yield* TestHost.settle
-      assert.deepStrictEqual(result.root.model(), { clicks: 1, last: "Note 1" })
-      assert.strictEqual(app.server.calls, 1)
+      Assert.equals(result.root.model(), { clicks: 1, last: "Note 1" })
+      Assert.strictEquals(app.server.calls, 1)
     }).pipe(
       Effect.withSpan("request"),
       Effect.provide(app.layer),
@@ -282,14 +282,14 @@ describe("a query without onChange", { concurrent: false }, () => {
         yield* load
         click(root, "clicks 0")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "Note 1clicks 1")
+        Assert.strictEquals(root.text(), "Note 1clicks 1")
         // Leaving by a push writes the saved state into the entry being left.
         const router = yield* Router.Router
         yield* router.navigate("/")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "Home")
+        Assert.strictEquals(root.text(), "Home")
       }))
-      assert.strictEqual(app.server.calls, 1)
+      Assert.strictEquals(app.server.calls, 1)
 
       // The entry's history.state holds the instance's { model, queries }.
       history.go(-1)
@@ -297,8 +297,8 @@ describe("a query without onChange", { concurrent: false }, () => {
         history.current().state as Record<string, { readonly snapshot: any }>
       )[0]
         .snapshot[path]
-      assert.deepStrictEqual(saved.model, { clicks: 1, last: "Note 1" })
-      assert.deepStrictEqual(saved.queries.note.slice(0, 3), [
+      Assert.equals(saved.model, { clicks: 1, last: "Note 1" })
+      Assert.equals(saved.queries.note.slice(0, 3), [
         `{"id":"1"}`,
         0,
         "Note 1"
@@ -312,34 +312,34 @@ describe("a query without onChange", { concurrent: false }, () => {
         history.go(-1)
         yield* TestHost.settle
         // The restored result shows at once, stale, while one refetch runs.
-        assert.strictEqual(root.text(), "Note 1clicks 1")
+        Assert.strictEquals(root.text(), "Note 1clicks 1")
         const log = root.log()
         const index = log.findIndex((entry) => entry._tag === "Mounted" && entry.path === path)
-        assert.isTrue((log[index] as MessageLog.Mounted).adopted)
+        Assert.isTrue((log[index] as MessageLog.Mounted).adopted)
         // Mounted holds the restored results.
-        assert.strictEqual(
+        Assert.strictEquals(
           noteOf(Story.fromLog(app.Note, log.slice(index, index + 1))),
           "Note 1"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           root.entry(app.GetNote, { id: "1" })?.fetch,
           "running"
         )
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
-        assert.deepStrictEqual(
+        Assert.equals(
           root.fetches().map((fetch) => [fetch.query, fetch.trigger]),
           [[
             "notes/GetNote",
             "watch"
           ]]
         )
-        assert.strictEqual(app.server.calls, 2)
-        assert.strictEqual(root.text(), "Note 1clicks 1")
-        assert.deepStrictEqual(updates(log, path), [])
+        Assert.strictEquals(app.server.calls, 2)
+        Assert.strictEquals(root.text(), "Note 1clicks 1")
+        Assert.equals(updates(log, path), [])
         click(root, "clicks 1")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "Note 1clicks 2")
+        Assert.strictEquals(root.text(), "Note 1clicks 2")
       }))
     })
   })
@@ -364,7 +364,7 @@ describe("a query without onChange", { concurrent: false }, () => {
         yield* router.navigate("/")
         yield* TestHost.settle
       }))
-      assert.strictEqual(app.server.calls, 1)
+      Assert.strictEquals(app.server.calls, 1)
 
       // Rewrite the saved entry in the format written before the rename to Query.
       history.go(-1)
@@ -384,13 +384,13 @@ describe("a query without onChange", { concurrent: false }, () => {
         // The whole state fails to decode, so the saved Model is lost along with the result.
         const log = root.log()
         const index = log.findIndex((entry) => entry._tag === "Mounted" && entry.path === path)
-        assert.isFalse((log[index] as MessageLog.Mounted).adopted)
-        assert.notStrictEqual(log[index + 1]?._tag, "QueryChanged")
-        assert.strictEqual(root.text(), "loadingclicks 0")
+        Assert.isFalse((log[index] as MessageLog.Mounted).adopted)
+        Assert.notStrictEquals(log[index + 1]?._tag, "QueryChanged")
+        Assert.strictEquals(root.text(), "loadingclicks 0")
         yield* TestClock.adjust("10 millis")
         yield* TestHost.settle
-        assert.strictEqual(app.server.calls, 2)
-        assert.strictEqual(root.text(), "Note 1clicks 0")
+        Assert.strictEquals(app.server.calls, 2)
+        Assert.strictEquals(root.text(), "Note 1clicks 0")
       }))
     })
   })
@@ -407,19 +407,19 @@ describe("a query without onChange", { concurrent: false }, () => {
         yield* TestHost.settle
         click(root, "clicks 2")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), { clicks: 3, last: "Note 1" })
+        Assert.equals(root.model(), { clicks: 3, last: "Note 1" })
         const log = root.log()
 
         const replay = Story.fromLog(app.Note, log)
-        assert.isUndefined(replay.divergence)
-        assert.strictEqual(replay.replayed, 3)
-        assert.deepStrictEqual(replay.model, { clicks: 3, last: "Note 1" })
+        Assert.isUndefined(replay.divergence)
+        Assert.strictEquals(replay.replayed, 3)
+        Assert.equals(replay.model, { clicks: 3, last: "Note 1" })
 
         // Through the Wire: each Update's results are decoded with the queries' Schemas.
         const encoder = MessageLog.makeEncoder()
         const fromWire = Story.fromLog(app.Note, log.map(encoder.encode))
-        assert.isUndefined(fromWire.divergence)
-        assert.deepStrictEqual(fromWire.model, { clicks: 3, last: "Note 1" })
+        Assert.isUndefined(fromWire.divergence)
+        Assert.equals(fromWire.model, { clicks: 3, last: "Note 1" })
       })
     )
   })
@@ -439,22 +439,22 @@ describe("a query without onChange", { concurrent: false }, () => {
         // What a ring buffer keeps once Mounted and the result's only QueryChanged have been evicted.
         const first = log.findIndex((entry) => entry._tag === "Update" && entry.path === "/Note")
         const bounded = log.slice(first)
-        assert.deepStrictEqual(queryChanges(bounded, "/Note"), [])
-        assert.strictEqual(updates(bounded, "/Note").length, 2)
+        Assert.equals(queryChanges(bounded, "/Note"), [])
+        Assert.strictEquals(updates(bounded, "/Note").length, 2)
 
         const replay = Story.fromLog(app.Note, bounded)
-        assert.isUndefined(replay.divergence)
-        assert.strictEqual(replay.replayed, 1)
-        assert.deepStrictEqual(replay.model, { clicks: 2, last: "Note 1" })
+        Assert.isUndefined(replay.divergence)
+        Assert.strictEquals(replay.replayed, 1)
+        Assert.equals(replay.model, { clicks: 2, last: "Note 1" })
         // The first Update's record gives the results back, so the final state has the note.
-        assert.strictEqual(noteOf(replay), "Note 1")
+        Assert.strictEquals(noteOf(replay), "Note 1")
         const fromWire = Story.fromLog(
           app.Note,
           bounded.map(MessageLog.makeEncoder().encode)
         )
-        assert.isUndefined(fromWire.divergence)
-        assert.deepStrictEqual(fromWire.model, { clicks: 2, last: "Note 1" })
-        assert.strictEqual(noteOf(fromWire), "Note 1")
+        Assert.isUndefined(fromWire.divergence)
+        Assert.equals(fromWire.model, { clicks: 2, last: "Note 1" })
+        Assert.strictEquals(noteOf(fromWire), "Note 1")
       })
     )
   })
@@ -471,28 +471,28 @@ describe("a query without onChange", { concurrent: false }, () => {
         // The refetch is in flight: the result keeps the value, waiting.
         click(root, "clicks 0")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), {
+        Assert.equals(root.model(), {
           clicks: 1,
           last: "Note 1 (waiting)"
         })
         yield* load
         click(root, "clicks 1")
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), { clicks: 2, last: "Note 1" })
-        assert.strictEqual(app.server.calls, 2)
+        Assert.equals(root.model(), { clicks: 2, last: "Note 1" })
+        Assert.strictEquals(app.server.calls, 2)
 
         const log = root.log()
         const replay = Story.fromLog(app.Note, log)
-        assert.isUndefined(replay.divergence)
-        assert.deepStrictEqual(replay.model, { clicks: 2, last: "Note 1" })
+        Assert.isUndefined(replay.divergence)
+        Assert.equals(replay.model, { clicks: 2, last: "Note 1" })
         // Page state drops waiting, and the log's form keeps it.
         const fromWire = Story.fromLog(
           app.Note,
           log.map(MessageLog.makeEncoder().encode)
         )
-        assert.isUndefined(fromWire.divergence)
-        assert.deepStrictEqual(fromWire.model, { clicks: 2, last: "Note 1" })
-        assert.strictEqual(fromWire.replayed, 4)
+        Assert.isUndefined(fromWire.divergence)
+        Assert.equals(fromWire.model, { clicks: 2, last: "Note 1" })
+        Assert.strictEquals(fromWire.replayed, 4)
       })
     )
   })
@@ -504,18 +504,18 @@ describe("a query without onChange", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Note, { id: "1" })
         // Nothing is loaded yet: the replay ends with the result empty.
-        assert.strictEqual(
+        Assert.strictEquals(
           noteOf(Story.fromLog(app.Note, root.log())),
           "Initial"
         )
         click(root, "clicks 0")
         yield* TestHost.settle
         const before = Story.fromLog(app.Note, root.log())
-        assert.strictEqual(noteOf(before), "Initial")
+        Assert.strictEquals(noteOf(before), "Initial")
         yield* load
-        assert.strictEqual(root.text(), "Note 1clicks 1")
+        Assert.strictEquals(root.text(), "Note 1clicks 1")
         const log = root.log()
-        assert.deepStrictEqual(
+        Assert.equals(
           log.filter((entry) => "path" in entry && entry.path === "/Note").map((
             entry
           ) => entry._tag).slice(-2),
@@ -530,11 +530,11 @@ describe("a query without onChange", { concurrent: false }, () => {
             Story.fromLog(app.Note, log.map(MessageLog.makeEncoder().encode))
           ]
         ) {
-          assert.isUndefined(replay.divergence)
-          assert.strictEqual(replay.replayed, 1)
-          assert.deepStrictEqual(replay.model, { clicks: 1, last: "none" })
-          assert.deepStrictEqual(replay.props, { id: "1" })
-          assert.strictEqual(noteOf(replay), "Note 1")
+          Assert.isUndefined(replay.divergence)
+          Assert.strictEquals(replay.replayed, 1)
+          Assert.equals(replay.model, { clicks: 1, last: "none" })
+          Assert.equals(replay.props, { id: "1" })
+          Assert.strictEquals(noteOf(replay), "Note 1")
         }
       })
     )
@@ -551,8 +551,8 @@ describe("a query without onChange", { concurrent: false }, () => {
           app.Note,
           root.log().map(MessageLog.makeEncoder().encode)
         )
-        assert.strictEqual(replay.replayed, 0)
-        assert.strictEqual(noteOf(replay), "Note 1")
+        Assert.strictEquals(replay.replayed, 0)
+        Assert.strictEquals(noteOf(replay), "Note 1")
       })
     )
   })
@@ -574,9 +574,9 @@ describe("a query without onChange", { concurrent: false }, () => {
         Effect.map(TestHost.mount(app.Note, { id: "2" }), (root) => root.log())
       )
       const replay = Story.fromLog(app.Note, [...first, ...second])
-      assert.strictEqual(noteOf(Story.fromLog(app.Note, first)), "Note 1")
-      assert.strictEqual(noteOf(replay), "Initial")
-      assert.deepStrictEqual(replay.props, { id: "2" })
+      Assert.strictEquals(noteOf(Story.fromLog(app.Note, first)), "Note 1")
+      Assert.strictEquals(noteOf(replay), "Initial")
+      Assert.equals(replay.props, { id: "2" })
     })
   })
 
@@ -629,7 +629,7 @@ describe("a query without onChange", { concurrent: false }, () => {
       // The older one's second click, and then its props and load, are logged after the newer one mounted.
       // Woven by hand: today's runtime logs none of these for an instance once the next has mounted at its path.
       const late = older.log.slice(older.update + 1)
-      assert.includeMembers(late.map((entry) => entry._tag), [
+      Assert.containsAll(late.map((entry) => entry._tag), [
         "PropsChanged",
         "QueryChanged"
       ])
@@ -648,11 +648,11 @@ describe("a query without onChange", { concurrent: false }, () => {
           })
         ]
       ) {
-        assert.isUndefined(replay.divergence)
-        assert.strictEqual(replay.replayed, 3)
-        assert.deepStrictEqual(replay.model, { clicks: 1, last: "Note 2" })
-        assert.deepStrictEqual(replay.props, { id: "2" })
-        assert.strictEqual(noteOf(replay), "Note 2")
+        Assert.isUndefined(replay.divergence)
+        Assert.strictEquals(replay.replayed, 3)
+        Assert.equals(replay.model, { clicks: 1, last: "Note 2" })
+        Assert.equals(replay.props, { id: "2" })
+        Assert.strictEquals(noteOf(replay), "Note 2")
       }
     })
   })
@@ -664,7 +664,7 @@ describe("a query without onChange", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(app.Shell, {})
         yield* load
-        assert.strictEqual(root.text(), "Note 1clicks 0")
+        Assert.strictEquals(root.text(), "Note 1clicks 0")
         const path = noteMount(root.log()).path
         /** Both replays of the Note: from the live log, and from the Wire. */
         const replays = () => {
@@ -679,9 +679,9 @@ describe("a query without onChange", { concurrent: false }, () => {
 
         root.send(app.setId("2"))
         yield* load
-        assert.strictEqual(root.text(), "Note 2clicks 0")
+        Assert.strictEquals(root.text(), "Note 2clicks 0")
         // The props are logged before the result write they cause.
-        assert.deepStrictEqual(
+        Assert.equals(
           root.log().flatMap((entry) =>
             (entry._tag === "PropsChanged" || entry._tag === "QueryChanged") &&
               entry.path === path
@@ -691,20 +691,20 @@ describe("a query without onChange", { concurrent: false }, () => {
           ["QueryChanged", "PropsChanged", "QueryChanged"]
         )
         for (const replay of replays()) {
-          assert.isUndefined(replay.divergence)
-          assert.strictEqual(replay.replayed, 0)
-          assert.deepStrictEqual(replay.props, { id: "2" })
-          assert.strictEqual(noteOf(replay), "Note 2")
+          Assert.isUndefined(replay.divergence)
+          Assert.strictEquals(replay.replayed, 0)
+          Assert.equals(replay.props, { id: "2" })
+          Assert.strictEquals(noteOf(replay), "Note 2")
         }
 
         // Disabling writes no result: only the props show that the query is off.
         root.send(app.setId(""))
         yield* load
-        assert.strictEqual(root.text(), "loadingclicks 0")
+        Assert.strictEquals(root.text(), "loadingclicks 0")
         for (const replay of replays()) {
-          assert.isUndefined(replay.divergence)
-          assert.deepStrictEqual(replay.props, { id: "" })
-          assert.strictEqual(noteOf(replay), "Initial")
+          Assert.isUndefined(replay.divergence)
+          Assert.equals(replay.props, { id: "" })
+          Assert.strictEquals(noteOf(replay), "Initial")
         }
       })
     )
@@ -738,14 +738,14 @@ describe("a query without onChange", { concurrent: false }, () => {
             )
           ]
         ) {
-          assert.deepStrictEqual(replay.divergence?.recomputed.model, {
+          Assert.equals(replay.divergence?.recomputed.model, {
             clicks: 1,
             last: "Note 2"
           })
           // The Model before the message, with the props and results it was sent with.
-          assert.deepStrictEqual(replay.model, { clicks: 0, last: "none" })
-          assert.deepStrictEqual(replay.props, { id: "2" })
-          assert.strictEqual(noteOf(replay), "Note 2")
+          Assert.equals(replay.model, { clicks: 0, last: "none" })
+          Assert.equals(replay.props, { id: "2" })
+          Assert.strictEquals(noteOf(replay), "Note 2")
         }
       })
     )
@@ -781,7 +781,7 @@ describe("a query without onChange", { concurrent: false }, () => {
           span.parent._tag === "Some"
             ? spans.findIndex((other) => other.spanId === span.parent.pipe(Option.getOrThrow).spanId)
             : -1
-        assert.deepStrictEqual(
+        Assert.equals(
           spans.map((span) => [
             span.name,
             span.attributes.get("trigger"),
@@ -803,12 +803,12 @@ describe("a query without onChange", { concurrent: false }, () => {
   it("Story.head opens the queries at the props it is given, with every result empty", () => {
     const app = makeApp()
     // The query's args read the props, so head needs them to open it.
-    assert.deepStrictEqual(
+    Assert.equals(
       Story.head(app.Note, { clicks: 0, last: "none" }, { id: "1" }),
       [Head.title("Note")]
     )
     const story = Story.start(app.Note, { id: "1" }).loaded("note", "Note 1").current
-    assert.deepStrictEqual(Story.head(story), [Head.title("Note 1")])
+    Assert.equals(Story.head(story), [Head.title("Note 1")])
   })
 
   it.effect("FetchStarted records empty, watcher, and the render that caused a read behind a parent query", () => {
@@ -861,15 +861,15 @@ describe("a query without onChange", { concurrent: false }, () => {
         const session = log[0]!
         const outerChanged = queryChanges(log, "/Outer")[0]!
         const [outerFetch, innerFetch] = root.fetches()
-        assert.deepStrictEqual(
+        Assert.equals(
           [outerFetch!.query, outerFetch!.empty, outerFetch!.watcher, outerFetch!.causedBy],
           ["waterfall/GetOuter", true, "/Outer", session.seq]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           [innerFetch!.query, innerFetch!.empty, innerFetch!.watcher, innerFetch!.causedBy],
           ["waterfall/GetInner", true, "/Outer/Inner[]", outerChanged.seq]
         )
-        assert.include(
+        Assert.includes(
           TestHost.formatTimeline(log),
           `FetchStarted waterfall/GetInner {"id":"a"} (watch, empty, /Outer/Inner[])`
         )
@@ -880,7 +880,7 @@ describe("a query without onChange", { concurrent: false }, () => {
         root.send(OuterMessage.Toggle())
         yield* TestHost.settle
         const staleFetch = root.fetches()[2]!
-        assert.deepStrictEqual(
+        Assert.equals(
           [staleFetch.query, staleFetch.empty, staleFetch.watcher],
           ["waterfall/GetInner", false, "/Outer/Inner[]"]
         )
@@ -924,7 +924,7 @@ describe("a query that follows another entry", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(Page, {})
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "2,4")
+        Assert.strictEquals(root.text(), "2,4")
       })
     )
   })
@@ -986,14 +986,17 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(App, {})
         yield* load
-        assert.strictEqual(root.text(), "Inbox aswitch")
+        Assert.strictEquals(root.text(), "Inbox aswitch")
         click(root, "switch")
         yield* load
-        assert.strictEqual(root.text(), "Inbox bswitch")
-        assert.deepStrictEqual(calls, ["a", "b"])
+        Assert.strictEquals(root.text(), "Inbox bswitch")
+        Assert.equals(calls, ["a", "b"])
         // The log holds the owner's value only with the reader's Updates.
-        assert.throws(() => Story.fromLog(Inbox, root.log()).queries().inbox, /holds only from its first Update/)
-        assert.deepStrictEqual(updates(root.log(), "/App/Session[s]/Inbox[i]"), [])
+        Assert.match(
+          Assert.throws(() => Story.fromLog(Inbox, root.log()).queries().inbox, Error).message,
+          /holds only from its first Update/
+        )
+        Assert.equals(updates(root.log(), "/App/Session[s]/Inbox[i]"), [])
       })
     )
   })
@@ -1072,21 +1075,21 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       Effect.gen(function*() {
         const root = yield* TestHost.mount(App, {})
         yield* load
-        assert.strictEqual(root.text(), "awaybcdnone")
+        Assert.strictEquals(root.text(), "awaybcdnone")
         click(root, "b")
         yield* load
-        assert.strictEqual(root.text(), "awaybcdnone")
+        Assert.strictEquals(root.text(), "awaybcdnone")
         click(root, "c")
         yield* load
-        assert.strictEqual(root.text(), "Inbox cbcdnone")
+        Assert.strictEquals(root.text(), "Inbox cbcdnone")
         click(root, "d")
         yield* load
-        assert.strictEqual(root.text(), "Inbox dbcdnone")
-        assert.deepStrictEqual(calls, ["a", "b", "c", "d"])
+        Assert.strictEquals(root.text(), "Inbox dbcdnone")
+        Assert.equals(calls, ["a", "b", "c", "d"])
         // Args that disable the query show Initial with no new result.
         click(root, "none")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "loadingbcdnone")
+        Assert.strictEquals(root.text(), "loadingbcdnone")
       })
     )
   })
@@ -1134,16 +1137,19 @@ describe("a query whose args read an owner", { concurrent: false }, () => {
       head: ({ queries }) => [Head.title(`${queries.inboxes.length}`)],
       view: (h) => h.el("p")
     })
-    assert.deepStrictEqual(Story.head(Inboxes, []), [Head.title("1")])
+    Assert.equals(Story.head(Inboxes, []), [Head.title("1")])
     return Effect.gen(function*() {
       const story = yield* Story.make(Inboxes, {})
       story.shared(Scopes, ["a"]).loaded("inboxes", { scope: "a" }, "A").expectViewTransition(["enter"])
       // Pruning the last key still calls onChange with an empty change list.
       story.shared(Scopes, []).expectNoViewTransition()
-      assert.deepStrictEqual(story.model, ["a", ""])
+      Assert.equals(story.model, ["a", ""])
       // Returning to an old key must not restore its keepPending mark.
       story.shared(Scopes, ["b"]).keepPending("inboxes").shared(Scopes, ["c"]).shared(Scopes, ["b"])
-      assert.throws(() => story.send(Message.Changed({ scopes: [] })), /"inboxes" has no result/)
+      Assert.match(
+        Assert.throws(() => story.send(Message.Changed({ scopes: [] })), Error).message,
+        /"inboxes" has no result/
+      )
       story.loaded("inboxes", { scope: "b" }, "B")
     })
   })

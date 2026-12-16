@@ -1,8 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema } from "effect"
 import type { Duration } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, Component, MessageLog, Query, UiSchema } from "effect/ui"
 import { Locator, Scene, Story, TestHost } from "effect/ui/testing"
 
@@ -267,27 +267,27 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "Bob")
         yield* tick
         // The body succeeded. The refetch is in flight and the message waits: still saving.
-        assert.strictEqual(root.text(), "a=Bob~… saving;")
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
-        assert.deepStrictEqual(commandLog(root), [{
+        Assert.strictEquals(root.text(), "a=Bob~… saving;")
+        Assert.equals(statuses(root), ["awaiting"])
+        Assert.equals(commandLog(root), [{
           _tag: "CommandAwaiting",
           entries: [user1]
         }])
         // The awaited set's refetch comes before CommandAwaiting.
         const tags = root.log().map((entry) => entry._tag)
-        assert.isBelow(
+        Assert.lessThan(
           tags.lastIndexOf("FetchStarted"),
           tags.indexOf("CommandAwaiting")
         )
         app.order.length = 0
         yield* tick
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a UserChanged",
           "update a Renamed Bob",
           "view a=Bob [Bob];"
         ])
-        assert.deepStrictEqual(statuses(root), [])
-        assert.deepStrictEqual(commandLog(root), [
+        Assert.equals(statuses(root), [])
+        Assert.equals(commandLog(root), [
           { _tag: "CommandAwaiting", entries: [user1] },
           { _tag: "CommandEnded", waitEnded: "settled", outstanding: [] }
         ])
@@ -304,22 +304,22 @@ describe("Command.afterRefetch", () => {
         const root = yield* TestHost.mount(app.List, { cards: ["a:1", "b:2"] })
         yield* tick
         yield* TestClock.adjust("20 millis")
-        assert.strictEqual(root.text(), "a=Ann;b=Bea;")
+        Assert.strictEquals(root.text(), "a=Ann;b=Bea;")
         app.db.fail.add("2")
         Locator.fire(root.get(Locator.text("a=Ann;", { exact: true })), "click")
         yield* tick
-        assert.deepStrictEqual(commandLog(root), [{
+        Assert.equals(commandLog(root), [{
           _tag: "CommandAwaiting",
           entries: [user1, user2]
         }])
         yield* tick
         // The card's own entry settled. The message still waits on b's.
-        assert.strictEqual(root.text(), "a=Bob saving;b=Bea…;")
+        Assert.strictEquals(root.text(), "a=Bob saving;b=Bea…;")
         yield* tick
-        assert.strictEqual(root.text(), "a=Bob saving;b=Bea…;")
+        Assert.strictEquals(root.text(), "a=Bob saving;b=Bea…;")
         yield* tick
-        assert.strictEqual(root.text(), "a=Bob [Bob];b=failed;")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "a=Bob [Bob];b=failed;")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "settled",
           outstanding: []
@@ -337,8 +337,8 @@ describe("Command.afterRefetch", () => {
         yield* tick
         renameOn(root, app, "Bob")
         yield* tick
-        assert.strictEqual(root.text(), "a=Ann [Bob];")
-        assert.deepStrictEqual(commandLog(root), [{
+        Assert.strictEquals(root.text(), "a=Ann [Bob];")
+        Assert.equals(commandLog(root), [{
           _tag: "CommandEnded",
           waitEnded: "nothing",
           outstanding: []
@@ -357,8 +357,8 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "")
         yield* tick
         // The refetch a failure asks for is in flight, and the message didn't wait for it.
-        assert.strictEqual(root.text(), "a=Ann… [failed ];")
-        assert.deepStrictEqual(commandLog(root), [{ _tag: "CommandEnded" }])
+        Assert.strictEquals(root.text(), "a=Ann… [failed ];")
+        Assert.equals(commandLog(root), [{ _tag: "CommandEnded" }])
       })
     )
   })
@@ -374,16 +374,16 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "Bob")
         yield* tick
         yield* TestClock.adjust("49 millis")
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
+        Assert.equals(statuses(root), ["awaiting"])
         yield* TestClock.adjust("1 millis")
-        assert.strictEqual(root.text(), "a=Bob~… [Bob];")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "a=Bob~… [Bob];")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "budget",
           outstanding: [user1]
         })
         yield* TestClock.adjust("1 second")
-        assert.strictEqual(root.text(), "a=Bob [Bob];")
+        Assert.strictEquals(root.text(), "a=Bob [Bob];")
       })
     )
   })
@@ -401,12 +401,12 @@ describe("Command.afterRefetch", () => {
         yield* tick
         yield* TestClock.adjust("30 millis")
         yield* TestHost.settle
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
+        Assert.equals(statuses(root), ["awaiting"])
         yield* TestClock.adjust("19 millis")
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
+        Assert.equals(statuses(root), ["awaiting"])
         yield* TestClock.adjust("1 millis")
-        assert.deepStrictEqual(statuses(root), [])
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.equals(statuses(root), [])
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "budget",
           outstanding: [user1]
@@ -427,11 +427,11 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "Bob")
         yield* tick
         yield* TestClock.adjust("99 millis")
-        assert.deepStrictEqual(statuses(root), ["running"])
+        Assert.equals(statuses(root), ["running"])
         yield* TestClock.adjust("1 millis")
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a=Bob~… [Bob];")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "a=Bob~… [Bob];")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "budget",
           outstanding: [user1]
@@ -504,14 +504,14 @@ describe("Command.afterRefetch", () => {
         app.db.delay.set("2", 20)
         root.send(BoardMessage.Rename())
         yield* tick
-        assert.deepStrictEqual(commandLog(root), [{
+        Assert.equals(commandLog(root), [{
           _tag: "CommandAwaiting",
           entries: [user1, user2]
         }])
         order.length = 0
         yield* tick
         // The first key settles on its own: the message still waits on the second.
-        assert.deepStrictEqual(order, [
+        Assert.equals(order, [
           "changes 1",
           "update Changed",
           "view Bob,Bea…"
@@ -519,7 +519,7 @@ describe("Command.afterRefetch", () => {
         order.length = 0
         yield* tick
         // The keyed message goes through the flush's deferred drain, and the delivery goes behind it.
-        assert.deepStrictEqual(order, [
+        Assert.equals(order, [
           "changes 2",
           "update Changed",
           "update Renamed",
@@ -538,8 +538,8 @@ describe("Command.afterRefetch", () => {
         yield* tick
         renameOn(root, app, "Bob")
         yield* tick
-        assert.strictEqual(root.text(), "a=Bob~… [Bob];")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "a=Bob~… [Bob];")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "budget",
           outstanding: [user1]
@@ -561,12 +561,12 @@ describe("Command.afterRefetch", () => {
         app.order.length = 0
         renameOn(root, app, "Cy")
         // Bob's onSuccess comes inside the update that cut it, after Cy's patch has reached the result.
-        assert.deepStrictEqual(app.order.slice(0, 3), [
+        Assert.equals(app.order.slice(0, 3), [
           "update a Rename Cy",
           "update a UserChanged",
           "update a Renamed Bob"
         ])
-        assert.deepStrictEqual(commandLog(root), [
+        Assert.equals(commandLog(root), [
           { _tag: "CommandAwaiting", entries: [user1] },
           { _tag: "CommandEnded", waitEnded: "switch", outstanding: [user1] }
         ])
@@ -576,7 +576,7 @@ describe("Command.afterRefetch", () => {
           const entry of root.log().filter((entry) => entry._tag.startsWith("Command"))
         ) {
           const wire = encoder.encode(entry)
-          assert.deepStrictEqual(
+          Assert.equals(
             Schema.decodeUnknownSync(MessageLog.Wire)(
               JSON.parse(JSON.stringify(wire))
             ),
@@ -584,18 +584,18 @@ describe("Command.afterRefetch", () => {
           )
         }
         const wire: Array<any> = root.log().map((entry) => encoder.encode(entry))
-        assert.deepStrictEqual(
+        Assert.equals(
           wire.find((entry) => entry._tag === "CommandAwaiting")?.entries,
           [user1]
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           wire.find((entry) => entry._tag === "CommandEnded")?.waitEnded,
           "switch"
         )
         yield* tick
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
+        Assert.equals(statuses(root), ["awaiting"])
         yield* TestClock.adjust("1 second")
-        assert.strictEqual(root.text(), "a=Cy [Bob,Cy];")
+        Assert.strictEquals(root.text(), "a=Cy [Bob,Cy];")
       })
     )
   })
@@ -612,8 +612,8 @@ describe("Command.afterRefetch", () => {
         yield* tick
         root.send(app.CardMessage.Stop())
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "a=Bob~… [Bob];")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "a=Bob~… [Bob];")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "interrupt",
           outstanding: [user1]
@@ -636,13 +636,13 @@ describe("Command.afterRefetch", () => {
         app.order.length = 0
         root.send(app.ListMessage.Set({ cards: [] }))
         yield* TestHost.settle
-        assert.deepStrictEqual(app.order, [])
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.equals(app.order, [])
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "closed",
           outstanding: [user1]
         })
-        assert.deepStrictEqual(statuses(root), [])
+        Assert.equals(statuses(root), [])
         yield* TestClock.adjust("1 second")
       })
     )
@@ -658,18 +658,18 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "Bob")
         renameOn(root, app, "Cy")
         yield* TestHost.settle
-        assert.deepStrictEqual(statuses(root), ["running", "queued"])
+        Assert.equals(statuses(root), ["running", "queued"])
         yield* tick
         // Bob's fiber exited: Cy runs, and its live patch holds the refetch Bob waits for.
-        assert.deepStrictEqual(statuses(root), ["awaiting", "running"])
-        assert.isTrue(
+        Assert.equals(statuses(root), ["awaiting", "running"])
+        Assert.isTrue(
           root.pending().some((pending) => pending._tag === "Fetch" && pending.status === "held")
         )
         yield* tick
-        assert.deepStrictEqual(statuses(root), ["awaiting", "awaiting"])
+        Assert.equals(statuses(root), ["awaiting", "awaiting"])
         app.order.length = 0
         yield* tick
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update")),
           [
             "update a UserChanged",
@@ -677,8 +677,8 @@ describe("Command.afterRefetch", () => {
             "update a Renamed Cy"
           ]
         )
-        assert.strictEqual(root.text(), "a=Cy [Bob,Cy];")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "a=Cy [Bob,Cy];")
+        Assert.equals(
           commandLog(root).filter((entry) => entry._tag === "CommandEnded"),
           [
             { _tag: "CommandEnded", waitEnded: "settled", outstanding: [] },
@@ -698,16 +698,16 @@ describe("Command.afterRefetch", () => {
         yield* tick
         renameOn(root, app, "Bob")
         yield* tick
-        assert.strictEqual(root.text(), "a=Bob~… saving;")
-        assert.deepStrictEqual(statuses(root), ["awaiting"])
+        Assert.strictEquals(root.text(), "a=Bob~… saving;")
+        Assert.equals(statuses(root), ["awaiting"])
         app.order.length = 0
         yield* tick
-        assert.deepStrictEqual(app.order, [
+        Assert.equals(app.order, [
           "update a UserChanged",
           "view a=Bob;"
         ])
-        assert.deepStrictEqual(statuses(root), [])
-        assert.deepStrictEqual(commandLog(root), [
+        Assert.equals(statuses(root), [])
+        Assert.equals(commandLog(root), [
           { _tag: "CommandAwaiting", entries: [user1] },
           {
             _tag: "CommandEnded",
@@ -733,14 +733,14 @@ describe("Command.afterRefetch", () => {
         yield* tick
         yield* tick
         yield* tick
-        assert.deepStrictEqual(statuses(root), [
+        Assert.equals(statuses(root), [
           "awaiting",
           "awaiting",
           "awaiting"
         ])
         app.order.length = 0
         yield* tick
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update")),
           [
             "update a UserChanged",
@@ -748,8 +748,8 @@ describe("Command.afterRefetch", () => {
             "update a Renamed Dan"
           ]
         )
-        assert.strictEqual(root.text(), "a=Dan [Cy,Dan];")
-        assert.deepStrictEqual(
+        Assert.strictEquals(root.text(), "a=Dan [Cy,Dan];")
+        Assert.equals(
           commandLog(root).filter((entry) => entry._tag === "CommandEnded"),
           [
             {
@@ -778,14 +778,14 @@ describe("Command.afterRefetch", () => {
         yield* tick
         app.order.length = 0
         renameOn(root, app, "Cy")
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update")),
           [
             "update a Rename Cy",
             "update a UserChanged"
           ]
         )
-        assert.deepStrictEqual(commandLog(root), [
+        Assert.equals(commandLog(root), [
           { _tag: "CommandAwaiting", entries: [user1] },
           {
             _tag: "CommandEnded",
@@ -796,7 +796,7 @@ describe("Command.afterRefetch", () => {
         ])
         yield* tick
         yield* TestClock.adjust("1 second")
-        assert.strictEqual(root.text(), "a=Cy [Cy];")
+        Assert.strictEquals(root.text(), "a=Cy [Cy];")
       })
     )
   })
@@ -813,10 +813,10 @@ describe("Command.afterRefetch", () => {
         yield* tick
         yield* tick
         // The failure is held: Bob's refetch hasn't landed.
-        assert.deepStrictEqual(statuses(root), ["awaiting", "awaiting"])
+        Assert.equals(statuses(root), ["awaiting", "awaiting"])
         app.order.length = 0
         yield* tick
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update a R") || line.startsWith("update a F")),
           [
             "update a Renamed Bob",
@@ -839,14 +839,14 @@ describe("Command.afterRefetch", () => {
         renameOn(root, app, "Cy")
         yield* tick
         // Bob's update issued Dan, and Cy was promoted first.
-        assert.deepStrictEqual(statuses(root), ["running", "queued"])
+        Assert.equals(statuses(root), ["running", "queued"])
         yield* tick
         yield* tick
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("body")),
           ["body Bob", "body Cy", "body Dan"]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update a Renamed")),
           [
             "update a Renamed Bob",
@@ -940,19 +940,19 @@ describe("Command.afterRefetch", () => {
         yield* tick
         root.send(ItemsMessage.More())
         yield* tick
-        assert.strictEqual(root.text(), "0-0,0-1")
+        Assert.strictEquals(root.text(), "0-0,0-1")
         root.send(ItemsMessage.Touch())
         yield* tick
-        assert.deepStrictEqual(commandLog(root), [{
+        Assert.equals(commandLog(root), [{
           _tag: "CommandAwaiting",
           entries: [{ query: "items/ListItems", logKey: "{}" }]
         }])
         // The walk's first page is in, and the held pages show until it swaps.
         yield* tick
-        assert.strictEqual(root.text(), "0-0,0-1")
+        Assert.strictEquals(root.text(), "0-0,0-1")
         yield* tick
-        assert.strictEqual(root.text(), "1-0,1-1 touched")
-        assert.deepStrictEqual(commandLog(root).at(-1), {
+        Assert.strictEquals(root.text(), "1-0,1-1 touched")
+        Assert.equals(commandLog(root).at(-1), {
           _tag: "CommandEnded",
           waitEnded: "settled",
           outstanding: []
@@ -972,23 +972,23 @@ describe("Command.afterRefetch", () => {
           .loaded("user", ann)
           .send(app.CardMessage.Rename({ name: "Bob" }))
           .resolve(app.RenameUser, "Bob")
-        assert.deepStrictEqual(
+        Assert.equals(
           story.pending.map((entry) => [entry.status, entry.awaiting]),
           [
             ["awaiting", [{ name: "user", args: { id: "1" } }]]
           ]
         )
-        assert.deepStrictEqual(story.model.done, [])
+        Assert.equals(story.model.done, [])
         app.order.length = 0
         story.loaded("user", { id: "1", name: "Bob" })
-        assert.deepStrictEqual(
+        Assert.equals(
           app.order.filter((line) => line.startsWith("update")),
           [
             "update a UserChanged",
             "update a Renamed Bob"
           ]
         )
-        assert.deepStrictEqual(story.model.done, ["Bob"])
+        Assert.equals(story.model.done, ["Bob"])
         story.expectNone()
         // h.isRunning stays true through the wait.
         const scene = yield* Scene.make(app.Card, { id: "1", tag: "a" })
@@ -1008,22 +1008,22 @@ describe("Command.afterRefetch", () => {
           .loaded("user", { id: "2", name: "Bea" })
           .send(app.CardMessage.Rename({ name: "" }))
           .fail(app.RenameUser, "empty")
-        assert.deepStrictEqual(story.model.done, ["failed "])
+        Assert.equals(story.model.done, ["failed "])
         story
           .send(app.CardMessage.Rename({ name: "Cy" }))
           .resolve(app.RenameUser, "Cy")
           .waitExpired(app.RenameUser)
-        assert.deepStrictEqual(story.model.done, ["failed ", "Cy"])
+        Assert.equals(story.model.done, ["failed ", "Cy"])
         const unwatched = makeApp({ invalidates: "unwatched" })
         const u = yield* Story.make(unwatched.Card, { id: "1", tag: "a" })
         u
           .loaded("user", ann)
           .send(unwatched.CardMessage.Rename({ name: "Bob" }))
           .resolve(unwatched.RenameUser, "Bob")
-        assert.deepStrictEqual(u.model.done, ["Bob"])
+        Assert.equals(u.model.done, ["Bob"])
         const started = Story.start(app.Card, { id: "1", tag: "a" })
-        assert.throws(
-          () => started.waitExpired(app.RenameUser),
+        Assert.match(
+          Assert.throws(() => started.waitExpired(app.RenameUser), Error).message,
           /no users\/RenameUser is waiting/
         )
       }))
@@ -1037,12 +1037,12 @@ describe("Command.afterRefetch", () => {
           .send(switching.CardMessage.Rename({ name: "Bob" }))
           .resolve(switching.RenameUser, "Bob")
           .send(switching.CardMessage.Rename({ name: "Cy" }))
-        assert.deepStrictEqual(story.model.done, ["Bob"])
+        Assert.equals(story.model.done, ["Bob"])
         story
           .resolve(switching.RenameUser, "Cy")
           .send(switching.CardMessage.Stop())
-        assert.deepStrictEqual(story.model.done, ["Bob", "Cy"])
-        assert.deepStrictEqual(story.interrupted, [])
+        Assert.equals(story.model.done, ["Bob", "Cy"])
+        Assert.equals(story.interrupted, [])
       }))
 
     it.effect("queue treats an awaiting run as the runtime does", () =>
@@ -1054,15 +1054,15 @@ describe("Command.afterRefetch", () => {
           .send(queued.CardMessage.Rename({ name: "Bob" }))
           .send(queued.CardMessage.Rename({ name: "" }))
           .resolve(queued.RenameUser, "Bob")
-        assert.deepStrictEqual(story.pending.map((entry) => entry.status), [
+        Assert.equals(story.pending.map((entry) => entry.status), [
           "awaiting",
           "running"
         ])
         story.fail(queued.RenameUser, "empty")
         // The failure waits behind Bob's message.
-        assert.deepStrictEqual(story.model.done, [])
+        Assert.equals(story.model.done, [])
         story.loaded("user", { id: "1", name: "Bob" })
-        assert.deepStrictEqual(story.model.done, ["Bob", "failed "])
+        Assert.equals(story.model.done, ["Bob", "failed "])
       }))
 
     it.effect("loaded on a query that was cold when a Command was issued doesn't throw: its patch never registered", () =>
@@ -1073,11 +1073,11 @@ describe("Command.afterRefetch", () => {
           .send(app.CardMessage.Rename({ name: "Bob" }))
           .loaded("user", ann)
           .resolve(app.RenameUser, "Bob")
-        assert.deepStrictEqual(story.pending.map((entry) => entry.status), [
+        Assert.equals(story.pending.map((entry) => entry.status), [
           "awaiting"
         ])
         story.loaded("user", { id: "1", name: "Bob" })
-        assert.deepStrictEqual(story.model.done, ["Bob"])
+        Assert.equals(story.model.done, ["Bob"])
         // Nor does a query that held only a Failure.
         const failed = yield* Story.make(app.Card, { id: "1", tag: "a" })
         failed
@@ -1091,12 +1091,12 @@ describe("Command.afterRefetch", () => {
     it.effect("loaded throws on a query a running Command patches, unless the value is patched", () =>
       Effect.gen(function*() {
         const started = Story.start(app.Card, { id: "1", tag: "a" })
-        assert.throws(
-          () =>
+        Assert.match(
+          Assert.throws(() =>
             started
               .loaded("user", ann)
               .send(app.CardMessage.Rename({ name: "Bob" }))
-              .loaded("user", { id: "1", name: "Bob" }),
+              .loaded("user", { id: "1", name: "Bob" }), Error).message,
           /"user" is under the optimistic patch of users\/RenameUser/
         )
         const story = yield* Story.make(app.Card, { id: "1", tag: "a" })

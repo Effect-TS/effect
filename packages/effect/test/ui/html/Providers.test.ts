@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Fiber, Layer, Schema, SchemaGetter } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import * as Kernel from "effect/ui/internal/kernel"
@@ -192,22 +193,22 @@ describe("Component.provide with providers", () => {
       const { App, renders, Sidebar } = make()
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      assert.include(root.text(), "sidebar:true")
+      Assert.includes(root.text(), "sidebar:true")
       const before = { ...renders }
       click(root, "toggle")
       yield* TestHost.settle
-      assert.include(root.text(), "sidebar:false")
-      assert.deepStrictEqual(renders, { ...before, reader: before.reader + 1 })
+      Assert.includes(root.text(), "sidebar:false")
+      Assert.equals(renders, { ...before, reader: before.reader + 1 })
       const log = root.log()
-      assert.deepStrictEqual(log.filter((entry) => entry._tag === "Mounted").map((entry) => entry.path), [
+      Assert.equals(log.filter((entry) => entry._tag === "Mounted").map((entry) => entry.path), [
         "/App",
         "/App/Sidebar[%provider]",
         "/App/Plain[]",
         "/App/Plain[]/Toggle[]"
       ])
       const replay = Story.fromLog(Sidebar, log)
-      assert.isUndefined(replay.divergence)
-      assert.strictEqual(replay.model, false)
+      Assert.isUndefined(replay.divergence)
+      Assert.strictEquals(replay.model, false)
     })))
 
   it.effect("a provider that fails fails its host in shares, and the host's parent shows its fallback", () =>
@@ -222,8 +223,8 @@ describe("Component.provide with providers", () => {
       yield* TestHost.settle
       click(root, "boom")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "broken")
-      assert.deepStrictEqual(
+      Assert.strictEquals(root.text(), "broken")
+      Assert.equals(
         root.log().flatMap((entry) => entry._tag === "Failed" ? [entry.path + " " + entry.in] : []),
         ["/Outer/App[]/Sidebar[%provider] update", "/Outer/App[] shares"]
       )
@@ -250,15 +251,15 @@ describe("Component.provide with providers", () => {
         state.gate = Deferred.await(latch)
         const fiber = yield* Effect.forkScoped(HtmlHydrate.hydrateEffect(Root, {}, app, rendered.state))
         yield* tick
-        assert.strictEqual(app.querySelector("span"), span)
-        assert.strictEqual(span!.textContent, "sidebar:true")
+        Assert.strictEquals(app.querySelector("span"), span)
+        Assert.strictEquals(span!.textContent, "sidebar:true")
         yield* Deferred.succeed(latch, undefined)
         const root = yield* Fiber.join(fiber)
         yield* root.adopted
-        assert.strictEqual(app.querySelector("span"), span)
+        Assert.strictEquals(app.querySelector("span"), span)
         app.querySelector("button")!.click()
         yield* tick
-        assert.strictEqual(app.querySelector("span")!.textContent, "sidebar:false")
+        Assert.strictEquals(app.querySelector("span")!.textContent, "sidebar:false")
       }).pipe(Effect.scoped)
   )
 
@@ -287,12 +288,12 @@ describe("Component.provide with providers", () => {
           : outside as unknown as typeof same
         const root = yield* TestHost.mount(App, {})
         yield* TestHost.settle
-        assert.include(root.text(), "host:x")
-        assert.include(root.text(), "rooms:x")
+        Assert.includes(root.text(), "host:x")
+        Assert.includes(root.text(), "rooms:x")
         click(root, "ask")
         yield* TestHost.settle
-        assert.include(root.text(), "host:xx")
-        assert.include(root.text(), "rooms:xx")
+        Assert.includes(root.text(), "host:xx")
+        Assert.includes(root.text(), "rooms:xx")
       }
     })))
 
@@ -320,17 +321,17 @@ describe("Component.provide with providers", () => {
       click(root, "ask")
       click(root, "hold")
       yield* TestHost.settle
-      assert.include(root.text(), "rooms:aa")
+      Assert.includes(root.text(), "rooms:aa")
       root.send("b")
       yield* TestHost.settle
       // The host reads the new provider, not the one the swap closed.
-      assert.include(root.text(), "host:b")
-      assert.include(root.text(), "rooms:b")
-      assert.deepStrictEqual(events, ["init", "interrupted", "init"])
+      Assert.includes(root.text(), "host:b")
+      Assert.includes(root.text(), "rooms:b")
+      Assert.equals(events, ["init", "interrupted", "init"])
       click(root, "ask")
       yield* TestHost.settle
-      assert.include(root.text(), "host:bb")
-      assert.include(root.text(), "rooms:bb")
+      Assert.includes(root.text(), "host:bb")
+      Assert.includes(root.text(), "rooms:bb")
     })))
 
   it.effect("a provider reads the ones listed before it, and an owner in the view wins below it", () =>
@@ -381,14 +382,14 @@ describe("Component.provide with providers", () => {
       const rendered = yield* HtmlServer.renderToHtml(App, {})
       const app = yield* container
       app.innerHTML = rendered.html
-      assert.strictEqual(app.textContent, "outer:10:20 inner:20:20 ")
+      Assert.strictEquals(app.textContent, "outer:10:20 inner:20:20 ")
       const root = yield* HtmlHydrate.hydrateEffect(App, {}, app, rendered.state)
       yield* root.adopted
       app.querySelector<HTMLButtonElement>("#inner")!.click()
       app.querySelector<HTMLButtonElement>("#outer")!.click()
       app.querySelector<HTMLButtonElement>("#outer")!.click()
       yield* tick
-      assert.strictEqual(app.textContent, "outer:12:24 inner:21:24 ")
+      Assert.strictEquals(app.textContent, "outer:12:24 inner:21:24 ")
     }).pipe(Effect.scoped))
   // The public lifecycle closes a host's providers together, so this closes one by hand.
   it.effect("closing one of a host's providers leaves the others its readers' owners", () =>
@@ -405,7 +406,7 @@ describe("Component.provide with providers", () => {
       const host = root.instance as unknown as Kernel.Instance
       yield* TestHost.settle
       Kernel.close(host.hosted![0]!)
-      assert.deepStrictEqual(sharedRun.peek(host, Second.definition as never), { value: 1 })
+      Assert.equals(sharedRun.peek(host, Second.definition as never), { value: 1 })
     })))
 
   it.effect("starts the providers of a later call first, and throws for two with one name", () =>
@@ -434,9 +435,9 @@ describe("Component.provide with providers", () => {
       const App = Shell.pipe(Component.provide([Double]), Component.provide([Count]))
       const root = yield* TestHost.mount(App, {})
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "10:20")
-      assert.throws(
-        () => Shell.pipe(Component.provide([Count]), Component.provide([owner("Count")])),
+      Assert.strictEquals(root.text(), "10:20")
+      Assert.includes(
+        Assert.throws(() => Shell.pipe(Component.provide([Count]), Component.provide([owner("Count")])), Error).message,
         "Component.provide: two providers are named Count"
       )
     })))
@@ -452,27 +453,27 @@ describe("Component.provide with providers", () => {
       yield* TestHost.settle
       click(root, "rename")
       yield* TestHost.settle
-      assert.include(root.text(), "session:acme/u1/ann")
+      Assert.includes(root.text(), "session:acme/u1/ann")
 
       // The provider keeps its Model and shares from the new props.
       root.setProps({ user: "u2" })
       yield* TestHost.settle
-      assert.include(root.text(), "session:acme/u2/ann")
+      Assert.includes(root.text(), "session:acme/u2/ann")
       click(root, "switch")
       yield* TestHost.settle
-      assert.include(root.text(), "session:globex/u2/ann")
+      Assert.includes(root.text(), "session:globex/u2/ann")
 
       // Props equal to the last ones change nothing.
       const before = renders.reader
       click(root, "switch")
       yield* TestHost.settle
-      assert.strictEqual(renders.reader, before)
+      Assert.strictEquals(renders.reader, before)
 
-      assert.deepStrictEqual(events, ["init:acme/u1"])
+      Assert.equals(events, ["init:acme/u1"])
       const log = root.log().flatMap((entry) =>
         "path" in entry && entry.path === "/App/Session[%provider]" ? [entry._tag] : []
       )
-      assert.deepStrictEqual(log, ["Mounted", "Update", "PropsChanged", "PropsChanged"])
+      Assert.equals(log, ["Mounted", "Update", "PropsChanged", "PropsChanged"])
     })))
 
   it.effect("a props function that throws fails its host in update", () =>
@@ -494,8 +495,8 @@ describe("Component.provide with providers", () => {
       yield* TestHost.settle
       click(root, "switch")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "broken")
-      assert.deepStrictEqual(
+      Assert.strictEquals(root.text(), "broken")
+      Assert.equals(
         root.log().flatMap((entry) => entry._tag === "Failed" ? [entry.path + " " + entry.in] : []),
         ["/Outer/App[] update"]
       )
@@ -528,7 +529,7 @@ describe("Component.provide with providers", () => {
       yield* TestHost.settle
       root.send("b")
       yield* TestHost.settle
-      assert.strictEqual(root.text(), "tenant:b")
+      Assert.strictEquals(root.text(), "tenant:b")
     })))
 
   it.live("hot reload reloads a host instead of swapping it, and its providers come back from the snapshot", () =>
@@ -547,7 +548,7 @@ describe("Component.provide with providers", () => {
         const element = yield* mounted
         element.querySelector("button")!.click()
         yield* tick
-        assert.include(element.textContent, "sidebar:false")
+        Assert.includes(element.textContent, "sidebar:false")
         const Theme = Component.define({
           name: "Theme",
           model: Schema.Null,
@@ -557,11 +558,11 @@ describe("Component.provide with providers", () => {
           .make({ init: () => null, update: ($) => $.model })
         // An edit that adds a provider can't swap in place: the running host never starts it.
         const next = { App: Shell.pipe(Component.provide([Sidebar, Theme])) }
-        assert.isFalse(hooks[Symbol.for("effect/ui/hot/swap")]({ App }, next, ["App"]))
+        Assert.isFalse(hooks[Symbol.for("effect/ui/hot/swap")]({ App }, next, ["App"]))
         hooks[Symbol.for("effect/ui/hot")]()
       }))
       // The reload mounts again: the client's `init` gives true, so the text is the snapshot's.
       const element = yield* Effect.scoped(Effect.map(mounted, (element) => element.textContent))
-      assert.include(element, "sidebar:false")
+      Assert.includes(element, "sidebar:false")
     }))
 })

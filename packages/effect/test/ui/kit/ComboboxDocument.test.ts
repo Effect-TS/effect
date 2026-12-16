@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Combobox, Dialog, Field } from "effect/ui/kit"
@@ -340,33 +341,33 @@ describe("Combobox in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage()
       type("ap")
       yield* tick
-      assert.isTrue(shown())
-      assert.deepStrictEqual(drawn(), ["Apple", "Apricot", "Grape"])
-      assert.strictEqual(
+      Assert.isTrue(shown())
+      Assert.equals(drawn(), ["Apple", "Apricot", "Grape"])
+      Assert.strictEquals(
         byId("positioner").style.getPropertyValue("top"),
         "330px"
       )
-      assert.strictEqual(byId("positioner").getAttribute("data-side"), "bottom")
-      assert.strictEqual(document.activeElement, input())
+      Assert.strictEquals(byId("positioner").getAttribute("data-side"), "bottom")
+      Assert.strictEquals(document.activeElement, input())
       keydown(input(), "ArrowDown")
       keydown(input(), "ArrowDown")
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         input().getAttribute("aria-activedescendant"),
         item("apricot").id
       )
-      assert.strictEqual(document.activeElement, input())
+      Assert.strictEquals(document.activeElement, input())
       keydown(input(), "Enter")
       yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(input().value, "Apricot")
-      assert.strictEqual(document.activeElement, input())
-      assert.deepStrictEqual(drawn(), ["Apple", "Apricot", "Banana", "Grape"])
+      Assert.isFalse(shown())
+      Assert.strictEquals(input().value, "Apricot")
+      Assert.strictEquals(document.activeElement, input())
+      Assert.equals(drawn(), ["Apple", "Apricot", "Banana", "Grape"])
       mousedown(byId("trigger"))
       yield* tick
-      assert.isTrue(shown())
-      assert.strictEqual(document.activeElement, input())
-      assert.isTrue(mousedown(item("banana")).defaultPrevented)
+      Assert.isTrue(shown())
+      Assert.strictEquals(document.activeElement, input())
+      Assert.isTrue(mousedown(item("banana")).defaultPrevented)
       item("banana").dispatchEvent(
         new PointerEvent("click", {
           bubbles: true,
@@ -375,10 +376,10 @@ describe("Combobox in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(input().value, "Banana")
-      assert.strictEqual(document.activeElement, input())
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown())
+      Assert.strictEquals(input().value, "Banana")
+      Assert.strictEquals(document.activeElement, input())
+      Assert.equals(log(), [
         "RequestedInputValue \"ap\" input-change",
         "RequestedOpen input-change",
         "Picked apricot",
@@ -423,14 +424,14 @@ describe("Combobox in a document", { concurrent: false }, () => {
       yield* tick
       keyup(target, "Enter", { code: "Enter", keyCode: 13 })
       yield* tick
-      assert.strictEqual(target.value, "京都")
-      assert.isTrue(shown())
+      Assert.strictEquals(target.value, "京都")
+      Assert.isTrue(shown())
       keydown(target, "Enter", { code: "Enter", keyCode: 13 })
       yield* tick
       keyup(target, "Enter", { code: "Enter", keyCode: 13 })
       yield* tick
-      assert.isFalse(shown())
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown())
+      Assert.equals(log(), [
         "RequestedOpen input-change",
         "RequestedInputValue \"京都\" input-change",
         "RequestedClose none",
@@ -447,37 +448,37 @@ describe("Combobox in a document", { concurrent: false }, () => {
       )
       type("gr")
       yield* tick
-      assert.deepStrictEqual(drawn(), ["Grape"])
-      assert.isNull(byId("after").getAttribute("aria-hidden"))
+      Assert.equals(drawn(), ["Grape"])
+      Assert.isNull(byId("after").getAttribute("aria-hidden"))
       press(document.body)
       yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(input().value, "Banana")
+      Assert.isFalse(shown())
+      Assert.strictEquals(input().value, "Banana")
       mousedown(input())
       yield* tick
-      assert.isTrue(shown())
-      assert.deepStrictEqual(drawn(), ["Apple", "Apricot", "Banana", "Grape"])
+      Assert.isTrue(shown())
+      Assert.equals(drawn(), ["Apple", "Apricot", "Banana", "Grape"])
       byId("after").focus()
       yield* tick
-      assert.isFalse(shown())
+      Assert.isFalse(shown())
       input().focus()
       mousedown(input())
       yield* tick
       // Simulate window deactivation with the input still active.
       input().dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
       yield* tick
-      assert.isTrue(shown())
+      Assert.isTrue(shown())
       input().blur()
       yield* tick
-      assert.isFalse(shown())
+      Assert.isFalse(shown())
       root.setProps({ ...props, keepOpen: true })
       input().focus()
       mousedown(input())
       yield* tick
       byId("after").focus()
       yield* tick
-      assert.isTrue(shown())
-      assert.deepStrictEqual(
+      Assert.isTrue(shown())
+      Assert.equals(
         log().filter((line) => !line.startsWith("RequestedInputValue") && !line.startsWith("Picked")),
         [
           "RequestedOpen input-change",
@@ -495,13 +496,13 @@ describe("Combobox in a document", { concurrent: false }, () => {
   it.effect("the field's label names the input, and a required combobox blocks its form until it has a value", () =>
     Effect.gen(function*() {
       const { root } = yield* mountPage({ required: true })
-      assert.strictEqual(byId("label").getAttribute("for"), input().id)
+      Assert.strictEquals(byId("label").getAttribute("for"), input().id)
       const form = byId("form") as HTMLFormElement
-      assert.isFalse(form.checkValidity())
+      Assert.isFalse(form.checkValidity())
       root.send(Message.Picked({ value: ["grape"] }))
       yield* tick
-      assert.isTrue(form.checkValidity())
-      assert.strictEqual(new FormData(form).get("fruit"), "grape")
+      Assert.isTrue(form.checkValidity())
+      Assert.strictEquals(new FormData(form).get("fruit"), "grape")
     }).pipe(Effect.scoped))
 
   it.effect("chips: ArrowLeft at the start of the input reaches the chips, and Backspace removes one, whatever the popup's direction", () =>
@@ -509,7 +510,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
       const { log, root } = yield* mountPage({ multiple: true, rtlPopup: true })
       root.send(Message.Picked({ value: ["apple", "banana", "grape"] }))
       yield* tick
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(
           new FormData(byId("form") as HTMLFormElement).getAll("fruit")
         ),
@@ -519,34 +520,34 @@ describe("Combobox in a document", { concurrent: false }, () => {
       // The popup is right-to-left, the chips are not.
       keydown(input(), "ArrowDown")
       yield* tick
-      assert.isTrue(shown())
+      Assert.isTrue(shown())
       input().setSelectionRange(0, 0)
       keydown(input(), "ArrowLeft")
       yield* tick
-      assert.strictEqual(document.activeElement, item("chip-grape"))
-      assert.isFalse(
+      Assert.strictEquals(document.activeElement, item("chip-grape"))
+      Assert.isFalse(
         keydown(item("chip-grape"), "ArrowLeft", { altKey: true })
           .defaultPrevented
       )
       keydown(item("chip-grape"), "ArrowLeft")
-      assert.strictEqual(document.activeElement, item("chip-banana"))
+      Assert.strictEquals(document.activeElement, item("chip-banana"))
       // A stylesheet alone turning the chips right-to-left applies at once.
       const sheet = document.head.appendChild(document.createElement("style"))
       sheet.textContent = "#group { direction: rtl }"
       keydown(item("chip-banana"), "ArrowLeft")
-      assert.strictEqual(document.activeElement, item("chip-grape"))
+      Assert.strictEquals(document.activeElement, item("chip-grape"))
       sheet.remove()
       keydown(item("chip-grape"), "ArrowLeft")
-      assert.strictEqual(document.activeElement, item("chip-banana"))
+      Assert.strictEquals(document.activeElement, item("chip-banana"))
       keydown(item("chip-banana"), "Backspace")
       yield* tick
-      assert.strictEqual(document.activeElement, item("chip-grape"))
-      assert.isNull(document.querySelector("[data-testid=chip-banana]"))
+      Assert.strictEquals(document.activeElement, item("chip-grape"))
+      Assert.isNull(document.querySelector("[data-testid=chip-banana]"))
       keydown(item("chip-grape"), "ArrowRight")
-      assert.strictEqual(document.activeElement, input())
+      Assert.strictEquals(document.activeElement, input())
       keydown(input(), "Backspace")
       yield* tick
-      assert.deepStrictEqual(log(), [
+      Assert.equals(log(), [
         "Picked apple,banana,grape",
         "RequestedOpen list-navigation",
         "Picked apple,grape",
@@ -560,53 +561,53 @@ describe("Combobox in a document", { concurrent: false }, () => {
       input().focus()
       keydown(input(), "ArrowDown")
       yield* tick
-      assert.strictEqual(highlighted(), "apple")
+      Assert.strictEquals(highlighted(), "apple")
       byId("field").style.direction = "rtl"
       yield* tick
       keydown(input(), "ArrowLeft")
       yield* tick
-      assert.strictEqual(highlighted(), "apricot")
+      Assert.strictEquals(highlighted(), "apricot")
       // Reopened after a change while closed, it reads the direction again.
       keydown(input(), "Escape")
       yield* tick
       byId("field").style.direction = "ltr"
       keydown(input(), "ArrowDown")
       yield* tick
-      assert.strictEqual(highlighted(), "apple")
+      Assert.strictEquals(highlighted(), "apple")
       keydown(input(), "ArrowRight")
       yield* tick
-      assert.strictEqual(highlighted(), "apricot")
+      Assert.strictEquals(highlighted(), "apricot")
     }).pipe(Effect.scoped))
 
   it.effect("with the input in the popup, opening moves focus into it and closing returns it to the trigger", () =>
     Effect.gen(function*() {
       const { log } = yield* mountPage({ inputInPopup: true })
-      assert.strictEqual(
+      Assert.strictEquals(
         byId("trigger").getAttribute("aria-labelledby"),
         document.querySelector(".label")!.id
       )
       byId("trigger").focus()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.isTrue(shown())
-      assert.strictEqual(document.activeElement, input())
+      Assert.isTrue(shown())
+      Assert.strictEquals(document.activeElement, input())
       type("ban")
       yield* tick
-      assert.deepStrictEqual(drawn(), ["Banana"])
+      Assert.equals(drawn(), ["Banana"])
       keydown(input(), "ArrowDown")
       yield* tick
       keydown(input(), "Enter")
       yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(document.activeElement, byId("trigger"))
-      assert.strictEqual(byId("trigger").textContent, "Banana")
-      assert.strictEqual(input().value, "")
+      Assert.isFalse(shown())
+      Assert.strictEquals(document.activeElement, byId("trigger"))
+      Assert.strictEquals(byId("trigger").textContent, "Banana")
+      Assert.strictEquals(input().value, "")
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       input().blur()
       yield* tick
-      assert.isFalse(shown())
-      assert.strictEqual(document.activeElement, byId("trigger"))
+      Assert.isFalse(shown())
+      Assert.strictEquals(document.activeElement, byId("trigger"))
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
       const hadFocus = document.hasFocus
@@ -617,9 +618,9 @@ describe("Combobox in a document", { concurrent: false }, () => {
       } finally {
         document.hasFocus = hadFocus
       }
-      assert.isFalse(shown())
-      assert.strictEqual(document.activeElement, document.body)
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown())
+      Assert.strictEquals(document.activeElement, document.body)
+      Assert.equals(log(), [
         "RequestedOpen list-navigation",
         "RequestedInputValue \"ban\" input-change",
         "Picked banana",
@@ -641,12 +642,12 @@ describe("Combobox in a document", { concurrent: false }, () => {
       for (const modal of [true, false]) {
         root.setProps({ ...props, modal })
         yield* tick
-        assert.strictEqual(input(), field)
-        assert.strictEqual(
+        Assert.strictEquals(input(), field)
+        Assert.strictEquals(
           byId("positioner").querySelector("[data-combobox-blocker]") !== null,
           modal
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           byId("after").getAttribute("aria-hidden"),
           modal ? "true" : null
         )
@@ -656,7 +657,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
   it.effect("an inline list in a modal positioner still blocks outside presses", () =>
     Effect.gen(function*() {
       yield* mountPage({ inline: true, modal: true })
-      assert.isNotNull(
+      Assert.notNull(
         byId("positioner").querySelector("[data-combobox-blocker]")
       )
     }).pipe(Effect.scoped))
@@ -667,19 +668,19 @@ describe("Combobox in a document", { concurrent: false }, () => {
       byId("trigger").focus()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         input().closest("[role=dialog]")?.getAttribute("aria-modal"),
         "true"
       )
-      assert.strictEqual(document.activeElement, input())
+      Assert.strictEquals(document.activeElement, input())
       // Tab order: the button with tabindex="1", then the input and the
       // editing host. The hidden button and the editor with tabindex="-1"
       // are no stops.
       const order = [byId("shown"), input(), byId("notes")]
       for (const shiftKey of [false, false, false, true, true, true]) {
         const at = order.indexOf(document.activeElement as HTMLElement)
-        assert.isTrue(keydown(order[at]!, "Tab", { shiftKey }).defaultPrevented)
-        assert.strictEqual(
+        Assert.isTrue(keydown(order[at]!, "Tab", { shiftKey }).defaultPrevented)
+        Assert.strictEquals(
           document.activeElement,
           order.at((at + (shiftKey ? -1 : 1)) % order.length)
         )
@@ -693,13 +694,13 @@ describe("Combobox in a document", { concurrent: false }, () => {
       byId("trigger").focus()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.strictEqual(document.activeElement, input())
-      assert.isNull(input().closest("[inert]"))
+      Assert.strictEquals(document.activeElement, input())
+      Assert.isNull(input().closest("[inert]"))
       keydown(input(), "Escape")
       yield* tick
-      assert.isTrue(shown())
-      assert.isNotNull(input().closest("[inert]"))
-      assert.strictEqual(document.activeElement, byId("trigger"))
+      Assert.isTrue(shown())
+      Assert.notNull(input().closest("[inert]"))
+      Assert.strictEquals(document.activeElement, byId("trigger"))
     }).pipe(Effect.scoped))
 
   it.effect("with the input in the popup, a touch opens with focus on the popup, and Escape there closes it", () =>
@@ -708,12 +709,12 @@ describe("Combobox in a document", { concurrent: false }, () => {
       click(byId("trigger"), "touch")
       yield* tick
       const popup = document.querySelector("[role=dialog]")!
-      assert.strictEqual(document.activeElement, popup)
+      Assert.strictEquals(document.activeElement, popup)
       const escape = keydown(popup, "Escape")
-      assert.isTrue(escape.defaultPrevented)
+      Assert.isTrue(escape.defaultPrevented)
       yield* tick
-      assert.isFalse(shown())
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown())
+      Assert.equals(log(), [
         "RequestedOpen trigger-press",
         "RequestedClose escape-key"
       ])
@@ -726,7 +727,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
       mousedown(doc.querySelector(".input")!)
       yield* tick
       const blocker = doc.querySelector("[data-combobox-blocker]")!
-      assert.isTrue(mousedown(blocker).defaultPrevented)
+      Assert.isTrue(mousedown(blocker).defaultPrevented)
     }).pipe(Effect.scoped))
 
   it.effect("in a modal dialog, Escape closes only the combobox", () =>
@@ -734,12 +735,12 @@ describe("Combobox in a document", { concurrent: false }, () => {
       const { log } = yield* mountPage({ dialog: true })
       type("a")
       yield* tick
-      assert.isTrue(shown())
+      Assert.isTrue(shown())
       const escape = keydown(input(), "Escape")
-      assert.isTrue(escape.defaultPrevented)
+      Assert.isTrue(escape.defaultPrevented)
       yield* tick
-      assert.isFalse(shown())
-      assert.deepStrictEqual(log(), [
+      Assert.isFalse(shown())
+      Assert.equals(log(), [
         "RequestedInputValue \"a\" input-change",
         "RequestedOpen input-change",
         "RequestedClose escape-key",
@@ -760,7 +761,7 @@ describe("Combobox in a document", { concurrent: false }, () => {
         mouse(item("apricot"), "mouseenter", 0, 20)
         mouse(item("apricot"), "mousemove", 0, 20)
         yield* tick
-        assert.strictEqual(highlighted(), "apple")
+        Assert.strictEquals(highlighted(), "apple")
         // Simulate scrolling the highlighted item out from under the pointer.
         keydown(input(), "ArrowDown")
         yield* tick
@@ -768,16 +769,16 @@ describe("Combobox in a document", { concurrent: false }, () => {
         mouse(item("grape"), "mouseover", 0, 20)
         mouse(item("grape"), "mouseenter", 0, 20)
         yield* tick
-        assert.strictEqual(highlighted(), "apricot")
+        Assert.strictEquals(highlighted(), "apricot")
         mouse(item("grape"), "mousemove", 0, 24)
         yield* tick
-        assert.strictEqual(highlighted(), "grape")
+        Assert.strictEquals(highlighted(), "grape")
         type("a")
         yield* tick
-        assert.isUndefined(highlighted())
+        Assert.isUndefined(highlighted())
         mouse(item("grape"), "mousemove", 0, 28)
         yield* tick
-        assert.strictEqual(highlighted(), "grape")
+        Assert.strictEquals(highlighted(), "grape")
       }).pipe(Effect.scoped))
   }
 
@@ -787,16 +788,16 @@ describe("Combobox in a document", { concurrent: false }, () => {
       byId("trigger").focus()
       keydown(byId("trigger"), "ArrowDown")
       yield* tick
-      assert.strictEqual(highlighted(), "apple")
+      Assert.strictEquals(highlighted(), "apple")
       mouse(input(), "mouseover", 0, 10)
       mouse(input(), "mousemove", 0, 14)
       yield* tick
       mouse(item("banana"), "mouseover", 0, 20)
       mouse(item("banana"), "mouseenter", 0, 20)
       yield* tick
-      assert.strictEqual(highlighted(), "apple")
+      Assert.strictEquals(highlighted(), "apple")
       mouse(item("banana"), "mousemove", 0, 24)
       yield* tick
-      assert.strictEqual(highlighted(), "banana")
+      Assert.strictEquals(highlighted(), "banana")
     }).pipe(Effect.scoped))
 })

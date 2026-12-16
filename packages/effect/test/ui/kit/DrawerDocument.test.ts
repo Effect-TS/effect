@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Drawer, DrawerProvider } from "effect/ui/kit"
@@ -259,31 +260,31 @@ describe("Drawer in a document", { concurrent: false }, () => {
       drag(handle, [10, 10], [10, 30], 20)
       pointer(document, "pointerup", 10, 30, 0)
       yield* tick
-      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
-      assert.strictEqual(movement(), "0px")
-      assert.strictEqual(popup().style.getPropertyValue("transition"), "")
-      assert.isUndefined(popup().getAttributeNode("data-swiping") ?? undefined)
+      Assert.notContains(root.model()!.events, "RequestedClose:swipe")
+      Assert.strictEquals(movement(), "0px")
+      Assert.strictEquals(popup().style.getPropertyValue("transition"), "")
+      Assert.isUndefined(popup().getAttributeNode("data-swiping") ?? undefined)
 
       drag(handle, [10, 10], [10, 90], 2)
       pointer(document, "pointermove", 10, 60)
       pointer(document, "pointerup", 10, 60, 0)
       yield* tick
-      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
-      assert.isTrue(root.model()!.open)
+      Assert.notContains(root.model()!.events, "RequestedClose:swipe")
+      Assert.isTrue(root.model()!.open)
 
       drag(handle, [10, 10], [10, 150])
-      assert.strictEqual(
+      Assert.strictEquals(
         popup().style.getPropertyValue("--drawer-swipe-movement-y"),
         "140px"
       )
-      assert.strictEqual(popup().style.getPropertyValue("transition"), "none")
+      Assert.strictEquals(popup().style.getPropertyValue("transition"), "none")
       yield* tick
-      assert.strictEqual(popup().getAttribute("data-swiping"), "")
+      Assert.strictEquals(popup().getAttribute("data-swiping"), "")
       pointer(document, "pointerup", 10, 150, 0)
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:swipe")
-      assert.strictEqual(popup()?.getAttribute("data-swipe-dismiss") ?? "", "")
-      assert.isFalse(root.model()!.open)
+      Assert.contains(root.model()!.events, "RequestedClose:swipe")
+      Assert.strictEquals(popup()?.getAttribute("data-swipe-dismiss") ?? "", "")
+      Assert.isFalse(root.model()!.open)
     }))
 
   it.effect("a lost pointer capture or window blur ends a swipe, and a later release does nothing", () =>
@@ -303,19 +304,19 @@ describe("Drawer in a document", { concurrent: false }, () => {
       for (const interrupt of interruptions) {
         drag(handle, [10, 10], [10, 30], 20)
         yield* tick
-        assert.strictEqual(popup().getAttribute("data-swiping"), "")
+        Assert.strictEquals(popup().getAttribute("data-swiping"), "")
         interrupt()
         yield* tick
-        assert.isNull(popup().getAttribute("data-swiping"))
-        assert.strictEqual(movement(), "0px")
+        Assert.isNull(popup().getAttribute("data-swiping"))
+        Assert.strictEquals(movement(), "0px")
         pointer(document, "pointermove", 10, 150)
         pointer(document, "pointerup", 10, 150, 0)
         yield* tick
-        assert.strictEqual(movement(), "0px")
-        assert.isNull(popup().getAttribute("data-swiping"))
+        Assert.strictEquals(movement(), "0px")
+        Assert.isNull(popup().getAttribute("data-swiping"))
       }
-      assert.notInclude(root.model()!.events, "RequestedClose:swipe")
-      assert.isTrue(root.model()!.open)
+      Assert.notContains(root.model()!.events, "RequestedClose:swipe")
+      Assert.isTrue(root.model()!.open)
     }))
 
   it.effect("a close during a swipe ends the swipe, and the popup is inert through its exit", () =>
@@ -323,10 +324,10 @@ describe("Drawer in a document", { concurrent: false }, () => {
       yield* holdExits
       const root = yield* mount({})
       sized(popup(), 300, 200)
-      assert.strictEqual(document.activeElement?.id, "button")
+      Assert.strictEquals(document.activeElement?.id, "button")
       drag(document.getElementById("handle")!, [10, 10], [10, 40])
       yield* tick
-      assert.strictEqual(popup().getAttribute("data-swiping"), "")
+      Assert.strictEquals(popup().getAttribute("data-swiping"), "")
       document.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Escape",
@@ -335,12 +336,12 @@ describe("Drawer in a document", { concurrent: false }, () => {
         })
       )
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:escape-key")
-      assert.notInclude(root.model()!.events, "Settled:false")
-      assert.isNull(popup().getAttribute("data-swiping"))
-      assert.strictEqual(movement(), "0px")
-      assert.strictEqual(popup().getAttribute("inert"), "")
-      assert.notStrictEqual(document.activeElement?.id, "button")
+      Assert.contains(root.model()!.events, "RequestedClose:escape-key")
+      Assert.notContains(root.model()!.events, "Settled:false")
+      Assert.isNull(popup().getAttribute("data-swiping"))
+      Assert.strictEquals(movement(), "0px")
+      Assert.strictEquals(popup().getAttribute("inert"), "")
+      Assert.notStrictEquals(document.activeElement?.id, "button")
     }))
 
   const places = { "": container, ", in an iframe": inIframe }
@@ -380,9 +381,9 @@ describe("Drawer in a document", { concurrent: false }, () => {
           swipeTouch(ignored, [10, 10], [10, 150])
           touch(ignored, "touchend", 10, 150)
           yield* tick
-          assert.isTrue(root.model()!.open)
-          assert.notInclude(root.model()!.events, "RequestedClose:swipe")
-          assert.strictEqual(movement(doc), "0px")
+          Assert.isTrue(root.model()!.open)
+          Assert.notContains(root.model()!.events, "RequestedClose:swipe")
+          Assert.strictEquals(movement(doc), "0px")
         })
     )
   }
@@ -401,13 +402,13 @@ describe("Drawer in a document", { concurrent: false }, () => {
       swipeTouch(handle, [10, 10], [10, 150])
       touch(handle, "touchend", 10, 150)
       yield* tick
-      assert.isTrue(root.model()!.open)
+      Assert.isTrue(root.model()!.open)
 
       field.setSelectionRange(3, 3)
       swipeTouch(handle, [10, 10], [10, 150])
       touch(handle, "touchend", 10, 150)
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:swipe")
+      Assert.contains(root.model()!.events, "RequestedClose:swipe")
     }))
 
   it.effect("takes the swipe back when the consumer keeps the drawer open", () =>
@@ -418,10 +419,10 @@ describe("Drawer in a document", { concurrent: false }, () => {
       pointer(document, "pointerup", 10, 150, 0)
       yield* tick
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:swipe")
-      assert.isTrue(root.model()!.open)
-      assert.strictEqual(movement(), "0px")
-      assert.isNull(popup().getAttribute("data-swipe-dismiss"))
+      Assert.contains(root.model()!.events, "RequestedClose:swipe")
+      Assert.isTrue(root.model()!.open)
+      Assert.strictEquals(movement(), "0px")
+      Assert.isNull(popup().getAttribute("data-swipe-dismiss"))
     }))
 
   it.effect("claims a touch with nothing to scroll, lets a scrolled list scroll, and hands off at its top edge", () =>
@@ -439,31 +440,31 @@ describe("Drawer in a document", { concurrent: false }, () => {
       })
       scroller.scrollTop = 100
       const scrolling = swipeTouch(scroller, [10, 10], [10, 150])
-      assert.isFalse(scrolling.some((event) => event.defaultPrevented))
+      Assert.isFalse(scrolling.some((event) => event.defaultPrevented))
       touch(scroller, "touchend", 10, 150)
-      assert.strictEqual(movement(), "0px")
+      Assert.strictEquals(movement(), "0px")
 
       const handle = document.getElementById("handle")!
       const claimed = swipeTouch(handle, [10, 10], [10, 50], 10)
-      assert.isTrue(claimed.every((event) => event.defaultPrevented))
-      assert.strictEqual(movement(), "40px")
+      Assert.isTrue(claimed.every((event) => event.defaultPrevented))
+      Assert.strictEquals(movement(), "40px")
       touch(handle, "touchend", 10, 50)
       yield* tick
       scroller.scrollTop = 0
       const swiping = swipeTouch(scroller, [10, 10], [10, 250])
-      assert.isTrue(swiping.every((event) => event.defaultPrevented))
-      assert.strictEqual(movement(), "180px")
+      Assert.isTrue(swiping.every((event) => event.defaultPrevented))
+      Assert.strictEquals(movement(), "180px")
       touch(scroller, "touchend", 10, 250)
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:swipe")
+      Assert.contains(root.model()!.events, "RequestedClose:swipe")
     }))
 
   it.effect("opens from a swipe area, closes if released short, and stays open on a long swipe without its click dismissing", () =>
     Effect.gen(function*() {
       const root = yield* mount({ open: false, area: true, modal: false })
       const area = document.getElementById("area")!
-      assert.strictEqual(area.getAttribute("data-swipe-direction"), "up")
-      assert.include(area.getAttribute("style") ?? "", "touch-action:pan-x")
+      Assert.strictEquals(area.getAttribute("data-swipe-direction"), "up")
+      Assert.includes(area.getAttribute("style") ?? "", "touch-action:pan-x")
       pointer(area, "pointerdown", 10, 500)
       pointer(document, "pointermove", 10, 495)
       yield* tick
@@ -473,69 +474,69 @@ describe("Drawer in a document", { concurrent: false }, () => {
       time += 200
       pointer(document, "pointerup", 10, 480, 0)
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:swipe")
-      assert.isFalse(root.model()!.open)
+      Assert.contains(root.model()!.events, "RequestedClose:swipe")
+      Assert.isFalse(root.model()!.open)
 
       pointer(area, "pointerdown", 10, 500)
       pointer(document, "pointermove", 10, 495)
       yield* tick
-      assert.isTrue(area.hasAttribute("data-swiping"))
-      assert.deepStrictEqual(root.model()!.events.slice(0, 1), [
+      Assert.isTrue(area.hasAttribute("data-swiping"))
+      Assert.equals(root.model()!.events.slice(0, 1), [
         "RequestedOpen:swipe"
       ])
       sized(popup(), 300, 200)
       pointer(document, "pointermove", 10, 400)
-      assert.strictEqual(movement(), "100px")
-      assert.strictEqual(popup().style.getPropertyValue("transition"), "none")
+      Assert.strictEquals(movement(), "100px")
+      Assert.strictEquals(popup().style.getPropertyValue("transition"), "none")
       pointer(document, "pointerup", 10, 380, 0)
       area.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
       yield* tick
-      assert.isTrue(root.model()!.open)
-      assert.notInclude(root.model()!.events, "RequestedClose:outside-press")
-      assert.strictEqual(movement(), "0px")
-      assert.strictEqual(popup().style.getPropertyValue("transition"), "")
+      Assert.isTrue(root.model()!.open)
+      Assert.notContains(root.model()!.events, "RequestedClose:outside-press")
+      Assert.strictEquals(movement(), "0px")
+      Assert.strictEquals(popup().style.getPropertyValue("transition"), "")
       pointer(area, "pointerdown", 10, 500)
       pointer(area, "pointerup", 10, 500, 0)
       area.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
       yield* tick
-      assert.include(root.model()!.events, "RequestedClose:outside-press")
-      assert.isFalse(root.model()!.open)
+      Assert.contains(root.model()!.events, "RequestedClose:outside-press")
+      Assert.isFalse(root.model()!.open)
     }))
 
   it.effect("scales the indent while a swipe runs and puts it back to 0", () =>
     Effect.gen(function*() {
       yield* mount({ provider: true })
       const indent = document.getElementById("indent")!
-      assert.strictEqual(indent.getAttribute("data-active"), "")
-      assert.strictEqual(
+      Assert.strictEquals(indent.getAttribute("data-active"), "")
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-swipe-progress"),
         "0"
       )
       sized(popup(), 300, 200)
       drag(document.getElementById("handle")!, [10, 10], [10, 60])
-      assert.strictEqual(
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-swipe-progress"),
         "0.25"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-height"),
         "200px"
       )
       const backdrop = document.querySelector<HTMLElement>(
         "[data-drawer-backdrop]"
       )!
-      assert.strictEqual(
+      Assert.strictEquals(
         backdrop.style.getPropertyValue("--drawer-swipe-progress"),
         "0.25"
       )
       pointer(document, "pointerup", 10, 60, 0)
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-swipe-progress"),
         "0"
       )
-      assert.strictEqual(indent.style.getPropertyValue("--drawer-height"), "")
-      assert.strictEqual(
+      Assert.strictEquals(indent.style.getPropertyValue("--drawer-height"), "")
+      Assert.strictEquals(
         backdrop.style.getPropertyValue("--drawer-swipe-progress"),
         "0"
       )
@@ -553,11 +554,11 @@ describe("Drawer in a document", { concurrent: false }, () => {
       drag(document.getElementById("handle")!, [10, 10], [10, 12])
       pointer(document, "pointerup", 10, 12, 0)
       yield* tick
-      assert.strictEqual(
+      Assert.strictEquals(
         backdrop.style.getPropertyValue("--drawer-swipe-progress"),
         "1"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-swipe-progress"),
         "1"
       )
@@ -565,8 +566,8 @@ describe("Drawer in a document", { concurrent: false }, () => {
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       )
       yield* tick
-      assert.isFalse(root.model()!.open)
-      assert.strictEqual(
+      Assert.isFalse(root.model()!.open)
+      Assert.strictEquals(
         indent.style.getPropertyValue("--drawer-swipe-progress"),
         "0"
       )
@@ -585,7 +586,7 @@ describe("Drawer in a document", { concurrent: false }, () => {
         }
       })
       yield* mount({ provider: true }, app)
-      assert.deepStrictEqual(registered.sort(), [
+      Assert.equals(registered.sort(), [
         "--drawer-swipe-movement-x",
         "--drawer-swipe-movement-y",
         "--drawer-swipe-progress"
@@ -598,13 +599,13 @@ describe("Drawer in a document", { concurrent: false }, () => {
       yield* mount({ keyboard: true })
       const viewport = document.getElementById("viewport")!
       const inset = () => viewport.style.getPropertyValue("--drawer-keyboard-inset")
-      assert.strictEqual(inset(), "")
+      Assert.strictEquals(inset(), "")
       document.getElementById("field")!.focus()
       visual.move({ height: 500 })
       yield* tick
-      assert.strictEqual(inset(), "300px")
+      Assert.strictEquals(inset(), "300px")
       document.getElementById("button")!.focus()
       yield* tick
-      assert.strictEqual(inset(), "")
+      Assert.strictEquals(inset(), "")
     }))
 })

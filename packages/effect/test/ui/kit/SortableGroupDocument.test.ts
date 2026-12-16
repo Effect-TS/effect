@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { SortableGroup } from "effect/ui/kit"
@@ -104,10 +105,10 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       pointer(handleA, "pointerdown", 150, 220)
       pointer(handleA, "pointermove", 270, 260)
       yield* tick
-      assert.isTrue(byId("doing").hasAttribute("data-drop-target"))
+      Assert.isTrue(byId("doing").hasAttribute("data-drop-target"))
       pointer(handleA, "pointerup", 270, 260)
       yield* tick
-      assert.isFalse(byId("doing").hasAttribute("data-drop-target"))
+      Assert.isFalse(byId("doing").hasAttribute("data-drop-target"))
 
       // Between the midpoints of "c" (220) and "d" (260).
       lay()
@@ -115,10 +116,10 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       pointer(handleB, "pointerdown", 150, 220)
       pointer(handleB, "pointermove", 390, 240)
       yield* tick
-      assert.strictEqual(byId("d").getAttribute("data-drop-position"), "before")
+      Assert.strictEquals(byId("d").getAttribute("data-drop-position"), "before")
       pointer(handleB, "pointerup", 390, 240)
       yield* tick
-      assert.deepStrictEqual(root.model()?.moves, [
+      Assert.equals(root.model()?.moves, [
         { id: "a", from: { list: "todo", index: 0 }, to: { list: "doing", index: 0 } },
         { id: "b", from: { list: "todo", index: 0 }, to: { list: "done", index: 1 } }
       ])
@@ -135,7 +136,7 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       pointer(byId("handle-a"), "pointermove", 390, 240)
       pointer(byId("handle-a"), "pointerup", 390, 240)
       yield* tick
-      assert.deepStrictEqual(root.model()?.moves.at(-1), sent)
+      Assert.equals(root.model()?.moves.at(-1), sent)
     }).pipe(Effect.scoped))
 
   it.effect("keys move a row across lists with announcements and keep its handle focused; a tap on an empty list drops there", () =>
@@ -149,32 +150,32 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       handleA.focus()
       activate(handleA)
       yield* tick
-      assert.strictEqual(status(), "a PickedUp todo 1 of 2")
+      Assert.strictEquals(status(), "a PickedUp todo 1 of 2")
 
       // The cross axis moves between lists, keeping the index where it can.
       key(handleA, "ArrowRight")
       yield* tick
-      assert.strictEqual(status(), "a Moved doing 1 of 1")
-      assert.isTrue(byId("doing").hasAttribute("data-drop-target"))
+      Assert.strictEquals(status(), "a Moved doing 1 of 1")
+      Assert.isTrue(byId("doing").hasAttribute("data-drop-target"))
       key(handleA, "ArrowRight")
       key(handleA, "ArrowDown")
       yield* tick
-      assert.strictEqual(status(), "a Moved done 2 of 3")
-      assert.strictEqual(byId("d").getAttribute("data-drop-position"), "before")
+      Assert.strictEquals(status(), "a Moved done 2 of 3")
+      Assert.strictEquals(byId("d").getAttribute("data-drop-position"), "before")
 
       activate(handleA)
       yield* tick
-      assert.deepStrictEqual(cards(root.model()), { todo: ["b"], doing: [], done: ["c", "a", "d"] })
-      assert.strictEqual(status(), "a Dropped done 2 of 3")
-      assert.strictEqual(document.activeElement, byId("handle-a"))
-      assert.strictEqual(document.activeElement?.closest("ul")?.id, "done")
+      Assert.equals(cards(root.model()), { todo: ["b"], doing: [], done: ["c", "a", "d"] })
+      Assert.strictEquals(status(), "a Dropped done 2 of 3")
+      Assert.strictEquals(document.activeElement, byId("handle-a"))
+      Assert.strictEquals(document.activeElement?.closest("ul")?.id, "done")
 
       // An iOS tap blurs the focused handle before the click lands.
       const handleB = byId("handle-b")
       press(handleB, "touch")
       activate(handleB, "touch")
       yield* tick
-      assert.strictEqual(status(), "b PickedUp todo 1 of 1")
+      Assert.strictEquals(status(), "b PickedUp todo 1 of 1")
       const doing = byId("doing")
       press(doing, "touch")
       doing.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
@@ -183,7 +184,7 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       )
       activate(doing, "touch")
       yield* tick
-      assert.deepStrictEqual(root.model()?.moves.at(-1), {
+      Assert.equals(root.model()?.moves.at(-1), {
         id: "b",
         from: { list: "todo", index: 0 },
         to: { list: "doing", index: 0 }
@@ -219,9 +220,9 @@ describe("SortableGroup in a document", { concurrent: false }, () => {
       pointer(handleA, "pointerdown", 100, 10)
       pointer(handleA, "pointermove", 100, 39)
       frames.shift()!(0)
-      assert.strictEqual(scrolledTo, 19)
+      Assert.strictEquals(scrolledTo, 19)
       // The row keeps up with the content that scrolled under it.
-      assert.strictEqual(byId("a", shadow as unknown as Document).style.getPropertyValue("--sortable-drag-y"), "48px")
+      Assert.strictEquals(byId("a", shadow as unknown as Document).style.getPropertyValue("--sortable-drag-y"), "48px")
       pointer(handleA, "pointerup", 100, 39)
     }).pipe(Effect.scoped))
 })

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { type Component, type Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Collapsible, type CollapsibleProps } from "effect/ui/kit"
@@ -46,12 +47,12 @@ describe("Collapsible", () => {
   it.effect("toggles on press, links aria-controls, ignores disabled, and honors keepMounted and hiddenUntilFound", () =>
     Effect.gen(function*() {
       const scene = yield* Scene.make(Collapsible, { open: false }, standIn)
-      assert.isUndefined(scene.query(panel))
+      Assert.isUndefined(scene.query(panel))
       assert.deepInclude(scene.get(trigger).attrs, {
         type: "button",
         "aria-expanded": "false"
       })
-      assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
       assert.deepInclude(scene.get(root).attrs, { "data-closed": "" })
 
       scene.click(trigger).emitted({
@@ -59,12 +60,12 @@ describe("Collapsible", () => {
         open: true,
         reason: "trigger-press"
       })
-      assert.isUndefined(scene.query(panel))
+      Assert.isUndefined(scene.query(panel))
 
       scene.props({ open: true })
       scene.expectMount(tracked(scene))
       const id = scene.get(panel).attrs?.id
-      assert.isString(id)
+      Assert.isString(id)
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
         "aria-controls": id,
@@ -92,9 +93,9 @@ describe("Collapsible", () => {
         "data-closed": "",
         "data-disabled": ""
       })
-      assert.isUndefined(disabled.get(panel).attrs?.["data-starting-style"])
+      Assert.isUndefined(disabled.get(panel).attrs?.["data-starting-style"])
       disabled.click(trigger)
-      assert.deepStrictEqual(disabled.current.emitted, [])
+      Assert.equals(disabled.current.emitted, [])
 
       const css = yield* Scene.make(
         Collapsible,
@@ -103,9 +104,9 @@ describe("Collapsible", () => {
       )
       css.expectMount(tracked(css))
       assert.deepInclude(css.get(panel).attrs, { "data-closed": "" })
-      assert.isUndefined(css.get(panel).attrs?.hidden)
-      assert.isUndefined(css.get(panel).attrs?.inert)
-      assert.isUndefined(css.get(panel).attrs?.["data-starting-style"])
+      Assert.isUndefined(css.get(panel).attrs?.hidden)
+      Assert.isUndefined(css.get(panel).attrs?.inert)
+      Assert.isUndefined(css.get(panel).attrs?.["data-starting-style"])
 
       const untilFound = yield* Scene.make(
         Collapsible,
@@ -117,13 +118,13 @@ describe("Collapsible", () => {
         hidden: "until-found",
         "data-starting-style": ""
       })
-      assert.isUndefined(untilFound.get(panel).attrs?.inert)
+      Assert.isUndefined(untilFound.get(panel).attrs?.inert)
       untilFound.props({
         open: false,
         keepMounted: "css",
         hiddenUntilFound: true
       })
-      assert.strictEqual(untilFound.get(panel).attrs?.hidden, "until-found")
+      Assert.strictEquals(untilFound.get(panel).attrs?.hidden, "until-found")
 
       const closing = yield* Scene.make(
         Collapsible,
@@ -131,12 +132,12 @@ describe("Collapsible", () => {
         standIn
       )
       closing.expectMount(tracked(closing))
-      assert.isUndefined(closing.get(panel).attrs?.inert)
+      Assert.isUndefined(closing.get(panel).attrs?.inert)
       closing.props({ open: false, holdExit: true })
-      assert.strictEqual(closing.get(panel).attrs?.inert, "")
-      assert.isUndefined(closing.get(panel).attrs?.hidden)
+      Assert.strictEquals(closing.get(panel).attrs?.inert, "")
+      Assert.isUndefined(closing.get(panel).attrs?.hidden)
       closing.props({ open: true, holdExit: true })
-      assert.isUndefined(closing.get(panel).attrs?.inert)
+      Assert.isUndefined(closing.get(panel).attrs?.inert)
     }))
 
   it("repoints a trigger built before the panel to the consumer's panel id, with or without root, on the button itself", () => {
@@ -181,17 +182,17 @@ describe("Collapsible", () => {
       )
       const wrapper = (node.children[0] as View.Element<never>)
         .children[0] as View.Element<never>
-      assert.strictEqual(wrapper.attrs.class, "wrapper")
-      assert.isUndefined(wrapper.attrs["aria-controls"])
-      assert.strictEqual(
+      Assert.strictEquals(wrapper.attrs.class, "wrapper")
+      Assert.isUndefined(wrapper.attrs["aria-controls"])
+      Assert.strictEquals(
         (wrapper.children[0] as View.Element<never>).attrs["aria-controls"],
         `elsewhere ${id}`
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         (node.children[1] as View.Element<never>).attrs["aria-controls"],
         generated
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         (node.children[2] as View.Element<never>).attrs.id,
         id
       )
@@ -200,13 +201,13 @@ describe("Collapsible", () => {
 
   it("root and panel accept any element while trigger requires button", () => {
     const collapsible = parts({ open: true })
-    assert.strictEqual(
+    Assert.strictEquals(
       View.build(collapsible.root(h.section), []).tag,
       "section"
     )
-    assert.strictEqual(View.build(collapsible.panel(h.span)!, []).tag, "span")
-    assert.throws(
-      () => collapsible.trigger(h.div as any),
+    Assert.strictEquals(View.build(collapsible.panel(h.span)!, []).tag, "span")
+    Assert.match(
+      Assert.throws(() => collapsible.trigger(h.div as any), Error).message,
       /a part for <button> was given <div>/
     )
   })
@@ -231,13 +232,13 @@ describe("Collapsible", () => {
         class: "mine",
         "aria-label": "Shipping"
       })
-      assert.strictEqual(rootNode.attrs["data-open"], isOpen ? "" : undefined)
-      assert.strictEqual(rootNode.attrs["data-closed"], isOpen ? undefined : "")
-      assert.strictEqual(
+      Assert.strictEquals(rootNode.attrs["data-open"], isOpen ? "" : undefined)
+      Assert.strictEquals(rootNode.attrs["data-closed"], isOpen ? undefined : "")
+      Assert.strictEquals(
         rootNode.attrs["data-disabled"],
         isOpen ? undefined : ""
       )
-      assert.isUndefined(rootNode.attrs["data-ending-style"])
+      Assert.isUndefined(rootNode.attrs["data-ending-style"])
 
       const triggerNode = View.build(
         collapsible.trigger(
@@ -261,28 +262,28 @@ describe("Collapsible", () => {
         "aria-label": "Shipping",
         type: "button"
       })
-      assert.strictEqual(triggerNode.attrs["aria-expanded"], String(isOpen))
-      assert.strictEqual(
+      Assert.strictEquals(triggerNode.attrs["aria-expanded"], String(isOpen))
+      Assert.strictEquals(
         triggerNode.attrs["data-panel-open"],
         isOpen ? "" : undefined
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         triggerNode.attrs["data-disabled"],
         isOpen ? undefined : ""
       )
-      assert.strictEqual(triggerNode.attrs.disabled, isOpen ? undefined : "")
-      assert.isUndefined(triggerNode.attrs["aria-disabled"])
-      assert.isUndefined(triggerNode.attrs["data-ending-style"])
-      assert.strictEqual(
+      Assert.strictEquals(triggerNode.attrs.disabled, isOpen ? undefined : "")
+      Assert.isUndefined(triggerNode.attrs["aria-disabled"])
+      Assert.isUndefined(triggerNode.attrs["data-ending-style"])
+      Assert.strictEquals(
         triggerNode.attrs["data-starting-style"],
         isOpen ? "" : undefined
       )
       if (isOpen) {
         const controls = triggerNode.attrs["aria-controls"]?.split(" ") ?? []
-        assert.include(controls, "elsewhere")
-        assert.strictEqual(controls.length, 2)
+        Assert.contains(controls, "elsewhere")
+        Assert.strictEquals(controls.length, 2)
       } else {
-        assert.strictEqual(triggerNode.attrs["aria-controls"], "elsewhere")
+        Assert.strictEquals(triggerNode.attrs["aria-controls"], "elsewhere")
       }
 
       const panelNode = View.build(
@@ -302,24 +303,24 @@ describe("Collapsible", () => {
         "aria-label": "Shipping",
         id: "shipping"
       })
-      assert.strictEqual(panelNode.attrs.hidden, isOpen ? undefined : "")
-      assert.isUndefined(panelNode.attrs.inert)
-      assert.strictEqual(panelNode.attrs["data-open"], isOpen ? "" : undefined)
-      assert.strictEqual(
+      Assert.strictEquals(panelNode.attrs.hidden, isOpen ? undefined : "")
+      Assert.isUndefined(panelNode.attrs.inert)
+      Assert.strictEquals(panelNode.attrs["data-open"], isOpen ? "" : undefined)
+      Assert.strictEquals(
         panelNode.attrs["data-closed"],
         isOpen ? undefined : ""
       )
-      assert.isUndefined(panelNode.attrs["data-ending-style"])
-      assert.match(
+      Assert.isUndefined(panelNode.attrs["data-ending-style"])
+      Assert.match(
         panelNode.attrs.style ?? "",
         /^color:red;--collapsible-panel-height:1px;--collapsible-panel-height:auto;/
       )
       if (isOpen) {
-        assert.strictEqual(
+        Assert.strictEquals(
           View.build(collapsible.trigger(h.button), []).attrs["aria-controls"],
           "shipping"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           View.build(
             collapsible.trigger(
               h.button.attr("aria-controls", "more\u00a0shipping")
@@ -329,7 +330,7 @@ describe("Collapsible", () => {
             .attrs["aria-controls"],
           "more\u00a0shipping shipping"
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           View.build(
             collapsible.trigger(h.button.attr("aria-controls", "\u00a0")),
             []

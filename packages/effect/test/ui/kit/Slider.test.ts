@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount } from "effect/ui"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -75,7 +76,7 @@ const both = (
 // Nothing emitted since the last acknowledged event.
 const quiet = (
   scene: { readonly current: { readonly emitted: ReadonlyArray<unknown> } }
-) => assert.deepStrictEqual(scene.current.emitted, [])
+) => Assert.equals(scene.current.emitted, [])
 
 describe("Slider", () => {
   it.effect("a thumb's input is a range input at the value, and the thumb and indicator get their positions", () =>
@@ -89,9 +90,9 @@ describe("Slider", () => {
         "aria-orientation": "horizontal",
         "aria-valuenow": "40"
       })
-      assert.strictEqual(scene.get(input()).props?.value, "40")
-      assert.isUndefined(scene.get(input()).attrs?.["aria-valuetext"])
-      assert.match(
+      Assert.strictEquals(scene.get(input()).props?.value, "40")
+      Assert.isUndefined(scene.get(input()).attrs?.["aria-valuetext"])
+      Assert.match(
         scene.get(input()).attrs?.style ?? "",
         /^position:absolute;width:100%;height:100%;.*clip:rect\(0,0,0,0\)/
       )
@@ -99,7 +100,7 @@ describe("Slider", () => {
         style: "--slider-thumb-position:20%",
         "data-orientation": "horizontal"
       })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(indicator).attrs?.style,
         "--slider-indicator-start:0%;--slider-indicator-size:20%"
       )
@@ -111,17 +112,17 @@ describe("Slider", () => {
         "aria-live": "off"
       })
       // The input is inside the thumb.
-      assert.strictEqual(scene.get(thumb()).children?.[0], scene.get(input()))
+      Assert.strictEquals(scene.get(thumb()).children?.[0], scene.get(input()))
       scene.props({ value: 40, orientation: "vertical" })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(input()).attrs?.["aria-orientation"],
         "vertical"
       )
-      assert.match(
+      Assert.match(
         scene.get(input()).attrs?.style ?? "",
         /writing-mode:vertical-lr$/
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(control).attrs?.["data-orientation"],
         "vertical"
       )
@@ -162,11 +163,11 @@ describe("Slider", () => {
         tracked(scene),
         { _tag: "FoundDirection", rtl: true } as never
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumb()).attrs?.style,
         "--slider-thumb-position:60%"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(indicator).attrs?.style,
         "--slider-indicator-start:60%;--slider-indicator-size:40%"
       )
@@ -208,9 +209,9 @@ describe("Slider", () => {
         _tag: "Moved",
         value: 0.7
       })
-      scene.parts((slider) => assert.isTrue(slider.dragging))
-      assert.strictEqual(scene.get(thumb()).attrs?.["data-dragging"], "")
-      assert.strictEqual(scene.get(control).attrs?.["data-dragging"], "")
+      scene.parts((slider) => Assert.isTrue(slider.dragging))
+      Assert.strictEquals(scene.get(thumb()).attrs?.["data-dragging"], "")
+      Assert.strictEquals(scene.get(control).attrs?.["data-dragging"], "")
       scene.props({ value: 0.7, max: 1, step: 0.1 })
       scene.mounted(tracked(scene), moved(1.4)).emitted({
         _tag: "Moved",
@@ -220,14 +221,14 @@ describe("Slider", () => {
         _tag: "Committed",
         value: 1
       })
-      scene.parts((slider) => assert.isFalse(slider.dragging))
-      assert.isUndefined(scene.get(thumb()).attrs?.["data-dragging"])
+      scene.parts((slider) => Assert.isFalse(slider.dragging))
+      Assert.isUndefined(scene.get(thumb()).attrs?.["data-dragging"])
     }))
 
   it.effect("a disabled slider reports nothing and disables its inputs", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: 40, disabled: true })
-      assert.strictEqual(scene.get(input()).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(input()).attrs?.disabled, "")
       for (
         const locator of [
           thumb(),
@@ -237,7 +238,7 @@ describe("Slider", () => {
           Locator.attr("class", "slider")
         ]
       ) {
-        assert.strictEqual(scene.get(locator).attrs?.["data-disabled"], "")
+        Assert.strictEquals(scene.get(locator).attrs?.["data-disabled"], "")
       }
       scene.keydown(input(), "ArrowRight")
       quiet(scene)
@@ -245,7 +246,7 @@ describe("Slider", () => {
       quiet(scene)
       scene.mounted(tracked(scene), pressed(0, 0.8))
       quiet(scene)
-      scene.parts((slider) => assert.isFalse(slider.dragging))
+      scene.parts((slider) => Assert.isFalse(slider.dragging))
     }))
 
   it.effect("a key lands on the step grid the native input shows, which also measures the gap between thumbs", () =>
@@ -273,8 +274,8 @@ describe("Slider", () => {
       // A value off the grid shows at the step the native input shows, which
       // also bounds its neighbour.
       scene.props({ value: [0, 5], max: 12, step: 3 })
-      scene.parts((slider) => assert.deepStrictEqual(slider.values, [0, 6]))
-      assert.strictEqual(scene.get(input(1)).attrs?.["aria-valuenow"], "6")
+      scene.parts((slider) => Assert.equals(slider.values, [0, 6]))
+      Assert.strictEquals(scene.get(input(1)).attrs?.["aria-valuenow"], "6")
       scene.keydown(input(0), "End").emitted(...both([6, 6]))
       // Decimal steps keep exactly the gap.
       scene.props({ value: [0.1, 0.3], step: 0.1, minStepsBetweenValues: 1 })
@@ -289,11 +290,11 @@ describe("Slider", () => {
         minStepsBetweenValues: 5
       })
       // The values are sorted.
-      scene.parts((slider) => assert.deepStrictEqual(slider.values, [20, 70]))
-      assert.isUndefined(scene.get(input(0)).attrs?.["aria-valuetext"])
-      assert.isUndefined(scene.get(input(1)).attrs?.["aria-valuetext"])
-      assert.strictEqual(scene.get(input(1)).props?.value, "70")
-      assert.strictEqual(
+      scene.parts((slider) => Assert.equals(slider.values, [20, 70]))
+      Assert.isUndefined(scene.get(input(0)).attrs?.["aria-valuetext"])
+      Assert.isUndefined(scene.get(input(1)).attrs?.["aria-valuetext"])
+      Assert.strictEquals(scene.get(input(1)).props?.value, "70")
+      Assert.strictEquals(
         scene.get(indicator).attrs?.style,
         "--slider-indicator-start:20%;--slider-indicator-size:50%"
       )
@@ -315,14 +316,14 @@ describe("Slider", () => {
       // A gap of part of a step rounds up to a whole one.
       scene.props({ value: [0, 10], step: 2, minStepsBetweenValues: 1.5 })
       scene.keydown(input(0), "PageUp").emitted(...both([6, 10]))
-      scene.focus(input(0)).parts((slider) => assert.strictEqual(slider.activeThumbIndex, 0))
-      scene.blur(input(0)).parts((slider) => assert.strictEqual(slider.activeThumbIndex, -1))
+      scene.focus(input(0)).parts((slider) => Assert.strictEquals(slider.activeThumbIndex, 0))
+      scene.blur(input(0)).parts((slider) => Assert.strictEquals(slider.activeThumbIndex, -1))
       scene.props({ value: [1, 2], max: 3 })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(thumb(0)).attrs?.style,
         "--slider-thumb-position:33.333%"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(indicator).attrs?.style,
         "--slider-indicator-start:33.333%;--slider-indicator-size:33.333%"
       )
@@ -427,7 +428,7 @@ describe("Slider", () => {
       []
     )
     const inner = built.children?.[0] as View.Element<unknown>
-    assert.strictEqual(inner.tag, "input")
+    Assert.strictEquals(inner.tag, "input")
     const attrs = inner.attrs ?? {}
     assert.deepInclude(attrs, {
       class: "range",
@@ -441,15 +442,15 @@ describe("Slider", () => {
       "aria-orientation": "horizontal",
       "aria-valuenow": "40"
     })
-    assert.strictEqual(inner.props.value, "40")
-    assert.isUndefined(attrs["aria-disabled"])
-    assert.isUndefined(attrs.disabled)
-    assert.match(attrs.style ?? "", /^color:red;position:absolute/)
+    Assert.strictEquals(inner.props.value, "40")
+    Assert.isUndefined(attrs["aria-disabled"])
+    Assert.isUndefined(attrs.disabled)
+    Assert.match(attrs.style ?? "", /^color:red;position:absolute/)
     const expectAttrs = (
       part: View.ElementBuilder<never, never, any, any>,
       attrs: Record<string, string>
     ) =>
-      assert.deepStrictEqual(View.build(part, []).attrs, {
+      Assert.equals(View.build(part, []).attrs, {
         "data-orientation": "horizontal",
         ...attrs
       })
@@ -484,7 +485,7 @@ describe("Slider", () => {
         style: "color:blue;--slider-indicator-start:0%;--slider-indicator-size:40%"
       }
     )
-    assert.deepStrictEqual(built.attrs, {
+    Assert.equals(built.attrs, {
       class: "thumb",
       "data-orientation": "horizontal",
       "data-index": "0",
@@ -495,26 +496,17 @@ describe("Slider", () => {
   it("a thumb needs an index with an array value, and one that has a value", () => {
     const thumbOf = (props: SliderProps, index?: number) => () =>
       parts(props).thumb({ element: h.div, input: h.input, index })
-    assert.throws(thumbOf({ value: [10, 20] }), /needs its index/)
-    assert.throws(
-      thumbOf({ value: [10, 20] }, 2),
-      /no value for the thumb at index 2/
-    )
+    Assert.match(Assert.throws(thumbOf({ value: [10, 20] }), Error).message, /needs its index/)
+    Assert.match(Assert.throws(thumbOf({ value: [10, 20] }, 2), Error).message, /no value for the thumb at index 2/)
   })
 
   it("the input is a native input, the value an output and the control a div", () => {
     const slider = parts({ value: 10 })
-    assert.throws(
-      () => slider.thumb({ element: h.div, input: h.button as any }),
+    Assert.match(
+      Assert.throws(() => slider.thumb({ element: h.div, input: h.button as any }), Error).message,
       /a part for <input> was given <button>/
     )
-    assert.throws(
-      () => slider.value(h.div as any),
-      /a part for <output> was given <div>/
-    )
-    assert.throws(
-      () => slider.control(h.span as any),
-      /a part for <div> was given <span>/
-    )
+    Assert.match(Assert.throws(() => slider.value(h.div as any), Error).message, /a part for <output> was given <div>/)
+    Assert.match(Assert.throws(() => slider.control(h.span as any), Error).message, /a part for <div> was given <span>/)
   })
 })

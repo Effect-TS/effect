@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Fiber, Schema } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, type Component, type Mount, Route, Router, UiSchema, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -181,7 +181,7 @@ const elapse = Effect.fnUntraced(
     )
     if (millis > 0) {
       yield* TestClock.adjust(`${millis - 1} millis`)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
     }
     yield* TestClock.adjust(`${Math.min(millis, 1)} millis`)
     return scene.resolve(command, yield* Fiber.join(fiber))
@@ -268,13 +268,13 @@ describe("Menu", () => {
       yield* TestHost.settle
       Locator.fire(root.get(trigger), "mousedown", pointer("mouse"))
       yield* TestHost.settle
-      assert.strictEqual(root.get(trigger).attrs?.["aria-expanded"], "true")
+      Assert.strictEquals(root.get(trigger).attrs?.["aria-expanded"], "true")
       Locator.fire(root.get(Locator.tag("a")), "click")
       yield* TestHost.settle
       history.go(-1)
       const entry = JSON.stringify(history.current().state)
-      assert.include(entry, "/Page")
-      assert.notInclude(entry, "/Page/Menu[menu]")
+      Assert.includes(entry, "/Page")
+      Assert.notIncludes(entry, "/Page/Menu[menu]")
     }).pipe(
       Effect.provide(Router.make({ routes: PageRoute, history })),
       Effect.provide(TestHost.layer())
@@ -290,13 +290,13 @@ describe("Menu", () => {
         "aria-haspopup": "menu",
         "aria-expanded": "false"
       })
-      assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
-      assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["aria-controls"])
+      Assert.isUndefined(scene.get(trigger).attrs?.["data-popup-open"])
       assert.deepInclude(scene.get(positioner).attrs, {
         role: "presentation",
         "data-closed": ""
       })
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
       assert.deepInclude(partsOf(scene), {
         open: false,
         mounted: false,
@@ -319,8 +319,8 @@ describe("Menu", () => {
         sent("ShowedPopup")
       )
       const popupId = scene.get(popup).attrs?.id
-      assert.isString(popupId)
-      assert.isTrue(scene.get(positioner).props?.popoverOpen)
+      Assert.isString(popupId)
+      Assert.isTrue(scene.get(positioner).props?.popoverOpen)
       assert.deepInclude(scene.get(trigger).attrs, {
         "aria-expanded": "true",
         "aria-controls": popupId,
@@ -339,13 +339,13 @@ describe("Menu", () => {
         "data-open": "",
         "data-side": "bottom"
       })
-      assert.isUndefined(scene.get(popup).attrs?.["aria-orientation"])
+      Assert.isUndefined(scene.get(popup).attrs?.["aria-orientation"])
       assert.deepInclude(scene.get(item("copy")).attrs, {
         role: "menuitem",
         tabindex: "-1"
       })
-      assert.isUndefined(scene.get(item("copy")).attrs?.["aria-disabled"])
-      assert.isUndefined(scene.get(item("copy")).attrs?.["data-highlighted"])
+      Assert.isUndefined(scene.get(item("copy")).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(item("copy")).attrs?.["data-highlighted"])
       assert.deepInclude(scene.get(item("undo")).attrs, {
         role: "menuitem",
         "aria-disabled": "true",
@@ -356,7 +356,7 @@ describe("Menu", () => {
         "aria-checked": "true",
         "data-checked": ""
       })
-      assert.isUndefined(scene.get(item("wrap")).attrs?.["data-unchecked"])
+      Assert.isUndefined(scene.get(item("wrap")).attrs?.["data-unchecked"])
       assert.deepInclude(scene.get(Locator.attr("class", "tick")).attrs, {
         "aria-hidden": "true",
         "data-checked": ""
@@ -371,7 +371,7 @@ describe("Menu", () => {
         "aria-checked": "false",
         "data-unchecked": ""
       })
-      assert.isUndefined(scene.get(item("large")).attrs?.["data-checked"])
+      Assert.isUndefined(scene.get(item("large")).attrs?.["data-checked"])
       assert.deepInclude(scene.get(Locator.attr("class", "dot")).attrs, {
         "aria-hidden": "true",
         "data-checked": ""
@@ -408,14 +408,14 @@ describe("Menu", () => {
   it.effect("reports its transitions, placement and viewport moves, and settles after the exit animation", () =>
     Effect.gen(function*() {
       const scene = yield* open()
-      assert.strictEqual(partsOf(scene).transitionStatus, "starting")
+      Assert.strictEquals(partsOf(scene).transitionStatus, "starting")
       assert.deepInclude(scene.get(popup).attrs, {
         "data-open": "",
         "data-starting-style": ""
       })
       scene.mounted(tracked(scene), sent("RenderedFirstFrame"))
-      assert.isNull(partsOf(scene).transitionStatus)
-      assert.isUndefined(scene.get(popup).attrs?.["data-starting-style"])
+      Assert.isNull(partsOf(scene).transitionStatus)
+      Assert.isUndefined(scene.get(popup).attrs?.["data-starting-style"])
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: true }))
         .emitted({ _tag: "Settled", open: true })
       scene.mounted(
@@ -443,14 +443,14 @@ describe("Menu", () => {
         activationDirection: "right down"
       })
       scene.mounted(tracked(scene), sent("SettledViewport"))
-      assert.isFalse(partsOf(scene).transitioning)
+      Assert.isFalse(partsOf(scene).transitioning)
       scene.props({ open: false, items })
-      assert.strictEqual(partsOf(scene).transitionStatus, "ending")
+      Assert.strictEquals(partsOf(scene).transitionStatus, "ending")
       assert.deepInclude(scene.get(positioner).attrs, {
         "data-ending-style": "",
         "data-closed": ""
       })
-      assert.isTrue(scene.get(positioner).props?.popoverOpen)
+      Assert.isTrue(scene.get(positioner).props?.popoverOpen)
       assert.deepInclude(partsOf(scene), {
         open: false,
         mounted: true,
@@ -458,8 +458,8 @@ describe("Menu", () => {
       })
       scene.mounted(tracked(scene), sent("FinishedTransition", { open: false }))
         .emitted({ _tag: "Settled", open: false })
-      assert.isFalse(scene.get(positioner).props?.popoverOpen)
-      assert.isFalse(partsOf(scene).mounted)
+      Assert.isFalse(scene.get(positioner).props?.popoverOpen)
+      Assert.isFalse(partsOf(scene).mounted)
     }))
 
   it.effect("keyboard on the closed trigger opens it on the first or last enabled item, and marks click-open and Escape instant", () =>
@@ -525,7 +525,7 @@ describe("Menu", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      assert.strictEqual(partsOf(scene).highlighted, "docs")
+      Assert.strictEquals(partsOf(scene).highlighted, "docs")
     }))
 
   it.effect("arrow keys, Home and End move the highlight, wrap unless loopFocus is false, and follow orientation and a DirectionProvider", () =>
@@ -537,7 +537,7 @@ describe("Menu", () => {
         if (before !== expected) {
           scene.emitted(highlighted(expected, "keyboard"))
         }
-        assert.strictEqual(partsOf(scene).highlighted, expected)
+        Assert.strictEquals(partsOf(scene).highlighted, expected)
       }
       step("ArrowDown", "undo")
       step("ArrowUp", "delete")
@@ -581,7 +581,7 @@ describe("Menu", () => {
         highlighted(null, "pointer")
       )
       scene.props({ open: true, items, highlightItemOnHover: false })
-      assert.throws(() => scene.fire(item("paste"), "pointerenter"), /nothing handles/i)
+      Assert.match(Assert.throws(() => scene.fire(item("paste"), "pointerenter"), Error).message, /nothing handles/i)
       scene.fire(item("paste"), "click", pointer("mouse")).emitted(
         picked("paste"),
         dismissed("item-press")
@@ -656,7 +656,7 @@ describe("Menu", () => {
         if (before !== expected) {
           scene.emitted(highlighted(expected, "keyboard"))
         }
-        assert.strictEqual(partsOf(scene).highlighted, expected)
+        Assert.strictEquals(partsOf(scene).highlighted, expected)
       }
       type("c", "copy")
       type("c", "cut")
@@ -681,7 +681,7 @@ describe("Menu", () => {
         delay: 200
       }, standIn)
       scene.fire(trigger, "pointerenter")
-      assert.deepStrictEqual(
+      Assert.equals(
         scene.current.pending.map(({ command }) => command.args),
         [{ delay: 200 }]
       )
@@ -699,7 +699,7 @@ describe("Menu", () => {
         highlighted: null
       })
       scene.fire(trigger, "mousedown", pointer("mouse"))
-      assert.isTrue(partsOf(scene).open)
+      Assert.isTrue(partsOf(scene).open)
       scene.fire(trigger, "mousedown", pointer("mouse")).emitted(
         dismissed("trigger-press")
       )
@@ -724,7 +724,7 @@ describe("Menu", () => {
       const scene = yield* open({ query: "", autoHighlight: true })
       const listId = scene.get(Locator.attr("class", "list")).attrs?.id
       assert.deepInclude(scene.get(popup).attrs, { role: "presentation" })
-      assert.strictEqual(scene.get(trigger).attrs?.["aria-controls"], listId)
+      Assert.strictEquals(scene.get(trigger).attrs?.["aria-controls"], listId)
       const helper = View.makeHelper<never, {}, Html.Elements>({}, Html)
       const detached = (open: boolean) =>
         View.build(
@@ -738,8 +738,8 @@ describe("Menu", () => {
           }),
           []
         ).attrs["aria-controls"]
-      assert.strictEqual(detached(true), "inspector " + listId)
-      assert.strictEqual(detached(false), "inspector")
+      Assert.strictEquals(detached(true), "inspector " + listId)
+      Assert.strictEquals(detached(false), "inspector")
       assert.deepInclude(scene.get(Locator.attr("class", "list")).attrs, {
         role: "menu",
         "aria-labelledby": "edit"
@@ -750,37 +750,37 @@ describe("Menu", () => {
         "aria-controls": listId,
         value: ""
       })
-      assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
-      assert.isUndefined(scene.query(clear))
-      assert.isUndefined(scene.query(empty))
+      Assert.isUndefined(scene.get(input).attrs?.["aria-activedescendant"])
+      Assert.isUndefined(scene.query(clear))
+      Assert.isUndefined(scene.query(empty))
       scene.fire(input, "input", { value: "co", checked: false }).emitted(
         highlighted("copy", "none"),
         { _tag: "RequestedQuery", query: "co", reason: "input-change" }
       )
       scene.props({ open: true, items, query: "co", autoHighlight: true })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(input).attrs?.["aria-activedescendant"],
         scene.get(item("copy")).attrs?.id
       )
-      assert.isUndefined(scene.get(item("copy")).attrs?.hidden)
+      Assert.isUndefined(scene.get(item("copy")).attrs?.hidden)
       assert.deepInclude(scene.get(item("cut")).attrs, { hidden: "" })
-      assert.isUndefined(scene.query(empty))
-      assert.isFalse(partsOf(scene).nothingMatches)
+      Assert.isUndefined(scene.query(empty))
+      Assert.isFalse(partsOf(scene).nothingMatches)
       scene.click(clear).emitted(highlighted(null, "none"), {
         _tag: "RequestedQuery",
         query: "",
         reason: "clear-press"
       })
       scene.props({ open: true, items, query: "zzz", autoHighlight: true })
-      assert.isTrue(partsOf(scene).nothingMatches)
+      Assert.isTrue(partsOf(scene).nothingMatches)
       assert.deepInclude(scene.get(empty).attrs, { role: "status" })
       assert.deepInclude(scene.get(Locator.attr("class", "group")).attrs, {
         hidden: ""
       })
 
       const accents = menuFilter({ locale: "en", sensitivity: "accent" })
-      assert.isTrue(menuFilter({ locale: "en" }).contains("Crème", "creme"))
-      assert.isFalse(accents.contains("Crème", "creme"))
+      Assert.isTrue(menuFilter({ locale: "en" }).contains("Crème", "creme"))
+      Assert.isFalse(accents.contains("Crème", "creme"))
     }))
 
   it.effect("a MenuTrigger opens the menu from the keyboard with ArrowDown or ArrowUp, on its first enabled item", () =>
@@ -833,7 +833,7 @@ describe("Menu", () => {
             )
           )
       })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(trigger).attrs?.["aria-controls"],
         "inspector"
       )
@@ -841,7 +841,7 @@ describe("Menu", () => {
         tracked(scene),
         sent("ShowedPopup")
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(trigger).attrs?.["aria-controls"],
         "inspector " + scene.get(popup).attrs?.id
       )
@@ -859,8 +859,8 @@ describe("Menu", () => {
         elements: Html,
         view: (menu, h) => menu.trigger(new Off(h.button.class("trigger"))).children("Edit")
       })
-      assert.strictEqual(scene.get(trigger).attrs?.disabled, "")
-      assert.strictEqual(scene.get(trigger).attrs?.["data-disabled"], "")
+      Assert.strictEquals(scene.get(trigger).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(trigger).attrs?.["data-disabled"], "")
     }))
 
   it.effect("clears consumer aria-disabled and group hidden, and validates hidden part tags", () =>
@@ -876,10 +876,10 @@ describe("Menu", () => {
           }),
           []
         )
-      assert.strictEqual(triggerView(true).attrs.disabled, "")
-      assert.isUndefined(triggerView(true).attrs["aria-disabled"])
-      assert.isUndefined(triggerView(false).attrs.disabled)
-      assert.isUndefined(triggerView(false).attrs["aria-disabled"])
+      Assert.strictEquals(triggerView(true).attrs.disabled, "")
+      Assert.isUndefined(triggerView(true).attrs["aria-disabled"])
+      Assert.isUndefined(triggerView(false).attrs.disabled)
+      Assert.isUndefined(triggerView(false).attrs["aria-disabled"])
 
       const scene = yield* HtmlScene.make(Menu, {
         open: true,
@@ -905,20 +905,20 @@ describe("Menu", () => {
           )
       })
       for (const loc of [trigger, input, clear]) {
-        assert.strictEqual(scene.get(loc).attrs?.disabled, "")
-        assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
+        Assert.strictEquals(scene.get(loc).attrs?.disabled, "")
+        Assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
       }
-      assert.isUndefined(
+      Assert.isUndefined(
         scene.get(Locator.attr("class", "group")).attrs?.hidden
       )
 
       scene.props({ open: true, items, query: "co", disabled: false })
       for (const loc of [trigger, input, clear]) {
-        assert.isUndefined(scene.get(loc).attrs?.disabled)
-        assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
+        Assert.isUndefined(scene.get(loc).attrs?.disabled)
+        Assert.isUndefined(scene.get(loc).attrs?.["aria-disabled"])
       }
       scene.props({ open: true, items, query: "zzz", disabled: false })
-      assert.strictEqual(
+      Assert.strictEquals(
         scene.get(Locator.attr("class", "group")).attrs?.hidden,
         ""
       )
@@ -948,8 +948,8 @@ describe("Menu", () => {
             { elements: Html, view: render }
           )
         )
-        if (exit._tag !== "Failure") assert.fail("expected failure")
-        assert.include(String(exit.cause), "a part for")
+        if (exit._tag !== "Failure") Assert.fail("expected failure")
+        Assert.includes(String(exit.cause), "a part for")
       }
     }))
 })

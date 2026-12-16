@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Exit, Fiber, Layer, Queue, Schema, Stream } from "effect"
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { AsyncResult } from "effect/reactivity"
 import { Rpc, type RpcClient, RpcClientError, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc"
 import { Socket } from "effect/socket"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Command, type Query, UiRpc } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -105,8 +105,8 @@ describe("UiRpc", () => {
     return Effect.gen(function*() {
       const rendered = yield* ssr(App, {})
       const wire = HtmlServer.serializeState(rendered.state)
-      assert.notInclude(wire, "todos.internal")
-      assert.notInclude(wire, "s3cret")
+      Assert.notIncludes(wire, "todos.internal")
+      Assert.notIncludes(wire, "s3cret")
       const text = [
         "up",
         "one",
@@ -118,8 +118,8 @@ describe("UiRpc", () => {
         "SocketOpenError (401)"
       ].join("")
       // The browser renders its decoded errors to the server's text, without fetching.
-      assert.deepStrictEqual(rendered.root.frames(), [text])
-      assert.deepStrictEqual(rendered.root.fetches(), [])
+      Assert.equals(rendered.root.frames(), [text])
+      Assert.equals(rendered.root.fetches(), [])
     }).pipe(
       Effect.provide(Layer.mergeAll(GetTodo.layer, Health.layer).pipe(Layer.provide(client))),
       Effect.provide(TestHost.layer())
@@ -149,11 +149,11 @@ describe("UiRpc", () => {
       Echo: (text) => Effect.succeed(text)
     })
     return Effect.gen(function*() {
-      assert.strictEqual(yield* Echo.get({ payload: "hi" }), "hi")
+      Assert.strictEquals(yield* Echo.get({ payload: "hi" }), "hi")
       const command = Rename.make({ id: 1, title: "milk" }).pipe(
         Command.match({ onSuccess: (todo) => todo.title, onFailure: (error) => error._tag })
       )
-      assert.strictEqual(yield* command.effect, "milk (en)")
+      Assert.strictEquals(yield* command.effect, "milk (en)")
     }).pipe(
       Effect.provide(
         Layer.mergeAll(Echo.layer, Rename.layer, TestQuery.layer()).pipe(
@@ -192,9 +192,9 @@ describe("UiRpc", () => {
       Span: () => Effect.die("unused")
     })
     return Effect.gen(function*() {
-      assert.strictEqual(yield* Find.get({ title: "milk" }), `{"title":"milk"}`)
-      assert.strictEqual(yield* Count.get({ from: 1, to: 3 }), "true 2")
-      assert.isFalse(Schema.is(UiRpc.schemas({ group: Rpcs, tag: "Span" }).args)({ from: 3, to: 1 }))
+      Assert.strictEquals(yield* Find.get({ title: "milk" }), `{"title":"milk"}`)
+      Assert.strictEquals(yield* Count.get({ from: 1, to: 3 }), "true 2")
+      Assert.isFalse(Schema.is(UiRpc.schemas({ group: Rpcs, tag: "Span" }).args)({ from: 3, to: 1 }))
     }).pipe(
       Effect.provide(
         Layer.mergeAll(Find.layer, Count.layer, TestQuery.layer()).pipe(
@@ -235,37 +235,37 @@ describe("UiRpc", () => {
       yield* flush
       Queue.failCauseUnsafe(opened[0], Cause.fail(drop))
       yield* advance(499)
-      assert.strictEqual(opened.length, 1)
+      Assert.strictEquals(opened.length, 1)
       yield* advance(1)
       // A connection dropping right after its first element waits longer.
       Queue.offerUnsafe(opened[1], { id: 1, title: "v2" })
       yield* flush
       Queue.failCauseUnsafe(opened[1], Cause.fail(drop))
       yield* advance(500)
-      assert.strictEqual(opened.length, 2)
+      Assert.strictEquals(opened.length, 2)
       yield* advance(250)
       // One that lasted 30 seconds starts over.
       Queue.offerUnsafe(opened[2], { id: 1, title: "v3" })
       yield* advance(30_000)
       Queue.failCauseUnsafe(opened[2], Cause.fail(drop))
       yield* advance(500)
-      assert.strictEqual(opened.length, 4)
+      Assert.strictEquals(opened.length, 4)
       // A status code failure that lost its status isn't retried.
       Queue.failCauseUnsafe(
         opened[3],
         Cause.fail(clientError(new HttpClientError.HttpClientErrorSchema({ kind: "StatusCodeError" })))
       )
       yield* advance(5000)
-      assert.strictEqual(opened.length, 4)
-      assert.deepStrictEqual(seen, ["v1", "v1 waiting", "v2", "v2 waiting", "v3", "v3 waiting", "Failure"])
+      Assert.strictEquals(opened.length, 4)
+      Assert.equals(seen, ["v1", "v1 waiting", "v2", "v2 waiting", "v3", "v3 waiting", "Failure"])
 
       const failed = yield* Effect.forkScoped(WatchTodo.get({ id: 2 }))
       yield* flush
       Queue.failCauseUnsafe(opened[4], Cause.fail(drop))
       const exit = yield* Fiber.await(failed)
-      assert.deepStrictEqual(exit, Exit.fail(new UiRpc.UiRpcError({ kind: "SocketCloseError", code: 1011 })))
+      Assert.exitFail(exit, new UiRpc.UiRpcError({ kind: "SocketCloseError", status: undefined, code: 1011 }))
       yield* advance(5000)
-      assert.strictEqual(opened.length, 5)
+      Assert.strictEquals(opened.length, 5)
 
       // A defect alongside a dropped connection reaches the watcher instead of reconnecting.
       const watcher = yield* Effect.forkScoped(Stream.runDrain(WatchTodo.changes({ id: 3 })))
@@ -275,9 +275,9 @@ describe("UiRpc", () => {
       Queue.failCauseUnsafe(opened[5], Cause.combine(Cause.fail(drop), Cause.die("boom")))
       yield* advance(5000)
       const watched = watcher.pollUnsafe()
-      assert.isTrue(watched !== undefined && Exit.isFailure(watched) && Cause.hasDies(watched.cause))
-      assert.strictEqual(opened.length, 6)
-      assert.deepStrictEqual(bufferSizes, [1, 1, 1, 1, 1, 1])
+      Assert.isTrue(watched !== undefined && Exit.isFailure(watched) && Cause.hasDies(watched.cause))
+      Assert.strictEquals(opened.length, 6)
+      Assert.equals(bufferSizes, [1, 1, 1, 1, 1, 1])
     }).pipe(Effect.provide(Layer.merge(WatchTodo.layer.pipe(Layer.provide(client)), TestQuery.layer())))
   })
 
@@ -290,21 +290,27 @@ describe("UiRpc", () => {
     const Secret = RpcGroup.make(Rpc.make("Secret", { success: Schema.String })).middleware(Auth)
     const json = Schema.toCodecJson(UiRpc.schemas({ group: Secret, tag: "Secret", clientError: Schema.Unknown }).error)
     const roundTrip = (error: unknown) => Schema.decodeUnknownSync(json)(Schema.encodeUnknownSync(json)(error))
-    assert.instanceOf(roundTrip(new Unauthorized()), Unauthorized)
+    Assert.instanceOf(roundTrip(new Unauthorized()), Unauthorized)
     const decoded = roundTrip(new UiRpc.UiRpcError({ kind: "StatusCodeError", status: 502 }))
-    assert.instanceOf(decoded, UiRpc.UiRpcError)
-    assert.strictEqual((decoded as UiRpc.UiRpcError).message, "StatusCodeError (502)")
+    Assert.instanceOf(decoded, UiRpc.UiRpcError)
+    Assert.strictEquals((decoded as UiRpc.UiRpcError).message, "StatusCodeError (502)")
   })
 
   it("throws at definition for a missing tag, the wrong kind of RPC or args without request", () => {
     const define = (service: typeof UiRpc.QueryService, tag: string, options = {}) => () =>
       service<never>()("X", { group: TodoRpcs, client: TodosClient, tag, staleTime: 0, ...options } as never)
-    assert.throws(define(UiRpc.QueryService, "Nope"), /the group has no RPC "Nope"/)
-    assert.throws(
-      define(UiRpc.QueryService, "WatchTodo"),
+    Assert.match(Assert.throws(define(UiRpc.QueryService, "Nope"), Error).message, /the group has no RPC "Nope"/)
+    Assert.match(
+      Assert.throws(define(UiRpc.QueryService, "WatchTodo"), Error).message,
       /WatchTodo is a streaming RPC, which only a StreamService can hold/
     )
-    assert.throws(define(UiRpc.StreamService as never, "GetTodo"), /GetTodo isn't a streaming RPC/)
-    assert.throws(define(UiRpc.QueryService, "GetTodo", { args: {} }), /GetTodo has args without a request function/)
+    Assert.match(
+      Assert.throws(define(UiRpc.StreamService as never, "GetTodo"), Error).message,
+      /GetTodo isn't a streaming RPC/
+    )
+    Assert.match(
+      Assert.throws(define(UiRpc.QueryService, "GetTodo", { args: {} }), Error).message,
+      /GetTodo has args without a request function/
+    )
   })
 })

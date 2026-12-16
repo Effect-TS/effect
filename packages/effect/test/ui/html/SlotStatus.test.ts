@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { expect, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Cause, type Duration, Effect, Fiber, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Component, Feature, MessageLog, UiSchema, type View } from "effect/ui"
 import { Html, HtmlHydrate, HtmlServer } from "effect/ui/html"
 import * as replay from "effect/ui/internal/replay"
@@ -100,14 +100,14 @@ describe("slot status after SSR", { concurrent: false }, () => {
         )
       )
       const { app, before, rendered } = yield* hydrate(Slow, "50 millis")
-      expect(rendered.html).toContain("<p>loading</p>")
-      expect(rendered.state["~deferred"]).toEqual([])
-      expect(rendered.state["~status"]).toEqual({
+      Assert.includes(rendered.html, "<p>loading</p>")
+      Assert.equals(rendered.state["~deferred"], [])
+      Assert.equals(rendered.state["~status"], {
         "/Page": "Pending",
         [slot]: "Pending"
       })
-      expect(app.querySelector("p")).toBe(before)
-      expect(app.textContent).toBe("loading")
+      Assert.strictEquals(app.querySelector("p"), before)
+      Assert.strictEquals(app.textContent, "loading")
     }).pipe(Effect.scoped))
 
   it.effect("a slot whose Layer failed on the server ships Failed, and the client adopts its failure branch, cause included", () =>
@@ -134,38 +134,34 @@ describe("slot status after SSR", { concurrent: false }, () => {
         "0 millis"
       )
       // The server's cause isn't in the page, nor is a stack: both sides pass the fallback the same redacted one.
-      expect(rendered.html).not.toContain("offline")
-      expect(rendered.html).not.toMatch(/\sat .*:\d+:\d+/)
-      expect(rendered.html).toContain(
-        "<p>Error: [effect/ui] A provided Layer failed on the server</p>"
-      )
-      expect(rendered.state["~deferred"]).toEqual([])
-      expect(rendered.state["~status"]).toEqual({
+      Assert.notIncludes(rendered.html, "offline")
+      Assert.notMatch(rendered.html, /\sat .*:\d+:\d+/)
+      Assert.includes(rendered.html, "<p>Error: [effect/ui] A provided Layer failed on the server</p>")
+      Assert.equals(rendered.state["~deferred"], [])
+      Assert.equals(rendered.state["~status"], {
         "/Page": "Failed",
         [slot]: "Failed"
       })
-      expect(rendered.state["/Page"]).toBe("failed")
+      Assert.strictEquals(rendered.state["/Page"], "failed")
       // The server's handler got the original cause. The client, adopting the failure, doesn't run it.
-      expect(handled).toEqual(["offline"])
+      Assert.equals(handled, ["offline"])
       // The server built it once. The client adopts the failure without building it again.
-      expect(builds).toBe(1)
-      expect(app.querySelector("p")).toBe(before)
-      expect(app.textContent).toBe(
-        "Error: [effect/ui] A provided Layer failed on the server"
-      )
+      Assert.strictEquals(builds, 1)
+      Assert.strictEquals(app.querySelector("p"), before)
+      Assert.strictEquals(app.textContent, "Error: [effect/ui] A provided Layer failed on the server")
       // The server's log keeps the cause the handler got, and says the slots didn't get it, so a view
       // replayed from it shows what the page did.
       const failed = serverLog.entries().filter((entry) => entry._tag === "LayerFailed")
-      expect(failed.map((entry) => [entry.redacted, Cause.squash(entry.cause)]))
-        .toEqual([[true, "offline"]])
+      Assert.equals(failed.map((entry) => [entry.redacted, Cause.squash(entry.cause)]), [[true, "offline"]])
       const encode = MessageLog.makeEncoder().encode
       // The client's frame says so too: a Wire replay passes the slots the substitute, not a defect decoded from JSON.
-      expect(
-        log.entries().map(encode).flatMap((frame) => frame._tag === "LayerFailed" ? [frame.redacted] : [])
+      Assert.equals(
+        log.entries().map(encode).flatMap((frame) => frame._tag === "LayerFailed" ? [frame.redacted] : []),
+        [true]
       )
-        .toEqual([true])
       for (const entries of [serverLog.entries(), log.entries().map(encode)]) {
-        expect(textOf(replay.viewOf(Story.fromLog(Broken, entries)))).toBe(
+        Assert.strictEquals(
+          textOf(replay.viewOf(Story.fromLog(Broken, entries))),
           "Error: [effect/ui] A provided Layer failed on the server"
         )
       }
@@ -180,12 +176,10 @@ describe("slot status after SSR", { concurrent: false }, () => {
         )
       )
       const { app, before, log, rendered } = yield* hydrate(Timed, "30 millis")
-      expect(rendered.html).toContain("<p>editor</p>")
-      expect(
-        log.entries().flatMap((entry) => entry._tag === "LayerPending" ? [entry.status] : [])
-      ).toEqual([
+      Assert.includes(rendered.html, "<p>editor</p>")
+      Assert.equals(log.entries().flatMap((entry) => entry._tag === "LayerPending" ? [entry.status] : []), [
         "Awaiting"
       ])
-      expect(app.querySelector("p")).toBe(before)
+      Assert.strictEquals(app.querySelector("p"), before)
     }).pipe(Effect.scoped))
 })

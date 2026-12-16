@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Menu, Select, ToggleGroup, Toolbar } from "effect/ui/kit"
@@ -296,10 +297,10 @@ describe("Toolbar in a document", { concurrent: false }, () => {
   it.effect("the arrow keys move focus across the buttons, the toggle group, the triggers, the link and the input", () =>
     Effect.gen(function*() {
       yield* mount()
-      assert.deepStrictEqual(tabStops(), ["bold"])
+      Assert.equals(tabStops(), ["bold"])
       byId("bold").focus()
       yield* tick
-      assert.deepStrictEqual(yield* walk("ArrowRight", 8), [
+      Assert.equals(yield* walk("ArrowRight", 8), [
         "left",
         "right",
         "dim",
@@ -310,80 +311,80 @@ describe("Toolbar in a document", { concurrent: false }, () => {
         "search"
       ])
       const search = byId("search") as HTMLInputElement
-      assert.deepStrictEqual([search.selectionStart, search.selectionEnd], [
+      Assert.equals([search.selectionStart, search.selectionEnd], [
         0,
         3
       ])
       search.setSelectionRange(1, 1)
-      assert.isFalse(key(search, "ArrowRight").defaultPrevented)
+      Assert.isFalse(key(search, "ArrowRight").defaultPrevented)
       yield* tick
-      assert.strictEqual(focused(), "search")
+      Assert.strictEquals(focused(), "search")
       search.setSelectionRange(3, 3)
-      assert.deepStrictEqual(yield* walk("ArrowRight", 1), ["bold"])
-      assert.deepStrictEqual(tabStops(), ["bold"])
-      assert.deepStrictEqual(yield* walk("ArrowLeft", 1), ["search"])
+      Assert.equals(yield* walk("ArrowRight", 1), ["bold"])
+      Assert.equals(tabStops(), ["bold"])
+      Assert.equals(yield* walk("ArrowLeft", 1), ["search"])
       search.setSelectionRange(1, 1)
-      assert.isFalse(key(search, "ArrowLeft").defaultPrevented)
+      Assert.isFalse(key(search, "ArrowLeft").defaultPrevented)
       yield* tick
-      assert.strictEqual(focused(), "search")
+      Assert.strictEquals(focused(), "search")
       search.setSelectionRange(0, 0)
-      assert.deepStrictEqual(yield* walk("ArrowLeft", 2), ["help", "zoom"])
-      assert.deepStrictEqual(yield* walk("Home", 1), ["bold"])
-      assert.deepStrictEqual(yield* walk("End", 1), ["search"])
+      Assert.equals(yield* walk("ArrowLeft", 2), ["help", "zoom"])
+      Assert.equals(yield* walk("Home", 1), ["bold"])
+      Assert.equals(yield* walk("End", 1), ["search"])
       byId("left").focus()
       yield* tick
-      assert.deepStrictEqual(tabStops(), ["left"])
+      Assert.equals(tabStops(), ["left"])
     }).pipe(Effect.scoped))
 
   it.effect("a disabled toolbar keeps its items focusable but inert, including consumer clicks, toggles and triggers", () =>
     Effect.gen(function*() {
       yield* mount({ disabled: true })
       for (const id of ["bold", "left", "dim", "menu", "zoom"]) {
-        assert.strictEqual(byId(id).getAttribute("aria-disabled"), "true", id)
-        assert.isFalse(byId(id).hasAttribute("disabled"), id)
+        Assert.strictEquals(byId(id).getAttribute("aria-disabled"), "true", id)
+        Assert.isFalse(byId(id).hasAttribute("disabled"), id)
       }
-      assert.isTrue(byId("off").hasAttribute("disabled"))
-      assert.strictEqual(byId("align").getAttribute("data-disabled"), "")
+      Assert.isTrue(byId("off").hasAttribute("disabled"))
+      Assert.strictEquals(byId("align").getAttribute("data-disabled"), "")
       byId("bold").focus()
       yield* tick
-      assert.deepStrictEqual(yield* walk("ArrowRight", 3), [
+      Assert.equals(yield* walk("ArrowRight", 3), [
         "left",
         "right",
         "dim"
       ])
-      assert.isTrue(pointerClick(byId("bold")).defaultPrevented)
-      assert.isTrue(pointerClick(byId("dim")).defaultPrevented)
+      Assert.isTrue(pointerClick(byId("bold")).defaultPrevented)
+      Assert.isTrue(pointerClick(byId("dim")).defaultPrevented)
       for (const id of ["left", "menu", "zoom"]) {
         click(byId(id))
         key(byId(id), "Enter")
         key(byId(id), "ArrowDown")
       }
       yield* tick
-      assert.strictEqual(byId("toolbar").getAttribute("data-clicks"), "0")
-      assert.strictEqual(byId("left").getAttribute("aria-pressed"), "false")
-      assert.strictEqual(byId("menu").getAttribute("aria-expanded"), "false")
-      assert.strictEqual(byId("zoom").getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(byId("toolbar").getAttribute("data-clicks"), "0")
+      Assert.strictEquals(byId("left").getAttribute("aria-pressed"), "false")
+      Assert.strictEquals(byId("menu").getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(byId("zoom").getAttribute("aria-expanded"), "false")
     }).pipe(Effect.scoped))
 
   it.effect("a disabled toolbar group keeps its toggles focusable and unpressed", () =>
     Effect.gen(function*() {
       yield* mount({ groupDisabled: true })
       for (const id of ["left", "right"]) {
-        assert.strictEqual(byId(id).getAttribute("aria-disabled"), "true", id)
-        assert.isFalse(byId(id).hasAttribute("disabled"), id)
+        Assert.strictEquals(byId(id).getAttribute("aria-disabled"), "true", id)
+        Assert.isFalse(byId(id).hasAttribute("disabled"), id)
       }
-      assert.isNull(byId("bold").getAttribute("aria-disabled"))
-      assert.isFalse(pointerClick(byId("bold")).defaultPrevented)
+      Assert.isNull(byId("bold").getAttribute("aria-disabled"))
+      Assert.isFalse(pointerClick(byId("bold")).defaultPrevented)
       yield* tick
-      assert.strictEqual(byId("toolbar").getAttribute("data-clicks"), "1")
+      Assert.strictEquals(byId("toolbar").getAttribute("data-clicks"), "1")
       byId("bold").focus()
       yield* tick
-      assert.deepStrictEqual(yield* walk("ArrowRight", 2), ["left", "right"])
+      Assert.equals(yield* walk("ArrowRight", 2), ["left", "right"])
       for (const id of ["left", "right"]) {
         for (const press of [click, keyboardClick]) {
           press(byId(id))
           yield* tick
-          assert.strictEqual(byId(id).getAttribute("aria-pressed"), "false", id)
+          Assert.strictEquals(byId(id).getAttribute("aria-pressed"), "false", id)
         }
       }
     }).pipe(Effect.scoped))
@@ -393,29 +394,29 @@ describe("Toolbar in a document", { concurrent: false }, () => {
       yield* mount({ orientation: "vertical" })
       byId("dim").focus()
       yield* tick
-      assert.deepStrictEqual(yield* walk("ArrowDown", 3), [
+      Assert.equals(yield* walk("ArrowDown", 3), [
         "menu",
         "zoom",
         "help"
       ])
-      assert.deepStrictEqual(yield* walk("ArrowUp", 2), ["zoom", "menu"])
-      assert.isFalse(key(byId("menu"), "ArrowRight").defaultPrevented)
+      Assert.equals(yield* walk("ArrowUp", 2), ["zoom", "menu"])
+      Assert.isFalse(key(byId("menu"), "ArrowRight").defaultPrevented)
       yield* tick
-      assert.strictEqual(focused(), "menu")
-      assert.strictEqual(byId("menu").getAttribute("aria-expanded"), "false")
-      assert.strictEqual(byId("zoom").getAttribute("aria-expanded"), "false")
-      assert.deepStrictEqual(tabStops(), ["menu"])
+      Assert.strictEquals(focused(), "menu")
+      Assert.strictEquals(byId("menu").getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(byId("zoom").getAttribute("aria-expanded"), "false")
+      Assert.equals(tabStops(), ["menu"])
 
       keyboardClick(byId("menu"))
       yield* tick
-      assert.strictEqual(byId("menu").getAttribute("aria-expanded"), "true")
-      assert.strictEqual(focusedText(), "Copy")
-      assert.deepStrictEqual(tabStops(), ["menu"])
+      Assert.strictEquals(byId("menu").getAttribute("aria-expanded"), "true")
+      Assert.strictEquals(focusedText(), "Copy")
+      Assert.equals(tabStops(), ["menu"])
       key(document.activeElement!, "Escape")
       yield* tick
-      assert.strictEqual(byId("menu").getAttribute("aria-expanded"), "false")
-      assert.strictEqual(focused(), "menu")
-      assert.deepStrictEqual(tabStops(), ["menu"])
+      Assert.strictEquals(byId("menu").getAttribute("aria-expanded"), "false")
+      Assert.strictEquals(focused(), "menu")
+      Assert.equals(tabStops(), ["menu"])
     }).pipe(Effect.scoped))
 
   it.effect("Down on a Menu or Select trigger in a horizontal toolbar opens it, popup keys stay inside, and Escape or focus leaving keeps the tab stop", () =>
@@ -426,29 +427,29 @@ describe("Toolbar in a document", { concurrent: false }, () => {
         yield* tick
         key(byId(id), "ArrowDown")
         yield* tick
-        assert.strictEqual(byId(id).getAttribute("aria-expanded"), "true", id)
-        assert.strictEqual(focusedText(), item, id)
-        assert.deepStrictEqual(tabStops(), [id])
+        Assert.strictEquals(byId(id).getAttribute("aria-expanded"), "true", id)
+        Assert.strictEquals(focusedText(), item, id)
+        Assert.equals(tabStops(), [id])
         if (id === "menu") {
           key(document.activeElement!, "ArrowRight")
           key(document.activeElement!, "End")
           yield* tick
-          assert.strictEqual(focusedText(), "Paste")
-          assert.deepStrictEqual(tabStops(), ["menu"])
+          Assert.strictEquals(focusedText(), "Paste")
+          Assert.equals(tabStops(), ["menu"])
         }
         key(document.activeElement!, "Escape")
         yield* tick
-        assert.strictEqual(byId(id).getAttribute("aria-expanded"), "false", id)
-        assert.strictEqual(focused(), id)
-        assert.deepStrictEqual(tabStops(), [id])
+        Assert.strictEquals(byId(id).getAttribute("aria-expanded"), "false", id)
+        Assert.strictEquals(focused(), id)
+        Assert.equals(tabStops(), [id])
 
         key(byId(id), "ArrowDown")
         yield* tick
-        assert.strictEqual(focusedText(), item, id)
+        Assert.strictEquals(focusedText(), item, id)
         byId("after").focus()
         yield* tick
-        assert.strictEqual(byId(id).getAttribute("aria-expanded"), "false", id)
-        assert.deepStrictEqual(tabStops(), [id])
+        Assert.strictEquals(byId(id).getAttribute("aria-expanded"), "false", id)
+        Assert.equals(tabStops(), [id])
       }
     }).pipe(Effect.scoped))
 })

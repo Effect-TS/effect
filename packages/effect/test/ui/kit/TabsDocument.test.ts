@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Tabs } from "effect/ui/kit"
@@ -112,23 +113,23 @@ describe("Tabs in a document", { concurrent: false }, () => {
     Effect.gen(function*() {
       const { get, panels } = yield* mountPage
       get("a").focus()
-      assert.isTrue(key(get("a"), "ArrowRight"))
+      Assert.isTrue(key(get("a"), "ArrowRight"))
       yield* tick
-      assert.strictEqual(document.activeElement, get("b"))
-      assert.deepStrictEqual(
+      Assert.strictEquals(document.activeElement, get("b"))
+      Assert.equals(
         ["a", "b", "c", "d", "e"].map((id) => get(id).tabIndex),
         [-1, 0, -1, -1, -1]
       )
       key(get("b"), "End")
       yield* tick
-      assert.strictEqual(document.activeElement, get("e"))
+      Assert.strictEquals(document.activeElement, get("e"))
 
-      assert.isFalse(clicked(get("b")))
+      Assert.isFalse(clicked(get("b")))
       yield* tick
-      assert.strictEqual(get("b").getAttribute("aria-selected"), "true")
-      assert.strictEqual(get("root").dataset.activationDirection, "right")
-      assert.deepStrictEqual(panels(), ["b"])
-      assert.isNull(
+      Assert.strictEquals(get("b").getAttribute("aria-selected"), "true")
+      Assert.strictEquals(get("root").dataset.activationDirection, "right")
+      Assert.equals(panels(), ["b"])
+      Assert.isNull(
         document.querySelector("[data-starting-style], [data-ending-style]")
       )
     }).pipe(Effect.scoped))
@@ -148,7 +149,7 @@ describe("Tabs in a document", { concurrent: false }, () => {
 
       clicked(get("b"))
       yield* microtasks
-      assert.strictEqual(drawn(), "b")
+      Assert.strictEquals(drawn(), "b")
 
       const exits: Array<Promise<Animation>> = []
       const observer = new MutationObserver((records) => {
@@ -168,10 +169,10 @@ describe("Tabs in a document", { concurrent: false }, () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => observer.disconnect()))
       clicked(get("c"))
       yield* microtasks
-      assert.strictEqual(drawn(), "b,c")
+      Assert.strictEquals(drawn(), "b,c")
       yield* Effect.promise(() => Promise.all(exits))
       yield* tick
-      assert.strictEqual(drawn(), "c")
+      Assert.strictEquals(drawn(), "c")
     }).pipe(Effect.scoped))
 
   it.effect("without a DirectionProvider, a direction change under a focused tab applies to the next key", () =>
@@ -181,9 +182,9 @@ describe("Tabs in a document", { concurrent: false }, () => {
       yield* tick
       get("root").style.direction = "rtl"
       yield* tick
-      assert.isTrue(key(get("b"), "ArrowLeft"))
+      Assert.isTrue(key(get("b"), "ArrowLeft"))
       yield* tick
-      assert.strictEqual(document.activeElement, get("c"))
+      Assert.strictEquals(document.activeElement, get("c"))
     }).pipe(Effect.scoped))
 
   it.effect("with activateOnFocus, focus during a secondary press doesn't select, and focus after the press ends does", () =>
@@ -215,12 +216,12 @@ describe("Tabs in a document", { concurrent: false }, () => {
         yield* tick
         tab.focus()
         yield* tick
-        assert.strictEqual(document.activeElement, tab)
+        Assert.strictEquals(document.activeElement, tab)
       }
 
       get("d").focus()
       yield* tick
-      assert.deepStrictEqual(selected(), ["a"])
+      Assert.equals(selected(), ["a"])
 
       for (
         const [end, id, button] of [["pointercancel", "b", 2], [
@@ -234,14 +235,14 @@ describe("Tabs in a document", { concurrent: false }, () => {
         key(get(id), "Home")
         yield* tick
         yield* focusFrom(get(id))
-        assert.deepStrictEqual(selected(), ["a"])
+        Assert.equals(selected(), ["a"])
         get("e").focus()
         yield* tick
-        assert.deepStrictEqual(selected(), ["e"])
+        Assert.equals(selected(), ["e"])
         press(get(id), end, button)
         get(id).focus()
         yield* tick
-        assert.deepStrictEqual(selected(), [id])
+        Assert.equals(selected(), [id])
       }
 
       get("c").focus()
@@ -249,8 +250,8 @@ describe("Tabs in a document", { concurrent: false }, () => {
       press(get("b"), "pointerdown", 0)
       get("b").focus()
       yield* tick
-      assert.deepStrictEqual(selected(), ["b"])
-      assert.strictEqual(mousedowns, 0)
+      Assert.equals(selected(), ["b"])
+      Assert.strictEquals(mousedowns, 0)
     }).pipe(Effect.scoped))
 
   it.effect("Space clicks a tab once, even held, with its modifiers, and Enter is left native except on an <a> without an href", () =>
@@ -264,33 +265,33 @@ describe("Tabs in a document", { concurrent: false }, () => {
       document.addEventListener("click", record)
       yield* Effect.addFinalizer(() => Effect.sync(() => document.removeEventListener("click", record)))
 
-      assert.isTrue(key(get("b"), " "))
-      assert.isTrue(key(get("b"), " ", { repeat: true }))
-      assert.isTrue(key(get("b"), " ", {}, "keyup"))
+      Assert.isTrue(key(get("b"), " "))
+      Assert.isTrue(key(get("b"), " ", { repeat: true }))
+      Assert.isTrue(key(get("b"), " ", {}, "keyup"))
       yield* tick
-      assert.deepStrictEqual(clicks, ["b"])
-      assert.strictEqual(get("b").getAttribute("aria-selected"), "true")
+      Assert.equals(clicks, ["b"])
+      Assert.strictEquals(get("b").getAttribute("aria-selected"), "true")
 
-      assert.isTrue(key(get("c"), " ", { ctrlKey: true }))
-      assert.isFalse(key(get("c"), " ", {}, "keyup"))
+      Assert.isTrue(key(get("c"), " ", { ctrlKey: true }))
+      Assert.isFalse(key(get("c"), " ", {}, "keyup"))
       yield* tick
-      assert.deepStrictEqual(clicks, ["b", "c+ctrl"])
-      assert.strictEqual(get("c").getAttribute("aria-selected"), "true")
+      Assert.equals(clicks, ["b", "c+ctrl"])
+      Assert.strictEquals(get("c").getAttribute("aria-selected"), "true")
 
-      assert.isTrue(key(get("d"), " "))
-      assert.isTrue(clicked(get("d")))
-      assert.isFalse(key(get("d"), "Enter"))
+      Assert.isTrue(key(get("d"), " "))
+      Assert.isTrue(clicked(get("d")))
+      Assert.isFalse(key(get("d"), "Enter"))
       yield* tick
-      assert.deepStrictEqual(clicks, ["b", "c+ctrl", "d"])
-      assert.strictEqual(get("c").getAttribute("aria-selected"), "true")
+      Assert.equals(clicks, ["b", "c+ctrl", "d"])
+      Assert.strictEquals(get("c").getAttribute("aria-selected"), "true")
 
-      assert.isFalse(key(get("a"), "Enter"))
-      assert.isFalse(key(get("c"), "Enter"))
-      assert.isTrue(key(get("e"), "Enter"))
-      assert.isTrue(key(get("e"), "Enter", { repeat: true }))
+      Assert.isFalse(key(get("a"), "Enter"))
+      Assert.isFalse(key(get("c"), "Enter"))
+      Assert.isTrue(key(get("e"), "Enter"))
+      Assert.isTrue(key(get("e"), "Enter", { repeat: true }))
       yield* tick
-      assert.deepStrictEqual(clicks, ["b", "c+ctrl", "d", "e"])
-      assert.strictEqual(get("e").getAttribute("aria-selected"), "true")
+      Assert.equals(clicks, ["b", "c+ctrl", "d", "e"])
+      Assert.strictEquals(get("e").getAttribute("aria-selected"), "true")
     }).pipe(Effect.scoped))
 
   it.effect("the indicator is measured against the list, through a scaled list, and again on resize", () =>
@@ -299,7 +300,7 @@ describe("Tabs in a document", { concurrent: false }, () => {
       const { get } = yield* mountPage
       const list = get("list")
       const indicator = get("indicator")
-      assert.isTrue(indicator.hidden)
+      Assert.isTrue(indicator.hidden)
 
       stub(list, {
         offsetWidth: 300,
@@ -325,12 +326,12 @@ describe("Tabs in a document", { concurrent: false }, () => {
       }
       resize()
       yield* tick
-      assert.isFalse(indicator.hidden)
+      Assert.isFalse(indicator.hidden)
       const vars = () =>
         ["left", "right", "top", "bottom", "width", "height"].map((name) =>
           indicator.style.getPropertyValue("--active-tab-" + name)
         )
-      assert.deepStrictEqual(vars(), [
+      Assert.equals(vars(), [
         "0.25px",
         "239.75px",
         "4px",
@@ -341,7 +342,7 @@ describe("Tabs in a document", { concurrent: false }, () => {
 
       clicked(get("b"))
       yield* tick
-      assert.deepStrictEqual(vars(), [
+      Assert.equals(vars(), [
         "80.25px",
         "159.75px",
         "4px",
@@ -355,7 +356,7 @@ describe("Tabs in a document", { concurrent: false }, () => {
         getBoundingClientRect: rect(400, 58, 200, 64)
       })
       resize()
-      assert.deepStrictEqual(vars(), [
+      Assert.equals(vars(), [
         "80px",
         "120px",
         "4px",

@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Option, Redacted, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { Command, Component, Query, UiSchema, Validation } from "effect/ui"
 import { Story } from "effect/ui/testing"
 
@@ -47,7 +48,7 @@ describe("Validation", () => {
       birthday: "soon"
     }))
     const { fields, value, invalid } = Signup.validate(state)
-    assert.deepStrictEqual(fields, {
+    Assert.equals(fields, {
       email: {
         _tag: "Invalid",
         value: "ada@x",
@@ -85,8 +86,8 @@ describe("Validation", () => {
         errors: ["soon isn't a date"]
       }
     })
-    assert.isTrue(invalid)
-    assert.isTrue(Option.isNone(value))
+    Assert.isTrue(invalid)
+    Assert.isNone(value)
 
     const changed = Signup.change(
       Signup.change(state, "password", "longenough"),
@@ -94,14 +95,14 @@ describe("Validation", () => {
       "Personal"
     )
     const { company, confirm, password } = Signup.validate(changed).fields
-    assert.deepStrictEqual(password, {
+    Assert.equals(password, {
       _tag: "Invalid",
       value: "longenough",
       empty: false,
       required: true,
       errors: ["Include a number"]
     })
-    assert.deepStrictEqual(confirm, {
+    Assert.equals(confirm, {
       _tag: "Invalid",
       value: "short",
       empty: false,
@@ -109,13 +110,13 @@ describe("Validation", () => {
       errors: ["Passwords must match"]
     })
     // Optional and empty: acceptable, and nothing to show.
-    assert.deepStrictEqual(company, {
+    Assert.equals(company, {
       _tag: "NotValidated",
       value: "",
       empty: true,
       required: false
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       Signup.validate(Signup.change(changed, "birthday", null)).fields.birthday,
       {
         _tag: "NotValidated",
@@ -129,7 +130,7 @@ describe("Validation", () => {
       password: { rules: [Rule.minLength(8), Rule.includes("1")] }
     }, { errors: "all" })
     const all = All.submit(All.init({ password: "abc" }))
-    assert.deepStrictEqual(All.validate(all).fields.password, {
+    Assert.equals(All.validate(all).fields.password, {
       _tag: "Invalid",
       value: "abc",
       empty: false,
@@ -153,15 +154,15 @@ describe("Validation", () => {
     const result = Login.validate(
       Login.submit(Login.init({ password: Redacted.make("") }))
     )
-    assert.strictEqual(called, 0)
+    Assert.strictEquals(called, 0)
     const { password } = result.fields
-    assert.strictEqual(password._tag, "Invalid")
+    Assert.strictEquals(password._tag, "Invalid")
     if (password._tag === "Invalid") {
-      assert.deepStrictEqual(password.errors, ["Password is required"])
-      assert.isTrue(password.required)
+      Assert.equals(password.errors, ["Password is required"])
+      Assert.isTrue(password.required)
     }
-    assert.strictEqual(Redacted.value(password.value), "")
-    assert.isTrue(Option.isNone(result.value))
+    Assert.strictEquals(Redacted.value(password.value), "")
+    Assert.isNone(result.value)
   })
 
   it("lists every rule of a field as met or unmet, before the field shows", () => {
@@ -177,16 +178,16 @@ describe("Validation", () => {
       }
     })
     const at = (password: string) => Form.checklist(Form.init({ password }), "password")
-    assert.deepStrictEqual(at("hunter 2"), [
+    Assert.equals(at("hunter 2"), [
       { message: "At least 8 characters", met: true },
       { message: `No spaces in "hunter 2"`, met: false }
     ])
     // An empty value meets no rule, even one its predicate would pass.
-    assert.deepStrictEqual(at(""), [
+    Assert.equals(at(""), [
       { message: "At least 8 characters", met: false },
       { message: `No spaces in ""`, met: false }
     ])
-    assert.strictEqual(
+    Assert.strictEquals(
       Form.validate(Form.init({ password: "hunter 2" })).fields.password._tag,
       "NotValidated"
     )
@@ -195,15 +196,15 @@ describe("Validation", () => {
   it("checks email and bare domain shapes in linear time", () => {
     const [email] = Rule.email()
     const [url] = Rule.url({ requireProtocol: false })
-    for (const value of ["a@example.com", "a@.b..c"]) assert.isTrue(email(value, {}), value)
-    for (const value of ["a@b.", "a@b@c.d"]) assert.isFalse(email(value, {}), value)
-    for (const value of ["example.com", "..a"]) assert.isTrue(url(value, {}), value)
-    for (const value of ["example", ".a", "a b.c"]) assert.isFalse(url(value, {}), value)
+    for (const value of ["a@example.com", "a@.b..c"]) Assert.isTrue(email(value, {}), value)
+    for (const value of ["a@b.", "a@b@c.d"]) Assert.isFalse(email(value, {}), value)
+    for (const value of ["example.com", "..a"]) Assert.isTrue(url(value, {}), value)
+    for (const value of ["example", ".a", "a b.c"]) Assert.isFalse(url(value, {}), value)
     const dots = ".".repeat(40_000)
     const start = performance.now()
-    assert.isFalse(email("a@" + dots + "@", {}))
-    assert.isFalse(url(dots + " ", {}))
-    assert.isTrue(performance.now() - start < 500)
+    Assert.isFalse(email("a@" + dots + "@", {}))
+    Assert.isFalse(url(dots + " ", {}))
+    Assert.isTrue(performance.now() - start < 500)
   })
 
   it("shows a field by its mode, and every field after a submit", () => {
@@ -219,21 +220,21 @@ describe("Validation", () => {
       )
       const tags = (s: typeof state) => Object.values(Form.validate(s).fields).map((field) => field._tag)
       // The value is held back by fields that aren't showing yet.
-      assert.isTrue(Option.isNone(Form.validate(state).value))
+      Assert.isNone(Form.validate(state).value)
       return [tags(state), tags(Form.submit(state))]
     }
     const all = ["Invalid", "Invalid", "Invalid"]
-    assert.deepStrictEqual(shown("onChange"), [[
+    Assert.equals(shown("onChange"), [[
       "Invalid",
       "NotValidated",
       "NotValidated"
     ], all])
-    assert.deepStrictEqual(shown("onBlur"), [[
+    Assert.equals(shown("onBlur"), [[
       "NotValidated",
       "Invalid",
       "NotValidated"
     ], all])
-    assert.deepStrictEqual(shown("onSubmit"), [[
+    Assert.equals(shown("onSubmit"), [[
       "NotValidated",
       "NotValidated",
       "NotValidated"
@@ -247,7 +248,7 @@ describe("Validation", () => {
     })
     const filled = Login.init({ email: "ada@example.com", password: "secret" })
     const rejected = Login.reject({ password: ["Invalid credentials"] })(filled)
-    assert.deepStrictEqual(Login.validate(rejected), {
+    Assert.equals(Login.validate(rejected), {
       fields: {
         email: {
           _tag: "NotValidated",
@@ -267,17 +268,17 @@ describe("Validation", () => {
       invalid: true,
       validating: false
     })
-    assert.isTrue(
+    Assert.isTrue(
       Login.validate(Login.change("email", "ada@example.org")(rejected)).invalid
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       Login.validate(Login.change("password", "secret2")(rejected)).value,
       Option.some({
         email: "ada@example.com",
         password: "secret2"
       })
     )
-    assert.isFalse(
+    Assert.isFalse(
       Login.validate(Login.reject(rejected, { password: [] })).invalid
     )
   })
@@ -298,33 +299,33 @@ describe("Validation", () => {
       })
       return [fields.username._tag, Option.isSome(value), validating]
     }
-    assert.isFalse(Account.passes(at("ab"), "username"))
-    assert.isTrue(Account.passes(at("ada"), "username"))
+    Assert.isFalse(Account.passes(at("ab"), "username"))
+    Assert.isTrue(Account.passes(at("ada"), "username"))
     // The rules fail first, so the check isn't read.
-    assert.deepStrictEqual(derive("ab", AsyncResult.initial(true)), [
+    Assert.equals(derive("ab", AsyncResult.initial(true)), [
       "Invalid",
       false,
       false
     ])
-    assert.deepStrictEqual(derive("ada", AsyncResult.initial(true)), [
+    Assert.equals(derive("ada", AsyncResult.initial(true)), [
       "Validating",
       false,
       true
     ])
-    assert.deepStrictEqual(
+    Assert.equals(
       derive("ada", AsyncResult.success([], { waiting: true })),
       ["Validating", false, true]
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       derive("ada", AsyncResult.failure(Cause.die("down"))),
       ["Validating", false, true]
     )
-    assert.deepStrictEqual(derive("ada", AsyncResult.success(["Taken"])), [
+    Assert.equals(derive("ada", AsyncResult.success(["Taken"])), [
       "Invalid",
       false,
       false
     ])
-    assert.deepStrictEqual(derive("ada", AsyncResult.success([])), [
+    Assert.equals(derive("ada", AsyncResult.success([])), [
       "Valid",
       true,
       false
@@ -338,8 +339,8 @@ describe("Validation", () => {
     })
     const state = Form.submit(Form.init({ code: "a", sticky: "ba" }))
     const first = Form.validate(state)
-    assert.deepStrictEqual(Form.validate(state), first)
-    assert.deepStrictEqual(first.fields, {
+    Assert.equals(Form.validate(state), first)
+    Assert.equals(first.fields, {
       code: { _tag: "Valid", value: "a", empty: false, required: false },
       // A sticky pattern matches from the start only.
       sticky: {
@@ -372,10 +373,10 @@ describe("Validation", () => {
       JSON.stringify(Schema.encodeSync(Form.State)(state))
     )
     const decoded = Schema.decodeUnknownSync(Form.State)(json)
-    assert.deepStrictEqual(decoded, state)
+    Assert.equals(decoded, state)
     const { fields: derived } = Form.validate(decoded)
-    assert.deepStrictEqual(Object.keys(derived), ["constructor", "__proto__"])
-    assert.deepStrictEqual(
+    Assert.equals(Object.keys(derived), ["constructor", "__proto__"])
+    Assert.equals(
       Object.getOwnPropertyDescriptor(derived, "__proto__")?.value,
       {
         _tag: "Invalid",
@@ -385,7 +386,7 @@ describe("Validation", () => {
         errors: ["Taken"]
       }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       Object.getOwnPropertyDescriptor(decoded.values, "__proto__")?.value,
       "x"
     )
@@ -464,9 +465,9 @@ describe("Validation", () => {
           })
             .fields.username
         story.send(Message.UpdatedUsername({ value: "ada" }))
-        assert.strictEqual(username()._tag, "Validating")
+        Assert.strictEquals(username()._tag, "Validating")
         story.loaded("taken", true)
-        assert.deepStrictEqual(username(), {
+        Assert.equals(username(), {
           _tag: "Invalid",
           value: "ada",
           empty: false,
@@ -475,11 +476,11 @@ describe("Validation", () => {
         })
         // The answer for "ada" isn't shown for "grace".
         story.send(Message.UpdatedUsername({ value: "grace" }))
-        assert.strictEqual(username()._tag, "Validating")
+        Assert.strictEquals(username()._tag, "Validating")
         // A submit while the check is out issues nothing.
         story.keepPending("taken").send(Message.ClickedSubmit())
         story.loaded("taken", false)
-        assert.strictEqual(username()._tag, "Valid")
+        Assert.strictEquals(username()._tag, "Valid")
         story.send(Message.ClickedSubmit())
           .expectExact(CreateAccount.make({ username: "grace" }))
           .resolve(CreateAccount, Message.CreatedAccount())

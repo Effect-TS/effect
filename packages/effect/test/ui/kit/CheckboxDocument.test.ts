@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Checkbox, Field } from "effect/ui/kit"
@@ -57,14 +58,14 @@ describe("Checkbox in a document", { concurrent: false }, () => {
       const form = byId("form") as HTMLFormElement
       const terms = byId("terms")
       const native = terms.nextElementSibling as HTMLInputElement
-      assert.strictEqual((byId("label") as HTMLLabelElement).control, terms)
-      assert.isFalse(form.checkValidity())
+      Assert.strictEquals((byId("label") as HTMLLabelElement).control, terms)
+      Assert.isFalse(form.checkValidity())
       native.focus()
       yield* tick
-      assert.strictEqual(document.activeElement, terms)
+      Assert.strictEquals(document.activeElement, terms)
       byId("label").click()
       yield* tick
-      assert.isTrue(form.checkValidity())
-      assert.deepStrictEqual([...new FormData(form)], [["terms", "on"]])
+      Assert.isTrue(form.checkValidity())
+      Assert.equals([...new FormData(form)], [["terms", "on"]])
     }).pipe(Effect.scoped))
 })

@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount, View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlScene } from "effect/ui/html/testing"
@@ -138,7 +139,7 @@ const owns = (
 ) => {
   const attrs = scene.get(locator).attrs ?? {}
   for (const [name, value] of Object.entries(expected)) {
-    assert.strictEqual(attrs[name], value, name)
+    Assert.strictEquals(attrs[name], value, name)
   }
 }
 const focused = (scene: Scene): ReadonlyArray<string> =>
@@ -189,8 +190,8 @@ describe("Tabs", () => {
         role: "tablist",
         "aria-orientation": undefined
       })
-      assert.notStrictEqual(tabA.id, "mine")
-      assert.notStrictEqual(panelA.id, "mine")
+      Assert.notStrictEquals(tabA.id, "mine")
+      Assert.notStrictEquals(panelA.id, "mine")
       owns(scene, tabLoc("a"), {
         ...state,
         role: "tab",
@@ -278,70 +279,70 @@ describe("Tabs", () => {
         value: "c"
       }, { value: "d" }]
       const none = yield* makeScene(props({ value: null, tabs: order }))
-      assert.deepStrictEqual(tabindexes(none), ["0", "-1", "-1", "-1"])
+      Assert.equals(tabindexes(none), ["0", "-1", "-1", "-1"])
       none.expect(loc("indicator")).toBeAbsent()
-      assert.deepStrictEqual(
+      Assert.equals(
         tabindexes(yield* makeScene(props({ value: "b", tabs: order }))),
         ["0", "-1", "-1", "-1"]
       )
 
       const scene = yield* makeScene(props({ value: "c" }))
-      assert.deepStrictEqual(tabindexes(scene), ["-1", "-1", "0", "-1"])
+      Assert.equals(tabindexes(scene), ["-1", "-1", "0", "-1"])
       select(scene, props({ value: "b" }))
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       owns(scene, tabLoc("b"), { "aria-selected": "true" })
-      assert.deepStrictEqual(tabindexes(scene), ["-1", "-1", "0", "-1"])
+      Assert.equals(tabindexes(scene), ["-1", "-1", "0", "-1"])
       select(scene, props({ value: "a" }))
-      assert.deepStrictEqual(tabindexes(scene), ["0", "-1", "-1", "-1"])
+      Assert.equals(tabindexes(scene), ["0", "-1", "-1", "-1"])
 
       scene.focus(tabLoc("d")).blur(tabLoc("d"))
-      assert.deepStrictEqual(tabindexes(scene), ["-1", "-1", "-1", "0"])
+      Assert.equals(tabindexes(scene), ["-1", "-1", "-1", "0"])
       scene.focus(tabLoc("d"))
       select(scene, props({ value: "c" }))
-      assert.deepStrictEqual(tabindexes(scene), ["-1", "-1", "-1", "0"])
+      Assert.equals(tabindexes(scene), ["-1", "-1", "-1", "0"])
     }))
 
   it.effect("the arrow keys, Home and End move focus and the roving tab, through disabled tabs", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene(props())
       scene.focus(tabLoc("a"))
-      assert.deepStrictEqual(
+      Assert.equals(
         focused(
           scene.keydown(tabLoc("a"), "ArrowRight").expectDefaultPrevented()
         ),
         ["b"]
       )
       scene.focus(tabLoc("b"))
-      assert.deepStrictEqual(tabindexes(scene), ["-1", "0", "-1", "-1"])
-      assert.deepStrictEqual(focused(scene.keydown(tabLoc("b"), "End")), ["d"])
-      assert.deepStrictEqual(
+      Assert.equals(tabindexes(scene), ["-1", "0", "-1", "-1"])
+      Assert.equals(focused(scene.keydown(tabLoc("b"), "End")), ["d"])
+      Assert.equals(
         focused(scene.keydown(tabLoc("d"), "ArrowRight")),
         [
           "a"
         ]
       )
-      assert.deepStrictEqual(focused(scene.keydown(tabLoc("a"), "ArrowLeft")), [
+      Assert.equals(focused(scene.keydown(tabLoc("a"), "ArrowLeft")), [
         "d"
       ])
-      assert.deepStrictEqual(focused(scene.keydown(tabLoc("d"), "Home")), ["a"])
+      Assert.equals(focused(scene.keydown(tabLoc("d"), "Home")), ["a"])
       scene.keydown(tabLoc("a"), "ArrowDown").expectIgnored()
         .expectDefaultPrevented(false)
       scene.keydown(tabLoc("a"), "ArrowRight", { alt: true }).expectIgnored()
       scene.blur(tabLoc("a"))
-      assert.deepStrictEqual(tabindexes(scene), ["0", "-1", "-1", "-1"])
+      Assert.equals(tabindexes(scene), ["0", "-1", "-1", "-1"])
 
       scene.props(props({ loopFocus: false }))
-      assert.deepStrictEqual(
+      Assert.equals(
         focused(scene.keydown(tabLoc("a"), "ArrowLeft")),
         []
       )
       scene.props(props({ orientation: "vertical" }))
-      assert.deepStrictEqual(focused(scene.keydown(tabLoc("a"), "ArrowDown")), [
+      Assert.equals(focused(scene.keydown(tabLoc("a"), "ArrowDown")), [
         "b"
       ])
       scene.keydown(tabLoc("a"), "ArrowRight").expectIgnored()
       scene.props(props()).shared(DirectionProvider, { direction: "rtl" })
-      assert.deepStrictEqual(focused(scene.keydown(tabLoc("a"), "ArrowLeft")), [
+      Assert.equals(focused(scene.keydown(tabLoc("a"), "ArrowLeft")), [
         "b"
       ])
     }))
@@ -352,9 +353,9 @@ describe("Tabs", () => {
       scene.click(tabLoc("c")).emitted(selected("c", "right"))
         .expectDefaultPrevented(false)
       scene.click(tabLoc("a")).expectHandled()
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
       scene.click(tabLoc("b")).expectDefaultPrevented()
-      assert.deepStrictEqual(scene.current.emitted, [])
+      Assert.equals(scene.current.emitted, [])
 
       const rtl = (yield* makeScene(props({ value: "c" }))).shared(
         DirectionProvider,
@@ -372,7 +373,7 @@ describe("Tabs", () => {
       const scene = yield* makeScene(props())
       select(scene, props({ value: "c" }))
       for (const part of ["root", "list", "tab-a", "indicator", "panel-c"]) {
-        assert.strictEqual(
+        Assert.strictEquals(
           scene.get(loc(part)).attrs?.["data-activation-direction"],
           "right"
         )
@@ -399,7 +400,7 @@ describe("Tabs", () => {
       scene.expect(panelLoc("a")).toBeAbsent()
       owns(scene, tabLoc("a"), { "aria-controls": "elsewhere" })
       scene.parts((tabs) =>
-        assert.deepStrictEqual([tabs.value, tabs.activationDirection], [
+        Assert.equals([tabs.value, tabs.activationDirection], [
           "c",
           "right"
         ])
@@ -412,11 +413,11 @@ describe("Tabs", () => {
         Effect.exit(HtmlScene.make(Tabs, { value: "a", tabs }, standIn)).pipe(
           Effect.map((exit) => Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "rendered")
         )
-      assert.include(
+      Assert.includes(
         yield* failure([{ value: "a" }, { value: "b" }]),
         "a tab was drawn for \"c\", which isn't in tabs"
       )
-      assert.include(
+      Assert.includes(
         yield* failure([...all, { value: "a" }]),
         "two tabs have the value \"a\""
       )

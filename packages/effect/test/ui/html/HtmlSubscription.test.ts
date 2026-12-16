@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Query, Renderer, UiSchema } from "effect/ui"
 import { BrowserHost, Html, HtmlServer, HtmlSubscription } from "effect/ui/html"
 import { HtmlScene, TestAnimationFrames, TestGlobalEvents, TestMediaQueries } from "effect/ui/html/testing"
@@ -110,7 +111,7 @@ const stub = (target: object, key: string, value: unknown) => {
 describe("HtmlSubscription.onDocument and HtmlSubscription.onWindow", () => {
   it("are keyed by target, event and phase", () => {
     const handler = () => undefined
-    assert.deepStrictEqual(
+    Assert.equals(
       [
         HtmlSubscription.onDocument("keydown", handler),
         HtmlSubscription.onDocument("mousedown", handler, { capture: true }),
@@ -130,31 +131,31 @@ describe("HtmlSubscription.onDocument and HtmlSubscription.onWindow", () => {
       yield* TestHost.settle
       const click = (id: string) => Locator.fire(root.get(Locator.attr("id", id)), "click")
       // A message cancels the default, and no message leaves it.
-      assert.isTrue(
+      Assert.isTrue(
         yield* TestGlobalEvents.fire("document", "keydown", { key: "x" })
       )
-      assert.isFalse(
+      Assert.isFalse(
         yield* TestGlobalEvents.fire("document", "keydown", { key: "Escape" })
       )
       click("rename")
       yield* TestHost.settle
       yield* TestGlobalEvents.fire("document", "keydown", { key: "y" })
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.log, ["ax", "by"])
+      Assert.equals(root.model()?.log, ["ax", "by"])
       click("stop")
       yield* TestHost.settle
-      assert.isFalse(
+      Assert.isFalse(
         yield* TestGlobalEvents.fire("document", "keydown", { key: "z" })
       )
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.log, ["ax", "by"])
+      Assert.equals(root.model()?.log, ["ax", "by"])
     }).pipe(Effect.provide(testLayer)))
 
   it.effect("on TestHost without a source, nothing listens and nothing fails", () =>
     Effect.gen(function*() {
       const root = yield* TestHost.mount(Keys, {})
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model()?.log, [])
+      Assert.equals(root.model()?.log, [])
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("a handler that throws fails its instance", () =>
@@ -177,8 +178,8 @@ describe("HtmlSubscription.onDocument and HtmlSubscription.onWindow", () => {
       yield* TestHost.settle
       yield* TestGlobalEvents.fire("document", "keydown")
       const exit = yield* Effect.exit(TestHost.settle)
-      assert.isTrue(Exit.isFailure(exit))
-      assert.include(String(Exit.isFailure(exit) ? exit.cause : ""), "boom")
+      Assert.isExitFailure(exit)
+      Assert.includes(String(Exit.isFailure(exit) ? exit.cause : ""), "boom")
     }).pipe(Effect.provide(testLayer)))
 })
 
@@ -245,12 +246,12 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
     Effect.gen(function*() {
       const root = yield* BrowserHost.mountEffect(Keys, {}, yield* container)
       yield* tick
-      assert.isTrue(press(document.body, "x"))
-      assert.isFalse(press(document.body, "Escape"))
+      Assert.isTrue(press(document.body, "x"))
+      Assert.isFalse(press(document.body, "Escape"))
       // The field's handler cancels Enter before the document hears it.
-      assert.isTrue(press(byId("field"), "Enter"))
+      Assert.isTrue(press(byId("field"), "Enter"))
       yield* tick
-      assert.deepStrictEqual(root.model()?.log, ["ax", "fieldEnter!"])
+      Assert.equals(root.model()?.log, ["ax", "fieldEnter!"])
     }).pipe(Effect.scoped))
 
   it.effect("a key pressed before the parent renders goes by the declaration that render gives", () =>
@@ -259,16 +260,16 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       const set = (listen: typeof PreventDefault.Type | null) => root.send(ParentMessage.Set({ listen }))
       yield* tick
       // A current "always" listener cancels even when its handler emits nothing.
-      assert.isTrue(press(document.body, "Escape"))
+      Assert.isTrue(press(document.body, "Escape"))
       // Each change is followed by a press before the scheduled render.
       set(true)
-      assert.isFalse(press(document.body, "Escape"))
+      Assert.isFalse(press(document.body, "Escape"))
       set(false)
-      assert.isFalse(press(document.body, "x"))
+      Assert.isFalse(press(document.body, "x"))
       set("always")
       yield* tick
       set(null)
-      assert.isFalse(press(document.body, "Escape"))
+      Assert.isFalse(press(document.body, "Escape"))
     }).pipe(Effect.scoped))
 
   it.effect("stops listening when the tree unmounts", () =>
@@ -277,7 +278,7 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
         yield* BrowserHost.mountEffect(Keys, {}, yield* container)
         yield* tick
       }).pipe(Effect.scoped)
-      assert.isFalse(press(document.body, "x"))
+      Assert.isFalse(press(document.body, "x"))
     }))
 
   it.effect("a capture listener hears a press an element stops, and the window's focus reaches onWindow", () =>
@@ -305,7 +306,7 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       )
       yield* tick
       // The stopped press reached capture; only the second press bubbled.
-      assert.deepStrictEqual(root.model(), [
+      Assert.equals(root.model(), [
         "capture",
         "bubble false",
         "focus",
@@ -357,20 +358,20 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       document.dispatchEvent(new CustomEvent("submit", { detail: undefined }))
       document.dispatchEvent(new CustomEvent("submit", { detail: 123 }))
       yield* tick
-      assert.isTrue(cancelled.defaultPrevented)
-      assert.deepStrictEqual(browser.model(), ["hello", "empty"])
+      Assert.isTrue(cancelled.defaultPrevented)
+      Assert.equals(browser.model(), ["hello", "empty"])
 
       const root = yield* TestHost.mount(Custom, {})
       yield* TestHost.settle
-      assert.isTrue(
+      Assert.isTrue(
         yield* TestGlobalEvents.fireCustomEvent("submit", { detail: "test" })
       )
       yield* TestGlobalEvents.fireCustomEvent("submit", { detail: undefined })
-      assert.isFalse(
+      Assert.isFalse(
         yield* TestGlobalEvents.fireCustomEvent("submit", { detail: 42 })
       )
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["test", "empty"])
+      Assert.equals(root.model(), ["test", "empty"])
 
       const scene = yield* HtmlScene.make(Custom, {})
       scene.fireCustomEvent("submit", {
@@ -435,16 +436,16 @@ describe("BrowserHost's GlobalEvents", { concurrent: false }, () => {
       document.dispatchEvent(new Event("scroll", { bubbles: true }))
       window.dispatchEvent(new Event("resize"))
       yield* tick
-      assert.deepStrictEqual(browser.model(), ["blur true", "blur false", "scroll 120,40", "resize 1280x720"])
+      Assert.equals(browser.model(), ["blur true", "blur false", "scroll 120,40", "resize 1280x720"])
 
       const root = yield* TestHost.mount(Viewport, {})
       yield* TestHost.settle
       yield* TestGlobalEvents.fire("window", "blur")
       yield* TestGlobalEvents.fire("window", "blur", { within: true })
-      assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll", { top: 400 }))
+      Assert.isFalse(yield* TestGlobalEvents.fire("window", "scroll", { top: 400 }))
       yield* TestGlobalEvents.fire("window", "resize", { width: 800 })
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["blur false", "blur true", "scroll 400,0", "resize 800x0"])
+      Assert.equals(root.model(), ["blur false", "blur true", "scroll 400,0", "resize 800x0"])
 
       const scene = yield* HtmlScene.make(Viewport, {})
       scene
@@ -467,7 +468,7 @@ describe("HtmlScene.fireDocument and fireWindow", () => {
       yield* TestHost.settle
       yield* TestGlobalEvents.fire("document", "mousedown")
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), ["capture", "bubble true"])
+      Assert.equals(root.model(), ["capture", "bubble true"])
 
       // The capture listener is gone, so only the bubble one runs.
       scene.fireDocument("mousedown").expectDefaultPrevented(false)
@@ -515,7 +516,7 @@ describe("HtmlScene.fireDocument and fireWindow", () => {
         repeat: true
       })
       yield* TestHost.settle
-      assert.deepStrictEqual(root.model(), [
+      Assert.equals(root.model(), [
         "g::false:false",
         "∑:KeyW:true:true"
       ])
@@ -524,8 +525,8 @@ describe("HtmlScene.fireDocument and fireWindow", () => {
   it.effect("throw when nothing listens, listing the active keys", () =>
     Effect.gen(function*() {
       const scene = yield* HtmlScene.make(Keys, {})
-      assert.throws(
-        () => scene.fireDocument("mouseup"),
+      Assert.includes(
+        Assert.throws(() => scene.fireDocument("mouseup"), Error).message,
         `HtmlScene.fireDocument: nothing listens for "mouseup" on the document; active keys: ["effect/ui/html/document:\\"keydown\\""]`
       )
     }))
@@ -561,7 +562,7 @@ describe("HtmlSubscription.shortcuts", () => {
         .expect(Locator.tag("output")).toHaveText("help")
 
       const options = { capture: true, preventDefault: false } as const
-      assert.strictEqual(
+      Assert.strictEquals(
         HtmlSubscription.shortcuts([{ key: "?", message: "help" }], options)
           .key,
         `effect/ui/html/document:"keydown","capture"`
@@ -662,7 +663,7 @@ describe("HtmlSubscription.keySequences", () => {
 
   it("rejects unreachable shadowed rows in development while allowing disjoint modifiers and guards", () => {
     // `g b` takes a plain `g` first, so the typing and modal rows don't block `g l`.
-    assert.doesNotThrow(() =>
+    Assert.doesNotThrow(() =>
       HtmlSubscription.keySequences([
         { key: "g", mod: true, message: "find" },
         { keys: ["g", "b"], message: "board" },
@@ -671,20 +672,20 @@ describe("HtmlSubscription.keySequences", () => {
         { keys: ["g", "l"], message: "list" }
       ])
     )
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         HtmlSubscription.keySequences([
           { key: "g", message: "g" },
           { keys: ["g", "l"], message: "list" }
-        ]),
+        ]), Error).message,
       /"g".*"g l"/
     )
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         HtmlSubscription.keySequences([
           { keys: ["g", "l"], message: "list" },
           { key: "g", message: "g" }
-        ]),
+        ]), Error).message,
       /"g l".*"g"/
     )
     // The same row object twice, loose enough that a naive check would take seconds.
@@ -695,10 +696,7 @@ describe("HtmlSubscription.keySequences", () => {
       repeat: true,
       message: "first"
     } as const
-    assert.throws(
-      () => HtmlSubscription.keySequences([row, row]),
-      /unreachable/
-    )
+    Assert.match(Assert.throws(() => HtmlSubscription.keySequences([row, row]), Error).message, /unreachable/)
   })
 })
 
@@ -743,7 +741,7 @@ describe("onAnimationFrame", { concurrent: false }, () => {
       root.send(FrameMessage.Toggled())
       yield* TestHost.settle
       yield* TestAnimationFrames.fire(5)
-      assert.deepStrictEqual(root.model()?.deltas, [16, 17, 5])
+      Assert.equals(root.model()?.deltas, [16, 17, 5])
     }).pipe(
       Effect.provide(Layer.merge(TestHost.layer(), TestAnimationFrames.layer)),
       Effect.scoped
@@ -783,8 +781,8 @@ describe("onAnimationFrame", { concurrent: false }, () => {
         runFrame()
         return root.model()?.deltas.length
       }).pipe(Effect.scoped)
-      assert.strictEqual(deltas, 2)
-      assert.strictEqual(pending.size, 0)
+      Assert.strictEquals(deltas, 2)
+      Assert.strictEquals(pending.size, 0)
     }).pipe(Effect.scoped))
 })
 
@@ -823,7 +821,7 @@ describe("onMediaQuery", { concurrent: false }, () => {
       yield* Effect.gen(function*() {
         const silent = yield* TestHost.mount(Media, {})
         yield* TestHost.settle
-        assert.deepStrictEqual(silent.model(), [])
+        Assert.equals(silent.model(), [])
       }).pipe(Effect.provide(TestHost.layer()), Effect.scoped)
 
       // With TestMediaQueries, initial matches emit on start, then each change.
@@ -834,7 +832,7 @@ describe("onMediaQuery", { concurrent: false }, () => {
         yield* TestMediaQueries.set("(prefers-color-scheme: dark)", false)
         yield* TestMediaQueries.set("(prefers-reduced-motion: reduce)", true)
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model(), [
+        Assert.equals(root.model(), [
           "dark:true",
           "motion:false",
           "dark:false",
@@ -883,8 +881,8 @@ describe("onMediaQuery", { concurrent: false }, () => {
         // A change before `initial` runs starts delivery early.
         change(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(log, [false, true, false])
-        assert.strictEqual(root.model(), false)
+        Assert.equals(log, [false, true, false])
+        Assert.isFalse(root.model())
       }).pipe(Effect.provide(TestHost.layer()), Effect.scoped)
 
       // HtmlScene.mediaQuery dispatches, and throws for unheard queries.
@@ -892,8 +890,8 @@ describe("onMediaQuery", { concurrent: false }, () => {
       scene
         .mediaQuery("(prefers-color-scheme: dark)", true)
         .expect(Locator.tag("output")).toHaveText("dark:true")
-      assert.throws(
-        () => scene.mediaQuery("(min-width: 768px)", true),
+      Assert.includes(
+        Assert.throws(() => scene.mediaQuery("(min-width: 768px)", true), Error).message,
         `HtmlScene.mediaQuery: nothing listens for media query "(min-width: 768px)"; active keys: ["effect/ui/html/mediaQuery:\\"(prefers-color-scheme: dark)\\"","effect/ui/html/mediaQuery:\\"(prefers-reduced-motion: reduce)\\""]`
       )
     }).pipe(Effect.scoped))
@@ -963,8 +961,8 @@ describe("onMediaQuery", { concurrent: false }, () => {
         yield* tick
         return root.model()
       }).pipe(Effect.scoped)
-      assert.deepStrictEqual(log, ["dark:true", "motion:false", "dark:false"])
-      assert.strictEqual(
+      Assert.equals(log, ["dark:true", "motion:false", "dark:false"])
+      Assert.strictEquals(
         getList("(prefers-color-scheme: dark)").listeners.size,
         0
       )
@@ -1014,7 +1012,7 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
   it.effect("emits initial state and changes on TestHost, keeps init on SSR, and drives HtmlScene", () =>
     Effect.gen(function*() {
       const rendered = yield* HtmlServer.renderToHtml(Status, {})
-      assert.deepStrictEqual(rendered.state["/Status"], {
+      Assert.equals(rendered.state["/Status"], {
         listening: true,
         log: []
       })
@@ -1057,7 +1055,7 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
         yield* TestHost.setVisible(false)
         yield* TestHost.setOnline(false)
         yield* TestHost.settle
-        assert.deepStrictEqual(root.model()?.log, [
+        Assert.equals(root.model()?.log, [
           "visible:false",
           "online:false",
           "visible:true",
@@ -1065,8 +1063,8 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
           "online:false",
           "online:true"
         ])
-        assert.strictEqual(testHost.connectivity.get(), false)
-        assert.deepStrictEqual(late, [])
+        Assert.isFalse(testHost.connectivity.get())
+        Assert.equals(late, [])
 
         class CustomSignal implements Query.Signal {
           private value = false
@@ -1097,7 +1095,7 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
         yield* TestHost.settle
         custom.emit(true)
         yield* TestHost.settle
-        assert.deepStrictEqual(customRoot.model()?.log, [
+        Assert.equals(customRoot.model()?.log, [
           "visible:true",
           "online:false",
           "online:true"
@@ -1110,8 +1108,8 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
         .connectivity(false)
         .expect(Locator.tag("output")).toHaveText("visible:false,online:false")
         .click("stop")
-      assert.throws(
-        () => scene.visibility(true),
+      Assert.match(
+        Assert.throws(() => scene.visibility(true), Error).message,
         /HtmlScene\.visibility: nothing listens for .*; active keys: \[\]/
       )
     }).pipe(Effect.scoped))
@@ -1135,7 +1133,7 @@ describe("onVisibility and onConnectivity", { concurrent: false }, () => {
         yield* tick
         return root.model()?.log
       }).pipe(Effect.scoped)
-      assert.deepStrictEqual(log, [
+      Assert.equals(log, [
         "visible:false",
         "online:false",
         "visible:true",

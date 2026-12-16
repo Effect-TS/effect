@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type { Component, Mount } from "effect/ui"
 import { View } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -78,7 +79,7 @@ const keyed = (
 ]
 const quiet = (
   scene: { readonly current: { readonly emitted: ReadonlyArray<unknown> } }
-) => assert.deepStrictEqual(scene.current.emitted, [])
+) => Assert.equals(scene.current.emitted, [])
 const text = (scene: Rendered) => scene.get(input).props?.value
 
 describe("NumberField", () => {
@@ -93,7 +94,7 @@ describe("NumberField", () => {
         max: 5000
       })
       const id = scene.get(input).attrs?.id
-      assert.isString(id)
+      Assert.isString(id)
       assert.deepInclude(scene.get(input).attrs, {
         type: "text",
         inputmode: "numeric",
@@ -102,10 +103,10 @@ describe("NumberField", () => {
         spellcheck: "false",
         form: "order"
       })
-      assert.isUndefined(scene.get(input).attrs?.["aria-roledescription"])
-      assert.isUndefined(scene.get(input).attrs?.name)
-      assert.strictEqual(text(scene), "1,234.5")
-      assert.strictEqual(scene.get(group).attrs?.role, "group")
+      Assert.isUndefined(scene.get(input).attrs?.["aria-roledescription"])
+      Assert.isUndefined(scene.get(input).attrs?.name)
+      Assert.strictEquals(text(scene), "1,234.5")
+      Assert.strictEquals(scene.get(group).attrs?.role, "group")
       assert.deepInclude(scene.get(scrub).attrs, {
         role: "presentation",
         style: "touch-action:none;user-select:none;-webkit-user-select:none"
@@ -124,9 +125,9 @@ describe("NumberField", () => {
           style: "user-select:none;-webkit-user-select:none"
         })
       }
-      assert.strictEqual(scene.query(cursor), undefined)
+      Assert.isUndefined(scene.query(cursor))
       const children = scene.get(root).children ?? []
-      assert.strictEqual(children[children.length - 1], scene.get(formInput))
+      Assert.strictEquals(children[children.length - 1], scene.get(formInput))
       assert.deepInclude(scene.get(formInput).attrs, {
         type: "number",
         name: "amount",
@@ -138,14 +139,14 @@ describe("NumberField", () => {
         "aria-hidden": "true",
         tabindex: "-1"
       })
-      assert.strictEqual(scene.get(formInput).props?.value, "1234.5")
+      Assert.strictEquals(scene.get(formInput).props?.value, "1234.5")
       scene.props({ value: null, step: "any", required: true })
       assert.deepInclude(scene.get(formInput).attrs, {
         step: "any",
         value: "",
         required: ""
       })
-      assert.isUndefined(scene.get(formInput).attrs?.min)
+      Assert.isUndefined(scene.get(formInput).attrs?.min)
 
       const custom = yield* makeScene({ value: 5, max: 5, disabled: true }, {
         elements: Html,
@@ -192,13 +193,13 @@ describe("NumberField", () => {
               )
           )
       })
-      assert.strictEqual(custom.get(root).attrs?.["data-disabled"], "")
-      assert.isUndefined(custom.get(root).attrs?.["data-scrubbing"])
+      Assert.strictEquals(custom.get(root).attrs?.["data-disabled"], "")
+      Assert.isUndefined(custom.get(root).attrs?.["data-scrubbing"])
       assert.deepInclude(custom.get(scrub).attrs, {
         role: "presentation",
         style: "cursor:ew-resize;touch-action:none;user-select:none;-webkit-user-select:none"
       })
-      assert.strictEqual(custom.get(group).attrs?.role, "group")
+      Assert.strictEquals(custom.get(group).attrs?.role, "group")
       assert.deepInclude(custom.get(decrement).attrs, {
         "aria-label": "Less",
         tabindex: "-1",
@@ -206,8 +207,8 @@ describe("NumberField", () => {
         type: "button",
         style: "color:red;user-select:none;-webkit-user-select:none"
       })
-      assert.isUndefined(custom.get(decrement).attrs?.disabled)
-      assert.strictEqual(custom.get(increment).attrs?.["aria-disabled"], "true")
+      Assert.isUndefined(custom.get(decrement).attrs?.disabled)
+      Assert.strictEquals(custom.get(increment).attrs?.["aria-disabled"], "true")
       assert.deepInclude(custom.get(input).attrs, {
         id: "amount",
         type: "text",
@@ -215,13 +216,13 @@ describe("NumberField", () => {
         autocomplete: "transaction-amount",
         disabled: ""
       })
-      assert.isUndefined(custom.get(input).attrs?.readonly)
-      assert.isUndefined(custom.get(input).attrs?.["aria-disabled"])
-      assert.strictEqual(text(custom), "5")
+      Assert.isUndefined(custom.get(input).attrs?.readonly)
+      Assert.isUndefined(custom.get(input).attrs?.["aria-disabled"])
+      Assert.strictEquals(text(custom), "5")
 
       custom.props({ value: 5, max: 5, disabled: false })
-      assert.isUndefined(custom.get(input).attrs?.disabled)
-      assert.isUndefined(custom.get(input).attrs?.["aria-disabled"])
+      Assert.isUndefined(custom.get(input).attrs?.disabled)
+      Assert.isUndefined(custom.get(input).attrs?.["aria-disabled"])
     }))
 
   it.effect("propagates state attributes, bound disabled states, part state, and element guards", () =>
@@ -234,36 +235,36 @@ describe("NumberField", () => {
       })
       const all = [root, group, input, decrement, increment, scrub]
       for (const part of all) {
-        assert.strictEqual(scene.get(part).attrs?.["data-required"], "")
+        Assert.strictEquals(scene.get(part).attrs?.["data-required"], "")
       }
       assert.deepInclude(scene.get(increment).attrs, {
         "aria-disabled": "true",
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(decrement).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(decrement).attrs?.["aria-disabled"])
 
       scene.props({ value: 0, min: 0, max: 5 })
       assert.deepInclude(scene.get(decrement).attrs, {
         "aria-disabled": "true",
         "data-disabled": ""
       })
-      assert.isUndefined(scene.get(increment).attrs?.["aria-disabled"])
+      Assert.isUndefined(scene.get(increment).attrs?.["aria-disabled"])
 
       scene.props({ value: 2, min: 0, max: 5, readOnly: true })
       for (const part of all) {
-        assert.strictEqual(scene.get(part).attrs?.["data-readonly"], "")
+        Assert.strictEquals(scene.get(part).attrs?.["data-readonly"], "")
       }
-      assert.strictEqual(scene.get(input).attrs?.readonly, "")
+      Assert.strictEquals(scene.get(input).attrs?.readonly, "")
       for (const button of [decrement, increment]) {
-        assert.strictEqual(scene.get(button).attrs?.["aria-disabled"], "true")
+        Assert.strictEquals(scene.get(button).attrs?.["aria-disabled"], "true")
       }
 
       scene.props({ value: 2, disabled: true })
       for (const part of all) {
-        assert.strictEqual(scene.get(part).attrs?.["data-disabled"], "")
+        Assert.strictEquals(scene.get(part).attrs?.["data-disabled"], "")
       }
-      assert.strictEqual(scene.get(input).attrs?.disabled, "")
-      assert.strictEqual(scene.get(formInput).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(input).attrs?.disabled, "")
+      Assert.strictEquals(scene.get(formInput).attrs?.disabled, "")
 
       const own = yield* makeScene({ value: 2 }, {
         elements: Html,
@@ -283,7 +284,7 @@ describe("NumberField", () => {
         "data-disabled": ""
       })
       for (const part of [root, input, increment]) {
-        assert.isUndefined(own.get(part).attrs?.["data-disabled"])
+        Assert.isUndefined(own.get(part).attrs?.["data-disabled"])
       }
 
       const numberField = parts({
@@ -300,12 +301,12 @@ describe("NumberField", () => {
         required: true,
         scrubbing: false
       })
-      assert.throws(
-        () => numberField.input(h.div as any),
+      Assert.match(
+        Assert.throws(() => numberField.input(h.div as any), Error).message,
         /a part for <input> was given <div>/
       )
-      assert.throws(
-        () => numberField.increment({ element: h.div as any }),
+      Assert.match(
+        Assert.throws(() => numberField.increment({ element: h.div as any }), Error).message,
         /a part for <button> was given <div>/
       )
     }))
@@ -357,7 +358,7 @@ describe("NumberField", () => {
       scene.keydown(input, "Home").expectIgnored().expectDefaultPrevented(false)
 
       scene.props({ value: null })
-      assert.strictEqual(text(scene), "")
+      Assert.strictEquals(text(scene), "")
       scene.keydown(input, "ArrowUp").emitted(...keyed(0))
       scene.props({ value: null, min: 5 })
       scene.keydown(input, "ArrowDown").emitted(...keyed(5))
@@ -378,11 +379,11 @@ describe("NumberField", () => {
       scene.blur(input)
       quiet(scene)
       scene.type(input, "1,234.50").emitted(updated(1234.5, "input-change"))
-      assert.strictEqual(text(scene), "1,234.50")
+      Assert.strictEquals(text(scene), "1,234.50")
       scene.props({ value: 1234.5, locale: "en-US" })
-      assert.strictEqual(text(scene), "1,234.50")
+      Assert.strictEquals(text(scene), "1,234.50")
       scene.blur(input).emitted(committed(1234.5, "input-blur"))
-      assert.strictEqual(text(scene), "1,234.5")
+      Assert.strictEquals(text(scene), "1,234.5")
       scene.blur(input)
       quiet(scene)
 
@@ -399,11 +400,11 @@ describe("NumberField", () => {
       scene.type(input, "-").expectHandled()
       scene.blur(input).expectHandled()
       quiet(scene)
-      assert.strictEqual(text(scene), "5")
+      Assert.strictEquals(text(scene), "5")
 
       scene.type(input, "20").emitted(updated(20, "input-change"))
       scene.keydown(input, "ArrowDown").emitted(...keyed(19, -1))
-      assert.strictEqual(text(scene), "5")
+      Assert.strictEquals(text(scene), "5")
 
       scene.props({ value: 5, min: 0, max: 10 })
       scene.type(input, "50").emitted(updated(10, "input-change"))
@@ -418,20 +419,20 @@ describe("NumberField", () => {
         format: { maximumFractionDigits: 2 }
       })
       rounded.type(input, "1.239").emitted(updated(1.24, "input-change"))
-      assert.strictEqual(text(rounded), "1.239")
+      Assert.strictEquals(text(rounded), "1.239")
       rounded.props({
         value: 1.24,
         locale: "en-US",
         format: { maximumFractionDigits: 2 }
       })
       rounded.blur(input).emitted(committed(1.24, "input-blur"))
-      assert.strictEqual(text(rounded), "1.24")
+      Assert.strictEquals(text(rounded), "1.24")
       rounded.props({
         value: 2.555,
         locale: "en-US",
         format: { maximumFractionDigits: 2 }
       })
-      assert.strictEqual(text(rounded), "2.56")
+      Assert.strictEquals(text(rounded), "2.56")
       rounded.blur(input).emitted(
         updated(2.56, "input-blur"),
         committed(2.56, "input-blur")
@@ -441,11 +442,11 @@ describe("NumberField", () => {
   it.effect("formats and parses locales, non-Latin numbering systems, and percent, currency, and unit styles", () =>
     Effect.gen(function*() {
       const scene = yield* makeScene({ value: 1234.5, locale: "de-DE" })
-      assert.strictEqual(text(scene), "1.234,5")
+      Assert.strictEquals(text(scene), "1.234,5")
       scene.type(input, "2.345,75").emitted(updated(2345.75, "input-change"))
       scene.props({ value: 1234.5, locale: "fr-FR" })
       scene.blur(input).emitted(updated(2345.75, "input-blur"))
-      assert.match(text(scene) as string, /^1\s234,5$/)
+      Assert.match(text(scene) as string, /^1\s234,5$/)
       scene.type(input, "9 876,5").emitted(updated(9876.5, "input-change"))
       scene.props({ value: 1234.5, locale: "de-CH" })
       scene.type(input, "1'234.25").emitted(updated(1234.25, "input-change"))
@@ -453,7 +454,7 @@ describe("NumberField", () => {
       scene.type(input, "12,34,567").emitted(updated(1234567, "input-change"))
 
       const ar = yield* makeScene({ value: 1234.5, locale: "ar-EG" })
-      assert.strictEqual(text(ar), "١٬٢٣٤٫٥")
+      Assert.strictEquals(text(ar), "١٬٢٣٤٫٥")
       ar.type(input, "٢٬٣٤٥٫٧٥").emitted(updated(2345.75, "input-change"))
       ar.type(input, "۱۲۳").emitted(updated(123, "input-change"))
       ar.type(input, "１２３．５").emitted(updated(123.5, "input-change"))
@@ -465,7 +466,7 @@ describe("NumberField", () => {
         locale: "en-US",
         format: { style: "percent" }
       })
-      assert.strictEqual(text(pct), "50%")
+      Assert.strictEquals(text(pct), "50%")
       pct.type(input, "25%").emitted(updated(0.25, "input-change"))
       pct.type(input, "5‰").emitted(updated(0.005, "input-change"))
       pct.props({
@@ -474,7 +475,7 @@ describe("NumberField", () => {
         format: { style: "unit", unit: "percent" }
       })
       pct.blur(input).emitted(updated(0.005, "input-blur"))
-      assert.strictEqual(text(pct), "50%")
+      Assert.strictEquals(text(pct), "50%")
       pct.type(input, "25%").emitted(updated(25, "input-change"))
 
       const eur = yield* makeScene({
@@ -482,7 +483,7 @@ describe("NumberField", () => {
         locale: "de-DE",
         format: { style: "currency", currency: "EUR" }
       })
-      assert.match(text(eur) as string, /^1\.234,50\s€$/)
+      Assert.match(text(eur) as string, /^1\.234,50\s€$/)
       eur.type(input, "99,90 €").emitted(updated(99.9, "input-change"))
 
       const speed = yield* makeScene({
@@ -490,7 +491,7 @@ describe("NumberField", () => {
         locale: "en-US",
         format: { style: "unit", unit: "kilometer-per-hour" }
       })
-      assert.strictEqual(text(speed), "12 km/h")
+      Assert.strictEquals(text(speed), "12 km/h")
       speed.type(input, "80 km/h").emitted(updated(80, "input-change"))
 
       const debt = yield* makeScene({
@@ -502,7 +503,7 @@ describe("NumberField", () => {
           currencySign: "accounting"
         }
       })
-      assert.strictEqual(text(debt), "($12.00)")
+      Assert.strictEquals(text(debt), "($12.00)")
       debt.type(input, "($7.50)").emitted(updated(-7.5, "input-change"))
     }))
 
@@ -515,7 +516,7 @@ describe("NumberField", () => {
         scene.fire(formInput, "change", { value: "9" })
         scene.fire(input, "blur", {})
         quiet(scene)
-        assert.strictEqual(text(scene), "5")
+        Assert.strictEquals(text(scene), "5")
       }
     }))
 
@@ -529,8 +530,8 @@ describe("NumberField", () => {
       quiet(scene)
       scene.props({ value: 5, min: 0 })
       scene.mounted(tracked(scene, input), { _tag: "DetectedIOS" } as never)
-      assert.strictEqual(scene.get(input).attrs?.inputmode, "decimal")
+      Assert.strictEquals(scene.get(input).attrs?.inputmode, "decimal")
       scene.props({ value: 5, min: -1 })
-      assert.strictEqual(scene.get(input).attrs?.inputmode, "text")
+      Assert.strictEquals(scene.get(input).attrs?.inputmode, "text")
     }))
 })

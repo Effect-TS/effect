@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Logger, Option, Schema, SchemaGetter } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Component, Renderer, Route, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -56,7 +57,7 @@ describe("state codecs", () => {
   it.effect("ships a File in a Model and adopts a Model that decodes asynchronously", () =>
     Effect.gen(function*() {
       const rendered = yield* ssr(Upload, {})
-      assert.include(JSON.stringify(rendered.state["/Upload"]), "aGVsbG8=")
+      Assert.includes(JSON.stringify(rendered.state["/Upload"]), "aGVsbG8=")
     }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("defers a Model that doesn't encode, and warns once per component with the Schema issue", () => {
@@ -77,10 +78,10 @@ describe("state codecs", () => {
     return Effect.gen(function*() {
       const first = yield* Renderer.prerender(Callback, {})
       yield* Renderer.prerender(Callback, {})
-      assert.deepStrictEqual(first.state["~deferred"], ["/Callback"])
-      assert.strictEqual(messages.length, 1)
-      assert.include(messages[0], "Callback: its state doesn't encode as JSON")
-      assert.include(
+      Assert.equals(first.state["~deferred"], ["/Callback"])
+      Assert.strictEquals(messages.length, 1)
+      Assert.includes(messages[0], "Callback: its state doesn't encode as JSON")
+      Assert.includes(
         messages[0],
         "Expected JSON value\n  at [\"extra\"][\"value\"]"
       )
@@ -160,11 +161,11 @@ describe("state codecs", () => {
         gate = new Promise((resolve) => open = resolve)
         history.go(-1)
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "Other")
+        Assert.strictEquals(root.text(), "Other")
         open()
         yield* macrotask
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "OtherAttached notes.txt 1")
+        Assert.strictEquals(root.text(), "OtherAttached notes.txt 1")
         history.go(1)
         yield* TestHost.settle
       }).pipe(page)
@@ -172,9 +173,9 @@ describe("state codecs", () => {
         const root = yield* mount
         history.go(-1)
         yield* TestHost.settle
-        assert.strictEqual(root.text(), "OtherAttached notes.txt 0")
+        Assert.strictEquals(root.text(), "OtherAttached notes.txt 0")
       }).pipe(page)
-      assert.deepStrictEqual(messages, [
+      Assert.equals(messages, [
         "Upload: its state encodes asynchronously, so history keeps it in memory only. Back and forward restore it, and after a reload it starts from init."
       ])
     }).pipe(Effect.provide(layer))

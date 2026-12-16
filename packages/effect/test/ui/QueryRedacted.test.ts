@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Query } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { ssr } from "effect/ui/html/testing"
@@ -78,13 +79,13 @@ it.effect("omits reads with Redacted args, success or error schemas from the ser
         "keyed-secret"
       ]
     ) {
-      assert.notInclude(wire, secret)
+      Assert.notIncludes(wire, secret)
     }
     // Even absent optional secrets and a successful read with a Redacted error
     // schema are excluded: eligibility is static, not value-dependent.
-    assert.deepStrictEqual(rendered.state["~query"], {})
+    Assert.equals(rendered.state["~query"], {})
     yield* TestHost.settle
-    assert.lengthOf(rendered.root.fetches(), 6)
+    Assert.strictEquals((rendered.root.fetches()).length, 6)
   }).pipe(
     Effect.provide(
       Layer.mergeAll(Args.layer, Success.layer, Error.layer, Optional.layer)
@@ -129,18 +130,18 @@ const hydrationCase = <A>(
     })
     return Effect.gen(function*() {
       const rendered = yield* ssr(App, {})
-      assert.notInclude(
+      Assert.notIncludes(
         rendered.html + HtmlServer.serializeState(rendered.state),
         "recursive-secret"
       )
-      assert.deepStrictEqual(rendered.adopted, excluded ? [] : ["/App"])
+      Assert.equals(rendered.adopted, excluded ? [] : ["/App"])
       if (excluded) {
-        assert.deepStrictEqual(rendered.state["~query"], {})
+        Assert.equals(rendered.state["~query"], {})
       } else {
-        assert.property(rendered.state["~query"], "read/" + name)
+        Assert.hasProperty(rendered.state["~query"], "read/" + name)
       }
       yield* TestHost.settle
-      assert.lengthOf(rendered.root.fetches(), excluded ? 1 : 0)
+      Assert.strictEquals((rendered.root.fetches()).length, excluded ? 1 : 0)
     }).pipe(Effect.provide(Read.layer), Effect.provide(TestHost.layer()))
   })
 }
