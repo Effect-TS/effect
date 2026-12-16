@@ -2,4 +2,4 @@
 "effect": patch
 ---
 
-Add standalone `Assert` helpers to `effect/testing` with Effect-aware comparisons, structured failures, and redacted diagnostics.
+Add the unstable `Assert` module to `effect/testing` for standalone Effect assertions with structured, redacted failure diagnostics.

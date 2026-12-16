@@ -6,9 +6,11 @@
  * Use `strictEquals` for identity or supply an `Equivalence` to compare
  * specific fields by your own rules.
  *
- * `Equal.equals` and `Hash.hash` cache results for objects. Treat values as
- * immutable after comparing or hashing them. For mutable test data, compare
- * snapshots that also copy any nested values you plan to change.
+ * `Equal.equals` and `Hash.hash` cache results per object reference, so
+ * mutating a value after comparing or hashing it can produce stale results.
+ * When asserting on mutable test data across mutations, compare snapshots
+ * (copying any nested values that change) or pass a custom uncached
+ * `Equivalence`.
  *
  * Assertions such as `isSome`, `isSuccess`, and `isExitSuccess` narrow an
  * `Option`, `Result`, or `Exit` respectively. Their counterparts `some`,
@@ -43,18 +45,12 @@ import * as Redactable from "../Redactable.ts"
 import * as Redacted from "../Redacted.ts"
 import * as Result from "../Result.ts"
 
-// -----------------------------------------------------------------------------
-// Diagnostics & Formatting
-// -----------------------------------------------------------------------------
-
 const isRedactable = (u: unknown): boolean => Redactable.isRedactable(u) || Redacted.isRedacted(u)
 
 const FORMAT_LIMIT = 4096
 const truncate = (text: string): string => text.length > FORMAT_LIMIT ? text.slice(0, FORMAT_LIMIT) + "…" : text
 
-// Inspect data properties and known collections without invoking getters or
-// replaying arbitrary iterables. Fibers are rendered by ID so their service
-// context is never traversed.
+// Avoid invoking getters, replaying arbitrary iterables, or traversing fiber services.
 const format = (input: unknown): string => {
   const ancestors = new Set<object>()
   let remaining = 100
@@ -166,10 +162,6 @@ const formatMessage = (options: FailureOptions): string => {
   return options.note === undefined ? message : `${message} (${options.note})`
 }
 
-// -----------------------------------------------------------------------------
-// Error & Stack Framing
-// -----------------------------------------------------------------------------
-
 /**
  * Error thrown by a failed assertion. It preserves the original compared
  * values, the assertion name, and the caller's stack.
@@ -207,8 +199,7 @@ export class AssertionError extends Data.TaggedError("AssertionError")<{
 
 const stackHeader = (name: string, message: string): string => `${name}: ${message.replace(/[\r\n]+/g, " ")}`
 
-// Keep the assertion on the stack when calling fatal. A tail call can discard
-// the boundary before captureStackTrace sees it on JavaScriptCore.
+// Avoid tail calls into fatal so JavaScriptCore keeps the boundary frame.
 function fatal(boundary: Function, options: FailureOptions): never {
   const site = captureSite(boundary)
   const error = new AssertionError({
@@ -228,32 +219,26 @@ const atSite = (error: AssertionError, site: CallSite): AssertionError => {
   return error
 }
 
-// -----------------------------------------------------------------------------
-// Equal, Equivalence & Hash
-// -----------------------------------------------------------------------------
-
 /**
  * Asserts that `actual` equals `expected` by `Equal.equals`, or by a supplied
  * `Equivalence`.
  *
  * **Details**
  *
- * `Equal.equals` is the equality every Effect data type implements, and it
- * compares plain objects, arrays, `Map`s, `Set`s and `Date`s by structure, so
- * one assertion covers them all.
- *
- * Both arguments share an inferred type. Supply it explicitly when the
- * values have different views of the same data, for example
+ * `Equal.equals` handles Effect data types as well as plain objects, arrays,
+ * `Map`s, `Set`s, and `Date`s structurally. Supply an explicit type argument
+ * when both sides use different views of the same data, such as
  * `equals<ReadonlyArray<number>>(actual, expected)`.
  *
  * **Gotchas**
  *
- * - The default comparison can reuse cached results after an object changes.
- *   For a mutable log of strings, compare a snapshot with
- *   `Assert.equals([...log], expected)` at each step.
- * - Distinct promises can compare equal because `Equal.equals` cannot see
- *   their results. Await them to compare results or use {@link strictEquals}
- *   to compare references.
+ * - Default comparisons reuse `Equal.equals` / `Hash.hash` caches for object
+ *   pairs. If you mutate a previously compared object and re-check it against
+ *   the same reference, compare snapshots (`Assert.equals([...log], expected)`)
+ *   or pass a custom uncached `Equivalence`.
+ * - Distinct promises can compare equal because `Equal.equals` cannot inspect
+ *   their settled values. Await them or use {@link strictEquals} for reference
+ *   identity.
  *
  * **Example** (Comparing a field with signed zero)
  *
@@ -291,8 +276,9 @@ export function equals<A>(
  *
  * **Gotchas**
  *
- * The default comparison shares the caching behavior of {@link equals}.
- * Mutating a previously compared object can leave a stale result.
+ * Shares the caching behavior of {@link equals}. Compare snapshots or pass a
+ * custom `Equivalence` when re-checking mutated objects against the same
+ * reference.
  *
  * @stability unstable
  * @category equality
@@ -437,10 +423,6 @@ export function unreachable(value?: never, message?: string): never {
     ...(arguments.length >= 1 ? { actual: value } : {})
   })
 }
-
-// -----------------------------------------------------------------------------
-// Order
-// -----------------------------------------------------------------------------
 
 type OrderOptions<A> = {
   readonly order: Order.Order<A>
@@ -659,10 +641,6 @@ export function closeTo(
   }
 }
 
-// -----------------------------------------------------------------------------
-// Option
-// -----------------------------------------------------------------------------
-
 /**
  * Asserts that an `Option` is `Some`, narrowing it to `Option.Some<A>`.
  *
@@ -706,10 +684,6 @@ export function some<A>(
     fatal(some, { assertion: "some", label: message, actual: self, expected: Option.some(expected) })
   }
 }
-
-// -----------------------------------------------------------------------------
-// Result
-// -----------------------------------------------------------------------------
 
 /**
  * Asserts that a `Result` is a `Success`, narrowing it to
@@ -785,10 +759,6 @@ export function failure<A, E>(
     fatal(failure, { assertion: "failure", label: message, actual: self, expected: Result.fail(expected) })
   }
 }
-
-// -----------------------------------------------------------------------------
-// Cause & Exit
-// -----------------------------------------------------------------------------
 
 const isTraceAnnotation = (key: string): boolean =>
   key === Cause.StackTrace.key || key === Cause.InterruptorStackTrace.key
@@ -1084,10 +1054,6 @@ export function exitDie<A, E>(
   checkExitFailure(exitDie, "exitDie", self, Cause.die(defect), message)
 }
 
-// -----------------------------------------------------------------------------
-// Booleans & Nullability
-// -----------------------------------------------------------------------------
-
 /**
  * Asserts that a condition is `true`, narrowing through it as an `if` does.
  *
@@ -1276,10 +1242,6 @@ export function nullish(self: unknown, message?: string): asserts self is null |
     fatal(nullish, { assertion: "nullish", label: message, actual: self, expectation: "null or undefined" })
   }
 }
-
-// -----------------------------------------------------------------------------
-// Guards & Types
-// -----------------------------------------------------------------------------
 
 /**
  * Asserts that `self` satisfies `predicate`. A refinement also narrows the
@@ -1474,11 +1436,6 @@ export function notInstanceOf(
   }
 }
 
-// -----------------------------------------------------------------------------
-// Objects & Tags
-// -----------------------------------------------------------------------------
-
-// A union of keys establishes the presence of just one of them.
 type PresentProperty<K extends PropertyKey> = K extends unknown ? { readonly [P in K]: unknown } : never
 
 /**
@@ -1645,10 +1602,6 @@ export function notHasTag<A extends { readonly _tag: string }>(
   }
 }
 
-// -----------------------------------------------------------------------------
-// Strings
-// -----------------------------------------------------------------------------
-
 const statelessRegExp = (pattern: RegExp): RegExp => new RegExp(pattern.source, pattern.flags)
 
 const requireString = (boundary: Function, assertion: string, actual: unknown, message: string | undefined): void => {
@@ -1788,10 +1741,6 @@ export function endsWith(actual: string, suffix: string, message?: string): void
     })
   }
 }
-
-// -----------------------------------------------------------------------------
-// Collections
-// -----------------------------------------------------------------------------
 
 const requireIterable = (boundary: Function, assertion: string, actual: unknown, message: string | undefined): void => {
   if (!Predicate.isIterable(actual)) fatal(boundary, { assertion, label: message, actual, expectation: "an iterable" })
@@ -2024,10 +1973,6 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
   }
 }
 
-// -----------------------------------------------------------------------------
-// Synchronous Exceptions
-// -----------------------------------------------------------------------------
-
 const checkSynchronous = (
   boundary: Function,
   assertion: string,
@@ -2035,7 +1980,7 @@ const checkSynchronous = (
   label: string | undefined
 ): void => {
   if (Predicate.isPromiseLike(actual)) {
-    // The assertion fails immediately. Don't leave a rejected promise unhandled.
+    // Prevent unhandled rejections after failing synchronously.
     void Promise.resolve(actual).catch(() => {})
     fatal(boundary, { assertion, label, actual, note: "the function returned a Promise" })
   }
@@ -2121,10 +2066,6 @@ export function doesNotThrow<A>(thunk: () => A, message?: string): A {
   checkSynchronous(doesNotThrow, "doesNotThrow", returned, message)
   return returned
 }
-
-// -----------------------------------------------------------------------------
-// Custom Helpers
-// -----------------------------------------------------------------------------
 
 /**
  * Points assertion failures thrown by a helper or rejected by its returned

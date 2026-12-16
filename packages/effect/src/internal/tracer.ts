@@ -57,7 +57,6 @@ const spanCleaner = makeStackCleaner(3)
 /** @internal */
 export type CallSite = Pick<Error, "stack">
 
-// Capture without a message and skip through the boundary by function identity.
 /** @internal */
 export const captureSite = (boundary: Function): CallSite => {
   if (getStackTraceLimit() === 0) return {}
@@ -76,7 +75,6 @@ export const captureSite = (boundary: Function): CallSite => {
   return new Error()
 }
 
-// Custom formatters can throw or return values other than strings.
 const read = (site: CallSite): string | undefined => {
   try {
     const stack = site.stack
@@ -86,7 +84,6 @@ const read = (site: CallSite): string | undefined => {
   }
 }
 
-// Captured sites have no message. Headerless stacks start with a real frame.
 /** @internal */
 export const frames = (site: CallSite): string => {
   const stack = read(site)
@@ -100,6 +97,6 @@ export const setStack = (error: Error, stack: string): void => {
   try {
     error.stack = stack
   } catch {
-    // A frozen error or a formatter invoked by the setter must not mask the failure.
+    // Ignore read-only or throwing stack setters.
   }
 }

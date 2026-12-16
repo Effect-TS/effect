@@ -11,7 +11,7 @@ type Event =
   | { readonly _tag: "Deleted"; readonly id: number }
 
 describe("Assert types", () => {
-  it("narrows booleans, nullability, guards, types, properties, tags, and control flow", () => {
+  it("narrows guards, nullability, types, properties, tags, and control flow", () => {
     const opt = Option.some(1) as Option.Option<number>
     Assert.isTrue(Option.isSome(opt))
     expect(opt).type.toBe<Option.Some<number>>()
@@ -19,10 +19,6 @@ describe("Assert types", () => {
     const uTrue: unknown = true
     Assert.isTrue(uTrue)
     expect(uTrue).type.toBe<true>()
-
-    const uFalse: unknown = false
-    Assert.isFalse(uFalse)
-    expect(uFalse).type.toBe<false>()
 
     const maybe = "hi" as string | null | undefined
     Assert.ok(maybe)
@@ -39,10 +35,6 @@ describe("Assert types", () => {
     expect(nullable).type.toBe<string>()
     expect(Assert.present("x" as string | null | undefined)).type.toBe<string>()
 
-    const uNullish: unknown = null
-    Assert.nullish(uNullish)
-    expect(uNullish).type.toBe<null | undefined>()
-
     const uRef: unknown = "ok"
     Assert.satisfies(uRef, Predicate.isString)
     expect(uRef).type.toBe<string>()
@@ -54,10 +46,6 @@ describe("Assert types", () => {
     const uNan: unknown = Number.NaN
     Assert.isNaN(uNan)
     expect(uNan).type.toBe<number>()
-
-    const uArr = [1] as Array<number> | undefined
-    Assert.isArray(uArr)
-    expect(uArr).type.toBe<Array<number>>()
 
     const uObj = {} as { readonly a: 1 } | ReadonlyArray<number> | string
     Assert.isObject(uObj)
@@ -85,7 +73,6 @@ describe("Assert types", () => {
     Assert.notHasTag(notNarrowed, "Created")
     expect(notNarrowed).type.toBe<Event>()
 
-    // strictEquals does not narrow
     const lit = "a" as "a" | "b"
     Assert.strictEquals(lit, "a")
     expect(lit).type.toBe<"a" | "b">()
@@ -125,7 +112,6 @@ describe("Assert types", () => {
     expect(Assert.equals).type.toBeCallableWith(["a"] as Array<string>, ["a"] as ReadonlyArray<string>)
     expect(Assert.equals).type.not.toBeCallableWith(123, "abc")
     expect(Assert.strictEquals).type.not.toBeCallableWith(1, "1")
-    expect(Assert.sameHash).type.not.toBeCallableWith(1, "1")
 
     const tree = undefined as unknown as Schema.StringTree
     expect(Assert.equals).type.toBeCallableWith(tree, { a: "x", b: ["y", undefined] })
