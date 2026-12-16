@@ -355,23 +355,17 @@ const getHelpInternal = (self: Instruction, config: CliConfig.CliConfig): HelpDo
     case "Subcommands": {
       const getUsage = (
         command: Instruction,
-        preceding: ReadonlyArray<Span.Span>
+        preceding: Span.Span
       ): ReadonlyArray<[Span.Span, Span.Span]> => {
         switch (command._tag) {
           case "Standard":
           case "GetUserInput": {
             const usage = InternalHelpDoc.getSpan(InternalUsage.getHelp(getUsageInternal(command)))
-            const usages = Arr.append(preceding, usage)
-            const finalUsage = Arr.reduce(
-              usages,
-              InternalSpan.empty,
-              (acc, next) =>
-                InternalSpan.isText(acc) && acc.value === ""
-                  ? next
-                  : InternalSpan.isText(next) && next.value === ""
-                  ? acc
-                  : InternalSpan.spans([acc, InternalSpan.space, next])
-            )
+            const finalUsage = InternalSpan.isText(preceding) && preceding.value === ""
+              ? usage
+              : InternalSpan.isText(usage) && usage.value === ""
+              ? preceding
+              : InternalSpan.spans([preceding, InternalSpan.space, usage])
             const description = InternalHelpDoc.getSpan(command.description)
             return Arr.of([finalUsage, description])
           }
@@ -389,7 +383,7 @@ const getHelpInternal = (self: Instruction, config: CliConfig.CliConfig): HelpDo
               onSome: ([usage]) => {
                 const childrenUsage = Arr.flatMap(
                   command.children,
-                  (child) => getUsage(child, Arr.append(preceding, usage))
+                  (child) => getUsage(child, usage)
                 )
                 return Arr.appendAll(parentUsage, childrenUsage)
               }
@@ -424,7 +418,7 @@ const getHelpInternal = (self: Instruction, config: CliConfig.CliConfig): HelpDo
           InternalHelpDoc.h1("COMMANDS"),
           printSubcommands(Arr.flatMap(
             self.children,
-            (child) => getUsage(child, Arr.empty())
+            (child) => getUsage(child, InternalSpan.empty)
           ))
         )
       )

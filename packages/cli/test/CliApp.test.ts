@@ -5,7 +5,7 @@ import * as Command from "@effect/cli/Command"
 import * as HelpDoc from "@effect/cli/HelpDoc"
 import * as ValidationError from "@effect/cli/ValidationError"
 import { NodeContext } from "@effect/platform-node"
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Array, Console, Effect, FiberRef, Layer, LogLevel } from "effect"
 import * as MockConsole from "./services/MockConsole.js"
 
@@ -48,7 +48,7 @@ describe("CliApp", () => {
 
         yield* cli(["node", "app.js", "--help"])
         const lines = yield* MockConsole.getLines({ stripAnsi: true })
-        expect(lines.join("\n")).toContain("- admin wallets relink")
+        assert.include(lines.join("\n"), "- admin wallets relink")
       }).pipe(Effect.provide(MainLive)))
 
     it("should display built-in options in help if `CliConfig.showBuiltIns` is true", () => {
