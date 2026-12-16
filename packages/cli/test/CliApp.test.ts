@@ -5,7 +5,7 @@ import * as Command from "@effect/cli/Command"
 import * as HelpDoc from "@effect/cli/HelpDoc"
 import * as ValidationError from "@effect/cli/ValidationError"
 import { NodeContext } from "@effect/platform-node"
-import { describe, expect, it } from "@effect/vitest"
+import { assert, describe, expect, it } from "@effect/vitest"
 import { Array, Console, Effect, FiberRef, Layer, LogLevel } from "effect"
 import * as MockConsole from "./services/MockConsole.js"
 
@@ -39,6 +39,18 @@ describe("CliApp", () => {
     }).pipe(runEffect))
 
   describe("Built-In Options Processing", () => {
+    it.effect("should list each ancestor once in nested command help", () =>
+      Effect.gen(function*() {
+        const wallets = Command.make("wallets").pipe(Command.withSubcommands([Command.make("relink")]))
+        const admin = Command.make("admin").pipe(Command.withSubcommands([wallets]))
+        const app = Command.make("app").pipe(Command.withSubcommands([admin]))
+        const cli = Command.run(app, { name: "app", version: "1.0.0" })
+
+        yield* cli(["node", "app.js", "--help"])
+        const lines = yield* MockConsole.getLines({ stripAnsi: true })
+        assert.include(lines.join("\n"), "- admin wallets relink")
+      }).pipe(Effect.provide(MainLive)))
+
     it("should display built-in options in help if `CliConfig.showBuiltIns` is true", () => {
       const CliConfigLive = CliConfig.layer({
         showBuiltIns: true // this is the default
