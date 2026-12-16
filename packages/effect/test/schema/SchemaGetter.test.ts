@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { DateTime, Effect, Option, Predicate, Result, SchemaGetter, SchemaIssue } from "effect"
-import { assertSome, deepStrictEqual } from "../utils/assert.ts"
+import { Assert } from "effect/testing"
 
 const formatIssue = SchemaIssue.makeFormatterDefault()
 
@@ -12,7 +12,7 @@ function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
         Effect.result
       )
     )
-    deepStrictEqual(r, Result.succeed(Option.some(expected)))
+    Assert.equals(r, Result.succeed(Option.some(expected)))
   }
 }
 
@@ -29,11 +29,11 @@ describe("SchemaGetter", () => {
     const collect = SchemaGetter.collectBracketPathEntries(Predicate.isString)
     const object: Record<string, unknown> = {}
     object.self = object
-    assert.throws(() => collect(object), TypeError, "Circular reference at self")
+    Assert.includes(Assert.throws(() => collect(object), TypeError).message, "Circular reference at self")
 
     const leafArray = Object.assign(["a"], { self: null as unknown })
     leafArray.self = leafArray
-    assert.throws(() => collect(leafArray), TypeError, "Circular reference at self")
+    Assert.includes(Assert.throws(() => collect(leafArray), TypeError).message, "Circular reference at self")
   })
 
   it.effect("form encoding errors respect reportInput", () =>
@@ -44,10 +44,10 @@ describe("SchemaGetter", () => {
         const issue = yield* SchemaGetter.run(SchemaGetter.encodeFormData(), Option.some(input), {
           reportInput
         }).pipe(Effect.flip)
-        assert.instanceOf(issue, SchemaIssue.InvalidValue)
-        assert.strictEqual(SchemaIssue.hasInput(issue), reportInput)
+        Assert.instanceOf(issue, SchemaIssue.InvalidValue)
+        Assert.strictEquals(SchemaIssue.hasInput(issue), reportInput)
         if (SchemaIssue.hasInput(issue)) {
-          assert.strictEqual(issue.input, input)
+          Assert.strictEquals(issue.input, input)
         }
       }
     }))
@@ -59,9 +59,9 @@ describe("SchemaGetter", () => {
         const issue = yield* SchemaGetter.run(getter, Option.some(input), {
           reportInput: true
         }).pipe(Effect.flip)
-        assert.instanceOf(issue, SchemaIssue.InvalidValue)
-        assert(SchemaIssue.hasInput(issue))
-        assert.strictEqual(issue.input, input)
+        Assert.instanceOf(issue, SchemaIssue.InvalidValue)
+        Assert.ok(SchemaIssue.hasInput(issue))
+        Assert.strictEquals(issue.input, input)
       }
     }))
 
@@ -70,38 +70,38 @@ describe("SchemaGetter", () => {
       const getter: SchemaGetter.Getter<string, number> = SchemaGetter.forbiddenEncoding
       const issue = yield* SchemaGetter.run(getter, Option.some(1), {}).pipe(Effect.flip)
 
-      assert.strictEqual(issue._tag, "Forbidden")
-      assert.strictEqual(formatIssue(issue), "Encoding is not supported")
+      Assert.strictEquals(issue._tag, "Forbidden")
+      Assert.strictEquals(formatIssue(issue), "Encoding is not supported")
     }))
 
   it.effect("stringifyJson fails when JSON.stringify returns undefined", () =>
     SchemaGetter.run(SchemaGetter.stringifyJson(), Option.some(undefined), {}).pipe(
       Effect.flip,
-      Effect.map((issue) => assert.strictEqual(issue._tag, "InvalidValue"))
+      Effect.map((issue) => Assert.strictEquals(issue._tag, "InvalidValue"))
     ))
 
   it.effect("map", () =>
     Effect.gen(function*() {
       const getter = SchemaGetter.map(SchemaGetter.succeed(1), (t) => t + 1)
       const result = yield* SchemaGetter.run(Option.some(1), {})(getter)
-      assertSome(result, 2)
+      Assert.some(result, 2)
     }))
 
   it("map preserves the specialized execution mode", () => {
-    assert.strictEqual(SchemaGetter.map(SchemaGetter.passthrough<number>(), String)._tag, "Transform")
-    assert.strictEqual(SchemaGetter.map(SchemaGetter.transform(Number), String)._tag, "Transform")
-    assert.strictEqual(
+    Assert.strictEquals(SchemaGetter.map(SchemaGetter.passthrough<number>(), String)._tag, "Transform")
+    Assert.strictEquals(SchemaGetter.map(SchemaGetter.transform(Number), String)._tag, "Transform")
+    Assert.strictEquals(
       SchemaGetter.map(
         SchemaGetter.transformOptional((input: Option.Option<string>) => Option.map(input, Number)),
         String
       )._tag,
       "TransformOptional"
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       SchemaGetter.map(SchemaGetter.transformEffect((input: string) => Effect.succeed(Number(input))), String)._tag,
       "TransformEffect"
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       SchemaGetter.map(
         SchemaGetter.transformOptionalEffect((input: Option.Option<string>) =>
           Effect.succeed(Option.map(input, Number))
@@ -118,10 +118,10 @@ describe("SchemaGetter", () => {
       const second = SchemaGetter.transform((value: number) => value * 2)
       const composed = SchemaGetter.compose(first, second)
 
-      assert.strictEqual(composed._tag, "Transform")
-      assertSome(yield* SchemaGetter.run(composed, Option.some("2"), {}), 4)
-      assert.strictEqual(SchemaGetter.compose(SchemaGetter.passthrough<string>(), first), first)
-      assert.strictEqual(SchemaGetter.compose(first, SchemaGetter.passthrough<number>()), first)
+      Assert.strictEquals(composed._tag, "Transform")
+      Assert.some(yield* SchemaGetter.run(composed, Option.some("2"), {}), 4)
+      Assert.strictEquals(SchemaGetter.compose(SchemaGetter.passthrough<string>(), first), first)
+      Assert.strictEquals(SchemaGetter.compose(first, SchemaGetter.passthrough<number>()), first)
     }))
 
   it("compose preserves the specialized execution mode", () => {
@@ -133,14 +133,14 @@ describe("SchemaGetter", () => {
       Effect.succeed(Option.map(input, (value) => value + 1))
     )
 
-    assert.strictEqual(SchemaGetter.compose(transform, transformOptional)._tag, "TransformOptional")
-    assert.strictEqual(SchemaGetter.compose(transform, transformEffect)._tag, "TransformEffect")
-    assert.strictEqual(SchemaGetter.compose(transformOptional, transformNumber)._tag, "TransformOptional")
-    assert.strictEqual(SchemaGetter.compose(transformEffect, transformNumber)._tag, "TransformEffect")
-    assert.strictEqual(SchemaGetter.compose(transformEffect, transformEffect)._tag, "TransformEffect")
-    assert.strictEqual(SchemaGetter.compose(transformOptional, transformEffect)._tag, "TransformOptionalEffect")
-    assert.strictEqual(SchemaGetter.compose(transformEffect, transformOptional)._tag, "TransformOptionalEffect")
-    assert.strictEqual(SchemaGetter.compose(transformOptionalEffect, transformNumber)._tag, "TransformOptionalEffect")
+    Assert.strictEquals(SchemaGetter.compose(transform, transformOptional)._tag, "TransformOptional")
+    Assert.strictEquals(SchemaGetter.compose(transform, transformEffect)._tag, "TransformEffect")
+    Assert.strictEquals(SchemaGetter.compose(transformOptional, transformNumber)._tag, "TransformOptional")
+    Assert.strictEquals(SchemaGetter.compose(transformEffect, transformNumber)._tag, "TransformEffect")
+    Assert.strictEquals(SchemaGetter.compose(transformEffect, transformEffect)._tag, "TransformEffect")
+    Assert.strictEquals(SchemaGetter.compose(transformOptional, transformEffect)._tag, "TransformOptionalEffect")
+    Assert.strictEquals(SchemaGetter.compose(transformEffect, transformOptional)._tag, "TransformOptionalEffect")
+    Assert.strictEquals(SchemaGetter.compose(transformOptionalEffect, transformNumber)._tag, "TransformOptionalEffect")
   })
 
   it("dateTimeUtcFromInput", async () => {
@@ -169,9 +169,9 @@ describe("SchemaGetter", () => {
         ]
       ) {
         const issue = yield* SchemaGetter.run(getter, Option.some(input), { reportInput: true }).pipe(Effect.flip)
-        assert.instanceOf(issue, SchemaIssue.InvalidValue)
-        assert(SchemaIssue.hasInput(issue))
-        assert.strictEqual(issue.input, input)
+        Assert.instanceOf(issue, SchemaIssue.InvalidValue)
+        Assert.ok(SchemaIssue.hasInput(issue))
+        Assert.strictEquals(issue.input, input)
       }
     }))
 
@@ -191,27 +191,27 @@ describe("SchemaGetter", () => {
 
   describe("makeTreeRecord", () => {
     it("preserves unmatched and nested bracket characters", () => {
-      deepStrictEqual(SchemaGetter.makeTreeRecord([["a[b", "value"]]), { "a[b": "value" })
-      deepStrictEqual(SchemaGetter.makeTreeRecord([["a[b][", "value"]]), { a: { "b[": "value" } })
-      deepStrictEqual(SchemaGetter.makeTreeRecord([["a[b[c]]", "value"]]), { a: { "b[c]": "value" } })
+      Assert.equals(SchemaGetter.makeTreeRecord([["a[b", "value"]]), { "a[b": "value" })
+      Assert.equals(SchemaGetter.makeTreeRecord([["a[b][", "value"]]), { a: { "b[": "value" } })
+      Assert.equals(SchemaGetter.makeTreeRecord([["a[b[c]]", "value"]]), { a: { "b[c]": "value" } })
     })
 
     it("does not match brackets across line terminators", () => {
       for (const terminator of ["\n", "\r", "\u2028", "\u2029"]) {
         const key = `a[b${terminator}c]`
-        deepStrictEqual(SchemaGetter.makeTreeRecord([[`${key}[d]`, "value"]]), { [key]: { d: "value" } })
+        Assert.equals(SchemaGetter.makeTreeRecord([[`${key}[d]`, "value"]]), { [key]: { d: "value" } })
       }
     })
 
     it("preserves long unmatched bracket runs", () => {
       const brackets = "[".repeat(64_000)
       for (const key of [brackets, `${brackets}\n]`]) {
-        deepStrictEqual(SchemaGetter.makeTreeRecord([[key, "value"]]), { [key]: "value" })
+        Assert.equals(SchemaGetter.makeTreeRecord([[key, "value"]]), { [key]: "value" })
       }
     })
 
     it("preserves array-valued leaves at duplicate paths", () => {
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["permissions", ["read"]],
           ["permissions", ["write"]],
@@ -222,21 +222,21 @@ describe("SchemaGetter", () => {
     })
 
     it("replaces conflicting leaf values with containers", () => {
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a", "x"],
           ["a[b]", "y"]
         ]),
         { a: { b: "y" } }
       )
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a", "x"],
           ["a[0]", "y"]
         ]),
         { a: ["y"] }
       )
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a", Object.freeze({ value: "x" })],
           ["a[b]", { value: "y" }]
@@ -246,14 +246,14 @@ describe("SchemaGetter", () => {
     })
 
     it("replaces conflicting object and array containers", () => {
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a[b]", "x"],
           ["a[0]", "y"]
         ]),
         { a: ["y"] }
       )
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a[0]", "x"],
           ["a[b]", "y"]
@@ -263,7 +263,7 @@ describe("SchemaGetter", () => {
     })
 
     it("reinitializes own undefined values before descending", () => {
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a", undefined],
           ["a[b]", 1]
@@ -273,7 +273,7 @@ describe("SchemaGetter", () => {
     })
 
     it("reinitializes own undefined values at numeric indexes", () => {
-      deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["a[0]", undefined],
           ["a[0][b]", 1]
@@ -283,7 +283,7 @@ describe("SchemaGetter", () => {
     })
 
     it("preserves invalid array index segments as object keys", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaGetter.makeTreeRecord([
           ["leading[01]", "a"],
           ["overflow[4294967295]", "b"]
@@ -300,7 +300,7 @@ describe("SchemaGetter", () => {
         const expected: Array<string> = []
         expected[0] = "x"
         expected[21] = "y"
-        deepStrictEqual(
+        Assert.equals(
           SchemaGetter.makeTreeRecord([
             ["a[0]", "x"],
             ["a[21]", "y"]
@@ -313,7 +313,7 @@ describe("SchemaGetter", () => {
         const expected: Array<string> = []
         expected[0] = "x"
         expected[21] = "y"
-        deepStrictEqual(
+        Assert.equals(
           SchemaGetter.makeTreeRecord([
             ["a[21]", "y"],
             ["a[0]", "x"]
@@ -327,15 +327,15 @@ describe("SchemaGetter", () => {
           ["a[0]", "x"],
           ["a[22]", "y"]
         ])
-        assert.isFalse(Array.isArray(tree.a))
-        deepStrictEqual(tree, { a: { "0": "x", "22": "y" } })
+        Assert.isFalse(Array.isArray(tree.a))
+        Assert.equals(tree, { a: { "0": "x", "22": "y" } })
       })
 
       it("applies the hole limit independently to nested containers", () => {
         const tree: any = SchemaGetter.makeTreeRecord([["items[1000][tags][0]", "x"]])
-        assert.isFalse(Array.isArray(tree.items))
-        assert.isTrue(Array.isArray(tree.items[1000].tags))
-        deepStrictEqual(tree, { items: { "1000": { tags: ["x"] } } })
+        Assert.isFalse(Array.isArray(tree.items))
+        Assert.isTrue(Array.isArray(tree.items[1000].tags))
+        Assert.equals(tree, { items: { "1000": { tags: ["x"] } } })
       })
 
       it("appends after the maximum array index without throwing", () => {
@@ -343,8 +343,8 @@ describe("SchemaGetter", () => {
           ["a[4294967294]", "x"],
           ["a[]", "y"]
         ])
-        assert.isFalse(Array.isArray(tree.a))
-        deepStrictEqual(tree, { a: { "4294967294": "x", "4294967295": "y" } })
+        Assert.isFalse(Array.isArray(tree.a))
+        Assert.equals(tree, { a: { "4294967294": "x", "4294967295": "y" } })
       })
     })
   })
@@ -555,7 +555,7 @@ describe("SchemaGetter", () => {
             [pollutedKey]: "yes"
           }
         })
-        assert.isFalse(Object.hasOwn(Object.prototype, pollutedKey))
+        Assert.isFalse(Object.hasOwn(Object.prototype, pollutedKey))
       } finally {
         Reflect.deleteProperty(Object.prototype, pollutedKey)
       }
@@ -729,7 +729,7 @@ describe("SchemaGetter", () => {
             }
           }
         })
-        assert.isFalse(Object.hasOwn(Object.prototype, pollutedKey))
+        Assert.isFalse(Object.hasOwn(Object.prototype, pollutedKey))
       } finally {
         Reflect.deleteProperty(Object.prototype, pollutedKey)
       }

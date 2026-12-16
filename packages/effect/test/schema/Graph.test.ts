@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
-import { throws } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Effect, Equivalence, Graph, Option, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
+import { Assert } from "effect/testing"
 
 const directedCodec = Schema.toCodecJson(Schema.Graph("directed", Schema.String, Schema.Number))
 const undirectedCodec = Schema.toCodecJson(Schema.Graph("undirected", Schema.String, Schema.Number))
@@ -11,11 +11,10 @@ const encodeDirected = Schema.encodeSync(directedCodec)
 const empty = (type: Graph.Kind) => ({ type, nodes: [], edges: [] })
 
 const assertDecodeFailure = (input: unknown, path: string, message?: string) => {
-  throws(() => decodeDirected(input), (error) => {
-    const formatted = globalThis.String(error)
-    assert.include(formatted, path)
-    if (message !== undefined) assert.include(formatted, message)
-  })
+  const error = Assert.throws(() => decodeDirected(input))
+  const formatted = globalThis.String(error)
+  Assert.includes(formatted, path)
+  if (message !== undefined) Assert.includes(formatted, message)
 }
 
 describe("Schema.Graph", () => {
@@ -30,9 +29,9 @@ describe("Schema.Graph", () => {
           seed: `graph-${type}`
         })
 
-        assert.isTrue(values.every(Schema.is(schema)))
-        assert.isTrue(values.some((graph) => Array.from(graph).length > 0))
-        assert.isTrue(values.some((graph) => Array.from(Graph.edges(graph)).length > 0))
+        Assert.isTrue(values.every(Schema.is(schema)))
+        Assert.isTrue(values.some((graph) => Array.from(graph).length > 0))
+        Assert.isTrue(values.some((graph) => Array.from(Graph.edges(graph)).length > 0))
       }
     }))
 
@@ -49,8 +48,8 @@ describe("Schema.Graph", () => {
         size: 5
       })
 
-      assert.isTrue(values.every(Schema.is(RecursiveGraph)))
-      assert.isTrue(values.some((graph) => Array.from(graph).length > 0))
+      Assert.isTrue(values.every(Schema.is(RecursiveGraph)))
+      Assert.isTrue(values.some((graph) => Array.from(graph).length > 0))
     }))
 
   it("derives active-structure equivalence from payload schemas", () => {
@@ -69,7 +68,7 @@ describe("Schema.Graph", () => {
       Graph.addEdge(mutable, a, b, 4)
     })
 
-    assert.strictEqual(equivalence(left, right), true)
+    Assert.isTrue(equivalence(left, right))
 
     const undirectedEquivalence = Schema.toEquivalence(Schema.Graph("undirected", Schema.Number, Schema.Number))
     const forward = Graph.undirected<number, number>((mutable) => {
@@ -82,14 +81,14 @@ describe("Schema.Graph", () => {
       Graph.addNode(mutable, 1)
       Graph.addEdge(mutable, 1, 0, 2)
     })
-    assert.strictEqual(undirectedEquivalence(forward, reversed), true)
+    Assert.isTrue(undirectedEquivalence(forward, reversed))
   })
 
   it("encodes and decodes empty directed and undirected graphs", () => {
-    assert.deepStrictEqual(encodeDirected(Graph.directed()), empty("directed"))
-    assert.deepStrictEqual(Schema.encodeSync(undirectedCodec)(Graph.undirected()), empty("undirected"))
-    assert.strictEqual(decodeDirected(empty("directed")).type, "directed")
-    assert.strictEqual(Schema.decodeUnknownSync(undirectedCodec)(empty("undirected")).type, "undirected")
+    Assert.equals(encodeDirected(Graph.directed()), empty("directed"))
+    Assert.equals(Schema.encodeSync(undirectedCodec)(Graph.undirected()), empty("undirected"))
+    Assert.strictEquals(decodeDirected(empty("directed")).type, "directed")
+    Assert.strictEquals(Schema.decodeUnknownSync(undirectedCodec)(empty("undirected")).type, "undirected")
   })
 
   it("preserves indexed directed structure, isolated nodes, loops, parallel edges, and gaps", () => {
@@ -119,14 +118,14 @@ describe("Schema.Graph", () => {
       ]
     } satisfies Graph.Snapshot<string, number, "directed">
 
-    assert.deepStrictEqual(encodeDirected(graph), encoded)
+    Assert.equals(encodeDirected(graph), encoded)
     const decoded = decodeDirected(encoded)
-    assert.deepStrictEqual(Array.from(decoded), encoded.nodes.map(({ index, data }) => [index, data] as const))
-    assert.deepStrictEqual(
+    Assert.equals(Array.from(decoded), encoded.nodes.map(({ index, data }) => [index, data] as const))
+    Assert.equals(
       Array.from(Graph.edges(decoded), ([index, edge]) => ({ index, ...edge })),
       encoded.edges
     )
-    assert.deepStrictEqual(encodeDirected(decoded), encoded)
+    Assert.equals(encodeDirected(decoded), encoded)
   })
 
   it("preserves stored orientation for undirected edges", () => {
@@ -137,12 +136,12 @@ describe("Schema.Graph", () => {
     })
     const encoded = Schema.encodeSync(undirectedCodec)(graph)
 
-    assert.deepStrictEqual(encoded, {
+    Assert.equals(encoded, {
       type: "undirected",
       nodes: [{ index: 0, data: "A" }, { index: 1, data: "B" }],
       edges: [{ index: 0, source: 1, target: 0, data: 1 }]
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.encodeSync(undirectedCodec)(Schema.decodeUnknownSync(undirectedCodec)(encoded)),
       encoded
     )
@@ -161,8 +160,8 @@ describe("Schema.Graph", () => {
       edgeIndex = Graph.addEdge(mutable, 5, nodeIndex, 2)
     })
 
-    assert.strictEqual(nodeIndex, 6)
-    assert.strictEqual(edgeIndex, 5)
+    Assert.strictEquals(nodeIndex, 6)
+    Assert.strictEquals(edgeIndex, 5)
   })
 
   it("does not serialize removed trailing allocation history", () => {
@@ -174,7 +173,7 @@ describe("Schema.Graph", () => {
       const removed = Graph.addEdge(mutable, a, b, 2)
       Graph.removeEdge(mutable, removed)
       Graph.removeNode(mutable, trailing)
-      assert.strictEqual(active, 0)
+      Assert.strictEquals(active, 0)
     })
     const decoded = decodeDirected(encodeDirected(graph))
     let nodeIndex: Graph.NodeIndex | undefined
@@ -184,8 +183,8 @@ describe("Schema.Graph", () => {
       edgeIndex = Graph.addEdge(mutable, 0, 1, 3)
     })
 
-    assert.strictEqual(nodeIndex, 2)
-    assert.strictEqual(edgeIndex, 1)
+    Assert.strictEquals(nodeIndex, 2)
+    Assert.strictEquals(edgeIndex, 1)
   })
 
   it("rebuilds adjacency and initializes derived caches for cyclic graphs", () => {
@@ -199,9 +198,9 @@ describe("Schema.Graph", () => {
       ]
     })
 
-    assert.deepStrictEqual(Graph.neighbors(graph, 0), [2])
-    assert.deepStrictEqual(Graph.predecessors(graph, 0), [4])
-    assert.strictEqual(Graph.isAcyclic(graph), false)
+    Assert.equals(Graph.neighbors(graph, 0), [2])
+    Assert.equals(Graph.predecessors(graph, 0), [4])
+    Assert.isFalse(Graph.isAcyclic(graph))
   })
 
   it("applies node and edge payload transformations", () => {
@@ -213,15 +212,18 @@ describe("Schema.Graph", () => {
     } as const
     const graph = Schema.decodeUnknownSync(codec)(encoded)
 
-    assert.deepStrictEqual(Array.from(graph), [[0, 1], [1, 2]])
-    assert.deepStrictEqual(Option.getOrThrow(Graph.getEdge(graph, 0)).data, 3)
-    assert.deepStrictEqual(Schema.encodeSync(codec)(graph), encoded)
+    Assert.equals(Array.from(graph), [[0, 1], [1, 2]])
+    Assert.equals(Option.getOrThrow(Graph.getEdge(graph, 0)).data, 3)
+    Assert.equals(Schema.encodeSync(codec)(graph), encoded)
   })
 
   it("rejects mutable graphs and the wrong graph kind", () => {
     const mutable = Graph.beginMutation(Graph.directed<string, number>())
-    assert.throws(() => encodeDirected(mutable as never), /immutable directed Graph/)
-    assert.throws(() => encodeDirected(Graph.undirected() as never), /immutable directed Graph/)
+    Assert.match(Assert.throws(() => encodeDirected(mutable as never), Error).message, /immutable directed Graph/)
+    Assert.match(
+      Assert.throws(() => encodeDirected(Graph.undirected() as never), Error).message,
+      /immutable directed Graph/
+    )
     assertDecodeFailure(empty("undirected"), "[\"type\"]", "Expected \"directed\"")
   })
 

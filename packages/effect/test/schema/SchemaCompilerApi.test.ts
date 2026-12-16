@@ -1,7 +1,7 @@
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { Effect, Schema, SchemaAST, SchemaParser } from "effect"
 import { SchemaCompiler, SchemaJITCompiler } from "effect/schema"
-import { deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
+import { Assert } from "effect/testing"
 
 describe("SchemaCompiler", () => {
   it("resolves a type guard on first invocation", () => {
@@ -18,18 +18,18 @@ describe("SchemaCompiler", () => {
       decodeEffect: Effect.succeed
     })
 
-    strictEqual(guard(1), true)
-    strictEqual(guard(2), true)
-    strictEqual(calls, 2)
+    Assert.isTrue(guard(1))
+    Assert.isTrue(guard(2))
+    Assert.strictEquals(calls, 2)
 
     SchemaCompiler.set(ast, {
       is: () => false,
       decodeEffect: Effect.succeed
     })
 
-    strictEqual(guard(3), true)
-    strictEqual(SchemaParser.is(schema)(3), false)
-    strictEqual(calls, 3)
+    Assert.isTrue(guard(3))
+    Assert.isFalse(SchemaParser.is(schema)(3))
+    Assert.strictEquals(calls, 3)
   })
 
   it("reuses interpreted candidates inside a selectively compiled Union", () => {
@@ -39,9 +39,9 @@ describe("SchemaCompiler", () => {
     try {
       SchemaJITCompiler.enable(schema.ast)
       const make = SchemaParser.make(schema)
-      strictEqual(make("first"), "first")
-      strictEqual(make("second"), "second")
-      strictEqual(initialize.mock.calls.length, 1)
+      Assert.strictEquals(make("first"), "first")
+      Assert.strictEquals(make("second"), "second")
+      Assert.strictEquals(initialize.mock.calls.length, 1)
     } finally {
       initialize.mockRestore()
     }
@@ -51,35 +51,35 @@ describe("SchemaCompiler", () => {
     const child = Schema.String.annotate({ title: "resolved Union candidate" })
     const decode = SchemaParser.decodeUnknownSync(Schema.Union([child, Schema.Number]))
 
-    strictEqual(decode("original"), "original")
+    Assert.strictEquals(decode("original"), "original")
 
     SchemaCompiler.set(child.ast, {
       decode: () => "replacement",
       decodeEffect: () => Effect.succeed("replacement")
     })
 
-    strictEqual(decode("cached"), "cached")
-    strictEqual(SchemaParser.decodeUnknownSync(child)("new consumer"), "replacement")
+    Assert.strictEquals(decode("cached"), "cached")
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(child)("new consumer"), "replacement")
   })
 
   it("uses a replacement for an unresolved Union member", () => {
     const child = Schema.String.annotate({ title: "unresolved Union candidate" })
     const decode = SchemaParser.decodeUnknownSync(Schema.Union([Schema.Number, child]))
 
-    strictEqual(decode(1), 1)
+    Assert.strictEquals(decode(1), 1)
 
     SchemaCompiler.set(child.ast, {
       decode: () => "replacement",
       decodeEffect: () => Effect.succeed("replacement")
     })
 
-    strictEqual(decode("first visit"), "replacement")
+    Assert.strictEquals(decode("first visit"), "replacement")
   })
 
   it("installs a decoder in the shared registry", () => {
     const schema = Schema.Struct({ value: Schema.String })
     const early = SchemaParser.decodeUnknownSync(schema)
-    deepStrictEqual(early({ value: "interpreted" }), { value: "interpreted" })
+    Assert.equals(early({ value: "interpreted" }), { value: "interpreted" })
 
     let decodes = 0
     SchemaCompiler.set(schema.ast, {
@@ -95,12 +95,12 @@ describe("SchemaCompiler", () => {
     })
 
     const late = SchemaParser.decodeUnknownSync(schema)
-    deepStrictEqual(late({ value: 1 }, { reportInput: true }), { value: "compiled" })
-    deepStrictEqual(late({ value: 1 }), { value: "detailed" })
-    strictEqual(decodes, 1)
+    Assert.equals(late({ value: 1 }, { reportInput: true }), { value: "compiled" })
+    Assert.equals(late({ value: 1 }), { value: "detailed" })
+    Assert.strictEquals(decodes, 1)
 
     // Parsers that resolved the old entry before set keep using it.
-    deepStrictEqual(early({ value: "interpreted" }), { value: "interpreted" })
+    Assert.equals(early({ value: "interpreted" }), { value: "interpreted" })
   })
 
   it("uses is only for type guards", () => {
@@ -108,7 +108,7 @@ describe("SchemaCompiler", () => {
     let validations = 0
     SchemaCompiler.set(schema.ast, {
       is: (input, options) => {
-        strictEqual(options, SchemaAST.defaultParseOptions)
+        Assert.strictEquals(options, SchemaAST.defaultParseOptions)
         return (input as { readonly value?: unknown }).value === "accepted"
       },
       decode: (input) => {
@@ -118,10 +118,10 @@ describe("SchemaCompiler", () => {
       decodeEffect: Effect.succeed
     })
 
-    strictEqual(SchemaParser.is(schema)({ value: "accepted" }), true)
-    strictEqual(SchemaParser.is(schema)({ value: "rejected" }), false)
-    deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ value: "decoded" }), { value: "decoded" })
-    strictEqual(validations, 1)
+    Assert.isTrue(SchemaParser.is(schema)({ value: "accepted" }))
+    Assert.isFalse(SchemaParser.is(schema)({ value: "rejected" }))
+    Assert.equals(SchemaParser.decodeUnknownSync(schema)({ value: "decoded" }), { value: "decoded" })
+    Assert.strictEquals(validations, 1)
   })
 
   it("retains one resolved entry across sync option paths", () => {
@@ -134,16 +134,16 @@ describe("SchemaCompiler", () => {
             : SchemaParser.encodeUnknownSync(schema)
         const decode = makeSync()
         const input = { value: "original" }
-        deepStrictEqual(decode(input, firstOptions), input)
+        Assert.equals(decode(input, firstOptions), input)
 
         SchemaCompiler.set(schema.ast, {
           decode: () => ({ value: "replacement" }),
           decodeEffect: () => Effect.succeed({ value: "replacement" })
         })
 
-        deepStrictEqual(decode(input), input)
-        deepStrictEqual(decode(input, { reportInput: true }), input)
-        deepStrictEqual(makeSync()(input), { value: "replacement" })
+        Assert.equals(decode(input), input)
+        Assert.equals(decode(input, { reportInput: true }), input)
+        Assert.equals(makeSync()(input), { value: "replacement" })
       }
     }
   })
@@ -163,12 +163,12 @@ describe("SchemaCompiler", () => {
     })
     const schema = Schema.Struct({ first: Schema.Number, child })
     const decode = SchemaParser.decodeUnknownSync(schema)
-    throws(() => decode({ first: "invalid", child: "unreached" }))
-    strictEqual(reads, 0)
-    deepStrictEqual(decode({ first: 1, child: "reached" }), { first: 1, child: "reached" })
-    strictEqual(reads, 2)
-    deepStrictEqual(decode({ first: 2, child: "cached" }), { first: 2, child: "cached" })
-    strictEqual(reads, 2)
+    Assert.throws(() => decode({ first: "invalid", child: "unreached" }))
+    Assert.strictEquals(reads, 0)
+    Assert.equals(decode({ first: 1, child: "reached" }), { first: 1, child: "reached" })
+    Assert.strictEquals(reads, 2)
+    Assert.equals(decode({ first: 2, child: "cached" }), { first: 2, child: "cached" })
+    Assert.strictEquals(reads, 2)
   })
 
   it("uses an installed child decoder from an interpreted Array", () => {
@@ -178,7 +178,7 @@ describe("SchemaCompiler", () => {
       decodeEffect: (input) => Effect.succeed(`${input}!`)
     })
 
-    deepStrictEqual(
+    Assert.equals(
       SchemaParser.decodeUnknownSync(Schema.Array(child))(["a"]),
       ["a!"]
     )
@@ -186,7 +186,7 @@ describe("SchemaCompiler", () => {
 
   it("exposes the canonical missing value to installed decoders", () => {
     const schema = Schema.Struct({ value: Schema.optionalKey(Schema.String) })
-    assert(schema.ast._tag === "Objects")
+    Assert.ok(schema.ast._tag === "Objects")
     const value = schema.ast.propertySignatures[0].type
     let sawMissing = false
     SchemaCompiler.set(value, {
@@ -197,8 +197,8 @@ describe("SchemaCompiler", () => {
       }
     })
 
-    deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({}), {})
-    strictEqual(sawMissing, true)
+    Assert.equals(SchemaParser.decodeUnknownSync(schema)({}), {})
+    Assert.strictEquals(sawMissing, true)
   })
 
   it("installs encoders on the flipped AST", () => {
@@ -208,7 +208,7 @@ describe("SchemaCompiler", () => {
       decodeEffect: () => Effect.succeed("detailed")
     })
 
-    strictEqual(SchemaParser.encodeUnknownSync(schema)(1), "aot")
+    Assert.strictEquals(SchemaParser.encodeUnknownSync(schema)(1), "aot")
   })
 })
 
@@ -226,14 +226,14 @@ describe("SchemaJITCompiler", () => {
 
       SchemaJITCompiler.enable(schema.ast)
       const decode = SchemaParser.decodeUnknownSync(schema)
-      deepStrictEqual(decode(input), input)
-      strictEqual(SchemaParser.is(schema)(input), true)
+      Assert.equals(decode(input), input)
+      Assert.isTrue(SchemaParser.is(schema)(input))
       const initialized = constructions
-      assert(initialized > 1)
+      Assert.ok(initialized > 1)
       for (const options of [{}, { reportInput: true }, { errors: "all" }, { disableChecks: true }] as const) {
-        deepStrictEqual(decode(input, options), input)
-        strictEqual(SchemaParser.is(schema)(input), true)
-        strictEqual(constructions, initialized)
+        Assert.equals(decode(input, options), input)
+        Assert.isTrue(SchemaParser.is(schema)(input))
+        Assert.strictEquals(constructions, initialized)
       }
     } finally {
       globalThis.Function = Function
@@ -251,9 +251,9 @@ describe("SchemaJITCompiler", () => {
       }) as FunctionConstructor
 
       SchemaJITCompiler.enable(schema.ast)
-      strictEqual(constructions, 1)
-      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ value: "valid" }), { value: "valid" })
-      assert(constructions > 1)
+      Assert.strictEquals(constructions, 1)
+      Assert.equals(SchemaParser.decodeUnknownSync(schema)({ value: "valid" }), { value: "valid" })
+      Assert.ok(constructions > 1)
     } finally {
       globalThis.Function = Function
     }
@@ -263,12 +263,12 @@ describe("SchemaJITCompiler", () => {
     const selected = Schema.Struct({ value: Schema.String })
     const untouched = Schema.Struct({ value: Schema.String })
     const early = SchemaParser.decodeUnknownSync(selected)
-    deepStrictEqual(early({ value: "valid" }), { value: "valid" })
+    Assert.equals(early({ value: "valid" }), { value: "valid" })
 
     SchemaJITCompiler.enable(selected.ast)
 
     let earlyReads = 0
-    throws(() =>
+    Assert.throws(() =>
       early({
         get value() {
           earlyReads++
@@ -276,10 +276,10 @@ describe("SchemaJITCompiler", () => {
         }
       })
     )
-    strictEqual(earlyReads, 1)
+    Assert.strictEquals(earlyReads, 1)
 
     let selectedReads = 0
-    throws(() =>
+    Assert.throws(() =>
       SchemaParser.decodeUnknownSync(selected)({
         get value() {
           selectedReads++
@@ -287,10 +287,10 @@ describe("SchemaJITCompiler", () => {
         }
       })
     )
-    strictEqual(selectedReads, 2)
+    Assert.strictEquals(selectedReads, 2)
 
     let untouchedReads = 0
-    throws(() =>
+    Assert.throws(() =>
       SchemaParser.decodeUnknownSync(untouched)({
         get value() {
           untouchedReads++
@@ -298,7 +298,7 @@ describe("SchemaJITCompiler", () => {
         }
       })
     )
-    strictEqual(untouchedReads, 1)
+    Assert.strictEquals(untouchedReads, 1)
   })
 
   it("compiles descendants through an unsupported lazy root", () => {
@@ -307,7 +307,7 @@ describe("SchemaJITCompiler", () => {
     SchemaJITCompiler.enable(schema.ast)
 
     let reads = 0
-    throws(() =>
+    Assert.throws(() =>
       SchemaParser.decodeUnknownSync(schema)({
         get value() {
           reads++
@@ -315,7 +315,7 @@ describe("SchemaJITCompiler", () => {
         }
       })
     )
-    strictEqual(reads, 2)
+    Assert.strictEquals(reads, 2)
   })
 
   it("prepares declaration type parameters with the selective compiler on first use", () => {
@@ -323,8 +323,8 @@ describe("SchemaJITCompiler", () => {
     const schema = Schema.ReadonlySet(child)
     SchemaJITCompiler.enable(schema.ast)
     const decode = SchemaParser.decodeUnknownSync(schema)
-    deepStrictEqual(decode(new Set([{ value: "a", extra: true }])), new Set([{ value: "a" }]))
-    throws(() => decode(new Set([{ value: 1 }])))
+    Assert.equals(decode(new Set([{ value: "a", extra: true }])), new Set([{ value: "a" }]))
+    Assert.throws(() => decode(new Set([{ value: 1 }])))
   })
 
   it("does not initialize unused declaration type parameter operations", () => {
@@ -343,11 +343,11 @@ describe("SchemaJITCompiler", () => {
     const schema = Schema.ReadonlySet(child)
     SchemaJITCompiler.enable(schema.ast)
     const decode = SchemaParser.decodeUnknownSync(schema)
-    strictEqual(reads, 0)
-    deepStrictEqual(decode(new Set()), new Set())
-    strictEqual(reads, 0)
-    deepStrictEqual(decode(new Set([{ value: "a" }])), new Set([{ value: "a" }]))
-    strictEqual(reads, 2)
+    Assert.strictEquals(reads, 0)
+    Assert.equals(decode(new Set()), new Set())
+    Assert.strictEquals(reads, 0)
+    Assert.equals(decode(new Set([{ value: "a" }])), new Set([{ value: "a" }]))
+    Assert.strictEquals(reads, 2)
   })
 
   it("preserves an installed decoder when dynamic code generation is unavailable", () => {
@@ -366,6 +366,6 @@ describe("SchemaJITCompiler", () => {
       globalThis.Function = Function
     }
 
-    deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ value: 1 }), { value: "installed" })
+    Assert.equals(SchemaParser.decodeUnknownSync(schema)({ value: 1 }), { value: "installed" })
   })
 })

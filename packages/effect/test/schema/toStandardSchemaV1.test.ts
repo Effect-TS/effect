@@ -1,6 +1,6 @@
-import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
-import { Context, Effect, type Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
+import { Context, Effect, type Option, Predicate, Schema, SchemaGetter, SchemaIssue } from "effect"
 import type { StandardSchemaV1 } from "effect/StandardSchema"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
 
 function validate<I, A>(
@@ -13,7 +13,7 @@ function validate<I, A>(
 const isPromise = (value: unknown): value is Promise<unknown> => value instanceof Promise
 
 const expectSuccess = <A>(result: StandardSchemaV1.Result<A>, a: A) => {
-  deepStrictEqual(result, { value: a })
+  Assert.equals(result, { value: a })
 }
 
 const expectSyncSuccess = <I, A>(
@@ -37,7 +37,7 @@ const expectFailure = <A>(
     if (Predicate.isFunction(issues)) {
       issues(result.issues)
     } else {
-      deepStrictEqual(
+      Assert.equals(
         result.issues.map((issue) => ({
           message: issue.message,
           path: issue.path
@@ -84,8 +84,8 @@ const expectFormattedFailure = (
 ) => {
   expectSyncFailure(Schema.toStandardSchemaV1(schema), input, issues)
   const result = Schema.decodeUnknownResult(schema, { errors: "all" })(input)
-  assertTrue(Result.isFailure(result))
-  strictEqual(SchemaIssue.makeFormatterDefault()(result.failure.issue), message)
+  Assert.isFailure(result)
+  Assert.strictEquals(SchemaIssue.makeFormatterDefault()(result.failure.issue), message)
 }
 
 const expectAsyncFailure = async <I, A>(
@@ -144,7 +144,7 @@ describe("toStandardSchemaV1", () => {
     class Child extends parent.extend<Child>("Child")({ b: Schema.Number }) {}
     const child = Schema.toStandardSchemaV1(Child)
 
-    strictEqual("jsonSchema" in child["~standard"], false)
+    Assert.strictEquals("jsonSchema" in child["~standard"], false)
     expectSyncSuccess(parent, { a: "a" }, new Parent({ a: "a" }))
     expectSyncFailure(child, { a: "a" }, [{ path: ["b"], message: "Missing key" }])
     expectSyncSuccess(child, { a: "a", b: 1 }, new Child({ a: "a", b: 1 }))
@@ -153,7 +153,7 @@ describe("toStandardSchemaV1", () => {
   it("should return a Standard Schema V1 schema", () => {
     const schema = Schema.FiniteFromString
     const standardSchema = Schema.toStandardSchemaV1(schema)
-    assertTrue(Schema.isSchema(standardSchema))
+    Assert.isTrue(Schema.isSchema(standardSchema))
   })
 
   it("should support both standards", () => {
@@ -215,9 +215,9 @@ describe("toStandardSchemaV1", () => {
       const schema = DepString
       const standardSchema = Schema.toStandardSchemaV1(schema as any)
       expectSyncFailure(standardSchema, 1, (issues) => {
-        strictEqual(issues.length, 1)
-        deepStrictEqual(issues[0].path, undefined)
-        assertTrue(issues[0].message.includes("Service not found: MagicNumber"))
+        Assert.strictEquals(issues.length, 1)
+        Assert.equals(issues[0].path, undefined)
+        Assert.isTrue(issues[0].message.includes("Service not found: MagicNumber"))
       })
     })
 
@@ -236,9 +236,9 @@ describe("toStandardSchemaV1", () => {
       const schema = DepString
       const standardSchema = Schema.toStandardSchemaV1(schema as any)
       expectSyncFailure(standardSchema, 1, (issues) => {
-        strictEqual(issues.length, 1)
-        deepStrictEqual(issues[0].path, undefined)
-        assertTrue(issues[0].message.includes("Service not found: MagicNumber"))
+        Assert.strictEquals(issues.length, 1)
+        Assert.equals(issues[0].path, undefined)
+        Assert.isTrue(issues[0].message.includes("Service not found: MagicNumber"))
       })
     })
   })

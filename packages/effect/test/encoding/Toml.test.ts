@@ -1,10 +1,11 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Result } from "effect"
 import * as Toml from "effect/encoding/Toml"
+import { Assert } from "effect/testing"
 
 describe("Toml", () => {
   it("parses tables, dotted keys, arrays, and inline tables", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`
 title = "Effect"
 ports = [8000, 8001]
@@ -27,7 +28,7 @@ credentials = { user = "root", roles = ["admin", "writer"] }
   })
 
   it("parses arrays of tables and date-time values", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`
 [[servers]]
 name = "alpha"
@@ -47,7 +48,7 @@ started = 2026-08-05
   })
 
   it("parses child tables under distinct array entries", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`
 [[servers]]
 [servers.tls]
@@ -60,7 +61,7 @@ started = 2026-08-05
   })
 
   it("parses empty quoted keys", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`"" = 1
 nested.'' = 2`)),
       { "": 1, nested: { "": 2 } }
@@ -68,15 +69,15 @@ nested.'' = 2`)),
   })
 
   it("rejects empty bare keys, unterminated keys, and duplicate empty keys", () => {
-    assert.isTrue(Result.isFailure(Toml.parse(" = 1\n")))
-    assert.isTrue(Result.isFailure(Toml.parse("a. = 1\n")))
-    assert.isTrue(Result.isFailure(Toml.parse("\" = 1")))
-    assert.isTrue(Result.isFailure(Toml.parse("' = 1")))
-    assert.isTrue(Result.isFailure(Toml.parse(`"" = 1\n'' = 2`)))
+    Assert.isFailure(Toml.parse(" = 1\n"))
+    Assert.isFailure(Toml.parse("a. = 1\n"))
+    Assert.isFailure(Toml.parse("\" = 1"))
+    Assert.isFailure(Toml.parse("' = 1"))
+    Assert.isFailure(Toml.parse(`"" = 1\n'' = 2`))
   })
 
   it("parses multiline strings and numeric formats", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`
 message = """
 hello \\
@@ -106,9 +107,9 @@ local = 2026-08-05 01:02:03
       ]
     ) {
       const result = Toml.parse(`value = ${token}`)
-      assert.isTrue(Result.isFailure(result))
+      Assert.isFailure(result)
       if (Result.isFailure(result)) {
-        assert.include(result.failure.message, "Integer out of range")
+        Assert.includes(result.failure.message, "Integer out of range")
       }
     }
   })
@@ -119,23 +120,23 @@ local = 2026-08-05 01:02:03
     ["additional newlines", "\r\n\r\nfirst\r\nsecond", "\r\nfirst\r\nsecond"],
     ["leading whitespace", " \r\nvalue", " \r\nvalue"]
   ])("trims only an immediate opening newline in multiline strings (%s)", (_, content, expected) => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`basic = """${content}"""\nliteral = '''${content}'''\n`)),
       { basic: expected, literal: expected }
     )
   })
 
   it("rejects bare carriage returns", () => {
-    assert.deepStrictEqual(Result.getOrThrow(Toml.parse("a = 1 # comment\r\nb = 2")), { a: 1, b: 2 })
+    Assert.equals(Result.getOrThrow(Toml.parse("a = 1 # comment\r\nb = 2")), { a: 1, b: 2 })
     const result = Toml.parse("a = 1 # comment\rb = 2")
-    assert.isTrue(Result.isFailure(result))
+    Assert.isFailure(result)
     if (Result.isFailure(result)) {
-      assert.include(result.failure.message, "Invalid control character")
+      Assert.includes(result.failure.message, "Invalid control character")
     }
   })
 
   it("parses Unicode escapes at the scalar value boundaries", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(String.raw`
 before = "\uD7FF"
 after = "\uE000"
@@ -149,21 +150,21 @@ nul = "\u0000"
   it("rejects raw control characters", () => {
     for (const input of [`"\u0000" = 1`, `key = '\u007F'`, `key = """\u001F"""`, "# comment\r"]) {
       const result = Toml.parse(input)
-      assert.isTrue(Result.isFailure(result))
+      Assert.isFailure(result)
       if (Result.isFailure(result)) {
-        assert.include(result.failure.message, "Invalid control character")
+        Assert.includes(result.failure.message, "Invalid control character")
       }
     }
     const result = Toml.parse(`key = "a\u0000"`)
-    assert.isTrue(Result.isFailure(result))
+    Assert.isFailure(result)
     if (Result.isFailure(result)) {
-      assert.strictEqual(result.failure.message, "Invalid control character at line 1, column 9")
+      Assert.strictEquals(result.failure.message, "Invalid control character at line 1, column 9")
     }
-    assert.deepStrictEqual(Result.getOrThrow(Toml.parse("key = '''\t\r\n'''\r\n# \t\r\n")), { key: "\t\r\n" })
+    Assert.equals(Result.getOrThrow(Toml.parse("key = '''\t\r\n'''\r\n# \t\r\n")), { key: "\t\r\n" })
   })
 
   it("parses TOML 1.1 inline tables, escapes, and times without seconds", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(String.raw`
 point = {
   x = 1,   # inline tables may span lines, with comments and a trailing comma
@@ -192,7 +193,7 @@ offset = 1979-05-27T07:32Z
       }
     )
     for (const input of [String.raw`a = "\xZ1"`, String.raw`a = "\x4"`, "a = { , }", "a = { a = 1,, }", "a = 24:00"]) {
-      assert.isTrue(Result.isFailure(Toml.parse(input)), input)
+      Assert.isFailure(Toml.parse(input), input)
     }
   })
 
@@ -203,15 +204,15 @@ offset = 1979-05-27T07:32Z
     String.raw`value = "\U00110000"`
   ])("rejects Unicode escapes that are not scalar values: %s", (input) => {
     const result = Toml.parse(input)
-    assert.isTrue(Result.isFailure(result))
+    Assert.isFailure(result)
     if (Result.isFailure(result)) {
-      assert.strictEqual(result.failure.message, "Invalid unicode escape at line 1, column 12")
+      Assert.strictEquals(result.failure.message, "Invalid unicode escape at line 1, column 12")
     }
   })
 
   it.each(["\"", "'"])("preserves up to two closing content quotes in multiline strings (%s)", (quote) => {
     const delimiter = quote.repeat(3)
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(Toml.parse(`empty = ${delimiter}${delimiter}
 one = ${delimiter}value${quote}${delimiter}
 two = ${delimiter}value${quote}${quote}${delimiter}`)),
@@ -220,33 +221,33 @@ two = ${delimiter}value${quote}${quote}${delimiter}`)),
   })
 
   it("preserves escaped quotes before multiline closing content quotes", () => {
-    assert.deepStrictEqual(Result.getOrThrow(Toml.parse(String.raw`value = """value\""""""`)), { value: "value\"\"\"" })
+    Assert.equals(Result.getOrThrow(Toml.parse(String.raw`value = """value\""""""`)), { value: "value\"\"\"" })
   })
 
   it.each(["\"", "'"])("rejects six or more closing quotes in multiline strings (%s)", (quote) => {
     for (const count of [6, 7]) {
-      assert.isTrue(Result.isFailure(Toml.parse(`value = ${quote.repeat(3)}value${quote.repeat(count)}`)))
+      Assert.isFailure(Toml.parse(`value = ${quote.repeat(3)}value${quote.repeat(count)}`))
     }
   })
 
   it("rejects duplicate keys", () => {
     const duplicate = Toml.parse("key = 1\nkey = 2\n")
-    assert.isTrue(Result.isFailure(duplicate))
+    Assert.isFailure(duplicate)
     if (Result.isFailure(duplicate)) {
-      assert.strictEqual(duplicate.failure.kind, "Decode")
-      assert.strictEqual(duplicate.failure.module, "Toml")
-      assert.strictEqual(duplicate.failure.input, "key = 1\nkey = 2\n")
-      assert.strictEqual(duplicate.failure.message, "Cannot redefine existing key 'key' at line 2, column 8")
+      Assert.strictEquals(duplicate.failure.kind, "Decode")
+      Assert.strictEquals(duplicate.failure.module, "Toml")
+      Assert.strictEquals(duplicate.failure.input, "key = 1\nkey = 2\n")
+      Assert.strictEquals(duplicate.failure.message, "Cannot redefine existing key 'key' at line 2, column 8")
     }
 
-    assert.isTrue(Result.isFailure(Toml.parse("key = 1__000\n")))
+    Assert.isFailure(Toml.parse("key = 1__000\n"))
   })
 
   it("rejects extending inline tables and arrays", () => {
-    assert.isTrue(Result.isFailure(Toml.parse("point = { x = 1 }\npoint.y = 2\n")))
-    assert.isTrue(Result.isFailure(Toml.parse("point = { x = 1 }\n[point]\ny = 2\n")))
-    assert.isTrue(Result.isFailure(Toml.parse("fruits = []\n[[fruits]]\n")))
-    assert.deepStrictEqual(Result.getOrThrow(Toml.parse("t = { a.x = 1, a.y = 2 }\n")), { t: { a: { x: 1, y: 2 } } })
+    Assert.isFailure(Toml.parse("point = { x = 1 }\npoint.y = 2\n"))
+    Assert.isFailure(Toml.parse("point = { x = 1 }\n[point]\ny = 2\n"))
+    Assert.isFailure(Toml.parse("fruits = []\n[[fruits]]\n"))
+    Assert.equals(Result.getOrThrow(Toml.parse("t = { a.x = 1, a.y = 2 }\n")), { t: { a: { x: 1, y: 2 } } })
   })
 
   it("rejects tables defined twice", () => {
@@ -256,9 +257,9 @@ two = ${delimiter}value${quote}${quote}${delimiter}`)),
       "[[a]]\n[a]\n"
     ]
     for (const input of invalid) {
-      assert.isTrue(Result.isFailure(Toml.parse(input)))
+      Assert.isFailure(Toml.parse(input))
     }
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(
         Toml.parse("[fruit]\napple.color = \"red\"\napple.taste.sweet = true\n[fruit.apple.texture]\nsmooth = true\n")
       ),
@@ -279,9 +280,9 @@ two = ${delimiter}value${quote}${quote}${delimiter}`)),
       "1979-05-27T07:32:00+00:60"
     ]
     for (const value of invalid) {
-      assert.isTrue(Result.isFailure(Toml.parse(`a = ${value}`)), value)
+      Assert.isFailure(Toml.parse(`a = ${value}`), value)
     }
-    assert.deepStrictEqual(
+    Assert.equals(
       Result.getOrThrow(
         Toml.parse("a = 2000-02-29T23:59:59\nb = 1979-05-27T07:32:00+23:59\nc = 1990-12-31T23:59:60\nd = 23:59:60")
       ),

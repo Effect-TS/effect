@@ -1,14 +1,13 @@
-import { assert } from "@effect/vitest"
 import { Effect, Schema, SchemaAST, SchemaGetter, SchemaParser, SchemaTransformation } from "effect"
+import { Assert } from "effect/testing"
 import { runInNewContext } from "node:vm"
 import { describe, it } from "vitest"
-import { deepStrictEqual, doesNotThrow, strictEqual, throws } from "../utils/assert.ts"
 
 describe("SchemaAST", () => {
   describe("mapOrSame", () => {
     it("returns the original array when no element changes", () => {
       const input = [{ value: 1 }, { value: 2 }]
-      strictEqual(SchemaAST.mapOrSame(input, (value) => value), input)
+      Assert.strictEquals(SchemaAST.mapOrSame(input, (value) => value), input)
     })
 
     it("returns all mapped elements when an element changes", () => {
@@ -23,9 +22,9 @@ describe("SchemaAST", () => {
         return value === second ? replacement : value
       })
 
-      deepStrictEqual(output, [first, replacement, third])
-      strictEqual(output === input, false)
-      strictEqual(calls, input.length)
+      Assert.equals(output, [first, replacement, third])
+      Assert.strictEquals(output === input, false)
+      Assert.strictEquals(calls, input.length)
     })
   })
 
@@ -47,15 +46,15 @@ describe("SchemaAST", () => {
           [new SchemaAST.Union([]), new SchemaAST.Union([], undefined, ...metadata)]
         ] as const
       ) {
-        deepStrictEqual(Object.keys(plain), Object.keys(annotated))
+        Assert.equals(Object.keys(plain), Object.keys(annotated))
         for (const key of ["annotations", "checks", "encoding", "context"] as const) {
-          strictEqual(Object.hasOwn(plain, key), true)
-          strictEqual(plain[key], undefined)
+          Assert.isTrue(Object.hasOwn(plain, key))
+          Assert.strictEquals(plain[key], undefined)
         }
-        strictEqual(annotated.annotations, annotations)
-        strictEqual(annotated.checks, checks)
-        strictEqual(annotated.encoding, encoding)
-        strictEqual(annotated.context, context)
+        Assert.strictEquals(annotated.annotations, annotations)
+        Assert.strictEquals(annotated.checks, checks)
+        Assert.strictEquals(annotated.encoding, encoding)
+        Assert.strictEquals(annotated.context, context)
       }
     })
 
@@ -68,11 +67,11 @@ describe("SchemaAST", () => {
       })
       const annotations = { title: "Record" }
       const node = new Objects([], [], annotations)
-      strictEqual(node instanceof Objects, true)
-      strictEqual(node instanceof SchemaAST.Objects, true)
-      strictEqual(SchemaAST.isAST(node), true)
-      strictEqual(node.toString(), "<Objects>")
-      deepStrictEqual(Object.getOwnPropertyDescriptor(node, "annotations"), {
+      Assert.strictEquals(node instanceof Objects, true)
+      Assert.strictEquals(node instanceof SchemaAST.Objects, true)
+      Assert.isTrue(SchemaAST.isAST(node))
+      Assert.strictEquals(node.toString(), "<Objects>")
+      Assert.equals(Object.getOwnPropertyDescriptor(node, "annotations"), {
         value: annotations,
         configurable: true,
         enumerable: true,
@@ -89,14 +88,14 @@ describe("SchemaAST", () => {
       const checks: SchemaAST.Checks = [Schema.isMinProperties(1)]
       const updated = SchemaAST.replaceChecks(ast, checks)
 
-      strictEqual(updated === ast, false)
-      strictEqual(updated instanceof Objects, true)
-      strictEqual(updated[marker], ast[marker])
-      strictEqual(updated.propertySignatures, ast.propertySignatures)
-      strictEqual(updated.indexSignatures, ast.indexSignatures)
-      strictEqual(updated.checks, checks)
-      strictEqual(ast.checks, undefined)
-      deepStrictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))({ a: "value" }), {
+      Assert.strictEquals(updated === ast, false)
+      Assert.strictEquals(updated instanceof Objects, true)
+      Assert.strictEquals(updated[marker], ast[marker])
+      Assert.strictEquals(updated.propertySignatures, ast.propertySignatures)
+      Assert.strictEquals(updated.indexSignatures, ast.indexSignatures)
+      Assert.strictEquals(updated.checks, checks)
+      Assert.strictEquals(ast.checks, undefined)
+      Assert.equals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))({ a: "value" }), {
         a: "value"
       })
     })
@@ -104,9 +103,9 @@ describe("SchemaAST", () => {
     it("keeps identity for unchanged checks, encoding and context", () => {
       const ast = Schema.NumberFromString.check(Schema.isGreaterThan(0)).ast
 
-      strictEqual(SchemaAST.replaceChecks(ast, ast.checks), ast)
-      strictEqual(SchemaAST.replaceEncoding(ast, ast.encoding), ast)
-      strictEqual(SchemaAST.replaceContext(ast, ast.context), ast)
+      Assert.strictEquals(SchemaAST.replaceChecks(ast, ast.checks), ast)
+      Assert.strictEquals(SchemaAST.replaceEncoding(ast, ast.encoding), ast)
+      Assert.strictEquals(SchemaAST.replaceContext(ast, ast.context), ast)
     })
 
     it("removes encoding without changing the source or its checks", () => {
@@ -114,12 +113,12 @@ describe("SchemaAST", () => {
       const encoding = ast.encoding
       const updated = SchemaAST.replaceEncoding(ast, undefined)
 
-      strictEqual(updated.encoding, undefined)
-      strictEqual(updated.checks, ast.checks)
-      strictEqual(ast.encoding, encoding)
-      strictEqual(encoding === undefined, false)
-      strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))(1), 1)
-      throws(() => Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))(-1))
+      Assert.strictEquals(updated.encoding, undefined)
+      Assert.strictEquals(updated.checks, ast.checks)
+      Assert.strictEquals(ast.encoding, encoding)
+      Assert.strictEquals(encoding === undefined, false)
+      Assert.strictEquals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))(1), 1)
+      Assert.throws(() => Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))(-1))
     })
 
     it("restores context owners without losing changes made to a contextual node", () => {
@@ -130,13 +129,13 @@ describe("SchemaAST", () => {
       const checked = SchemaAST.replaceChecks(contextual, checks)
       const restored = SchemaAST.replaceContext(checked, undefined)
 
-      strictEqual(SchemaAST.getContextOwner(contextual), ast)
-      strictEqual(SchemaAST.replaceContext(contextual, undefined), ast)
-      strictEqual(SchemaAST.getContextOwner(checked), checked)
-      strictEqual(restored.checks, checks)
-      strictEqual(restored.context, undefined)
-      strictEqual(checked.context, context)
-      strictEqual(ast.context, undefined)
+      Assert.strictEquals(SchemaAST.getContextOwner(contextual), ast)
+      Assert.strictEquals(SchemaAST.replaceContext(contextual, undefined), ast)
+      Assert.strictEquals(SchemaAST.getContextOwner(checked), checked)
+      Assert.strictEquals(restored.checks, checks)
+      Assert.strictEquals(restored.context, undefined)
+      Assert.strictEquals(checked.context, context)
+      Assert.strictEquals(ast.context, undefined)
     })
 
     it("shares prepared template data when merging annotations", () => {
@@ -144,13 +143,13 @@ describe("SchemaAST", () => {
       const annotated = SchemaAST.annotate(ast, { title: "Item" })
       const updated = SchemaAST.annotate(annotated, { description: "An item identifier" })
 
-      strictEqual(updated.parts, ast.parts)
-      strictEqual(updated.encodedParts, ast.encodedParts)
-      strictEqual(updated.literals, ast.literals)
-      strictEqual(updated.suffixLengths, ast.suffixLengths)
-      deepStrictEqual(updated.annotations, { title: "Item", description: "An item identifier" })
-      strictEqual(annotated.annotations?.description, undefined)
-      strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))("item-a"), "item-a")
+      Assert.strictEquals(updated.parts, ast.parts)
+      Assert.strictEquals(updated.encodedParts, ast.encodedParts)
+      Assert.strictEquals(updated.literals, ast.literals)
+      Assert.strictEquals(updated.suffixLengths, ast.suffixLengths)
+      Assert.equals(updated.annotations, { title: "Item", description: "An item identifier" })
+      Assert.strictEquals(annotated.annotations?.description, undefined)
+      Assert.strictEquals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(updated))("item-a"), "item-a")
     })
 
     it("combines key flags on both sides of a transformation without changing the source", () => {
@@ -161,27 +160,27 @@ describe("SchemaAST", () => {
       const optional = SchemaAST.optionalKey(field)
       const both = SchemaAST.mutableKey(optional)
 
-      strictEqual(SchemaAST.optionalKey(field), optional)
-      strictEqual(SchemaAST.optionalKey(both), both)
-      strictEqual(SchemaAST.mutableKey(both), both)
-      strictEqual(both.context?.constructorDefault, value)
-      strictEqual(both.context?.annotations, annotated.context?.annotations)
+      Assert.strictEquals(SchemaAST.optionalKey(field), optional)
+      Assert.strictEquals(SchemaAST.optionalKey(both), both)
+      Assert.strictEquals(SchemaAST.mutableKey(both), both)
+      Assert.strictEquals(both.context?.constructorDefault, value)
+      Assert.strictEquals(both.context?.annotations, annotated.context?.annotations)
       for (const side of [both, SchemaAST.getLastEncoding(both)]) {
-        strictEqual(SchemaAST.isOptional(side), true)
-        strictEqual(SchemaAST.isMutable(side), true)
+        Assert.isTrue(SchemaAST.isOptional(side))
+        Assert.isTrue(SchemaAST.isMutable(side))
       }
-      strictEqual(SchemaAST.isMutable(optional), false)
-      strictEqual(SchemaAST.isOptional(field), false)
-      strictEqual(source.context, undefined)
-      strictEqual(SchemaAST.getLastEncoding(source).context, undefined)
+      Assert.isFalse(SchemaAST.isMutable(optional))
+      Assert.isFalse(SchemaAST.isOptional(field))
+      Assert.strictEquals(source.context, undefined)
+      Assert.strictEquals(SchemaAST.getLastEncoding(source).context, undefined)
     })
 
     it("makes the encoded key optional when the decoded key is already optional", () => {
       const source = SchemaAST.replaceContext(Schema.NumberFromString.ast, new SchemaAST.Context(true, false))
       const optional = SchemaAST.optionalKey(source)
 
-      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(optional)), true)
-      strictEqual(SchemaAST.isOptional(SchemaAST.getLastEncoding(source)), false)
+      Assert.isTrue(SchemaAST.isOptional(SchemaAST.getLastEncoding(optional)))
+      Assert.isFalse(SchemaAST.isOptional(SchemaAST.getLastEncoding(source)))
     })
 
     it("restores the outer context without restoring an earlier encoding", () => {
@@ -192,11 +191,11 @@ describe("SchemaAST", () => {
         new SchemaAST.Objects([new SchemaAST.PropertySignature("value", restored)], [])
       )
 
-      assert.strictEqual(restored.encoding, optional.encoding)
-      assert.strictEqual(SchemaAST.isOptional(SchemaAST.toType(restored)), false)
-      assert.strictEqual(SchemaAST.isOptional(SchemaAST.toEncoded(restored)), true)
-      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({ value: "1" }), { value: 1 })
-      assert.strictEqual(Schema.decodeUnknownExit(schema)({})._tag, "Failure")
+      Assert.strictEquals(restored.encoding, optional.encoding)
+      Assert.isFalse(SchemaAST.isOptional(SchemaAST.toType(restored)))
+      Assert.isTrue(SchemaAST.isOptional(SchemaAST.toEncoded(restored)))
+      Assert.equals(Schema.decodeUnknownSync(schema)({ value: "1" }), { value: 1 })
+      Assert.strictEquals(Schema.decodeUnknownExit(schema)({})._tag, "Failure")
     })
 
     it("shares the memoized suspended thunk when copying metadata", () => {
@@ -207,14 +206,14 @@ describe("SchemaAST", () => {
       })
       const annotated = SchemaAST.annotate(ast, { title: "Suspended string" })
 
-      strictEqual(calls, 0)
-      strictEqual(annotated.thunk, ast.thunk)
-      strictEqual(annotated.thunk(), SchemaAST.string)
-      strictEqual(ast.thunk(), SchemaAST.string)
-      strictEqual(calls, 1)
-      throws(
-        () => SchemaAST.replaceChecks(annotated, [Schema.isMinLength(1)]),
-        new Error("Cannot add checks to Suspend")
+      Assert.strictEquals(calls, 0)
+      Assert.strictEquals(annotated.thunk, ast.thunk)
+      Assert.strictEquals(annotated.thunk(), SchemaAST.string)
+      Assert.strictEquals(ast.thunk(), SchemaAST.string)
+      Assert.strictEquals(calls, 1)
+      Assert.strictEquals(
+        Assert.throws(() => SchemaAST.replaceChecks(annotated, [Schema.isMinLength(1)]), Error).message,
+        "Cannot add checks to Suspend"
       )
     })
   })
@@ -222,7 +221,7 @@ describe("SchemaAST", () => {
   it("stores constructor defaults directly in the context", () => {
     const defaultValue = Effect.succeed("default")
     const ast = SchemaAST.withConstructorDefault(SchemaAST.string, defaultValue)
-    strictEqual(ast.context?.constructorDefault, defaultValue)
+    Assert.strictEquals(ast.context?.constructorDefault, defaultValue)
   })
 
   describe("Suspend", () => {
@@ -233,31 +232,31 @@ describe("SchemaAST", () => {
         return SchemaAST.string
       })
 
-      strictEqual(calls, 0)
-      strictEqual(ast.thunk(), SchemaAST.string)
-      strictEqual(ast.thunk(), SchemaAST.string)
-      strictEqual(calls, 1)
+      Assert.strictEquals(calls, 0)
+      Assert.strictEquals(ast.thunk(), SchemaAST.string)
+      Assert.strictEquals(ast.thunk(), SchemaAST.string)
+      Assert.strictEquals(calls, 1)
     })
   })
 
   it("isJson", () => {
-    strictEqual(SchemaAST.isJson(null), true)
-    strictEqual(SchemaAST.isJson(undefined), false)
-    strictEqual(SchemaAST.isJson(true), true)
-    strictEqual(SchemaAST.isJson(false), true)
-    strictEqual(SchemaAST.isJson("string"), true)
-    strictEqual(SchemaAST.isJson(1), true)
-    strictEqual(SchemaAST.isJson(1.5), true)
-    strictEqual(SchemaAST.isJson(1n), false)
-    strictEqual(SchemaAST.isJson(NaN), false)
-    strictEqual(SchemaAST.isJson(Infinity), false)
-    strictEqual(SchemaAST.isJson(-Infinity), false)
-    strictEqual(SchemaAST.isJson(Symbol.for("symbol")), false)
-    strictEqual(SchemaAST.isJson([]), true)
-    strictEqual(SchemaAST.isJson([1]), true)
-    strictEqual(SchemaAST.isJson(new Array(1)), false)
-    strictEqual(SchemaAST.isJson([1, undefined]), false)
-    strictEqual(SchemaAST.isJson([1, 1n]), false)
+    Assert.isTrue(SchemaAST.isJson(null))
+    Assert.isFalse(SchemaAST.isJson(undefined))
+    Assert.isTrue(SchemaAST.isJson(true))
+    Assert.isTrue(SchemaAST.isJson(false))
+    Assert.isTrue(SchemaAST.isJson("string"))
+    Assert.isTrue(SchemaAST.isJson(1))
+    Assert.isTrue(SchemaAST.isJson(1.5))
+    Assert.isFalse(SchemaAST.isJson(1n))
+    Assert.isFalse(SchemaAST.isJson(NaN))
+    Assert.isFalse(SchemaAST.isJson(Infinity))
+    Assert.isFalse(SchemaAST.isJson(-Infinity))
+    Assert.isFalse(SchemaAST.isJson(Symbol.for("symbol")))
+    Assert.isTrue(SchemaAST.isJson([]))
+    Assert.isTrue(SchemaAST.isJson([1]))
+    Assert.isFalse(SchemaAST.isJson(new Array(1)))
+    Assert.isFalse(SchemaAST.isJson([1, undefined]))
+    Assert.isFalse(SchemaAST.isJson([1, 1n]))
     let getterCalls = 0
     const arrayWithGetter = [0]
     Object.defineProperty(arrayWithGetter, "0", {
@@ -267,43 +266,43 @@ describe("SchemaAST", () => {
         return 1
       }
     })
-    strictEqual(SchemaAST.isJson(arrayWithGetter), true)
-    strictEqual(getterCalls, 1)
-    strictEqual(SchemaAST.isJson({}), true)
-    strictEqual(SchemaAST.isJson({ a: 1 }), true)
-    strictEqual(SchemaAST.isJson({ a: undefined }), false)
-    strictEqual(SchemaAST.isJson({ a: 1, b: 1n }), false)
-    strictEqual(SchemaAST.isJson(new Map([["a", 1]])), false)
-    strictEqual(SchemaAST.isJson(new Set([1])), false)
-    strictEqual(SchemaAST.isJson(new Date(0)), false)
-    strictEqual(SchemaAST.isJson(/a/), false)
-    strictEqual(SchemaAST.isJson(new Uint8Array([1])), false)
+    Assert.isTrue(SchemaAST.isJson(arrayWithGetter))
+    Assert.strictEquals(getterCalls, 1)
+    Assert.isTrue(SchemaAST.isJson({}))
+    Assert.isTrue(SchemaAST.isJson({ a: 1 }))
+    Assert.isFalse(SchemaAST.isJson({ a: undefined }))
+    Assert.isFalse(SchemaAST.isJson({ a: 1, b: 1n }))
+    Assert.isFalse(SchemaAST.isJson(new Map([["a", 1]])))
+    Assert.isFalse(SchemaAST.isJson(new Set([1])))
+    Assert.isFalse(SchemaAST.isJson(new Date(0)))
+    Assert.isFalse(SchemaAST.isJson(/a/))
+    Assert.isFalse(SchemaAST.isJson(new Uint8Array([1])))
     class A {
       readonly a = 1
     }
-    strictEqual(SchemaAST.isJson(new A()), false)
+    Assert.isFalse(SchemaAST.isJson(new A()))
     const nullPrototype: Record<string, unknown> = Object.create(null)
     nullPrototype.a = { b: [1, true, null] }
-    strictEqual(SchemaAST.isJson(nullPrototype), true)
+    Assert.isTrue(SchemaAST.isJson(nullPrototype))
     const crossRealmRecord: unknown = runInNewContext("({ a: [1, true, null] })")
-    strictEqual(SchemaAST.isJson(crossRealmRecord), true)
+    Assert.isTrue(SchemaAST.isJson(crossRealmRecord))
     const crossRealmClass: unknown = runInNewContext("new (class A { a = 1 })()")
-    strictEqual(SchemaAST.isJson(crossRealmClass), false)
+    Assert.isFalse(SchemaAST.isJson(crossRealmClass))
     // nested
-    strictEqual(SchemaAST.isJson({ a: { b: 1 } }), true)
-    strictEqual(SchemaAST.isJson({ a: [1, { b: "c" }] }), true)
-    strictEqual(SchemaAST.isJson({ a: { b: 1n } }), false)
+    Assert.isTrue(SchemaAST.isJson({ a: { b: 1 } }))
+    Assert.isTrue(SchemaAST.isJson({ a: [1, { b: "c" }] }))
+    Assert.isFalse(SchemaAST.isJson({ a: { b: 1n } }))
     // circular reference
     const circular: Record<string, unknown> = {}
     circular.self = circular
-    strictEqual(SchemaAST.isJson(circular), false)
+    Assert.isFalse(SchemaAST.isJson(circular))
     // accepts DAGs
     const shared = { a: 1 }
-    strictEqual(SchemaAST.isJson({ x: shared, y: shared }), true)
-    strictEqual(SchemaAST.isJson([shared, { nested: shared }]), true)
+    Assert.isTrue(SchemaAST.isJson({ x: shared, y: shared }))
+    Assert.isTrue(SchemaAST.isJson([shared, { nested: shared }]))
     // Nested DAG
     const deeper = { parent: { left: shared, right: shared } }
-    strictEqual(SchemaAST.isJson(deeper), true)
+    Assert.isTrue(SchemaAST.isJson(deeper))
   })
 
   it("isJson is stack safe", () => {
@@ -313,55 +312,55 @@ describe("SchemaAST", () => {
       valid = [valid]
       invalid = [invalid]
     }
-    strictEqual(SchemaAST.isJson(valid), true)
-    strictEqual(SchemaAST.isJson(invalid), false)
+    Assert.isTrue(SchemaAST.isJson(valid))
+    Assert.isFalse(SchemaAST.isJson(invalid))
   })
 
   it("Schema.toCodecJson rejects non-JSON objects", () => {
     const encode = Schema.encodeUnknownExit(Schema.toCodecJson(Schema.Unknown))
-    strictEqual(encode(new Map([["a", 1]]))._tag, "Failure")
+    Assert.strictEquals(encode(new Map([["a", 1]]))._tag, "Failure")
   })
 
   it("isStringTree", () => {
-    strictEqual(SchemaAST.isStringTree(undefined), true)
-    strictEqual(SchemaAST.isStringTree("string"), true)
-    strictEqual(SchemaAST.isStringTree(null), false)
-    strictEqual(SchemaAST.isStringTree(true), false)
-    strictEqual(SchemaAST.isStringTree(false), false)
-    strictEqual(SchemaAST.isStringTree(1), false)
-    strictEqual(SchemaAST.isStringTree(1n), false)
-    strictEqual(SchemaAST.isStringTree(Symbol.for("symbol")), false)
-    strictEqual(SchemaAST.isStringTree([]), true)
-    strictEqual(SchemaAST.isStringTree(["a"]), true)
-    strictEqual(SchemaAST.isStringTree(["a", undefined]), true)
-    strictEqual(SchemaAST.isStringTree(["a", 1]), false)
-    strictEqual(SchemaAST.isStringTree(new Array(1)), true)
+    Assert.isTrue(SchemaAST.isStringTree(undefined))
+    Assert.isTrue(SchemaAST.isStringTree("string"))
+    Assert.isFalse(SchemaAST.isStringTree(null))
+    Assert.isFalse(SchemaAST.isStringTree(true))
+    Assert.isFalse(SchemaAST.isStringTree(false))
+    Assert.isFalse(SchemaAST.isStringTree(1))
+    Assert.isFalse(SchemaAST.isStringTree(1n))
+    Assert.isFalse(SchemaAST.isStringTree(Symbol.for("symbol")))
+    Assert.isTrue(SchemaAST.isStringTree([]))
+    Assert.isTrue(SchemaAST.isStringTree(["a"]))
+    Assert.isTrue(SchemaAST.isStringTree(["a", undefined]))
+    Assert.isFalse(SchemaAST.isStringTree(["a", 1]))
+    Assert.isTrue(SchemaAST.isStringTree(new Array(1)))
     const sparseWithInheritedValue = new Array(1)
     const arrayPrototype = Object.create(Array.prototype)
     arrayPrototype[0] = 1
     Object.setPrototypeOf(sparseWithInheritedValue, arrayPrototype)
-    strictEqual(SchemaAST.isStringTree(sparseWithInheritedValue), false)
-    strictEqual(SchemaAST.isStringTree({}), true)
-    strictEqual(SchemaAST.isStringTree({ a: "b" }), true)
-    strictEqual(SchemaAST.isStringTree({ a: undefined }), true)
-    strictEqual(SchemaAST.isStringTree({ a: "b", c: 1 }), false)
-    strictEqual(SchemaAST.isStringTree(new Map([["a", "b"]])), false)
-    strictEqual(SchemaAST.isStringTree(new Date(0)), false)
+    Assert.isFalse(SchemaAST.isStringTree(sparseWithInheritedValue))
+    Assert.isTrue(SchemaAST.isStringTree({}))
+    Assert.isTrue(SchemaAST.isStringTree({ a: "b" }))
+    Assert.isTrue(SchemaAST.isStringTree({ a: undefined }))
+    Assert.isFalse(SchemaAST.isStringTree({ a: "b", c: 1 }))
+    Assert.isFalse(SchemaAST.isStringTree(new Map([["a", "b"]])))
+    Assert.isFalse(SchemaAST.isStringTree(new Date(0)))
     class A {
       readonly a = "a"
     }
-    strictEqual(SchemaAST.isStringTree(new A()), false)
+    Assert.isFalse(SchemaAST.isStringTree(new A()))
     // nested
-    strictEqual(SchemaAST.isStringTree({ a: { b: "c" } }), true)
-    strictEqual(SchemaAST.isStringTree({ a: ["b", { c: "d" }] }), true)
-    strictEqual(SchemaAST.isStringTree({ a: { b: 1 } }), false)
+    Assert.isTrue(SchemaAST.isStringTree({ a: { b: "c" } }))
+    Assert.isTrue(SchemaAST.isStringTree({ a: ["b", { c: "d" }] }))
+    Assert.isFalse(SchemaAST.isStringTree({ a: { b: 1 } }))
     // DAG
     const shared = { value: "a" }
-    strictEqual(SchemaAST.isStringTree({ left: shared, right: shared }), true)
+    Assert.isTrue(SchemaAST.isStringTree({ left: shared, right: shared }))
     // circular reference
     const circular: Record<string, unknown> = {}
     circular.self = circular
-    strictEqual(SchemaAST.isStringTree(circular), false)
+    Assert.isFalse(SchemaAST.isStringTree(circular))
   })
 
   it("isStringTree is stack safe", () => {
@@ -371,8 +370,8 @@ describe("SchemaAST", () => {
       valid = { value: valid }
       invalid = { value: invalid }
     }
-    strictEqual(SchemaAST.isStringTree(valid), true)
-    strictEqual(SchemaAST.isStringTree(invalid), false)
+    Assert.isTrue(SchemaAST.isStringTree(valid))
+    Assert.isFalse(SchemaAST.isStringTree(invalid))
   })
 
   describe("toType", () => {
@@ -380,11 +379,11 @@ describe("SchemaAST", () => {
       const value = Schema.NumberFromString.pipe(Schema.withDecodingDefaultKey(Effect.succeed("1")))
       const schema = Schema.Struct({ value })
 
-      assert.strictEqual(SchemaAST.isOptional(SchemaAST.toType(value.ast)), false)
-      assert.strictEqual(SchemaAST.isOptional(SchemaAST.toEncoded(value.ast)), true)
-      assert.deepStrictEqual(Schema.decodeUnknownSync(schema)({}), { value: 1 })
-      assert.deepStrictEqual(Schema.decodeUnknownSync(Schema.toEncoded(schema))({}), {})
-      assert.strictEqual(Schema.decodeUnknownExit(Schema.toType(schema))({})._tag, "Failure")
+      Assert.isFalse(SchemaAST.isOptional(SchemaAST.toType(value.ast)))
+      Assert.isTrue(SchemaAST.isOptional(SchemaAST.toEncoded(value.ast)))
+      Assert.equals(Schema.decodeUnknownSync(schema)({}), { value: 1 })
+      Assert.equals(Schema.decodeUnknownSync(Schema.toEncoded(schema))({}), {})
+      Assert.strictEquals(Schema.decodeUnknownExit(Schema.toType(schema))({})._tag, "Failure")
     })
 
     it("preserves declaration parsers when projecting contextual copies", () => {
@@ -402,11 +401,11 @@ describe("SchemaAST", () => {
       const decoded = SchemaAST.toType(contextual)
       const encoded = SchemaAST.toEncoded(contextual)
 
-      assert.strictEqual(SchemaAST.isOptional(decoded), true)
-      assert.strictEqual(SchemaAST.isOptional(encoded), true)
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(decoded))("input"), "decoded")
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(encoded))("input"), "encoded")
-      assert.strictEqual(
+      Assert.isTrue(SchemaAST.isOptional(decoded))
+      Assert.isTrue(SchemaAST.isOptional(encoded))
+      Assert.strictEquals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(decoded))("input"), "decoded")
+      Assert.strictEquals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(encoded))("input"), "encoded")
+      Assert.strictEquals(
         Schema.decodeUnknownSync(Schema.make<Schema.Codec<string>>(SchemaAST.toType(SchemaAST.flip(contextual))))(
           "input"
         ),
@@ -415,9 +414,9 @@ describe("SchemaAST", () => {
 
       const flipped = Schema.flip(Schema.make<Schema.Codec<string>>(ast))
       const wire = Schema.toType(flipped)
-      assert.strictEqual(Schema.decodeUnknownSync(wire)("input"), "encoded")
-      assert.strictEqual(Schema.decodeUnknownSync(Schema.toEncoded(flipped))("input"), "decoded")
-      assert.strictEqual(Schema.toEncoded(wire).ast, wire.ast)
+      Assert.strictEquals(Schema.decodeUnknownSync(wire)("input"), "encoded")
+      Assert.strictEquals(Schema.decodeUnknownSync(Schema.toEncoded(flipped))("input"), "decoded")
+      Assert.strictEquals(Schema.toEncoded(wire).ast, wire.ast)
     })
 
     it("projects the type parameter of a contextual declaration", () => {
@@ -432,16 +431,16 @@ describe("SchemaAST", () => {
       const decoded = SchemaAST.toType(contextual)
       const encoded = SchemaAST.toEncoded(contextual)
 
-      assert.strictEqual(SchemaAST.isOptional(decoded), true)
-      assert.strictEqual(SchemaAST.isOptional(encoded), true)
+      Assert.isTrue(SchemaAST.isOptional(decoded))
+      Assert.isTrue(SchemaAST.isOptional(encoded))
       const decode = (ast: SchemaAST.AST) => Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(ast))
       const decodeType = decode(decoded)
-      strictEqual(decodeType(1), 1)
-      throws(() => decodeType("1"))
+      Assert.strictEquals(decodeType(1), 1)
+      Assert.throws(() => decodeType("1"))
       for (const ast of [encoded, SchemaAST.toType(SchemaAST.flip(contextual))]) {
         const decodeEncoded = decode(ast)
-        strictEqual(decodeEncoded("1"), "1")
-        throws(() => decodeEncoded(1))
+        Assert.strictEquals(decodeEncoded("1"), "1")
+        Assert.throws(() => decodeEncoded(1))
       }
     })
 
@@ -463,18 +462,18 @@ describe("SchemaAST", () => {
       const projected = SchemaAST.toType(ast)
       const schema = Schema.make<Schema.Codec<unknown>>(projected)
 
-      strictEqual(projected.encoding, undefined)
-      strictEqual(projected.encodingChecks, undefined)
-      strictEqual(projected.checks?.[0], check)
-      strictEqual(projected.propertySignatures, ast.propertySignatures)
-      strictEqual(projected.annotations, ast.annotations)
-      strictEqual(projected.context, context)
-      strictEqual(ast.encoding, encoding)
-      strictEqual(ast.encodingChecks?.[0], check)
-      strictEqual(SchemaAST.toType(ast), projected)
-      strictEqual(SchemaAST.toType(projected), projected)
-      deepStrictEqual(Schema.decodeUnknownSync(schema)({ a: "ab" }), { a: "ab" })
-      throws(() => Schema.decodeUnknownSync(schema)({ a: "a" }))
+      Assert.strictEquals(projected.encoding, undefined)
+      Assert.strictEquals(projected.encodingChecks, undefined)
+      Assert.strictEquals(projected.checks?.[0], check)
+      Assert.strictEquals(projected.propertySignatures, ast.propertySignatures)
+      Assert.strictEquals(projected.annotations, ast.annotations)
+      Assert.strictEquals(projected.context, context)
+      Assert.strictEquals(ast.encoding, encoding)
+      Assert.strictEquals(ast.encodingChecks?.[0], check)
+      Assert.strictEquals(SchemaAST.toType(ast), projected)
+      Assert.strictEquals(SchemaAST.toType(projected), projected)
+      Assert.equals(Schema.decodeUnknownSync(schema)({ a: "ab" }), { a: "ab" })
+      Assert.throws(() => Schema.decodeUnknownSync(schema)({ a: "a" }))
     })
 
     it("keeps only structural encoding checks when outer encoding and child encoding are removed", () => {
@@ -494,16 +493,16 @@ describe("SchemaAST", () => {
       const projected = SchemaAST.toType(ast)
       const schema = Schema.make<Schema.Codec<unknown>>(projected)
 
-      strictEqual(projected.encoding, undefined)
-      strictEqual(projected.encodingChecks, undefined)
-      deepStrictEqual(projected.checks, [structural, decoded])
-      strictEqual(projected.propertySignatures[0].type, SchemaAST.toType(Schema.NumberFromString.ast))
-      strictEqual(ast.encoding, encoding)
-      strictEqual(ast.propertySignatures[0].type, Schema.NumberFromString.ast)
-      strictEqual(SchemaAST.toType(projected), projected)
-      deepStrictEqual(Schema.decodeUnknownSync(schema)({ a: 1 }), { a: 1 })
-      throws(() => Schema.decodeUnknownSync(schema)({ a: -1 }))
-      throws(() => Schema.decodeUnknownSync(schema)({ a: "1" }))
+      Assert.strictEquals(projected.encoding, undefined)
+      Assert.strictEquals(projected.encodingChecks, undefined)
+      Assert.equals(projected.checks, [structural, decoded])
+      Assert.strictEquals(projected.propertySignatures[0].type, SchemaAST.toType(Schema.NumberFromString.ast))
+      Assert.strictEquals(ast.encoding, encoding)
+      Assert.strictEquals(ast.propertySignatures[0].type, Schema.NumberFromString.ast)
+      Assert.strictEquals(SchemaAST.toType(projected), projected)
+      Assert.equals(Schema.decodeUnknownSync(schema)({ a: 1 }), { a: 1 })
+      Assert.throws(() => Schema.decodeUnknownSync(schema)({ a: -1 }))
+      Assert.throws(() => Schema.decodeUnknownSync(schema)({ a: "1" }))
     })
 
     it("preserves lazy recursive references when removing a suspended node's encoding", () => {
@@ -523,43 +522,43 @@ describe("SchemaAST", () => {
       )
       const projected = SchemaAST.toType(ast)
 
-      strictEqual(calls, 0)
-      strictEqual(projected.encoding, undefined)
-      strictEqual(ast.encoding, encoding)
-      strictEqual(SchemaAST.toType(ast), projected)
-      strictEqual(SchemaAST.toType(projected), projected)
+      Assert.strictEquals(calls, 0)
+      Assert.strictEquals(projected.encoding, undefined)
+      Assert.strictEquals(ast.encoding, encoding)
+      Assert.strictEquals(SchemaAST.toType(ast), projected)
+      Assert.strictEquals(SchemaAST.toType(projected), projected)
       const body = projected.thunk()
-      strictEqual(calls, 1)
-      strictEqual(projected.thunk(), body)
+      Assert.strictEquals(calls, 1)
+      Assert.strictEquals(projected.thunk(), body)
       if (!SchemaAST.isObjects(body)) throw new Error("Expected Objects")
       const next = body.propertySignatures[1].type
       if (!SchemaAST.isUnion(next)) throw new Error("Expected Union")
-      strictEqual(next.types[1], projected)
+      Assert.strictEquals(next.types[1], projected)
       const input = { value: 1, next: { value: 2, next: null } }
-      deepStrictEqual(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(projected))(input), input)
-      strictEqual(calls, 1)
+      Assert.equals(Schema.decodeUnknownSync(Schema.make<Schema.Codec<unknown>>(projected))(input), input)
+      Assert.strictEquals(calls, 1)
     })
 
     it("is idempotent for suspended schemas", () => {
       const schema = Schema.suspend(() => Schema.Struct({ a: Schema.NumberFromString }))
       const ast = SchemaAST.toType(schema.ast)
 
-      strictEqual(SchemaAST.toType(ast), ast)
+      Assert.strictEquals(SchemaAST.toType(ast), ast)
     })
 
     it("toEncoded is idempotent for suspended schemas", () => {
       const schema = Schema.suspend(() => Schema.Struct({ a: Schema.NumberFromString }))
       for (const side of [schema, Schema.flip(schema)]) {
         const ast = SchemaAST.toEncoded(side.ast)
-        strictEqual(SchemaAST.toEncoded(ast), ast)
+        Assert.strictEquals(SchemaAST.toEncoded(ast), ast)
       }
     })
 
     it("preserves annotations on a flipped suspended schema", () => {
       const schema = Schema.suspend(() => Schema.NumberFromString)
       const wire = Schema.toType(Schema.flip(schema).annotate({ identifier: "Wire" }))
-      strictEqual(wire.ast.annotations?.identifier, "Wire")
-      strictEqual(Schema.decodeUnknownSync(wire)("1"), "1")
+      Assert.strictEquals(wire.ast.annotations?.identifier, "Wire")
+      Assert.strictEquals(Schema.decodeUnknownSync(wire)("1"), "1")
     })
 
     it("keeps unused alternatives lazy when projecting a recursive union", () => {
@@ -580,19 +579,19 @@ describe("SchemaAST", () => {
       ]).annotate({ identifier: "Tree" })
       const encoded = Schema.toEncoded(tree)
       const branch: Tree = { _tag: "Branch", kids: [{ _tag: "Branch", kids: [] }] }
-      deepStrictEqual(Schema.decodeUnknownSync(encoded)(branch), branch)
-      strictEqual(leafCalls, 0)
+      Assert.equals(Schema.decodeUnknownSync(encoded)(branch), branch)
+      Assert.strictEquals(leafCalls, 0)
       const document = Schema.toJsonSchemaDocument(encoded)
-      deepStrictEqual(document.schema, { $ref: "#/$defs/Tree" })
-      strictEqual(leafCalls, 1)
+      Assert.equals(document.schema, { $ref: "#/$defs/Tree" })
+      Assert.strictEquals(leafCalls, 1)
     })
 
     it("shares the encoded projection of an optional field with the type of its flip", () => {
       const field = Schema.optionalKey(Schema.Struct({ n: Schema.NumberFromString }))
       const encoded = Schema.toEncoded(field).ast
 
-      strictEqual(SchemaAST.isOptional(encoded), true)
-      strictEqual(Schema.toType(Schema.flip(field)).ast, encoded)
+      Assert.isTrue(SchemaAST.isOptional(encoded))
+      Assert.strictEquals(Schema.toType(Schema.flip(field)).ast, encoded)
     })
 
     it("projects type-side checks independently of earlier calls to toEncoded", () => {
@@ -602,12 +601,12 @@ describe("SchemaAST", () => {
         const type = Schema.toType(schema)
         if (projectFlippedFirst) {
           const flipped = Schema.toEncoded(Schema.flip(schema))
-          assert.isFalse(Schema.is(flipped)({ n: -1 }))
+          Assert.isFalse(Schema.is(flipped)({ n: -1 }))
         }
         const encoded = Schema.toEncoded(type)
-        assert.isTrue(Schema.is(encoded)({ n: -1 }))
-        assert.isFalse(Schema.is(type)({ n: -1 }))
-        strictEqual(Schema.toType(Schema.flip(type)).ast, encoded.ast)
+        Assert.isTrue(Schema.is(encoded)({ n: -1 }))
+        Assert.isFalse(Schema.is(type)({ n: -1 }))
+        Assert.strictEquals(Schema.toType(Schema.flip(type)).ast, encoded.ast)
       }
     })
 
@@ -620,11 +619,11 @@ describe("SchemaAST", () => {
         )
         if (projectEncodedFirst) Schema.toEncoded(schema)
         const wire = Schema.toType(Schema.flip(schema))
-        assert.isFalse(Schema.is(wire)({ n: -1 }))
+        Assert.isFalse(Schema.is(wire)({ n: -1 }))
         return Schema.is(Schema.toEncoded(wire))({ n: -1 })
       }
 
-      deepStrictEqual({
+      Assert.equals({
         withoutPriorCall: acceptsNegative(false),
         withPriorCall: acceptsNegative(true)
       }, { withoutPriorCall: false, withPriorCall: false })
@@ -639,7 +638,7 @@ describe("SchemaAST", () => {
       })
       const encoded = Schema.toEncoded(Tree)
 
-      strictEqual(Schema.toType(encoded).ast, encoded.ast)
+      Assert.strictEquals(Schema.toType(encoded).ast, encoded.ast)
     })
 
     it("preserves recursive references through an already encoded field", () => {
@@ -654,7 +653,7 @@ describe("SchemaAST", () => {
       if (!SchemaAST.isArrays(field)) throw new Error("Expected Arrays")
       const child = field.rest[0]
       if (!SchemaAST.isSuspend(child)) throw new Error("Expected Suspend")
-      strictEqual(child.thunk(), encoded)
+      Assert.strictEquals(child.thunk(), encoded)
     })
 
     it("decodes shallow input through a deeply nested encoded suspended field", () => {
@@ -668,7 +667,7 @@ describe("SchemaAST", () => {
         const schema = Schema.toEncoded(Schema.Struct({ kids }))
         const input = { kids: [[]] }
 
-        deepStrictEqual(Schema.decodeUnknownSync(schema)(input), input)
+        Assert.equals(Schema.decodeUnknownSync(schema)(input), input)
       }
     })
 
@@ -695,13 +694,13 @@ describe("SchemaAST", () => {
             ] as const)
         )
         const document = Schema.toJsonSchemaDocument(Schema.toEncoded(Schema.Struct(fields)))
-        deepStrictEqual(Object.keys(document.definitions), ["Shared"])
+        Assert.equals(Object.keys(document.definitions), ["Shared"])
         return reads
       }
 
       const singleReferenceReads = countPropertyReads(1)
       // Allow extra work for sharing, but a full scan per reference would exceed this bound.
-      assert.isAtMost(countPropertyReads(32), 2 * singleReferenceReads)
+      Assert.lessThanOrEqualTo(countPropertyReads(32), 2 * singleReferenceReads)
     })
 
     it("projects an already encoded suspended field when projecting its parent", () => {
@@ -715,11 +714,11 @@ describe("SchemaAST", () => {
       const value = [{ n: -1 }]
 
       const decodeChildren = Schema.decodeUnknownSync(children)
-      deepStrictEqual(decodeChildren([{ n: 1 }]), [{ n: 1 }])
-      throws(() => decodeChildren(value))
+      Assert.equals(decodeChildren([{ n: 1 }]), [{ n: 1 }])
+      Assert.throws(() => decodeChildren(value))
       const decode = Schema.decodeUnknownSync(Schema.toEncoded(parent))
-      deepStrictEqual(decode({ children: value }), { children: value })
-      throws(() => decode({ children: [{ n: "wrong" }] }))
+      Assert.equals(decode({ children: value }), { children: value })
+      Assert.throws(() => decode({ children: [{ n: "wrong" }] }))
     })
 
     it("preserves parser direction at each level of a recursive encoded field", () => {
@@ -736,9 +735,9 @@ describe("SchemaAST", () => {
       const node = (value: string, ...kids: Array<EncodedNode>): EncodedNode => ({ value, kids })
       const tree = node("1", node("2", node("3", node("4"))))
       const decode = Schema.decodeUnknownSync(encoded)
-      deepStrictEqual(decode(tree), tree)
-      throws(() => decode({ value: "1", kids: [{ value: 2, kids: [] }] }))
-      assert.isNotEmpty(Schema.toJsonSchemaDocument(encoded).definitions)
+      Assert.equals(decode(tree), tree)
+      Assert.throws(() => decode({ value: "1", kids: [{ value: 2, kids: [] }] }))
+      Assert.greaterThan(Object.keys(Schema.toJsonSchemaDocument(encoded).definitions).length, 0)
     })
 
     it("does not restore a discarded encoding check deeper in a recursive field", () => {
@@ -754,8 +753,8 @@ describe("SchemaAST", () => {
       const disabled = { enabled: false, kids: [] }
       const tree = { enabled: true, kids: [{ enabled: false, kids: [disabled] }] }
 
-      throws(() => decode(disabled))
-      deepStrictEqual(decode(tree), tree)
+      Assert.throws(() => decode(disabled))
+      Assert.equals(decode(tree), tree)
     })
 
     it("promotes encodingChecks when contained type shape is preserved", () => {
@@ -767,9 +766,9 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toType(schema.ast)
 
-      strictEqual(SchemaAST.isObjects(ast), true)
-      strictEqual(ast.checks?.length, 1)
-      strictEqual(ast.encodingChecks, undefined)
+      Assert.isTrue(SchemaAST.isObjects(ast))
+      Assert.strictEquals(ast.checks?.length, 1)
+      Assert.strictEquals(ast.encodingChecks, undefined)
     })
 
     it("preserves annotations on decoded checks when promoting encoding checks", () => {
@@ -779,7 +778,7 @@ describe("SchemaAST", () => {
         Schema.flip
       )
 
-      assert.strictEqual(Schema.resolveAnnotations(Schema.toType(schema))?.title, "Decoded")
+      Assert.strictEquals(Schema.resolveAnnotations(Schema.toType(schema))?.title, "Decoded")
     })
 
     it("reports promoted encoding check failures first", () => {
@@ -789,7 +788,10 @@ describe("SchemaAST", () => {
         Schema.flip
       )
 
-      assert.throws(() => Schema.decodeUnknownSync(Schema.toType(schema))({}), /^encoded failure$/)
+      Assert.match(
+        Assert.throws(() => Schema.decodeUnknownSync(Schema.toType(schema))({}), Error).message,
+        /^encoded failure$/
+      )
     })
 
     it("toEncoded preserves parent checks when projecting checked children without transformations", () => {
@@ -798,9 +800,9 @@ describe("SchemaAST", () => {
       }).check(Schema.makeFilter((o) => o.xs[0] === "ok"))
       const encoded = Schema.toEncoded(schema)
 
-      strictEqual(Schema.decodeUnknownExit(schema)({ xs: ["bad"] })._tag, "Failure")
-      strictEqual(Schema.decodeUnknownExit(encoded)({ xs: ["bad"] })._tag, "Failure")
-      deepStrictEqual(Schema.decodeUnknownSync(encoded)({ xs: ["ok"] }), { xs: ["ok"] })
+      Assert.strictEquals(Schema.decodeUnknownExit(schema)({ xs: ["bad"] })._tag, "Failure")
+      Assert.strictEquals(Schema.decodeUnknownExit(encoded)({ xs: ["bad"] })._tag, "Failure")
+      Assert.equals(Schema.decodeUnknownSync(encoded)({ xs: ["ok"] }), { xs: ["ok"] })
     })
 
     it("toEncoded preserves union checks when projecting checked members without transformations", () => {
@@ -810,9 +812,9 @@ describe("SchemaAST", () => {
       ]).check(Schema.makeFilter((value) => typeof value === "string" || value[0] === "ok"))
       const encoded = Schema.toEncoded(schema)
 
-      strictEqual(Schema.decodeUnknownExit(encoded)(["bad"])._tag, "Failure")
-      deepStrictEqual(Schema.decodeUnknownSync(encoded)(["ok"]), ["ok"])
-      strictEqual(Schema.decodeUnknownSync(encoded)("ok"), "ok")
+      Assert.strictEquals(Schema.decodeUnknownExit(encoded)(["bad"])._tag, "Failure")
+      Assert.equals(Schema.decodeUnknownSync(encoded)(["ok"]), ["ok"])
+      Assert.strictEquals(Schema.decodeUnknownSync(encoded)("ok"), "ok")
     })
 
     it("toEncoded drops parent checks when a union member has a transformation", () => {
@@ -821,8 +823,8 @@ describe("SchemaAST", () => {
       }).check(Schema.makeFilter((o) => typeof o.a === "boolean" || o.a > 0))
       const encoded = Schema.toEncoded(schema)
 
-      strictEqual(Schema.decodeUnknownExit(schema)({ a: "-1" })._tag, "Failure")
-      deepStrictEqual(Schema.decodeUnknownSync(encoded)({ a: "-1" }), { a: "-1" })
+      Assert.strictEquals(Schema.decodeUnknownExit(schema)({ a: "-1" })._tag, "Failure")
+      Assert.equals(Schema.decodeUnknownSync(encoded)({ a: "-1" }), { a: "-1" })
     })
 
     it.each([false, true])("treats suspended children as opaque (already evaluated: %s)", (evaluated) => {
@@ -838,9 +840,9 @@ describe("SchemaAST", () => {
       )
       const encoded = Schema.toEncoded(schema)
 
-      strictEqual(calls, evaluated ? 1 : 0)
-      strictEqual(Schema.decodeUnknownExit(encoded)({})._tag, "Failure")
-      deepStrictEqual(Schema.decodeUnknownSync(encoded)({ a: "bad" }), { a: "bad" })
+      Assert.strictEquals(calls, evaluated ? 1 : 0)
+      Assert.strictEquals(Schema.decodeUnknownExit(encoded)({})._tag, "Failure")
+      Assert.equals(Schema.decodeUnknownSync(encoded)({ a: "bad" }), { a: "bad" })
     })
 
     it("drops encodingChecks when contained type shape changes", () => {
@@ -852,9 +854,9 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toType(schema.ast)
 
-      strictEqual(SchemaAST.isObjects(ast), true)
-      strictEqual(ast.checks, undefined)
-      strictEqual(ast.encodingChecks, undefined)
+      Assert.isTrue(SchemaAST.isObjects(ast))
+      Assert.strictEquals(ast.checks, undefined)
+      Assert.strictEquals(ast.encodingChecks, undefined)
     })
 
     it("preserves structural checks when contained type shape changes", () => {
@@ -863,8 +865,8 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toEncoded(schema.ast)
 
-      strictEqual(SchemaAST.isObjects(ast), true)
-      strictEqual(ast.checks?.[0], check)
+      Assert.isTrue(SchemaAST.isObjects(ast))
+      Assert.strictEquals(ast.checks?.[0], check)
     })
 
     it("preserves structural checks when contained element shape changes", () => {
@@ -873,8 +875,8 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toEncoded(schema.ast)
 
-      strictEqual(SchemaAST.isArrays(ast), true)
-      strictEqual(ast.checks?.[0], check)
+      Assert.isTrue(SchemaAST.isArrays(ast))
+      Assert.strictEquals(ast.checks?.[0], check)
     })
 
     it("preserves structural checks when a declaration type parameter shape changes", () => {
@@ -883,8 +885,8 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toEncoded(schema.ast)
 
-      strictEqual(SchemaAST.isDeclaration(ast), true)
-      strictEqual(ast.checks?.[0], check)
+      Assert.isTrue(SchemaAST.isDeclaration(ast))
+      Assert.strictEquals(ast.checks?.[0], check)
     })
 
     it("preserves only the structural members of a mixed filter group", () => {
@@ -894,9 +896,9 @@ describe("SchemaAST", () => {
 
       const ast = SchemaAST.toEncoded(schema.ast)
 
-      strictEqual(SchemaAST.isObjects(ast), true)
-      strictEqual(ast.checks?.length, 1)
-      strictEqual(ast.checks?.[0], structural)
+      Assert.isTrue(SchemaAST.isObjects(ast))
+      Assert.strictEquals(ast.checks?.length, 1)
+      Assert.strictEquals(ast.checks?.[0], structural)
     })
   })
 
@@ -908,7 +910,7 @@ describe("SchemaAST", () => {
           a: Schema.String
         })
         const ast = schema.ast
-        deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "a" }])
+        Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "a" }])
       })
 
       it("optional tag", () => {
@@ -917,7 +919,7 @@ describe("SchemaAST", () => {
           a: Schema.String
         })
         const ast = schema.ast
-        deepStrictEqual(SchemaAST.collectSentinels(ast), [])
+        Assert.equals(SchemaAST.collectSentinels(ast), [])
       })
     })
 
@@ -925,13 +927,13 @@ describe("SchemaAST", () => {
       it("required element", () => {
         const schema = Schema.Tuple([Schema.Literal("a"), Schema.Number])
         const ast = schema.ast
-        deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: 0, literal: "a" }])
+        Assert.equals(SchemaAST.collectSentinels(ast), [{ key: 0, literal: "a" }])
       })
 
       it("optional element", () => {
         const schema = Schema.Tuple([Schema.Number, Schema.optionalKey(Schema.Literal("a"))])
         const ast = schema.ast
-        deepStrictEqual(SchemaAST.collectSentinels(ast), [])
+        Assert.equals(SchemaAST.collectSentinels(ast), [])
       })
     })
 
@@ -944,7 +946,7 @@ describe("SchemaAST", () => {
         { "~sentinels": [{ key: "_tag", literal: "A" }] }
       )
       const ast = schema.ast
-      deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "A" }])
+      Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "A" }])
     })
 
     it("Class", () => {
@@ -953,7 +955,7 @@ describe("SchemaAST", () => {
         a: Schema.String
       }) {}
       const ast = A.ast
-      deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "type", literal: "A" }])
+      Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "type", literal: "A" }])
     })
 
     it("TaggedClass", () => {
@@ -961,7 +963,7 @@ describe("SchemaAST", () => {
         a: Schema.String
       }) {}
       const ast = A.ast
-      deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "A" }])
+      Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "A" }])
     })
 
     it("Error", () => {
@@ -970,7 +972,7 @@ describe("SchemaAST", () => {
         e: Schema.String
       }) {}
       const ast = E.ast
-      deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "type", literal: "E" }])
+      Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "type", literal: "E" }])
     })
 
     it("TaggedError", () => {
@@ -978,7 +980,7 @@ describe("SchemaAST", () => {
         e: Schema.String
       }) {}
       const ast = E.ast
-      deepStrictEqual(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "E" }])
+      Assert.equals(SchemaAST.collectSentinels(ast), [{ key: "_tag", literal: "E" }])
     })
 
     it("Union: the sentinels common to every member", () => {
@@ -986,20 +988,20 @@ describe("SchemaAST", () => {
         Schema.Struct({ kind: Schema.Literal("a"), variant: Schema.Literal("x") }),
         Schema.Struct({ kind: Schema.Literal("a"), variant: Schema.Literal("y") })
       ])
-      deepStrictEqual(SchemaAST.collectSentinels(shared.ast), [{ key: "kind", literal: "a" }])
+      Assert.equals(SchemaAST.collectSentinels(shared.ast), [{ key: "kind", literal: "a" }])
 
       const disjoint = Schema.Union([
         Schema.Struct({ kind: Schema.Literal("a") }),
         Schema.Struct({ kind: Schema.Literal("b") })
       ])
-      deepStrictEqual(SchemaAST.collectSentinels(disjoint.ast), [])
+      Assert.equals(SchemaAST.collectSentinels(disjoint.ast), [])
 
       // A suspended member stays opaque, so the intersection is conservative.
       const withSuspend = Schema.Union([
         Schema.Struct({ kind: Schema.Literal("a") }),
         Schema.suspend(() => Schema.Struct({ kind: Schema.Literal("a") }))
       ])
-      deepStrictEqual(SchemaAST.collectSentinels(withSuspend.ast), [])
+      Assert.equals(SchemaAST.collectSentinels(withSuspend.ast), [])
     })
   })
 
@@ -1007,16 +1009,16 @@ describe("SchemaAST", () => {
     it("should exclude never", () => {
       const schema = Schema.Union([Schema.String, Schema.Never])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index("a", false), [0])
+      Assert.equals(index("a", false), [0])
     })
 
     it("should exclude by type", () => {
       const schema = Schema.NullishOr(Schema.String)
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index("a", false), [0])
-      deepStrictEqual(index(null, false), [1])
-      deepStrictEqual(index(undefined, false), [2])
-      deepStrictEqual(index(1, false), [])
+      Assert.equals(index("a", false), [0])
+      Assert.equals(index(null, false), [1])
+      Assert.equals(index(undefined, false), [2])
+      Assert.equals(index(1, false), [])
     })
 
     it("should exclude by literals", () => {
@@ -1026,33 +1028,33 @@ describe("SchemaAST", () => {
         Schema.String
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index(Symbol.for("a"), false), [0])
-      deepStrictEqual(index("b", false), [1, 2])
-      deepStrictEqual(index("c", false), [2])
-      deepStrictEqual(index(1, false), [])
-      deepStrictEqual(index(undefined, false), [])
+      Assert.equals(index(Symbol.for("a"), false), [0])
+      Assert.equals(index("b", false), [1, 2])
+      Assert.equals(index("c", false), [2])
+      Assert.equals(index(1, false), [])
+      Assert.equals(index(undefined, false), [])
 
       const reversed = Schema.Union([Schema.String, Schema.Literal("b")]).ast
-      deepStrictEqual(SchemaAST.getCandidateIndex(reversed.types)("c", false), [0])
+      Assert.equals(SchemaAST.getCandidateIndex(reversed.types)("c", false), [0])
     })
 
     it("Literals", () => {
       const schema = Schema.Literals(["a", "b", "c"])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index("a", false), [0])
-      deepStrictEqual(index("b", false), [1])
-      deepStrictEqual(index("c", false), [2])
-      deepStrictEqual(index("d", false), [])
-      deepStrictEqual(index(null, false), [])
-      deepStrictEqual(index(undefined, false), [])
+      Assert.equals(index("a", false), [0])
+      Assert.equals(index("b", false), [1])
+      Assert.equals(index("c", false), [2])
+      Assert.equals(index("d", false), [])
+      Assert.equals(index(null, false), [])
+      Assert.equals(index(undefined, false), [])
     })
 
     it("literal-only union with a unique symbol", () => {
       const symbol = Symbol.for("a")
       const schema = Schema.Union([Schema.UniqueSymbol(symbol), Schema.Literal("b")])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index(symbol, false), [0])
-      deepStrictEqual(index(Symbol("a"), false), [])
+      Assert.equals(index(symbol, false), [0])
+      Assert.equals(index(Symbol("a"), false), [])
     })
 
     it("should preserve duplicate literal candidates in member order", () => {
@@ -1062,14 +1064,14 @@ describe("SchemaAST", () => {
         Schema.Never
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index("a", false), [0, 1])
-      deepStrictEqual(index("b", false), [])
+      Assert.equals(index("a", false), [0, 1])
+      Assert.equals(index("b", false), [])
     })
 
     it("String | Literals", () => {
       const schema = Schema.Union([Schema.String, Schema.Literals(["a", "b", "c"])])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index(undefined, false), [])
+      Assert.equals(index(undefined, false), [])
     })
 
     it("should handle tagged structs", () => {
@@ -1079,12 +1081,12 @@ describe("SchemaAST", () => {
         Schema.String
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index({}, false), [])
-      deepStrictEqual(index({ _tag: "a" }, false), [0])
-      deepStrictEqual(index({ _tag: "b" }, false), [1])
-      deepStrictEqual(index({ _tag: "c" }, false), [])
-      deepStrictEqual(index("", false), [2])
-      deepStrictEqual(index(1, false), [])
+      Assert.equals(index({}, false), [])
+      Assert.equals(index({ _tag: "a" }, false), [0])
+      Assert.equals(index({ _tag: "b" }, false), [1])
+      Assert.equals(index({ _tag: "c" }, false), [])
+      Assert.equals(index("", false), [2])
+      Assert.equals(index(1, false), [])
     })
 
     it("constructor mode should keep tagged candidates only when an object discriminator is missing", () => {
@@ -1094,10 +1096,10 @@ describe("SchemaAST", () => {
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
 
-      deepStrictEqual(index({}, true), [0, 1])
-      deepStrictEqual(index({ _tag: undefined }, true), [0, 1])
-      deepStrictEqual(index({ _tag: "a" }, true), [0])
-      deepStrictEqual(index("a", true), [])
+      Assert.equals(index({}, true), [0, 1])
+      Assert.equals(index({ _tag: undefined }, true), [0, 1])
+      Assert.equals(index({ _tag: "a" }, true), [0])
+      Assert.equals(index("a", true), [])
     })
 
     it("should handle function-valued declarations with sentinels", () => {
@@ -1112,7 +1114,7 @@ describe("SchemaAST", () => {
       const schema = Schema.Union([a, b])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
       const input = Object.assign(() => {}, { kind: "a" })
-      deepStrictEqual(index(input, false), [0])
+      Assert.equals(index(input, false), [0])
     })
 
     it("should preserve duplicate candidates with a common discriminator", () => {
@@ -1124,11 +1126,11 @@ describe("SchemaAST", () => {
         Schema.Never
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index({ kind: "a" }, false), [0, 2])
-      deepStrictEqual(index({ kind: "b" }, false), [1])
-      deepStrictEqual(index({ kind: "c" }, false), [])
-      deepStrictEqual(index({}, false), [])
-      deepStrictEqual(index("a", false), [])
+      Assert.equals(index({ kind: "a" }, false), [0, 2])
+      Assert.equals(index({ kind: "b" }, false), [1])
+      Assert.equals(index({ kind: "c" }, false), [])
+      Assert.equals(index({}, false), [])
+      Assert.equals(index("a", false), [])
     })
 
     it("should protect cached common sentinel candidates from external mutation", () => {
@@ -1140,17 +1142,17 @@ describe("SchemaAST", () => {
       const input = { kind: "a" }
       const candidates = index(input, false)
       Reflect.set(candidates, candidates.length, 1)
-      deepStrictEqual(index(input, false), [0])
+      Assert.equals(index(input, false), [0])
     })
 
     it("should reuse the candidates of a runtime type without literals", () => {
       const schema = Schema.NullOr(Schema.Struct({ a: Schema.Number }))
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
       const candidates = index({ a: 1 }, false)
-      deepStrictEqual(candidates, [0])
-      strictEqual(index({ b: 2 }, false), candidates)
-      strictEqual(Object.isFrozen(candidates), true)
-      deepStrictEqual(index(null, false), [1])
+      Assert.equals(candidates, [0])
+      Assert.strictEquals(index({ b: 2 }, false), candidates)
+      Assert.isTrue(Object.isFrozen(candidates))
+      Assert.equals(index(null, false), [1])
     })
 
     it("should reuse non-discriminated candidates of a tagged union", () => {
@@ -1162,14 +1164,14 @@ describe("SchemaAST", () => {
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
       const strings = index("x", false)
-      deepStrictEqual(strings, [2])
-      strictEqual(index("y", false), strings)
-      strictEqual(Object.isFrozen(strings), true)
+      Assert.equals(strings, [2])
+      Assert.strictEquals(index("y", false), strings)
+      Assert.isTrue(Object.isFrozen(strings))
       const objects = index({ _tag: "c" }, false)
-      deepStrictEqual(objects, [1])
-      strictEqual(index({ _tag: "d" }, false), objects)
-      strictEqual(Object.isFrozen(objects), true)
-      deepStrictEqual(index({ _tag: "a" }, false), [0, 1])
+      Assert.equals(objects, [1])
+      Assert.strictEquals(index({ _tag: "d" }, false), objects)
+      Assert.isTrue(Object.isFrozen(objects))
+      Assert.equals(index({ _tag: "a" }, false), [0, 1])
     })
 
     it("should handle candidates with different sentinel keys", () => {
@@ -1182,15 +1184,15 @@ describe("SchemaAST", () => {
         Schema.Struct({ status: Schema.Literal("ready"), value: Schema.String })
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(
+      Assert.equals(
         index({ kind: "a", status: "ready", value: "value" }, false),
         [0, 1]
       )
-      deepStrictEqual(
+      Assert.equals(
         index({ kind: "b", status: "ready", value: "value" }, false),
         [1]
       )
-      deepStrictEqual(
+      Assert.equals(
         index({ kind: undefined, status: "ready", value: "value" }, false),
         [1]
       )
@@ -1203,12 +1205,12 @@ describe("SchemaAST", () => {
         Schema.String
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index([], false), [])
-      deepStrictEqual(index(["a"], false), [0])
-      deepStrictEqual(index(["b"], false), [1])
-      deepStrictEqual(index(["c"], false), [])
-      deepStrictEqual(index("", false), [2])
-      deepStrictEqual(index(1, false), [])
+      Assert.equals(index([], false), [])
+      Assert.equals(index(["a"], false), [0])
+      Assert.equals(index(["b"], false), [1])
+      Assert.equals(index(["c"], false), [])
+      Assert.equals(index("", false), [2])
+      Assert.equals(index(1, false), [])
     })
 
     it("should handle tagged tuples with unique symbol sentinels", () => {
@@ -1219,9 +1221,9 @@ describe("SchemaAST", () => {
         Schema.Tuple([Schema.UniqueSymbol(b), Schema.Number])
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index([a, "value"], false), [0])
-      deepStrictEqual(index([b, 1], false), [1])
-      deepStrictEqual(index([Symbol("a"), "value"], false), [])
+      Assert.equals(index([a, "value"], false), [0])
+      Assert.equals(index([b, 1], false), [1])
+      Assert.equals(index([Symbol("a"), "value"], false), [])
     })
 
     it(`should deduplicate repeated declaration sentinels in "oneOf" mode`, () => {
@@ -1236,7 +1238,7 @@ describe("SchemaAST", () => {
       )
       const schema = Schema.Union([member], { mode: "oneOf" })
       const input = { kind: "a" }
-      strictEqual(Schema.decodeUnknownSync(schema)(input), input)
+      Assert.strictEquals(Schema.decodeUnknownSync(schema)(input), input)
     })
 
     it("should dispatch a nested union member by its common sentinel", () => {
@@ -1246,8 +1248,8 @@ describe("SchemaAST", () => {
       ])
       const flat = Schema.Struct({ kind: Schema.Literal("b") })
       const index = SchemaAST.getCandidateIndex(Schema.Union([hosted, flat]).ast.types)
-      deepStrictEqual(index({ kind: "a" }, false), [0])
-      deepStrictEqual(index({ kind: "b" }, false), [1])
+      Assert.equals(index({ kind: "a" }, false), [0])
+      Assert.equals(index({ kind: "b" }, false), [1])
     })
 
     it("should exclude members whose sentinel the input contradicts", () => {
@@ -1256,12 +1258,12 @@ describe("SchemaAST", () => {
         Schema.Struct({ kind: Schema.Literal("a"), variant: Schema.Literal("y"), value: Schema.Number })
       ])
       const index = SchemaAST.getCandidateIndex(schema.ast.types)
-      deepStrictEqual(index({ kind: "a", variant: "x" }, false), [0])
-      deepStrictEqual(index({ kind: "a", variant: "z" }, false), [])
-      deepStrictEqual(index({ kind: "a", variant: undefined }, false), [])
+      Assert.equals(index({ kind: "a", variant: "x" }, false), [0])
+      Assert.equals(index({ kind: "a", variant: "z" }, false), [])
+      Assert.equals(index({ kind: "a", variant: undefined }, false), [])
       // A missing sentinel key does not exclude: the member still owes the error.
-      deepStrictEqual(index({ kind: "a" }, false), [0, 1])
-      deepStrictEqual(index({ kind: "a", variant: undefined }, true), [0, 1])
+      Assert.equals(index({ kind: "a" }, false), [0, 1])
+      Assert.equals(index({ kind: "a", variant: undefined }, true), [0, 1])
     })
   })
 
@@ -1269,7 +1271,7 @@ describe("SchemaAST", () => {
     it("String", () => {
       const sym = Symbol.for("sym")
       const input: { readonly [x: PropertyKey]: number } = { a: 1, b: 2, [sym]: 3 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, Schema.String.ast, SchemaAST.defaultParseOptions), [
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, Schema.String.ast, SchemaAST.defaultParseOptions), [
         "a",
         "b"
       ])
@@ -1277,7 +1279,7 @@ describe("SchemaAST", () => {
 
     it("String with checks", () => {
       const input = { a: 1, ab: 2, b: 3 }
-      deepStrictEqual(
+      Assert.equals(
         SchemaAST.getIndexSignatureKeys(
           input,
           Schema.String.check(Schema.isPattern(/^a/)).ast,
@@ -1292,7 +1294,7 @@ describe("SchemaAST", () => {
         Schema.isPattern(/^aB$/)
       )
       const input = { a_b: 1, x_y: 2 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), [
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), [
         "a_b",
         "x_y"
       ])
@@ -1301,25 +1303,25 @@ describe("SchemaAST", () => {
     it("TemplateLiteral", () => {
       const schema = Schema.TemplateLiteral(["a"])
       const input = { a: 1, ab: 2, b: 3 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), ["a"])
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), ["a"])
     })
 
     it("TemplateLiteral with checked parts", () => {
       const schema = Schema.TemplateLiteral(["a", Schema.NonEmptyString])
       const input = { a: 1, ab: 2, b: 3 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), ["ab"])
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), ["ab"])
     })
 
     it("Symbol", () => {
       const a = Symbol.for("a")
       const b = Symbol.for("b")
       const input: { readonly [x: PropertyKey]: number } = { c: 1, [a]: 2, [b]: 3 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, Schema.Symbol.ast, SchemaAST.defaultParseOptions), [a, b])
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, Schema.Symbol.ast, SchemaAST.defaultParseOptions), [a, b])
     })
 
     it("Number", () => {
       const input = { "1": 1, "1.5": 2, "-2": 3, a: 4, NaN: 5, x1: 6, "1x": 7 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, Schema.Number.ast, SchemaAST.defaultParseOptions), [
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, Schema.Number.ast, SchemaAST.defaultParseOptions), [
         "1",
         "1.5",
         "-2",
@@ -1329,7 +1331,7 @@ describe("SchemaAST", () => {
 
     it("Number with checks", () => {
       const input = { "1": 1, "1.5": 2, "-2": 3, a: 4, NaN: 5 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, Schema.Int.ast, SchemaAST.defaultParseOptions), [
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, Schema.Int.ast, SchemaAST.defaultParseOptions), [
         "1",
         "-2"
       ])
@@ -1339,25 +1341,25 @@ describe("SchemaAST", () => {
       const schema = Schema.Union([Schema.Symbol, Schema.Number])
       const sym = Symbol.for("sym")
       const input: { readonly [x: PropertyKey]: number } = { "1": 1, b: 2, [sym]: 3 }
-      deepStrictEqual(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), [sym, "1"])
+      Assert.equals(SchemaAST.getIndexSignatureKeys(input, schema.ast, SchemaAST.defaultParseOptions), [sym, "1"])
     })
   })
 
   describe("record", () => {
     it("treats Never parameters as no keys", () => {
       const ast = SchemaAST.record(Schema.Never.ast, Schema.Number.ast)
-      deepStrictEqual(ast.propertySignatures, [])
-      deepStrictEqual(ast.indexSignatures, [])
+      Assert.equals(ast.propertySignatures, [])
+      Assert.equals(ast.indexSignatures, [])
     })
 
     it("ignores Never arms in union parameters", () => {
       const ast = SchemaAST.record(Schema.Union([Schema.String, Schema.Never]).ast, Schema.Number.ast)
       const indexSignature = ast.indexSignatures[0]!
 
-      deepStrictEqual(ast.propertySignatures, [])
-      strictEqual(ast.indexSignatures.length, 1)
-      strictEqual(indexSignature.parameter, Schema.String.ast)
-      strictEqual(indexSignature.type, Schema.Number.ast)
+      Assert.equals(ast.propertySignatures, [])
+      Assert.strictEquals(ast.indexSignatures.length, 1)
+      Assert.strictEquals(indexSignature.parameter, Schema.String.ast)
+      Assert.strictEquals(indexSignature.type, Schema.Number.ast)
     })
   })
 
@@ -1365,16 +1367,16 @@ describe("SchemaAST", () => {
     it("preserves the complete options object through recur and flip", () => {
       const unionOptions: SchemaAST.UnionOptions = { mode: "oneOf" }
       const union = new SchemaAST.Union([Schema.NumberFromString.ast, Schema.String.ast], unionOptions)
-      strictEqual(union.recur(SchemaAST.toEncoded).options, unionOptions)
-      strictEqual(union.flip(SchemaAST.flip).options, unionOptions)
+      Assert.strictEquals(union.recur(SchemaAST.toEncoded).options, unionOptions)
+      Assert.strictEquals(union.flip(SchemaAST.flip).options, unionOptions)
     })
   })
 
   describe("IndexSignature", () => {
     it("accepts valid parameters on both type and encoded side", () => {
-      doesNotThrow(() => new SchemaAST.IndexSignature(Schema.String.ast, Schema.Number.ast))
-      doesNotThrow(() => new SchemaAST.IndexSignature(Schema.NumberFromString.ast, Schema.Number.ast))
-      doesNotThrow(() =>
+      Assert.doesNotThrow(() => new SchemaAST.IndexSignature(Schema.String.ast, Schema.Number.ast))
+      Assert.doesNotThrow(() => new SchemaAST.IndexSignature(Schema.NumberFromString.ast, Schema.Number.ast))
+      Assert.doesNotThrow(() =>
         new SchemaAST.IndexSignature(
           Schema.Union([Schema.String, Schema.NumberFromString]).ast,
           Schema.Number.ast
@@ -1383,9 +1385,9 @@ describe("SchemaAST", () => {
     })
 
     it("rejects invalid type side parameters", () => {
-      throws(
-        () => new SchemaAST.IndexSignature(Schema.Literal("a").ast, Schema.Number.ast),
-        new Error("Invalid index signature parameter Literal")
+      Assert.strictEquals(
+        Assert.throws(() => new SchemaAST.IndexSignature(Schema.Literal("a").ast, Schema.Number.ast), Error).message,
+        "Invalid index signature parameter Literal"
       )
     })
 
@@ -1396,17 +1398,17 @@ describe("SchemaAST", () => {
           encode: SchemaGetter.transform((s: string) => s === "true")
         })
       )
-      throws(
-        () => new SchemaAST.IndexSignature(StringFromBoolean.ast, Schema.Number.ast),
-        new Error("Invalid index signature parameter String")
+      Assert.strictEquals(
+        Assert.throws(() => new SchemaAST.IndexSignature(StringFromBoolean.ast, Schema.Number.ast), Error).message,
+        "Invalid index signature parameter String"
       )
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           new SchemaAST.IndexSignature(
             Schema.Union([Schema.String, StringFromBoolean]).ast,
             Schema.Number.ast
-          ),
-        new Error("Invalid index signature parameter Union")
+          ), Error).message,
+        "Invalid index signature parameter Union"
       )
 
       const UnionFromBoolean = Schema.Boolean.pipe(
@@ -1415,9 +1417,9 @@ describe("SchemaAST", () => {
           encode: SchemaGetter.transform((_value: string | number) => true)
         })
       )
-      throws(
-        () => new SchemaAST.IndexSignature(UnionFromBoolean.ast, Schema.Number.ast),
-        new Error("Invalid index signature parameter Union")
+      Assert.strictEquals(
+        Assert.throws(() => new SchemaAST.IndexSignature(UnionFromBoolean.ast, Schema.Number.ast), Error).message,
+        "Invalid index signature parameter Union"
       )
     })
   })

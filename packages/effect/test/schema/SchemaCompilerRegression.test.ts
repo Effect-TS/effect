@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Effect,
   Exit,
@@ -12,7 +12,7 @@ import {
 } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 import { SchemaCompiler, SchemaJITCompiler } from "effect/schema"
-import { deepStrictEqual, strictEqual } from "../utils/assert.ts"
+import { Assert } from "effect/testing"
 
 describe("compiler regression contracts", () => {
   it.effect("re-running a compiled Struct decoder keeps earlier results intact", () =>
@@ -28,7 +28,7 @@ describe("compiler regression contracts", () => {
       const program = SchemaParser.decodeUnknownEffect(schema)({ id: 0 })
       const first = yield* program
       const second = yield* program
-      assert.deepStrictEqual([first, second], [{ id: 1 }, { id: 2 }])
+      Assert.equals([first, second], [{ id: 1 }, { id: 2 }])
     }))
 
   it("preserves template literal issues after compilation", () => {
@@ -41,7 +41,7 @@ describe("compiler regression contracts", () => {
     }
     const interpreted = snapshot()
     SchemaJITCompiler.enable(schema.ast)
-    deepStrictEqual(snapshot(), interpreted)
+    Assert.equals(snapshot(), interpreted)
   })
 
   it.effect("preserves missing and present undefined through eager and suspended transformations", () =>
@@ -65,10 +65,10 @@ describe("compiler regression contracts", () => {
           if (compiled) SchemaJITCompiler.enable(schema.ast)
           seen.length = 0
           const decode = SchemaParser.decodeUnknownEffect(schema)
-          deepStrictEqual(yield* decode({}), {})
-          deepStrictEqual(yield* decode({ value: "omit" }), {})
-          deepStrictEqual(yield* decode({ value: "present" }), { value: undefined })
-          deepStrictEqual(seen, [Option.none(), Option.some("omit"), Option.some("present")])
+          Assert.equals(yield* decode({}), {})
+          Assert.equals(yield* decode({ value: "omit" }), {})
+          Assert.equals(yield* decode({ value: "present" }), { value: undefined })
+          Assert.equals(seen, [Option.none(), Option.some("omit"), Option.some("present")])
         }
       }
     }))
@@ -109,14 +109,14 @@ describe("compiler regression contracts", () => {
           if (compiled) SchemaJITCompiler.enable(schema.ast)
           const decode = SchemaParser.decodeUnknownEffect(schema)
           events.length = 0
-          strictEqual(yield* decode("2"), "2")
-          deepStrictEqual(events, ["first", "last"])
+          Assert.strictEquals(yield* decode("2"), "2")
+          Assert.equals(events, ["first", "last"])
           events.length = 0
-          strictEqual(yield* decode("-1"), "1")
-          deepStrictEqual(events, ["first", "recover", "last"])
+          Assert.strictEquals(yield* decode("-1"), "1")
+          Assert.equals(events, ["first", "recover", "last"])
           events.length = 0
-          strictEqual(yield* decode(false), "1")
-          deepStrictEqual(events, ["recover", "last"])
+          Assert.strictEquals(yield* decode(false), "1")
+          Assert.equals(events, ["recover", "last"])
         }
       }
     }))
@@ -140,12 +140,12 @@ describe("compiler regression contracts", () => {
           if (compiled) SchemaJITCompiler.enable(schema.ast)
           const parser = SchemaParser.decodeUnknownEffect(schema)
           const effect = parser(input, SchemaAST.defaultParseOptions)
-          strictEqual(Effect.isEffect(effect), true)
+          Assert.isTrue(Effect.isEffect(effect))
           const output = yield* Effect.map(effect, (value) => value)
-          strictEqual(Object.is(output, expected), true)
+          Assert.isTrue(Object.is(output, expected))
           const publicEffect = SchemaParser.decodeUnknownEffect(schema)(input)
-          strictEqual(Effect.isEffect(publicEffect), true)
-          strictEqual(Object.is(yield* publicEffect, expected), true)
+          Assert.isTrue(Effect.isEffect(publicEffect))
+          Assert.isTrue(Object.is(yield* publicEffect, expected))
         }
       }
     }))
@@ -163,15 +163,15 @@ describe("compiler regression contracts", () => {
         reenter = decodeSync
         const first = decode("first")
         const second = decode("second")
-        strictEqual(
+        Assert.strictEquals(
           yield* Effect.map(first, (value) => {
-            strictEqual(decodeSync("nested"), "nested")
+            Assert.strictEquals(decodeSync("nested"), "nested")
             return value
           }),
           "first"
         )
-        strictEqual(yield* second, "second")
-        strictEqual(yield* first, "first")
+        Assert.strictEquals(yield* second, "second")
+        Assert.strictEquals(yield* first, "first")
       }
     }))
 
@@ -194,11 +194,11 @@ describe("compiler regression contracts", () => {
           SchemaJITCompiler.enable(tuple.ast)
           SchemaJITCompiler.enable(struct.ast)
         }
-        deepStrictEqual(
+        Assert.equals(
           yield* SchemaParser.decodeUnknownEffect(tuple)(["before", "42", undefined]),
           ["before", 42, undefined]
         )
-        deepStrictEqual(
+        Assert.equals(
           yield* SchemaParser.decodeUnknownEffect(struct)({ before: "before", middle: "42", after: undefined }),
           { before: "before", middle: 42, after: undefined }
         )
@@ -225,11 +225,11 @@ describe("compiler regression contracts", () => {
     }
     SchemaCompiler.set(schema.ast, { is, decode, decodeEffect: Effect.succeed })
     const input = { value: "a" }
-    strictEqual(SchemaParser.is(schema)(input), true)
-    strictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.isTrue(SchemaParser.is(schema)(input))
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)(input), input)
     const options = { reportInput: true }
-    strictEqual(SchemaParser.decodeUnknownSync(schema, options)(input), input)
-    deepStrictEqual(seen, [SchemaAST.defaultParseOptions, SchemaAST.defaultParseOptions, options])
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema, options)(input), input)
+    Assert.equals(seen, [SchemaAST.defaultParseOptions, SchemaAST.defaultParseOptions, options])
   })
 
   it("bounds inlining of shared subgraphs", () => {
@@ -252,12 +252,12 @@ describe("compiler regression contracts", () => {
     ]
     for (const { schema, valid, invalid } of cases) {
       const expected = SchemaParser.decodeUnknownResult(schema)(invalid)
-      assert(Result.isFailure(expected))
+      Assert.ok(Result.isFailure(expected))
       SchemaJITCompiler.enable(schema.ast)
-      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(valid), valid)
-      strictEqual(SchemaParser.is(schema)(valid), true)
-      strictEqual(SchemaParser.is(schema)(invalid), false)
-      deepStrictEqual(SchemaParser.decodeUnknownResult(schema)(invalid), expected)
+      Assert.equals(SchemaParser.decodeUnknownSync(schema)(valid), valid)
+      Assert.isTrue(SchemaParser.is(schema)(valid))
+      Assert.isFalse(SchemaParser.is(schema)(invalid))
+      Assert.equals(SchemaParser.decodeUnknownResult(schema)(invalid), expected)
     }
   })
 
@@ -268,9 +268,9 @@ describe("compiler regression contracts", () => {
     ))
     SchemaJITCompiler.enable(schema.ast)
     const input = { key4095: "last" }
-    deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
-    strictEqual(SchemaParser.is(schema)(input), true)
-    strictEqual(SchemaParser.is(schema)({ key4095: 1 }), false)
+    Assert.equals(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.isTrue(SchemaParser.is(schema)(input))
+    Assert.isFalse(SchemaParser.is(schema)({ key4095: 1 }))
   })
 
   it("applies generation limits to every occurrence of a reused schema", () => {
@@ -279,22 +279,22 @@ describe("compiler regression contracts", () => {
       for (let i = 0; i < depth; i++) schema = Schema.Struct({ n: schema })
       return schema
     }
-    assert.isTrue(compiles(nest(Schema.String, 256)))
-    assert.isFalse(compiles(nest(Schema.String, 257)))
+    Assert.isTrue(compiles(nest(Schema.String, 256)))
+    Assert.isFalse(compiles(nest(Schema.String, 257)))
     const inner = nest(Schema.String, 200)
-    assert.isFalse(compiles(nest(inner, 57)))
-    assert.isTrue(compiles(nest(inner, 56)))
-    assert.isFalse(compiles(nest(inner, 57)))
+    Assert.isFalse(compiles(nest(inner, 57)))
+    Assert.isTrue(compiles(nest(inner, 56)))
+    Assert.isFalse(compiles(nest(inner, 57)))
 
     const field = Schema.Struct(Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`f${i}`, Schema.String])))
-    assert.isFalse(compiles(Schema.Struct({ a: field, b: field, c: field, d: field })))
-    assert.isTrue(compiles(Schema.Struct({ a: field, b: field, c: field })))
+    Assert.isFalse(compiles(Schema.Struct({ a: field, b: field, c: field, d: field })))
+    Assert.isTrue(compiles(Schema.Struct({ a: field, b: field, c: field })))
   })
 
   it("does not generate code for schemas nesting a declaration or suspension", () => {
     const Recursive: Schema.Top = Schema.Struct({ next: Schema.optionalKey(Schema.suspend(() => Recursive)) })
     for (const field of [Schema.Date, Recursive]) {
-      assert.isUndefined(Codegen.generate(Schema.Struct({ a: Schema.Struct({ b: field }) }).ast, "decode"))
+      Assert.isUndefined(Codegen.generate(Schema.Struct({ a: Schema.Struct({ b: field }) }).ast, "decode"))
     }
   })
 
@@ -311,9 +311,9 @@ describe("compiler regression contracts", () => {
       levels.push(new SchemaAST.Objects([new SchemaAST.PropertySignature("n", levels[i])], []))
     }
     for (const ast of levels.slice(1).reverse()) {
-      assert.isUndefined(Codegen.generate(ast, "decode"))
+      Assert.isUndefined(Codegen.generate(ast, "decode"))
     }
-    assert.isBelow(reads, 10)
+    Assert.lessThan(reads, 10)
   })
 
   it("preserves repeated Union members when selecting generated decoders", () => {
@@ -329,17 +329,17 @@ describe("compiler regression contracts", () => {
       const decode = SchemaParser.decodeUnknownResult(schema)
       const is = SchemaParser.is(schema)
       const input = { kind: "a", value: 1 } as const
-      strictEqual(is(input), mode === "anyOf")
+      Assert.strictEquals(is(input), mode === "anyOf")
       const result = decode(input)
       if (mode === "anyOf") {
-        deepStrictEqual(result, Result.succeed(input))
+        Assert.equals(result, Result.succeed(input))
       } else {
-        assert(Result.isFailure(result))
-        strictEqual(result.failure._tag, "OneOf")
+        Assert.ok(Result.isFailure(result))
+        Assert.strictEquals(result.failure._tag, "OneOf")
       }
       const other = { kind: "b", value: "value" } as const
-      strictEqual(is(other), true)
-      deepStrictEqual(decode(other), Result.succeed(other))
+      Assert.isTrue(is(other))
+      Assert.success(decode(other), other)
     }
   })
 
@@ -353,11 +353,11 @@ describe("compiler regression contracts", () => {
     ], { mode: "oneOf" })
     for (const compiled of [false, true]) {
       if (compiled) SchemaJITCompiler.enable(schema.ast)
-      strictEqual(SchemaParser.is(schema)("hello"), false)
+      Assert.isFalse(SchemaParser.is(schema)("hello"))
       for (const options of [undefined, { errors: "all" }] as const) {
         const result = SchemaParser.decodeUnknownResult(schema, options)("hello")
-        assert(Result.isFailure(result))
-        strictEqual(result.failure._tag, "OneOf")
+        Assert.ok(Result.isFailure(result))
+        Assert.strictEquals(result.failure._tag, "OneOf")
       }
     }
   })
@@ -384,27 +384,27 @@ describe("compiler regression contracts", () => {
             }
             for (const input of [0, -0]) {
               if (schema.ast.checks && !Object.is(input, -0)) {
-                strictEqual(SchemaParser.is(schema)(input), false)
-                assert(Result.isFailure(SchemaParser.decodeUnknownResult(schema)(input)))
+                Assert.isFalse(SchemaParser.is(schema)(input))
+                Assert.ok(Result.isFailure(SchemaParser.decodeUnknownResult(schema)(input)))
                 continue
               }
-              strictEqual(SchemaParser.is(schema)(input), true)
+              Assert.isTrue(SchemaParser.is(schema)(input))
               for (const option of options) {
-                strictEqual(Object.is(SchemaParser.decodeUnknownSync(schema, option)(input), input), true)
-                strictEqual(Object.is(SchemaParser.encodeUnknownSync(schema, option)(input), input), true)
+                Assert.isTrue(Object.is(SchemaParser.decodeUnknownSync(schema, option)(input), input))
+                Assert.isTrue(Object.is(SchemaParser.encodeUnknownSync(schema, option)(input), input))
                 const result = SchemaParser.decodeUnknownResult(schema, option)(input)
-                assert(Result.isSuccess(result))
-                strictEqual(Object.is(result.success, input), true)
+                Assert.ok(Result.isSuccess(result))
+                Assert.isTrue(Object.is(result.success, input))
                 const exit = SchemaParser.decodeUnknownExit(schema, option)(input)
-                assert(Exit.isSuccess(exit))
-                strictEqual(Object.is(exit.value, input), true)
+                Assert.ok(Exit.isSuccess(exit))
+                Assert.isTrue(Object.is(exit.value, input))
                 const optional = SchemaParser.decodeUnknownOption(schema, option)(input)
-                assert(Option.isSome(optional))
-                strictEqual(Object.is(optional.value, input), true)
+                Assert.ok(Option.isSome(optional))
+                Assert.isTrue(Object.is(optional.value, input))
                 const output = yield* SchemaParser.decodeUnknownEffect(schema, option)(input)
-                strictEqual(Object.is(output, input), true)
+                Assert.isTrue(Object.is(output, input))
                 const decoded = SchemaParser.decodeUnknownSync(nested, option)({ values: [input] })
-                strictEqual(Object.is(decoded.values[0], input), true)
+                Assert.isTrue(Object.is(decoded.values[0], input))
               }
             }
           }
@@ -416,9 +416,9 @@ describe("compiler regression contracts", () => {
     const schema = Schema.NumberFromString.check(
       Schema.makeFilter((_value, ast) => ast === schema.ast && ast.encoding !== undefined)
     )
-    strictEqual(SchemaParser.decodeUnknownSync(schema)("1"), 1)
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)("1"), 1)
     SchemaJITCompiler.enable(schema.ast)
-    strictEqual(SchemaParser.decodeUnknownSync(schema)("1"), 1)
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)("1"), 1)
   })
 
   it("retains the original encoding AST in structural issues", () => {
@@ -429,9 +429,9 @@ describe("compiler regression contracts", () => {
     for (const compiled of [false, true]) {
       if (compiled) SchemaJITCompiler.enable(schema.ast)
       const result = SchemaParser.decodeUnknownResult(schema)("input")
-      assert(Result.isFailure(result))
-      assert(result.failure._tag === "InvalidType")
-      strictEqual(result.failure.ast, schema.ast)
+      Assert.ok(Result.isFailure(result))
+      Assert.ok(result.failure._tag === "InvalidType")
+      Assert.strictEquals(result.failure.ast, schema.ast)
     }
   })
 
@@ -440,30 +440,30 @@ describe("compiler regression contracts", () => {
     const reads: Array<string> = []
     const decoder = {
       get is() {
-        strictEqual(this, decoder)
+        Assert.strictEquals(this, decoder)
         reads.push("is")
         return (_input: unknown) => true
       },
       get decode() {
-        strictEqual(this, decoder)
+        Assert.strictEquals(this, decoder)
         reads.push("decode")
         return (input: unknown) => input
       },
       get decodeEffect() {
-        strictEqual(this, decoder)
+        Assert.strictEquals(this, decoder)
         reads.push("decodeEffect")
         return Effect.succeed
       }
     }
     SchemaCompiler.set(schema.ast, decoder)
-    deepStrictEqual(reads, [])
-    strictEqual(SchemaParser.is(schema)({ value: "a" }), true)
-    strictEqual(SchemaParser.is(schema)({ value: "b" }), true)
-    deepStrictEqual(reads, ["is"])
+    Assert.equals(reads, [])
+    Assert.isTrue(SchemaParser.is(schema)({ value: "a" }))
+    Assert.isTrue(SchemaParser.is(schema)({ value: "b" }))
+    Assert.equals(reads, ["is"])
     const input = { value: "a" }
-    strictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
-    strictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
-    deepStrictEqual(reads, ["is", "decode"])
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.equals(reads, ["is", "decode"])
   })
 
   it("memoizes an absent optional operation", () => {
@@ -477,9 +477,9 @@ describe("compiler regression contracts", () => {
       decode: (input) => input,
       decodeEffect: Effect.succeed
     })
-    strictEqual(SchemaParser.is(schema)({ value: "a" }), true)
-    strictEqual(SchemaParser.is(schema)({ value: "b" }), true)
-    strictEqual(reads, 1)
+    Assert.isTrue(SchemaParser.is(schema)({ value: "a" }))
+    Assert.isTrue(SchemaParser.is(schema)({ value: "b" }))
+    Assert.strictEquals(reads, 1)
   })
 
   it("shares lazy detailed decoding across public adapters without mutating the supplied decoder", () => {
@@ -487,22 +487,22 @@ describe("compiler regression contracts", () => {
     const reads: Array<string> = []
     const decoder = Object.freeze({
       get decode() {
-        strictEqual(this, decoder)
+        Assert.strictEquals(this, decoder)
         reads.push("decode")
         return () => SchemaCompiler.invalid
       },
       get decodeEffect() {
-        strictEqual(this, decoder)
+        Assert.strictEquals(this, decoder)
         reads.push("decodeEffect")
         return Effect.succeed
       }
     })
     SchemaCompiler.set(schema.ast, decoder)
     const input = { value: "a" }
-    strictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
-    deepStrictEqual(SchemaParser.decodeUnknownResult(schema)(input), Result.succeed(input))
-    strictEqual(SchemaParser.decodeUnknownSync(schema, { reportInput: true })(input), input)
-    deepStrictEqual(reads, ["decode", "decodeEffect"])
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.success(SchemaParser.decodeUnknownResult(schema)(input), input)
+    Assert.strictEquals(SchemaParser.decodeUnknownSync(schema, { reportInput: true })(input), input)
+    Assert.equals(reads, ["decode", "decodeEffect"])
   })
 
   it("does not restart validation inside the detailed decoder", () => {
@@ -517,8 +517,8 @@ describe("compiler regression contracts", () => {
         }
       }]
     })
-    assert(Result.isFailure(result))
-    strictEqual(reads, 2)
+    Assert.ok(Result.isFailure(result))
+    Assert.strictEquals(reads, 2)
   })
 
   it("uses the interpreter after selective JIT generation fails", () => {
@@ -534,10 +534,10 @@ describe("compiler regression contracts", () => {
       }) as FunctionConstructor
       SchemaJITCompiler.enable(schema.ast)
       const decode = SchemaParser.decodeUnknownSync(schema)
-      deepStrictEqual(decode({ value: "a", extra: true }), { value: "a" })
-      assert(Result.isFailure(SchemaParser.decodeUnknownResult(schema)({ value: 1 })))
-      deepStrictEqual(decode({ value: "b" }), { value: "b" })
-      strictEqual(attempts, 1)
+      Assert.equals(decode({ value: "a", extra: true }), { value: "a" })
+      Assert.ok(Result.isFailure(SchemaParser.decodeUnknownResult(schema)({ value: 1 })))
+      Assert.equals(decode({ value: "b" }), { value: "b" })
+      Assert.strictEquals(attempts, 1)
     } finally {
       globalThis.Function = original
     }

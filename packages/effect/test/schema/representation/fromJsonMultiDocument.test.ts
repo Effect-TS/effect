@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { SchemaRepresentation } from "effect"
-import { throws } from "../../utils/assert.ts"
+import { Assert } from "effect/testing"
 
 describe("SchemaRepresentation.fromJsonMultiDocument", () => {
   it("decodes every root in order", () => {
@@ -14,7 +14,7 @@ describe("SchemaRepresentation.fromJsonMultiDocument", () => {
       references: {}
     } as const
 
-    assert.deepStrictEqual(SchemaRepresentation.fromJsonMultiDocument(input), {
+    Assert.equals(SchemaRepresentation.fromJsonMultiDocument(input), {
       representations: [
         { _tag: "String", checks: [] },
         { _tag: "Number", checks: [] },
@@ -36,12 +36,13 @@ describe("SchemaRepresentation.fromJsonMultiDocument", () => {
       }
     } as const
 
-    assert.deepStrictEqual(SchemaRepresentation.fromJsonMultiDocument(input), input)
+    Assert.equals(SchemaRepresentation.fromJsonMultiDocument(input), input)
   })
 
   it("rejects an empty roots array", () => {
-    throws(
-      () => SchemaRepresentation.fromJsonMultiDocument({ representations: [], references: {} }),
+    Assert.strictEquals(
+      Assert.throws(() => SchemaRepresentation.fromJsonMultiDocument({ representations: [], references: {} }), Error)
+        .message,
       `Missing key\n  at ["representations"][0]`
     )
   })

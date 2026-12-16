@@ -1,18 +1,15 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema, SchemaRepresentation } from "effect"
+import { Assert } from "effect/testing"
 import { runInNewContext } from "node:vm"
-import { assertInclude, throws } from "../../utils/assert.ts"
 import { withGeneratedModule } from "../../utils/generatedModule.ts"
 import { assertSchemas, declaration, declarationNames, makeModule } from "../../utils/schemaCodegen.ts"
 
 function expectError(thunk: () => void, expected: string | Error): void {
   if (typeof expected === "string") {
-    throws(thunk, expected)
+    Assert.strictEquals(Assert.throws(thunk, Error).message, expected)
   } else {
-    throws(thunk, (error: unknown) => {
-      assert.strictEqual(error, expected)
-      return undefined
-    })
+    Assert.strictEquals(Assert.throws(thunk), expected)
   }
 }
 
@@ -44,7 +41,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
       })
     })
     const source = makeModule(SchemaRepresentation.toRepresentations([schema.ast])).print()
-    assert.include(source, "Custom.box(Schema.String.check(Custom.check()")
+    Assert.includes(source, "Custom.box(Schema.String.check(Custom.check()")
     for (
       const disabled of [
         Schema.Date.annotate({ toCode: undefined }),
@@ -52,7 +49,10 @@ describe("Codegen.Module.addSchemas annotations", () => {
         Schema.String.check(Schema.isMinLength(2, { representation: { id: "acme/min", payload: 2 } }))
       ]
     ) {
-      assert.throws(() => makeModule(SchemaRepresentation.toRepresentations([disabled.ast])), "Missing toCode callback")
+      Assert.includes(
+        Assert.throws(() => makeModule(SchemaRepresentation.toRepresentations([disabled.ast])), Error).message,
+        "Missing toCode callback"
+      )
     }
   })
 
@@ -61,7 +61,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
     const schema = Schema.Date.check(Schema.isGreaterThanDate(date))
     date.setTime(42)
     const source = makeModule(SchemaRepresentation.toRepresentations([schema.ast])).print()
-    assert.include(source, "Schema.isGreaterThanDate(new globalThis.Date(0))")
+    Assert.includes(source, "Schema.isGreaterThanDate(new globalThis.Date(0))")
   })
 
   it("validates built-in payloads and schema arguments at their document paths", () => {
@@ -113,8 +113,8 @@ describe("Codegen.Module.addSchemas annotations", () => {
   it("generates isPattern and Option without attaching printers to either built-in", () => {
     const pattern = Schema.isPattern(/^a+$/)
     const option = Schema.Option(Schema.String)
-    assert.isUndefined(pattern.annotations?.toCode)
-    assert.isUndefined(option.ast.annotations?.toCode)
+    Assert.isUndefined(pattern.annotations?.toCode)
+    Assert.isUndefined(option.ast.annotations?.toCode)
     const document = SchemaRepresentation.toRepresentations([
       Schema.String.check(pattern).ast,
       option.ast
@@ -156,11 +156,11 @@ describe("Codegen.Module.addSchemas annotations", () => {
     }
 
     const output = makeModule(document)
-    assert.strictEqual(
+    Assert.strictEquals(
       declaration(output, "TestRoot0")[1],
       "export const TestRoot0 = Schema.String.check(Custom.first(Schema.String)).check(Custom.second(Schema.String))"
     )
-    assert.sameMembers([...output.finalize().imports], [
+    Assert.sameMembers([...output.finalize().imports], [
       "import * as Schema from \"effect/Schema\"",
       `import * as Custom from "acme/Custom"`
     ])
@@ -183,15 +183,15 @@ describe("Codegen.Module.addSchemas annotations", () => {
     ])
 
     const runtime = makeModule(document).print()
-    assertInclude(runtime, `"bigint": 1n`)
-    assertInclude(runtime, `"symbol": globalThis.Symbol.for("shared")`)
-    assertInclude(runtime, `"nan": globalThis.NaN`)
-    assertInclude(runtime, `"positive": globalThis.Infinity`)
-    assertInclude(runtime, `"negative": -globalThis.Infinity`)
-    assertInclude(runtime, `"nullPrototype": {}`)
-    assertInclude(runtime, `"crossRealm": { "value": 1 }`)
-    assert.isFalse(runtime.includes("omitted"))
-    assert.isFalse(runtime.includes("callback"))
+    Assert.includes(runtime, `"bigint": 1n`)
+    Assert.includes(runtime, `"symbol": globalThis.Symbol.for("shared")`)
+    Assert.includes(runtime, `"nan": globalThis.NaN`)
+    Assert.includes(runtime, `"positive": globalThis.Infinity`)
+    Assert.includes(runtime, `"negative": -globalThis.Infinity`)
+    Assert.includes(runtime, `"nullPrototype": {}`)
+    Assert.includes(runtime, `"crossRealm": { "value": 1 }`)
+    Assert.isFalse(runtime.includes("omitted"))
+    Assert.isFalse(runtime.includes("callback"))
   })
 
   it("omits unsupported object annotations atomically", () => {
@@ -209,7 +209,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
     })
     const document = SchemaRepresentation.toRepresentations([schema.ast])
 
-    assert.strictEqual(
+    Assert.strictEquals(
       declaration(makeModule(document), "TestRoot0")[1],
       "export const TestRoot0 = Schema.String.annotate({ \"kept\": { \"value\": 1 } })"
     )
@@ -221,7 +221,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
     const schema = Schema.Unknown.annotate(annotations)
     const document = makeModule(SchemaRepresentation.toRepresentations([schema.ast]))
     await withGeneratedModule<{ TestRoot0: typeof schema }>(document.print(), ({ TestRoot0 }) => {
-      assert.deepStrictEqual(Schema.resolveAnnotations(TestRoot0), annotations)
+      Assert.equals(Schema.resolveAnnotations(TestRoot0), annotations)
     })
   })
 
@@ -235,7 +235,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
       references: {}
     })
 
-    assertInclude(output.print(), `.annotate({ "~identifier": "Person" })`)
+    Assert.includes(output.print(), `.annotate({ "~identifier": "Person" })`)
   })
 
   it("emits tuple element and property annotations", () => {
@@ -314,12 +314,12 @@ describe("Codegen.Module.addSchemas annotations", () => {
     }
 
     const output = makeModule(document)
-    assert.strictEqual(visits, 1)
-    assert.strictEqual(
+    Assert.strictEquals(visits, 1)
+    Assert.strictEquals(
       declaration(output, "TestRoot0")[1],
       "export const TestRoot0 = Schema.String.check(Custom.group())"
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       declaration(output, "TestRoot1")[1],
       "export const TestRoot1 = Schema.String.check(Schema.makeFilterGroup([Custom.child().abort()]))"
     )
@@ -413,12 +413,12 @@ describe("Codegen.Module.addSchemas annotations", () => {
         }),
       `Import shadows a callback argument\n  at ["representations"][0]["annotations"]["toCode"]["importDeclarations"][0]`
     )
-    assert.strictEqual(calls, 1)
+    Assert.strictEquals(calls, 1)
   })
 
   it("reports unsupported callback syntax with its document path", () => {
-    assert.throws(
-      () =>
+    Assert.match(
+      Assert.throws(() =>
         makeModule({
           references: {},
           representations: [{
@@ -429,7 +429,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
               annotations: { toCode: () => ({ runtime: "Schema.makeFilter((value) => value)" }) }
             }]
           }]
-        }),
+        }), Error).message,
       /Unsupported runtime syntax.*\n  at \["representations"\]\[0\]\["checks"\]\[0\]\["annotations"\]\["toCode"\]\["runtime"\]/
     )
   })
@@ -501,7 +501,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
         representations: [StringRepresentation],
         references: { [identifier]: NumberRepresentation }
       }))[0]
-    assert.deepStrictEqual(
+    Assert.equals(
       ["abc", "Abc", "1a", "a-b", "café", "🤖", ""].map(sanitize),
       ["Abc", "Abc", "_1a", "A_b", "Caf_", "_", "_"]
     )
@@ -529,7 +529,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
         a_b: StringRepresentation
       }
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       declarationNames(output),
       ["A_b", "A_b1", "TestRoot0"]
     )
@@ -583,7 +583,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
       }
     })
 
-    assert.deepStrictEqual(
+    Assert.equals(
       declarationNames(output),
       ["A", "B", "C", "D", "E", "F", "G", "H", "I", "TestRoot0"]
     )
@@ -610,7 +610,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
       }
     })
 
-    assert.deepStrictEqual(
+    Assert.equals(
       declarationNames(output),
       ["A", "B", "C", "TestRoot0"]
     )
@@ -630,7 +630,7 @@ describe("Codegen.Module.addSchemas annotations", () => {
       references: {}
     })
 
-    assert.strictEqual(
+    Assert.strictEquals(
       declaration(output, "TestRoot0")[0],
       "export type TestRoot0 = { readonly [x: string]: number, readonly [x: symbol]: boolean }"
     )

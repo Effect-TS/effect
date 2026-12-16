@@ -1,8 +1,6 @@
-import { assert } from "@effect/vitest"
 import { Exit, JsonSchema, Schema, SchemaRepresentation } from "effect"
-import { TestSchema } from "effect/testing"
+import { Assert, TestSchema } from "effect/testing"
 import { describe, it } from "vitest"
-import { deepStrictEqual, throws } from "../../utils/assert.ts"
 import { assertSchemas, makeModule } from "../../utils/schemaCodegen.ts"
 
 const makeCode = (runtime: string, Type: string): SchemaRepresentation.Code => ({ runtime, Type })
@@ -95,7 +93,7 @@ describe("fromJsonSchemaDocument", () => {
       ] as const
     ) {
       const schema = toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(source))
-      assert.strictEqual(Schema.is(schema)(input), expected)
+      Assert.strictEquals(Schema.is(schema)(input), expected)
     }
   })
 
@@ -103,21 +101,21 @@ describe("fromJsonSchemaDocument", () => {
     const minLength = toSchemaFromJsonSchemaDocument(
       JsonSchema.fromSchemaDraft2020_12({ enum: ["😀", "e\u0301"], minLength: 2 })
     )
-    assert.isFalse(Schema.is(minLength)("😀"))
-    assert.isTrue(Schema.is(minLength)("e\u0301"))
+    Assert.isFalse(Schema.is(minLength)("😀"))
+    Assert.isTrue(Schema.is(minLength)("e\u0301"))
 
     const pattern = toSchemaFromJsonSchemaDocument(
       JsonSchema.fromSchemaDraft2020_12({ const: "😀", pattern: "^.$" })
     )
-    assert.isTrue(Schema.is(pattern)("😀"))
+    Assert.isTrue(Schema.is(pattern)("😀"))
   })
 
   it("reports patterns unsupported in ECMAScript Unicode mode", () => {
-    throws(
-      () =>
+    Assert.strictEquals(
+      Assert.throws(() =>
         toSchemaFromJsonSchemaDocument(
           JsonSchema.fromSchemaDraft2020_12({ type: "string", pattern: "\\a" })
-        ),
+        ), Error).message,
       `Cannot import pattern using ECMAScript Unicode mode.\n  at ["schema"]["pattern"]`
     )
   })
@@ -211,8 +209,11 @@ describe("fromJsonSchemaDocument", () => {
 
     it("rejects structured values", () => {
       for (const value of [{}, []]) {
-        throws(
-          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ const: value })),
+        Assert.strictEquals(
+          Assert.throws(
+            () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ const: value })),
+            Error
+          ).message,
           `Only primitive values are supported in "const" and "enum".\n  at ["schema"]["const"]`
         )
       }
@@ -303,13 +304,13 @@ describe("fromJsonSchemaDocument", () => {
       ]
     }))
     const is = Schema.is(schema)
-    assert.isTrue(is({ name: "a" }))
-    assert.isTrue(is({ kind: "direct" }))
-    assert.isTrue(is({ name: "a", kind: "all" }))
-    assert.isFalse(is({}))
-    assert.isFalse(is({ kind: "other" }))
-    assert.isFalse(is({ name: 1 }))
-    assert.isFalse(is({ name: "a", kind: "other" }))
+    Assert.isTrue(is({ name: "a" }))
+    Assert.isTrue(is({ kind: "direct" }))
+    Assert.isTrue(is({ name: "a", kind: "all" }))
+    Assert.isFalse(is({}))
+    Assert.isFalse(is({ kind: "other" }))
+    Assert.isFalse(is({ name: 1 }))
+    Assert.isFalse(is({ name: "a", kind: "other" }))
   })
 
   it("intersects sibling and branch enums", () => {
@@ -322,10 +323,10 @@ describe("fromJsonSchemaDocument", () => {
       ]
     }))
     const is = Schema.is(schema)
-    assert.isTrue(is({ kind: "direct" }))
-    assert.isFalse(is({ kind: "all" }))
-    assert.isFalse(is({ kind: "other" }))
-    assert.isTrue(is({ name: "a", kind: "all" }))
+    Assert.isTrue(is({ kind: "direct" }))
+    Assert.isFalse(is({ kind: "all" }))
+    Assert.isFalse(is({ kind: "other" }))
+    Assert.isTrue(is({ name: "a", kind: "all" }))
   })
 
   it("oneOf", () => {
@@ -764,7 +765,7 @@ describe("fromJsonSchemaDocument", () => {
       const strictDecoding = asserts.decoding({ parseOptions: { onExcessProperty: "error" } })
       const input = { extra: 1 }
       await decoding.succeed(input, {})
-      assert.deepStrictEqual(input, { extra: 1 })
+      Assert.equals(input, { extra: 1 })
       await strictDecoding.fail(input, `Expected no excess property\n  at ["extra"]`)
       await strictDecoding.succeed({})
       for (const value of [null, false, 0, "", [], undefined]) {
@@ -888,14 +889,14 @@ describe("fromJsonSchemaDocument", () => {
     })
 
     it("properties & additionalProperties", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             type: "object",
             properties: { a: { type: "string" } },
             required: ["a"],
             additionalProperties: { type: "boolean" }
-          })),
+          })), Error).message,
         `Cannot combine typed "additionalProperties" with other property schemas: Effect index signatures also check excluded keys.\n  at ["schema"]`
       )
     })
@@ -912,10 +913,10 @@ describe("fromJsonSchemaDocument", () => {
       const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
 
       for (const input of [{ model: "image-model", seed: 1 }, { extra: "value" }]) {
-        assert.deepStrictEqual(decode(input), Exit.succeed(input))
+        Assert.exitSuccess(decode(input), input)
       }
-      assert.isTrue(Exit.isFailure(decode({ model: 1 })))
-      assert.isTrue(Exit.isFailure(decode({ model: "image-model", extra: true })))
+      Assert.isExitFailure(decode({ model: 1 }))
+      Assert.isExitFailure(decode({ model: "image-model", extra: true }))
     })
 
     it("closes implicit additional properties after intersections", () => {
@@ -931,35 +932,32 @@ describe("fromJsonSchemaDocument", () => {
         )
         const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
         const input = { a: "a", b: 1, extra: true }
-        assert.deepStrictEqual(
-          decode(input),
-          Exit.succeed(additionalProperties === undefined ? { a: "a", b: 1 } : input)
-        )
+        Assert.exitSuccess(decode(input), additionalProperties === undefined ? { a: "a", b: 1 } : input)
       }
     })
 
     it("explains why typed additional properties cannot exclude patterned keys", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             type: "object",
             patternProperties: { "^a": { type: "string" } },
             additionalProperties: { type: "number" }
-          })),
+          })), Error).message,
         `Cannot combine typed "additionalProperties" with other property schemas: Effect index signatures also check excluded keys.\n  at ["schema"]`
       )
     })
 
     it("explains the supported closed pattern form when properties are declared or required", () => {
       for (const fields of [{ properties: { a: { type: "number" } } }, { required: ["a"] }] as const) {
-        throws(
-          () =>
+        Assert.strictEquals(
+          Assert.throws(() =>
             toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
               type: "object",
               patternProperties: { "^a": { type: "number" } },
               additionalProperties: false,
               ...fields
-            })),
+            })), Error).message,
           `Cannot import this closed patterned object: only one pattern without properties is supported.\n  at ["schema"]`
         )
       }
@@ -968,7 +966,7 @@ describe("fromJsonSchemaDocument", () => {
     it("round-trips a closed Record with a patterned key", async () => {
       const original = Schema.Record(Schema.String.check(Schema.isStartingWith("a")), Schema.Finite)
       const document = Schema.toJsonSchemaDocument(original, { onExcessProperty: "error" })
-      assert.deepStrictEqual(document.schema, {
+      Assert.equals(document.schema, {
         type: "object",
         patternProperties: { "^a": { type: "number" } },
         additionalProperties: false
@@ -983,7 +981,7 @@ describe("fromJsonSchemaDocument", () => {
       }
       const input = { a: 1, z: "extra" }
       await decoding.succeed(input, { a: 1 })
-      assert.deepStrictEqual(input, { a: 1, z: "extra" })
+      Assert.equals(input, { a: 1, z: "extra" })
       await decoding.succeed({ z: 1 }, {})
       await strictDecoding.fail(input, `Expected no excess property\n  at ["z"]`)
       await strictDecoding.fail({ z: 1 }, `Expected no excess property\n  at ["z"]`)
@@ -996,7 +994,7 @@ describe("fromJsonSchemaDocument", () => {
       for (const value of [null, false, 0, "", [], undefined]) {
         await decoding.fail(value, "Expected object")
       }
-      assert.deepStrictEqual(Schema.toJsonSchemaDocument(imported, { onExcessProperty: "error" }), document)
+      Assert.equals(Schema.toJsonSchemaDocument(imported, { onExcessProperty: "error" }), document)
     })
 
     it("imports a closed patterned Record through references", () => {
@@ -1060,16 +1058,16 @@ describe("fromJsonSchemaDocument", () => {
         ]
       })
       const schema = toSchemaFromJsonSchemaDocument(document)
-      assert.isTrue(Schema.is(schema)({ "😀": "value" }))
-      assert.isFalse(Schema.is(schema)({ "😀": 1 }))
+      Assert.isTrue(Schema.is(schema)({ "😀": "value" }))
+      Assert.isFalse(Schema.is(schema)({ "😀": 1 }))
       assertCode(schema, {
         codes: makeCode(`Schema.Struct({ "😀": Schema.optionalKey(Schema.String) })`, `{ readonly "😀"?: string }`)
       })
     })
 
     it("rejects closed multiple pattern properties", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             type: "object",
             patternProperties: {
@@ -1077,7 +1075,7 @@ describe("fromJsonSchemaDocument", () => {
               "b*": { type: "number" }
             },
             additionalProperties: false
-          })),
+          })), Error).message,
         `Cannot import this closed patterned object: only one pattern without properties is supported.\n  at ["schema"]`
       )
     })
@@ -1193,13 +1191,19 @@ describe("fromJsonSchemaDocument", () => {
 
   it("rejects structured enum members", () => {
     for (const value of [[], {}, { not: "data" }]) {
-      throws(
-        () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ enum: ["a", value] })),
+      Assert.strictEquals(
+        Assert.throws(
+          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ enum: ["a", value] })),
+          Error
+        ).message,
         `Only primitive values are supported in "const" and "enum".\n  at ["schema"]["enum"][1]`
       )
     }
-    throws(
-      () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ const: "a", enum: [{}] })),
+    Assert.strictEquals(
+      Assert.throws(
+        () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ const: "a", enum: [{}] })),
+        Error
+      ).message,
       `Only primitive values are supported in "const" and "enum".\n  at ["schema"]["enum"][0]`
     )
   })
@@ -1306,7 +1310,7 @@ describe("fromJsonSchemaDocument", () => {
         `string`
       )
     })
-    deepStrictEqual(Schema.toJsonSchemaDocument(schema), {
+    Assert.equals(Schema.toJsonSchemaDocument(schema), {
       dialect: "draft-2020-12",
       schema: { type: "string", contentEncoding: "base64", contentMediaType: "application/json" },
       definitions: {}
@@ -1329,7 +1333,7 @@ describe("fromJsonSchemaDocument", () => {
       contentSchema
     }))
 
-    deepStrictEqual(Schema.toJsonSchemaDocument(schema).schema, {
+    Assert.equals(Schema.toJsonSchemaDocument(schema).schema, {
       type: "string",
       contentMediaType: "application/json",
       contentSchema
@@ -1355,14 +1359,14 @@ describe("fromJsonSchemaDocument", () => {
           [{ type: "object", propertyNames: reference }, `["propertyNames"]`]
         ] as const
       ) {
-        throws(
-          () =>
+        Assert.strictEquals(
+          Assert.throws(() =>
             toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
               $id: "https://example.com/root",
               type: "object",
               properties: { child: { ...nested, ...body } },
               $defs: { X: { type: "string" } }
-            })),
+            })), Error).message,
           `Cannot resolve $ref under a nested "$id". Resolve or flatten it first.\n  at ["schema"]["properties"]["child"]${suffix}["$ref"]`
         )
       }
@@ -1405,8 +1409,8 @@ describe("fromJsonSchemaDocument", () => {
         references: { "X": makeCode(`Schema.String.annotate({ "identifier": "X" })`, `string`) }
       })
 
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(
             JsonSchema.fromSchemaDraft2020_12({
               type: "array",
@@ -1416,14 +1420,14 @@ describe("fromJsonSchemaDocument", () => {
             {
               onEnter: (schema) => schema.$ref === undefined ? schema : { ...schema, $id: "child" }
             }
-          ),
+          ), Error).message,
         `Cannot resolve $ref under a nested "$id". Resolve or flatten it first.\n  at ["schema"]["items"]["$ref"]`
       )
     })
 
     it("rejects references in a reachable definition with its own id", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             $ref: "#/$defs/Child",
             $defs: {
@@ -1434,7 +1438,7 @@ describe("fromJsonSchemaDocument", () => {
               },
               X: { type: "string" }
             }
-          })),
+          })), Error).message,
         `Cannot resolve $ref under a nested "$id". Resolve or flatten it first.\n  at ["definitions"]["Child"]["properties"]["value"]["$ref"]`
       )
     })
@@ -1453,21 +1457,21 @@ describe("fromJsonSchemaDocument", () => {
         }
       }))
       const is = Schema.is(schema)
-      assert.isTrue(is({ copy: "ab", item: 1 }))
-      assert.isFalse(is({ copy: 1 }))
-      assert.isFalse(is({ copy: "a" }))
-      assert.isFalse(is({ item: "a" }))
+      Assert.isTrue(is({ copy: "ab", item: 1 }))
+      Assert.isFalse(is({ copy: 1 }))
+      Assert.isFalse(is({ copy: "a" }))
+      Assert.isFalse(is({ item: "a" }))
     })
 
     it("reports a reference below a definition that leads nowhere", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             $ref: "#/$defs/outer/properties/missing",
             $defs: {
               outer: { type: "object", properties: { name: { type: "string" } } }
             }
-          })),
+          })), Error).message,
         `Unresolvable $ref "#/$defs/outer/properties/missing". Nothing exists at that location.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1485,8 +1489,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       }))
       const is = Schema.is(schema)
-      assert.isTrue(is({ next: { next: {} } }))
-      assert.isFalse(is({ next: { next: 1 } }))
+      Assert.isTrue(is({ next: { next: {} } }))
+      Assert.isFalse(is({ next: { next: 1 } }))
     })
 
     it("rejects a pointer that refers directly to itself", () => {
@@ -1501,8 +1505,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/value" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1520,8 +1524,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Alias" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1540,8 +1544,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/value" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1560,8 +1564,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/value" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1583,8 +1587,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Alias" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1606,8 +1610,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/value" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1629,8 +1633,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/value" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1658,8 +1662,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Alias" is a circular alias.\n  at ["schema"]["$ref"]`
       )
     })
@@ -1685,9 +1689,9 @@ describe("fromJsonSchemaDocument", () => {
       const schema = toSchemaFromJsonSchemaDocument(document)
       const is = Schema.is(schema)
 
-      assert.isTrue(is("text"))
-      assert.isTrue(is(123))
-      assert.isFalse(is(false))
+      Assert.isTrue(is("text"))
+      Assert.isTrue(is(123))
+      Assert.isFalse(is(false))
     })
 
     it("imports a deeply shared union graph", () => {
@@ -1710,7 +1714,7 @@ describe("fromJsonSchemaDocument", () => {
       })
       const schema = toSchemaFromJsonSchemaDocument(document)
 
-      assert.isTrue(Schema.is(schema)("text"))
+      Assert.isTrue(Schema.is(schema)("text"))
     })
 
     it("rejects a circular alias after validating a shared branch", () => {
@@ -1735,8 +1739,8 @@ describe("fromJsonSchemaDocument", () => {
         }
       })
 
-      throws(
-        () => toSchemaFromJsonSchemaDocument(document),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(document), Error).message,
         `Definition "Container/properties/circular" is a circular alias.\n  at ["schema"]["anyOf"][1]["$ref"]`
       )
     })
@@ -1766,10 +1770,10 @@ describe("fromJsonSchemaDocument", () => {
       const schema = toSchemaFromJsonSchemaDocument(document)
       const is = Schema.is(schema)
 
-      assert.isTrue(is({ next: [{ next: null }] }))
-      assert.isTrue(is([{ next: [] }]))
-      assert.isFalse(is({ next: [123] }))
-      assert.isFalse(is([{ next: "invalid" }]))
+      Assert.isTrue(is({ next: [{ next: null }] }))
+      Assert.isTrue(is([{ next: [] }]))
+      Assert.isFalse(is({ next: [123] }))
+      Assert.isFalse(is([{ next: "invalid" }]))
     })
 
     it("allows a singleton union around a recursive object", () => {
@@ -1793,8 +1797,8 @@ describe("fromJsonSchemaDocument", () => {
       const schema = toSchemaFromJsonSchemaDocument(document)
       const is = Schema.is(schema)
 
-      assert.isTrue(is({ next: { next: {} } }))
-      assert.isFalse(is({ next: { next: 1 } }))
+      Assert.isTrue(is({ next: { next: {} } }))
+      Assert.isFalse(is({ next: { next: 1 } }))
     })
 
     it("allows aliases that recurse through object properties", () => {
@@ -1817,8 +1821,8 @@ describe("fromJsonSchemaDocument", () => {
       const schema = toSchemaFromJsonSchemaDocument(document)
       const is = Schema.is(schema)
 
-      assert.isTrue(is({ next: { next: {} } }))
-      assert.isFalse(is({ next: { next: 1 } }))
+      Assert.isTrue(is({ next: { next: {} } }))
+      Assert.isFalse(is({ next: { next: 1 } }))
     })
 
     it("exports a reference below a definition as one shared definition", () => {
@@ -1838,26 +1842,26 @@ describe("fromJsonSchemaDocument", () => {
         },
         $defs: { "O/properties/v": { type: "string" } }
       }))
-      deepStrictEqual(Schema.toJsonSchemaDocument(schema), Schema.toJsonSchemaDocument(hoisted))
+      Assert.equals(Schema.toJsonSchemaDocument(schema), Schema.toJsonSchemaDocument(hoisted))
     })
 
     it("rejects a reference below a definition whose derived key is already a definition", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             $ref: "#/$defs/O/properties/v",
             $defs: {
               O: { type: "object", properties: { v: { type: "string" } } },
               "O/properties/v": { type: "number" }
             }
-          })),
+          })), Error).message,
         `Pointer $ref "#/$defs/O/properties/v" conflicts with definition "O/properties/v".\n  at ["schema"]["$ref"]`
       )
     })
 
     it("rejects references below a pointer that passes through a definition with its own id", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             $ref: "#/$defs/Outer/properties/value",
             $defs: {
@@ -1869,7 +1873,7 @@ describe("fromJsonSchemaDocument", () => {
                 properties: { value: { $ref: "#/$defs/X" } }
               }
             }
-          })),
+          })), Error).message,
         `Cannot resolve $ref under a nested "$id". Resolve or flatten it first.\n  at ["definitions"]["Outer"]["properties"]["value"]["$ref"]`
       )
     })
@@ -1890,33 +1894,38 @@ describe("fromJsonSchemaDocument", () => {
         { onEnter: (schema) => ({ ...schema, $id: undefined }) }
       )
       const is = Schema.is(schema)
-      assert.isTrue(is("a"))
-      assert.isFalse(is(1))
+      Assert.isTrue(is("a"))
+      Assert.isFalse(is(1))
     })
 
     it("rejects an empty reference", () => {
-      throws(
-        () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ $ref: "" })),
+      Assert.strictEquals(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ $ref: "" })), Error)
+          .message,
         `Unsupported $ref "". Use "#/$defs/Name".\n  at ["schema"]["$ref"]`
       )
     })
 
     it("rejects an external reference instead of aliasing a local definition", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             $ref: "https://example.com/schema#/$defs/A",
             $defs: {
               A: { type: "string" }
             }
-          })),
+          })), Error).message,
         `Unsupported $ref "https://example.com/schema#/$defs/A". Use "#/$defs/Name".\n  at ["schema"]["$ref"]`
       )
     })
 
     it("reports the full reference when a direct definition is missing", () => {
-      throws(
-        () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ $ref: "#/$defs/Missing" })),
+      Assert.strictEquals(
+        Assert.throws(
+          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ $ref: "#/$defs/Missing" })),
+          Error
+        )
+          .message,
         `Missing definition "Missing" for $ref "#/$defs/Missing".\n  at ["schema"]["$ref"]`
       )
     })
@@ -2135,8 +2144,8 @@ describe("fromJsonSchemaDocument", () => {
     })
 
     it("rejects assertion siblings on a recursive $ref", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           SchemaRepresentation.fromJsonSchemaDocument(
             JsonSchema.fromSchemaDraft2020_12({
               $ref: "#/$defs/Node",
@@ -2152,7 +2161,7 @@ describe("fromJsonSchemaDocument", () => {
                 }
               }
             })
-          ),
+          ), Error).message,
         `Recursive $ref "Node" cannot have sibling constraints.\n  at ["definitions"]["Node"]["properties"]["child"]["$ref"]`
       )
     })
@@ -2239,12 +2248,12 @@ describe("fromJsonSchemaDocument", () => {
           const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
 
           for (const input of [{ type: "a", value: "value", extra: 1 }, { type: "b", child: { type: "b" } }]) {
-            assert.deepStrictEqual(decode(input), Exit.succeed(input))
+            Assert.exitSuccess(decode(input), input)
           }
-          assert.isTrue(Exit.isFailure(decode({ type: "c" })))
-          assert.isTrue(Exit.isFailure(decode({ type: "a", value: "value" })))
-          assert.isTrue(Exit.isFailure(decode({ type: "a", extra: 1 })))
-          assert.isTrue(Exit.isFailure(decode({})))
+          Assert.isExitFailure(decode({ type: "c" }))
+          Assert.isExitFailure(decode({ type: "a", value: "value" }))
+          Assert.isExitFailure(decode({ type: "a", extra: 1 }))
+          Assert.isExitFailure(decode({}))
         }
       }
     })
@@ -2257,17 +2266,17 @@ describe("fromJsonSchemaDocument", () => {
         const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
 
         for (const input of ["a", "b", 1, 2]) {
-          assert.deepStrictEqual(decode(input), Exit.succeed(input))
+          Assert.exitSuccess(decode(input), input)
         }
         for (const input of ["other", 3, null]) {
-          assert.isTrue(Exit.isFailure(decode(input)))
+          Assert.isExitFailure(decode(input))
         }
       }
     })
 
     it("rejects union intersections without a proven disjoint partition", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(
             JsonSchema.fromSchemaDraft2020_12({
               allOf: [
@@ -2285,7 +2294,7 @@ describe("fromJsonSchemaDocument", () => {
                 }
               ]
             })
-          ),
+          ), Error).message,
         `Cannot intersect these "anyOf" or "oneOf" alternatives without expanding their branches.\n  at ["schema"]["allOf"][1]`
       )
     })
@@ -2312,13 +2321,13 @@ describe("fromJsonSchemaDocument", () => {
         for (const tag of ["a", "b"]) {
           for (const key of ["x", "y"]) {
             const input = { tag, [key]: "value" }
-            assert.deepStrictEqual(decode(input), Exit.succeed(input))
+            Assert.exitSuccess(decode(input), input)
           }
         }
         for (const input of [{ tag: "c", x: "value" }, { tag: "a" }, { tag: "a", x: 1 }]) {
-          assert.isTrue(Exit.isFailure(decode(input)))
+          Assert.isExitFailure(decode(input))
         }
-        assert.strictEqual(Exit.isSuccess(decode({ tag: "a", x: "x", y: "y" })), mode === "anyOf")
+        Assert.strictEquals(Exit.isSuccess(decode({ tag: "a", x: "x", y: "y" })), mode === "anyOf")
       }
     })
 
@@ -2343,9 +2352,9 @@ describe("fromJsonSchemaDocument", () => {
       const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
       const input = { value: "parent", children: [{ value: "child", children: [] }] }
 
-      assert.deepStrictEqual(decode(input), Exit.succeed(input))
-      assert.isTrue(Exit.isFailure(decode({ value: "parent", children: [{ value: 1 }] })))
-      assert.isTrue(Exit.isFailure(decode({ value: "parent", children: [{}] })))
+      Assert.exitSuccess(decode(input), input)
+      Assert.isExitFailure(decode({ value: "parent", children: [{ value: 1 }] }))
+      Assert.isExitFailure(decode({ value: "parent", children: [{}] }))
     })
 
     it.each([
@@ -2363,19 +2372,25 @@ describe("fromJsonSchemaDocument", () => {
         }
       }
     ])("rejects circular aliases repeated in an intersection $name", ({ definition }) => {
-      assert.throws(() =>
-        toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
-          $ref: "#/$defs/A",
-          $defs: { A: definition }
-        })), /Definition "A" is a circular alias/)
+      Assert.match(
+        Assert.throws(() =>
+          toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
+            $ref: "#/$defs/A",
+            $defs: { A: definition }
+          })), Error).message,
+        /Definition "A" is a circular alias/
+      )
     })
 
     it("rejects alias cycles through unions in a same-reference intersection", () => {
-      assert.throws(() =>
-        toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
-          $defs: { A: { anyOf: [{ $ref: "#/$defs/A" }, { type: "string" }] } },
-          allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }]
-        })), /Definition "A" is a circular alias/)
+      Assert.match(
+        Assert.throws(() =>
+          toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
+            $defs: { A: { anyOf: [{ $ref: "#/$defs/A" }, { type: "string" }] } },
+            allOf: [{ $ref: "#/$defs/A" }, { $ref: "#/$defs/A" }]
+          })), Error).message,
+        /Definition "A" is a circular alias/
+      )
     })
 
     it.each([
@@ -2422,7 +2437,10 @@ describe("fromJsonSchemaDocument", () => {
         message: /^Cannot resolve recursive definition "A" during normalization\./
       }
     ])("rejects unsupported recursive intersections: $name", ({ message, schema }) => {
-      assert.throws(() => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)), message)
+      Assert.match(
+        Assert.throws(() => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)), Error).message,
+        message
+      )
     })
 
     it("allows independent uses of the same reference intersection", () => {
@@ -2438,17 +2456,17 @@ describe("fromJsonSchemaDocument", () => {
       const decode = Schema.decodeUnknownExit(schema as unknown as Schema.ConstraintDecoder<unknown>)
       const input = { first: 1, second: 2 }
 
-      assert.deepStrictEqual(decode(input), Exit.succeed(input))
-      assert.isTrue(Exit.isFailure(decode({ first: -1, second: 2 })))
-      assert.isTrue(Exit.isFailure(decode({ first: 1, second: 11 })))
+      Assert.exitSuccess(decode(input), input)
+      Assert.isExitFailure(decode({ first: -1, second: 2 }))
+      Assert.isExitFailure(decode({ first: 1, second: 11 }))
     })
 
     it.each([
       { title: "non-literal anyOf", schema: { anyOf: [{ type: "string" }, { type: "number" }] } },
       { title: "literal oneOf", schema: { oneOf: [{ const: "a" }, { const: "b" }] } }
     ])("rejects distributions that duplicate a nested $title", ({ schema }) => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(
             JsonSchema.fromSchemaDraft2020_12({
               allOf: [
@@ -2466,7 +2484,7 @@ describe("fromJsonSchemaDocument", () => {
                 }
               ]
             })
-          ),
+          ), Error).message,
         `Cannot intersect these "anyOf" or "oneOf" alternatives without expanding their branches.\n  at ["schema"]["allOf"][1]`
       )
     })
@@ -2503,13 +2521,13 @@ describe("fromJsonSchemaDocument", () => {
     })
 
     it("reports unsupported keywords after a false schema", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(
             JsonSchema.fromSchemaDraft2020_12({
               allOf: [false, { contains: {} }]
             })
-          ),
+          ), Error).message,
         `Cannot import JSON Schema keyword "contains": Effect has no equivalent constraint.\n  at ["schema"]["allOf"][1]["contains"]`
       )
     })
@@ -3647,7 +3665,7 @@ describe("fromJsonSchemaDocument", () => {
           `{ readonly "a"?: never } & { readonly [x: string]: boolean }`
         )
       })
-      deepStrictEqual(Schema.toJsonSchemaDocument(schema).schema, {
+      Assert.equals(Schema.toJsonSchemaDocument(schema).schema, {
         type: "object",
         properties: { a: { not: {} } },
         allOf: [{ type: "object", additionalProperties: { type: "boolean" } }]
@@ -3677,8 +3695,8 @@ describe("fromJsonSchemaDocument", () => {
           patternProperties: { "^a": { type: "number" } },
           ...additional
         } as const
-        throws(
-          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)),
+        Assert.strictEquals(
+          Assert.throws(() => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)), Error).message,
           `Cannot import open "patternProperties": unmatched keys cannot be typed correctly.\n  at ["schema"]`
         )
         assertFromJsonSchema({ schema, options: { patterns: "ignore" } }, {
@@ -3691,13 +3709,13 @@ describe("fromJsonSchemaDocument", () => {
     })
 
     it("rejects open patterns with fixed properties", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             type: "object",
             properties: { a: { type: "string" } },
             patternProperties: { "^a$": { minLength: 2 } }
-          })),
+          })), Error).message,
         `Cannot import open "patternProperties": unmatched keys cannot be typed correctly.\n  at ["schema"]`
       )
     })
@@ -3711,8 +3729,8 @@ describe("fromJsonSchemaDocument", () => {
         [{ $ref: "#/$defs/Values", $defs: { Values: open } }, `["definitions"]["Values"]`]
       ]
       for (const [schema, path] of cases) {
-        throws(
-          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)),
+        Assert.strictEquals(
+          Assert.throws(() => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)), Error).message,
           `Cannot import open "patternProperties": unmatched keys cannot be typed correctly.\n  at ${path}`
         )
       }
@@ -3759,8 +3777,8 @@ describe("fromJsonSchemaDocument", () => {
     })
 
     it("rejects object scopes that require pattern complements", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
             type: "object",
             additionalProperties: false,
@@ -3772,7 +3790,7 @@ describe("fromJsonSchemaDocument", () => {
                 patternProperties: { "^b": { type: "number" } }
               }
             ]
-          })),
+          })), Error).message,
         `Cannot import this closed patterned object: only one pattern without properties is supported.\n  at ["schema"]["allOf"][0]`
       )
     })
@@ -3831,14 +3849,14 @@ describe("fromJsonSchemaDocument", () => {
 
   describe("unsupported validation keywords", () => {
     it("not", () => {
-      throws(
-        () =>
+      Assert.strictEquals(
+        Assert.throws(() =>
           toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft07({
             type: "object",
             properties: {
               value: { not: { type: "string" } }
             }
-          })),
+          })), Error).message,
         `Cannot import JSON Schema keyword "not": Effect has no equivalent constraint.\n  at ["schema"]["properties"]["value"]["not"]`
       )
     })
@@ -3854,8 +3872,11 @@ describe("fromJsonSchemaDocument", () => {
       ] as const
     ) {
       it(keyword, () => {
-        throws(
-          () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ [keyword]: value })),
+        Assert.strictEquals(
+          Assert.throws(
+            () => toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({ [keyword]: value })),
+            Error
+          ).message,
           `Cannot import JSON Schema keyword "${keyword}": Effect has no equivalent constraint.\n  at ["schema"][${
             JSON.stringify(keyword)
           }]`
@@ -3865,12 +3886,12 @@ describe("fromJsonSchemaDocument", () => {
 
     for (const branch of ["then", "else"] as const) {
       it(`if/${branch}`, () => {
-        throws(
-          () =>
+        Assert.strictEquals(
+          Assert.throws(() =>
             toSchemaFromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12({
               if: { type: "string" },
               [branch]: false
-            })),
+            })), Error).message,
           `Cannot import JSON Schema keyword "if": Effect has no equivalent constraint.\n  at ["schema"]["if"]`
         )
       })
@@ -3912,8 +3933,8 @@ describe("fromJsonSchemaDocument", () => {
         const applied = toSchemaFromJsonSchemaDocument(document, { patterns: "apply" })
         const ignored = toSchemaFromJsonSchemaDocument(document, { patterns: "ignore" })
         for (const input of ["a", "b"]) {
-          assert.isTrue(Schema.is(applied)(input))
-          assert.isFalse(Schema.is(ignored)(input))
+          Assert.isTrue(Schema.is(applied)(input))
+          Assert.isFalse(Schema.is(ignored)(input))
         }
       })
 
@@ -3931,8 +3952,11 @@ describe("fromJsonSchemaDocument", () => {
             ]
           ] as const
         ) {
-          throws(
-            () => SchemaRepresentation.fromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)),
+          Assert.strictEquals(
+            Assert.throws(
+              () => SchemaRepresentation.fromJsonSchemaDocument(JsonSchema.fromSchemaDraft2020_12(schema)),
+              Error
+            ).message,
             `Patterns may block validation and are disabled. Use patterns: "apply" for trusted schemas or "ignore" to discard them.\n  at ${path}`
           )
         }
@@ -3962,15 +3986,15 @@ describe("fromJsonSchemaDocument", () => {
             JsonSchema.fromSchemaDraft2020_12({ type: "string", pattern })
           )
           const representation = SchemaRepresentation.toRepresentation(schema.ast).representation
-          assert.strictEqual(representation._tag, "String")
+          Assert.strictEquals(representation._tag, "String")
           if (representation._tag === "String") {
-            assert.deepStrictEqual(representation.checks[0]?.representation?.payload, { source, flags: "u" })
+            Assert.equals(representation.checks[0]?.representation?.payload, { source, flags: "u" })
           }
-          assert.isTrue(Schema.is(schema)(matching))
+          Assert.isTrue(Schema.is(schema)(matching))
           if (nonMatching !== undefined) {
-            assert.isFalse(Schema.is(schema)(nonMatching))
+            Assert.isFalse(Schema.is(schema)(nonMatching))
           }
-          assert.isFalse(Schema.is(schema)(123))
+          Assert.isFalse(Schema.is(schema)(123))
         }
       })
 

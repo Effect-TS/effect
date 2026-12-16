@@ -1,8 +1,8 @@
-import { assert } from "@effect/vitest"
 import { Exit, Option } from "effect"
 import type * as Schema from "effect/Schema"
 import type * as SchemaJITCompiler from "effect/schema/SchemaJITCompiler"
-import { describe, expect, it, vi } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, it, vi } from "vitest"
 
 const SCHEMA_MODULE_PATH = "../../src/Schema.ts"
 
@@ -14,9 +14,9 @@ describe("HMR", () => {
     const mod2: any = await vi.importActual(PATH)
 
     const a = new mod1.A("a")
-    expect(a instanceof mod1.A).toBe(true)
+    Assert.strictEquals(a instanceof mod1.A, true)
 
-    expect(a instanceof mod2.A).toBe(false)
+    Assert.strictEquals(a instanceof mod2.A, false)
   })
 
   it("isAST", async () => {
@@ -29,7 +29,7 @@ describe("HMR", () => {
 
     const b = mod2.unknown
 
-    expect(isAST(b)).toBe(true)
+    Assert.isTrue(isAST(b))
   })
 
   it("isSchema", async () => {
@@ -41,7 +41,7 @@ describe("HMR", () => {
 
     const schema = mod2.Unknown
 
-    expect(isSchema(schema)).toBe(true)
+    Assert.isTrue(isSchema(schema))
   })
 
   it("isSchemaError", async () => {
@@ -50,11 +50,11 @@ describe("HMR", () => {
     const mod2: any = await vi.importActual(SCHEMA_MODULE_PATH)
 
     const exit = mod1.decodeUnknownExit(mod1.String)(null)
-    expect(Exit.isFailure(exit)).toBe(true)
+    Assert.isTrue(Exit.isFailure(exit))
     const o: any = Exit.findErrorOption(exit)
-    expect(Option.isSome(o)).toBe(true)
+    Assert.isTrue(Option.isSome(o))
     const schemaError = o.value
-    expect(mod2.isSchemaError(schemaError)).toBe(true)
+    Assert.isTrue(mod2.isSchemaError(schemaError))
   })
 
   it("parses fields from another module copy", async () => {
@@ -63,8 +63,8 @@ describe("HMR", () => {
     const mod2 = await vi.importActual<typeof Schema>(SCHEMA_MODULE_PATH)
 
     const encode = mod2.encodeSync(mod2.Struct({ a: mod1.optionalKey(mod1.String) }))
-    expect(encode({ a: "" })).toStrictEqual({ a: "" })
-    expect(encode({})).toStrictEqual({})
+    Assert.equals(encode({ a: "" }), { a: "" })
+    Assert.equals(encode({}), {})
   })
 
   it.each(["interpreted", "compiled"])("preserves foreign parser outputs with %s consumers", async (mode) => {
@@ -92,8 +92,8 @@ describe("HMR", () => {
     for (const { input, schema } of cases) {
       compiler?.enable(schema.ast)
       compiler?.enable(mod2.flip(schema).ast)
-      assert.deepStrictEqual(mod2.decodeUnknownSync(schema)(input), input)
-      assert.deepStrictEqual(mod2.encodeUnknownSync(schema)(input), input)
+      Assert.equals(mod2.decodeUnknownSync(schema)(input), input)
+      Assert.equals(mod2.encodeUnknownSync(schema)(input), input)
     }
   })
 
@@ -105,15 +105,15 @@ describe("HMR", () => {
     const schema: any = await vi.importActual(SCHEMA_MODULE_PATH)
 
     const a = new mod1.A({ a: "a" })
-    expect(a instanceof mod1.A).toBe(true)
+    Assert.strictEquals(a instanceof mod1.A, true)
 
     const b = new mod2.A({ a: "a" })
 
-    expect(b instanceof mod1.A).toBe(false)
-    expect(String(schema.encodeUnknownExit(mod1.A)(b))).toBe(`Success({"a":"a"})`)
-    expect(mod1.A.make(b)).toBe(b)
+    Assert.strictEquals(b instanceof mod1.A, false)
+    Assert.strictEquals(String(schema.encodeUnknownExit(mod1.A)(b)), `Success({"a":"a"})`)
+    Assert.strictEquals(mod1.A.make(b), b)
 
     const nested = schema.Struct({ rows: schema.Array(mod1.A) })
-    expect(nested.make({ rows: [b] }).rows[0]).toBe(b)
+    Assert.strictEquals(nested.make({ rows: [b] }).rows[0], b)
   })
 })

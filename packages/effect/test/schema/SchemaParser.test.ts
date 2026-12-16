@@ -15,14 +15,8 @@ import {
   SchemaParser,
   SchemaTransformation
 } from "effect"
-import {
-  assertFalse,
-  assertSchemaIssueError,
-  assertTrue,
-  deepStrictEqual,
-  strictEqual,
-  throws
-} from "../utils/assert.ts"
+import { Assert } from "effect/testing"
+import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
 describe("SchemaParser", () => {
   describe("synchronous root callback defects", () => {
     const defect = new Error("callback defect")
@@ -44,8 +38,8 @@ describe("SchemaParser", () => {
 
     for (const [name, schema] of Object.entries(schemas)) {
       it(`preserves ${name} defects when decoding and encoding`, () => {
-        deepStrictEqual(SchemaParser.decodeUnknownExit(schema)("value"), Exit.die(defect))
-        deepStrictEqual(SchemaParser.encodeUnknownExit(schema)("value"), Exit.die(defect))
+        Assert.exitDie(SchemaParser.decodeUnknownExit(schema)("value"), defect)
+        Assert.exitDie(SchemaParser.encodeUnknownExit(schema)("value"), defect)
       })
     }
 
@@ -54,8 +48,8 @@ describe("SchemaParser", () => {
       const encoding = SchemaParser.encodeUnknownEffect(declaration)("value")
 
       return Effect.gen(function*() {
-        deepStrictEqual(yield* Effect.exit(decoding), Exit.die(defect))
-        deepStrictEqual(yield* Effect.exit(encoding), Exit.die(defect))
+        Assert.equals(yield* Effect.exit(decoding), Exit.die(defect))
+        Assert.equals(yield* Effect.exit(encoding), Exit.die(defect))
       })
     })
 
@@ -67,9 +61,9 @@ describe("SchemaParser", () => {
         ]
       ) {
         const result = await parse("value").then(Result.succeed, Result.fail)
-        assertTrue(Result.isFailure(result))
-        assertTrue(result.failure instanceof Error)
-        deepStrictEqual(result.failure.cause, Cause.die(defect))
+        Assert.isFailure(result)
+        Assert.isTrue(result.failure instanceof Error)
+        Assert.equals(result.failure.cause, Cause.die(defect))
       }
     })
   })
@@ -103,11 +97,11 @@ describe("SchemaParser", () => {
               })
             })
             const schema = make(Schema.String.pipe(Schema.decode({ decode: getter, encode: getter })))
-            deepStrictEqual(yield* SchemaParser.decodeUnknownEffect(schema)(input, { errors }), input)
-            deepStrictEqual(calls, ["start a", "end a", "start b", "end b"])
+            Assert.equals(yield* SchemaParser.decodeUnknownEffect(schema)(input, { errors }), input)
+            Assert.equals(calls, ["start a", "end a", "start b", "end b"])
             calls.length = 0
-            deepStrictEqual(yield* SchemaParser.encodeUnknownEffect(schema)(input, { errors }), input)
-            deepStrictEqual(calls, ["start a", "end a", "start b", "end b"])
+            Assert.equals(yield* SchemaParser.encodeUnknownEffect(schema)(input, { errors }), input)
+            Assert.equals(calls, ["start a", "end a", "start b", "end b"])
           }))
       }
     }
@@ -127,21 +121,23 @@ describe("SchemaParser", () => {
 
       const input = tracked(["a", "b"])
       const output = decode(input)
-      deepStrictEqual(output, ["a", "b"])
-      assertTrue(output !== input)
-      deepStrictEqual(reads, ["length", "0", "1"])
+      Assert.equals(output, ["a", "b"])
+      Assert.isTrue(output !== input)
+      Assert.equals(reads, ["length", "0", "1"])
 
       reads.length = 0
-      throws(() => decode(tracked(["a", 1, "c", 2])), (error) => {
+      {
+        const error = Assert.throws(() => decode(tracked(["a", 1, "c", 2])))
         assertSchemaIssueError(error, `Expected string\n  at [1]`)
-      })
-      deepStrictEqual(reads, ["length", "0", "1"])
+      }
+      Assert.equals(reads, ["length", "0", "1"])
 
       reads.length = 0
-      throws(() => decode(tracked(["a", 1, "c", 2]), { errors: "all" }), (error) => {
+      {
+        const error = Assert.throws(() => decode(tracked(["a", 1, "c", 2]), { errors: "all" }))
         assertSchemaIssueError(error, `Expected string\n  at [1]\nExpected string\n  at [3]`)
-      })
-      deepStrictEqual(reads, ["length", "0", "1", "2", "3"])
+      }
+      Assert.equals(reads, ["length", "0", "1", "2", "3"])
     })
 
     it.effect("an array keeps unchanged, transformed and suspended elements in order", () =>
@@ -161,15 +157,15 @@ describe("SchemaParser", () => {
         const decode = SchemaParser.decodeUnknownEffect(Schema.Array(element))
 
         const program = decode(["a", "upper", "yield", "upper", "b"])
-        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        Assert.equals(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
         // The returned effect runs again from the first element
-        deepStrictEqual(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
-        deepStrictEqual(calls, ["a", "upper", "yield", "upper", "b", "a", "upper", "yield", "upper", "b"])
+        Assert.equals(yield* program, ["a", "UPPER", "yield", "UPPER", "b"])
+        Assert.equals(calls, ["a", "upper", "yield", "upper", "b", "a", "upper", "yield", "upper", "b"])
 
         calls.length = 0
         const issue = yield* Effect.flip(decode(["a", "yield", "fail", "b"]))
-        strictEqual(SchemaIssue.defaultFormatter(issue), `Expected a valid value\n  at [2]`)
-        deepStrictEqual(calls, ["a", "yield", "fail"])
+        Assert.strictEquals(SchemaIssue.defaultFormatter(issue), `Expected a valid value\n  at [2]`)
+        Assert.equals(calls, ["a", "yield", "fail"])
       }))
   })
 
@@ -210,14 +206,14 @@ describe("SchemaParser", () => {
 
             yield* Deferred.await(started[0])
             yield* Deferred.await(started[1])
-            assertFalse(yield* Deferred.isDone(started[2]))
+            Assert.isFalse(yield* Deferred.isDone(started[2]))
 
             yield* Deferred.succeed(releases[0], undefined)
             yield* Deferred.await(started[2])
             yield* Deferred.succeed(releases[1], undefined)
             yield* Deferred.succeed(releases[2], undefined)
 
-            deepStrictEqual(yield* Fiber.join(fiber), input)
+            Assert.equals(yield* Fiber.join(fiber), input)
           }
         }))
     }
@@ -240,7 +236,7 @@ describe("SchemaParser", () => {
 
         yield* Effect.forEach(started, Deferred.await, { discard: true })
         yield* Deferred.succeed(release, undefined)
-        deepStrictEqual(yield* Fiber.join(fiber), ["a", "b", "c"])
+        Assert.equals(yield* Fiber.join(fiber), ["a", "b", "c"])
       }))
 
     it.effect("uses the first concurrent failure to complete and interrupts pending children", () =>
@@ -269,17 +265,17 @@ describe("SchemaParser", () => {
           concurrency: 2
         }).pipe(Effect.exit)
 
-        assertTrue(Exit.isFailure(exit))
-        assertTrue(yield* Deferred.isDone(firstInterrupted))
+        Assert.isExitFailure(exit)
+        Assert.isTrue(yield* Deferred.isDone(firstInterrupted))
         if (Exit.isFailure(exit)) {
           const error = Cause.findError(exit.cause)
-          assertTrue(Result.isSuccess(error))
+          Assert.isSuccess(error)
           if (Result.isSuccess(error)) {
-            strictEqual(error.success._tag, "Composite")
+            Assert.strictEquals(error.success._tag, "Composite")
             if (error.success._tag === "Composite") {
-              strictEqual(error.success.issues[0]._tag, "Pointer")
+              Assert.strictEquals(error.success.issues[0]._tag, "Pointer")
               if (error.success.issues[0]._tag === "Pointer") {
-                deepStrictEqual(error.success.issues[0].path, [1])
+                Assert.equals(error.success.issues[0].path, [1])
               }
             }
           }
@@ -311,14 +307,14 @@ describe("SchemaParser", () => {
         yield* Deferred.succeed(releaseFirst, undefined)
         const exit = yield* Fiber.join(fiber)
 
-        assertTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
           const error = Cause.findError(exit.cause)
-          assertTrue(Result.isSuccess(error))
+          Assert.isSuccess(error)
           if (Result.isSuccess(error)) {
-            strictEqual(error.success._tag, "Composite")
+            Assert.strictEquals(error.success._tag, "Composite")
             if (error.success._tag === "Composite") {
-              deepStrictEqual(
+              Assert.equals(
                 error.success.issues.map((issue) => issue._tag === "Pointer" ? issue.path : []),
                 [[1], [0]]
               )
@@ -350,7 +346,7 @@ describe("SchemaParser", () => {
         yield* Deferred.await(secondCompleted)
         yield* Effect.yieldNow
         yield* Deferred.succeed(releaseFirst, undefined)
-        deepStrictEqual(yield* Fiber.join(fiber), { aB: "first" })
+        Assert.equals(yield* Fiber.join(fiber), { aB: "first" })
       }))
 
     it.effect("applies the concurrency limit independently to nested products", () =>
@@ -373,9 +369,9 @@ describe("SchemaParser", () => {
         const fiber = yield* SchemaParser.decodeUnknownEffect(schema)(input, { concurrency: 2 }).pipe(Effect.forkChild)
 
         yield* Deferred.await(allStarted)
-        strictEqual(yield* Ref.get(started), 4)
+        Assert.strictEquals(yield* Ref.get(started), 4)
         yield* Deferred.succeed(release, undefined)
-        deepStrictEqual(yield* Fiber.join(fiber), input)
+        Assert.equals(yield* Fiber.join(fiber), input)
       }))
 
     it.effect("keeps Union member evaluation sequential", () =>
@@ -404,19 +400,19 @@ describe("SchemaParser", () => {
 
         yield* Deferred.await(firstStarted)
         yield* Effect.yieldNow
-        assertFalse(yield* Deferred.isDone(secondStarted))
+        Assert.isFalse(yield* Deferred.isDone(secondStarted))
         yield* Deferred.succeed(releaseFirst, undefined)
-        strictEqual(yield* Fiber.join(fiber), "first")
-        assertFalse(yield* Deferred.isDone(secondStarted))
+        Assert.strictEquals(yield* Fiber.join(fiber), "first")
+        Assert.isFalse(yield* Deferred.isDone(secondStarted))
       }))
 
     it("keeps synchronous product parsers eager", () => {
       const result = SchemaParser.decodeUnknownEffect(Schema.Array(Schema.String))(["a", "b"], {
         concurrency: "unbounded"
       })
-      assertTrue(Exit.isExit(result))
+      Assert.isTrue(Exit.isExit(result))
       if (Exit.isSuccess(result)) {
-        deepStrictEqual(result.value, ["a", "b"])
+        Assert.equals(result.value, ["a", "b"])
       }
     })
 
@@ -443,7 +439,7 @@ describe("SchemaParser", () => {
         yield* Deferred.await(firstStarted)
         yield* Deferred.await(secondStarted)
         yield* Deferred.succeed(release, undefined)
-        deepStrictEqual(yield* Fiber.join(fiber), { a: "a", b: "b" })
+        Assert.equals(yield* Fiber.join(fiber), { a: "a", b: "b" })
       }))
   })
 
@@ -463,13 +459,13 @@ describe("SchemaParser", () => {
         const make = SchemaParser.makeEffect(schema as Schema.Codec<string>)
         schema.ast = Schema.Number.ast
 
-        strictEqual(encodingReads, 0)
+        Assert.strictEquals(encodingReads, 0)
         const effect = make("a")
-        assertTrue(encodingReads > 0)
-        strictEqual(yield* effect, "a")
+        Assert.isTrue(encodingReads > 0)
+        Assert.strictEquals(yield* effect, "a")
         const reads = encodingReads
-        strictEqual(yield* make("b"), "b")
-        strictEqual(encodingReads, reads)
+        Assert.strictEquals(yield* make("b"), "b")
+        Assert.strictEquals(encodingReads, reads)
       }))
   })
 
@@ -490,18 +486,16 @@ describe("SchemaParser", () => {
       const valid = new CheckedError({ code: 1 })
       const invalid = new CheckedError({ code: 0 })
 
-      strictEqual(make(valid), valid)
+      Assert.strictEquals(make(valid), valid)
 
-      throws(() => make(invalid), (error) => {
-        assertSchemaIssueError(error, "Expected positive code")
-      })
+      const error = Assert.throws(() => make(invalid))
+      assertSchemaIssueError(error, "Expected positive code")
     })
 
     it("should throw an error when the input is invalid", () => {
       const schema = Schema.String
-      throws(() => SchemaParser.make(schema)(null as any), (e) => {
-        assertSchemaIssueError(e, "Expected string")
-      })
+      const e = Assert.throws(() => SchemaParser.make(schema)(null as any))
+      assertSchemaIssueError(e, "Expected string")
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -509,11 +503,9 @@ describe("SchemaParser", () => {
         a: Schema.String.pipe(Schema.withConstructorDefault(Effect.failCause(makeMixedCause())))
       })
 
-      throws(() => SchemaParser.make(schema)({}), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Constructor adapter can only throw schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.make(schema)({}), Error)
+      Assert.strictEquals(e.message, "Constructor adapter can only throw schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
   })
 
@@ -523,11 +515,9 @@ describe("SchemaParser", () => {
         a: Schema.String.pipe(Schema.withConstructorDefault(Effect.die(new Error("make defect"))))
       })
 
-      throws(() => SchemaParser.makeOption(schema)({}), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.makeOption(schema)({}), Error)
+      Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -535,11 +525,9 @@ describe("SchemaParser", () => {
         a: Schema.String.pipe(Schema.withConstructorDefault(Effect.failCause(makeMixedCause())))
       })
 
-      throws(() => SchemaParser.makeOption(schema)({}), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.makeOption(schema)({}), Error)
+      Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
   })
 
@@ -562,23 +550,23 @@ describe("SchemaParser", () => {
 
       const output = SchemaParser.decodeUnknownSync(schema)(input)
 
-      deepStrictEqual(output, {
+      Assert.equals(output, {
         required: "required",
         optional: "optional",
         defaulted: "inherited",
         own: "own"
       })
       for (const key of ["required", "optional", "defaulted", "own"]) {
-        assertTrue(Object.hasOwn(output, key))
+        Assert.isTrue(Object.hasOwn(output, key))
       }
 
       const encoded = SchemaParser.encodeUnknownSync(Schema.Struct({ required: Schema.String }))(
         Object.create({ required: "required" })
       )
-      deepStrictEqual(encoded, { required: "required" })
-      assertTrue(Object.hasOwn(encoded, "required"))
+      Assert.equals(encoded, { required: "required" })
+      Assert.isTrue(Object.hasOwn(encoded, "required"))
 
-      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ required: "required", own: "own" }), {
+      Assert.equals(SchemaParser.decodeUnknownSync(schema)({ required: "required", own: "own" }), {
         required: "required",
         defaulted: "default",
         own: "own"
@@ -594,8 +582,8 @@ describe("SchemaParser", () => {
       })
       const output = SchemaParser.decodeUnknownSync(schema)(Object.create({ text: "a", 1: 1, [symbol]: true }))
 
-      deepStrictEqual(output, { text: "a", 1: 1, [symbol]: true })
-      for (const key of ["text", "1", symbol]) assertTrue(Object.hasOwn(output, key))
+      Assert.equals(output, { text: "a", 1: 1, [symbol]: true })
+      for (const key of ["text", "1", symbol]) Assert.isTrue(Object.hasOwn(output, key))
     })
 
     it("distinguishes an inherited undefined property from a missing property", () => {
@@ -604,10 +592,9 @@ describe("SchemaParser", () => {
       })
       const decode = SchemaParser.decodeUnknownSync(schema)
 
-      deepStrictEqual(decode({}), { value: "default" })
-      throws(() => decode(Object.create({ value: undefined })), (error) => {
-        assertSchemaIssueError(error, `Expected string\n  at ["value"]`)
-      })
+      Assert.equals(decode({}), { value: "default" })
+      const error = Assert.throws(() => decode(Object.create({ value: undefined })))
+      assertSchemaIssueError(error, `Expected string\n  at ["value"]`)
     })
 
     it("selects union members using inherited discriminants", () => {
@@ -618,8 +605,8 @@ describe("SchemaParser", () => {
       const input = Object.assign(Object.create({ _tag: "A" }), { value: "value" })
       const output = SchemaParser.decodeUnknownSync(schema)(input)
 
-      deepStrictEqual(output, { _tag: "A", value: "value" })
-      assertTrue(Object.hasOwn(output, "_tag"))
+      Assert.equals(output, { _tag: "A", value: "value" })
+      Assert.isTrue(Object.hasOwn(output, "_tag"))
     })
 
     it("requires Object.prototype field names to be own properties", () => {
@@ -629,48 +616,49 @@ describe("SchemaParser", () => {
         valueOf: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
       })
       // TypeScript sees inherited members, so compare these runtime results as unknown.
-      deepStrictEqual<unknown>(SchemaParser.decodeUnknownSync(schema)({}), { valueOf: "default" })
-      deepStrictEqual<unknown>(SchemaParser.decodeUnknownSync(schema)(Object.create({ constructor: "inherited" })), {
+      Assert.equals<unknown>(SchemaParser.decodeUnknownSync(schema)({}), { valueOf: "default" })
+      Assert.equals<unknown>(SchemaParser.decodeUnknownSync(schema)(Object.create({ constructor: "inherited" })), {
         valueOf: "default"
       })
       const encodingInput = { constructor: "own", valueOf: "default" }
-      deepStrictEqual<unknown>(SchemaParser.encodeUnknownSync(schema)(encodingInput), encodingInput)
-      assertFalse(SchemaParser.is(schema)({}))
-      assertTrue(SchemaParser.is(schema)({ valueOf: "default" }))
+      Assert.equals<unknown>(SchemaParser.encodeUnknownSync(schema)(encodingInput), encodingInput)
+      Assert.isFalse(SchemaParser.is(schema)({}))
+      Assert.isTrue(SchemaParser.is(schema)({ valueOf: "default" }))
       const own = { constructor: "own", toString: "own", valueOf: "own" }
-      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(own), own)
+      Assert.equals(SchemaParser.decodeUnknownSync(schema)(own), own)
     })
 
     it("reports a missing required Object.prototype field", () => {
-      throws(() => SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.String }))({}), (error) => {
-        assertSchemaIssueError(error, `Missing key\n  at ["toString"]`)
-      })
+      const error = Assert.throws(() => SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.String }))({}))
+      assertSchemaIssueError(error, `Missing key\n  at ["toString"]`)
     })
 
     it("requires __proto__ to be an own property", () => {
       const schema = Schema.Struct({ ["__proto__"]: Schema.String })
-      throws(() => SchemaParser.decodeUnknownSync(schema)(Object.create({ __proto__: "value" })))
-      deepStrictEqual(SchemaParser.decodeUnknownSync(schema)({ ["__proto__"]: "value" }), {
+      Assert.throws(() => SchemaParser.decodeUnknownSync(schema)(Object.create({ __proto__: "value" })))
+      Assert.equals(SchemaParser.decodeUnknownSync(schema)({ ["__proto__"]: "value" }), {
         ["__proto__"]: "value"
       })
     })
 
     it("keeps dynamic record properties own-only while finite record keys are declared", () => {
       const input = Object.assign(Object.create({ inherited: 1 }), { own: 2 })
-      deepStrictEqual(SchemaParser.decodeUnknownSync(Schema.Record(Schema.String, Schema.Number))(input), { own: 2 })
+      Assert.equals(SchemaParser.decodeUnknownSync(Schema.Record(Schema.String, Schema.Number))(input), { own: 2 })
 
       const finite = Schema.Record(Schema.Literal("inherited"), Schema.Number)
-      deepStrictEqual(SchemaParser.decodeUnknownSync(finite)(input), { inherited: 1 })
+      Assert.equals(SchemaParser.decodeUnknownSync(finite)(input), { inherited: 1 })
     })
 
     it("should throw an error when the input is invalid", () => {
       const schema = Schema.String
-      throws(() => SchemaParser.decodeUnknownSync(schema)(null), (e) => {
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownSync(schema)(null))
         assertSchemaIssueError(e, "Expected string")
-      })
-      throws(() => SchemaParser.encodeUnknownSync(schema)(null), (e) => {
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownSync(schema)(null))
         assertSchemaIssueError(e, "Expected string")
-      })
+      }
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -683,16 +671,16 @@ describe("SchemaParser", () => {
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(makeMixedCause()))
       }))
 
-      throws(() => SchemaParser.decodeUnknownSync(decodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Sync adapter can only throw schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
-      throws(() => SchemaParser.encodeUnknownSync(encodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Sync adapter can only throw schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownSync(decodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Sync adapter can only throw schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownSync(encodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Sync adapter can only throw schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
     })
   })
 
@@ -700,10 +688,10 @@ describe("SchemaParser", () => {
     it("should reject with an error when the input is invalid", async () => {
       const schema = Schema.String
       const r1 = await SchemaParser.decodeUnknownPromise(schema)(null).then(Result.succeed, Result.fail)
-      assertTrue(Result.isFailure(r1))
+      Assert.isFailure(r1)
       assertSchemaIssueError(r1.failure, "Expected string")
       const r2 = await SchemaParser.encodeUnknownPromise(schema)(null).then(Result.succeed, Result.fail)
-      assertTrue(Result.isFailure(r2))
+      Assert.isFailure(r2)
       assertSchemaIssueError(r2.failure, "Expected string")
     })
 
@@ -718,26 +706,26 @@ describe("SchemaParser", () => {
       }))
 
       const r1 = await SchemaParser.decodeUnknownPromise(decodeSchema)("a").then(Result.succeed, Result.fail)
-      assertTrue(Result.isFailure(r1))
-      assertTrue(r1.failure instanceof Error)
-      strictEqual(r1.failure.message, "Promise adapter can only reject schema issues")
-      assertTrue(Cause.hasDies(r1.failure.cause as Cause.Cause<never>))
+      Assert.isFailure(r1)
+      Assert.isTrue(r1.failure instanceof Error)
+      Assert.strictEquals(r1.failure.message, "Promise adapter can only reject schema issues")
+      Assert.isTrue(Cause.hasDies(r1.failure.cause as Cause.Cause<never>))
 
       const r2 = await SchemaParser.encodeUnknownPromise(encodeSchema)("a").then(Result.succeed, Result.fail)
-      assertTrue(Result.isFailure(r2))
-      assertTrue(r2.failure instanceof Error)
-      strictEqual(r2.failure.message, "Promise adapter can only reject schema issues")
-      assertTrue(Cause.hasDies(r2.failure.cause as Cause.Cause<never>))
+      Assert.isFailure(r2)
+      Assert.isTrue(r2.failure instanceof Error)
+      Assert.strictEquals(r2.failure.message, "Promise adapter can only reject schema issues")
+      Assert.isTrue(Cause.hasDies(r2.failure.cause as Cause.Cause<never>))
     })
   })
 
   describe("decodeUnknownOption / encodeUnknownOption", () => {
     it("should return none when the input is invalid", () => {
       const schema = Schema.String
-      assertTrue(Option.isSome(SchemaParser.decodeUnknownOption(schema)("a")))
-      assertTrue(Option.isNone(SchemaParser.decodeUnknownOption(schema)(null)))
-      assertTrue(Option.isSome(SchemaParser.encodeUnknownOption(schema)("a")))
-      assertTrue(Option.isNone(SchemaParser.encodeUnknownOption(schema)(null)))
+      Assert.isSome(SchemaParser.decodeUnknownOption(schema)("a"))
+      Assert.isNone(SchemaParser.decodeUnknownOption(schema)(null))
+      Assert.isSome(SchemaParser.encodeUnknownOption(schema)("a"))
+      Assert.isNone(SchemaParser.encodeUnknownOption(schema)(null))
     })
 
     it("should throw an error when the cause is not an Issue", () => {
@@ -750,16 +738,16 @@ describe("SchemaParser", () => {
         encode: SchemaGetter.transformOptionalEffect(() => Effect.die(new Error("encode defect")))
       }))
 
-      throws(() => SchemaParser.decodeUnknownOption(decodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
-      throws(() => SchemaParser.encodeUnknownOption(encodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownOption(decodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownOption(encodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -772,24 +760,24 @@ describe("SchemaParser", () => {
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(makeMixedCause()))
       }))
 
-      throws(() => SchemaParser.decodeUnknownOption(decodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
-      throws(() => SchemaParser.encodeUnknownOption(encodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Option adapter can only return none for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownOption(decodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownOption(encodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Option adapter can only return none for schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
     })
   })
 
   describe("is", () => {
     it("should return false when the input is invalid", () => {
       const is = SchemaParser.is(Schema.String)
-      strictEqual(is("a"), true)
-      strictEqual(is(null), false)
+      Assert.isTrue(is("a"))
+      Assert.isFalse(is(null))
     })
 
     it("should throw an error when the cause is not an Issue", () => {
@@ -798,11 +786,9 @@ describe("SchemaParser", () => {
         () => () => Effect.die(new Error("is defect"))
       )
 
-      throws(() => SchemaParser.is(schema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Type guard adapter can only return false for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.is(schema)("a"), Error)
+      Assert.strictEquals(e.message, "Type guard adapter can only return false for schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -811,11 +797,9 @@ describe("SchemaParser", () => {
         () => () => Effect.failCause(makeMixedCause())
       )
 
-      throws(() => SchemaParser.is(schema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Type guard adapter can only return false for schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.is(schema)("a"), Error)
+      Assert.strictEquals(e.message, "Type guard adapter can only return false for schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
   })
 
@@ -824,9 +808,8 @@ describe("SchemaParser", () => {
       const schema = Schema.Struct({ a: Schema.String, b: Schema.String })
 
       // `errors: "all"` would report both keys
-      throws(() => SchemaParser.asserts(schema, { a: 1, b: 2 }), (e) => {
-        assertSchemaIssueError(e, `Expected string\n  at ["a"]`)
-      })
+      const e = Assert.throws(() => SchemaParser.asserts(schema, { a: 1, b: 2 }))
+      assertSchemaIssueError(e, `Expected string\n  at ["a"]`)
 
       // `onExcessProperty: "error"` would reject the excess key
       SchemaParser.asserts(schema, { a: "a", b: "b", c: 1 })
@@ -837,9 +820,8 @@ describe("SchemaParser", () => {
 
       SchemaParser.asserts(schema, { a: 1 })
 
-      throws(() => SchemaParser.asserts(schema, { a: "1" }), (e) => {
-        assertSchemaIssueError(e, `Expected number\n  at ["a"]`)
-      })
+      const e = Assert.throws(() => SchemaParser.asserts(schema, { a: "1" }))
+      assertSchemaIssueError(e, `Expected number\n  at ["a"]`)
     })
 
     it("should throw an error when the cause is not an Issue", () => {
@@ -848,11 +830,9 @@ describe("SchemaParser", () => {
         () => () => Effect.die(new Error("assert defect"))
       )
 
-      throws(() => SchemaParser.asserts(schema, "a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Assertion adapter can only throw schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.asserts(schema, "a"), Error)
+      Assert.strictEquals(e.message, "Assertion adapter can only throw schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -861,11 +841,9 @@ describe("SchemaParser", () => {
         () => () => Effect.failCause(makeMixedCause())
       )
 
-      throws(() => SchemaParser.asserts(schema, "a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Assertion adapter can only throw schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      const e = Assert.throws(() => SchemaParser.asserts(schema, "a"), Error)
+      Assert.strictEquals(e.message, "Assertion adapter can only throw schema issues")
+      Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
     })
   })
 
@@ -880,16 +858,16 @@ describe("SchemaParser", () => {
         encode: SchemaGetter.transformOptionalEffect(() => Effect.die(new Error("encode defect")))
       }))
 
-      throws(() => SchemaParser.decodeUnknownResult(decodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Result adapter can only return schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
-      throws(() => SchemaParser.encodeUnknownResult(encodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Result adapter can only return schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownResult(decodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownResult(encodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
     })
 
     it("should throw an error when the cause contains both an Issue and a defect", () => {
@@ -902,16 +880,16 @@ describe("SchemaParser", () => {
         encode: SchemaGetter.transformOptionalEffect(() => Effect.failCause(makeMixedCause()))
       }))
 
-      throws(() => SchemaParser.decodeUnknownResult(decodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Result adapter can only return schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
-      throws(() => SchemaParser.encodeUnknownResult(encodeSchema)("a"), (e) => {
-        assertTrue(e instanceof Error)
-        strictEqual(e.message, "Result adapter can only return schema issues")
-        assertTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
-      })
+      {
+        const e = Assert.throws(() => SchemaParser.decodeUnknownResult(decodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
+      {
+        const e = Assert.throws(() => SchemaParser.encodeUnknownResult(encodeSchema)("a"), Error)
+        Assert.strictEquals(e.message, "Result adapter can only return schema issues")
+        Assert.isTrue(Cause.hasDies(e.cause as Cause.Cause<never>))
+      }
     })
   })
 
@@ -927,15 +905,15 @@ describe("SchemaParser", () => {
 
       for (const value of values) {
         const result = decode(value)
-        assertTrue(Exit.isSuccess(result))
-        strictEqual(result.value, value)
+        Assert.isExitSuccess(result)
+        Assert.strictEquals(result.value, value)
       }
-      strictEqual(executions, 0)
+      Assert.strictEquals(executions, 0)
 
       const failure = Exit.fail("a")
       const unionResult = SchemaParser.decodeUnknownExit(Schema.Union([Schema.Unknown]))(failure)
-      assertTrue(Exit.isSuccess(unionResult))
-      strictEqual(unionResult.value, failure)
+      Assert.isExitSuccess(unionResult)
+      Assert.strictEquals(unionResult.value, failure)
     })
 
     it("distinguishes missing tuple elements from undefined", () => {
@@ -944,18 +922,18 @@ describe("SchemaParser", () => {
       )
 
       const empty = decode([])
-      assertTrue(Exit.isSuccess(empty))
-      strictEqual(empty.value.length, 0)
+      Assert.isExitSuccess(empty)
+      Assert.strictEquals(empty.value.length, 0)
 
       const present = decode([undefined])
-      assertTrue(Exit.isSuccess(present))
-      strictEqual(present.value.length, 1)
-      assertTrue(Object.hasOwn(present.value, 0))
+      Assert.isExitSuccess(present)
+      Assert.strictEquals(present.value.length, 1)
+      Assert.isTrue(Object.hasOwn(present.value, 0))
 
       const sparse = decode(new Array(1))
-      assertTrue(Exit.isSuccess(sparse))
-      strictEqual(sparse.value.length, 1)
-      assertTrue(Object.hasOwn(sparse.value, 0))
+      Assert.isExitSuccess(sparse)
+      Assert.strictEquals(sparse.value.length, 1)
+      Assert.isTrue(Object.hasOwn(sparse.value, 0))
     })
 
     it("preserves missing optional template literals", () => {
@@ -964,12 +942,12 @@ describe("SchemaParser", () => {
       const decodeStruct = SchemaParser.decodeUnknownExit(Schema.Struct({ value: template }))
 
       const tuple = decodeTuple([])
-      assertTrue(Exit.isSuccess(tuple))
-      strictEqual(tuple.value.length, 0)
+      Assert.isExitSuccess(tuple)
+      Assert.strictEquals(tuple.value.length, 0)
 
       const struct = decodeStruct({})
-      assertTrue(Exit.isSuccess(struct))
-      assertTrue(!Object.hasOwn(struct.value, "value"))
+      Assert.isExitSuccess(struct)
+      Assert.isTrue(!Object.hasOwn(struct.value, "value"))
     })
 
     it("reads property and index values once", () => {
@@ -989,14 +967,14 @@ describe("SchemaParser", () => {
       }
 
       const property = SchemaParser.decodeUnknownExit(Schema.Struct({ value: Schema.String }))(propertyInput)
-      assertTrue(Exit.isSuccess(property))
-      strictEqual(property.value.value, "a")
-      strictEqual(propertyReads, 1)
+      Assert.isExitSuccess(property)
+      Assert.strictEquals(property.value.value, "a")
+      Assert.strictEquals(propertyReads, 1)
 
       const index = SchemaParser.decodeUnknownExit(Schema.Record(Schema.String, Schema.String))(indexInput)
-      assertTrue(Exit.isSuccess(index))
-      strictEqual(index.value.value, "a")
-      strictEqual(indexReads, 1)
+      Assert.isExitSuccess(index)
+      Assert.strictEquals(index.value.value, "a")
+      Assert.strictEquals(indexReads, 1)
 
       let rejectedReads = 0
       const rejectedKey = Schema.String.pipe(Schema.decode({
@@ -1010,15 +988,15 @@ describe("SchemaParser", () => {
         }
       }
       const rejected = SchemaParser.decodeUnknownExit(Schema.Record(rejectedKey, Schema.String))(rejectedInput)
-      assertTrue(Exit.isFailure(rejected))
-      strictEqual(rejectedReads, 0)
+      Assert.isExitFailure(rejected)
+      Assert.strictEquals(rejectedReads, 0)
     })
 
     it("keeps synchronous transformations eager", () => {
       const effect = SchemaParser.decodeUnknownEffect(Schema.NumberFromString)("1")
-      assertTrue(Exit.isExit(effect))
-      assertTrue(Exit.isSuccess(effect))
-      strictEqual(effect.value, 1)
+      Assert.isTrue(Exit.isExit(effect))
+      Assert.isExitSuccess(effect)
+      Assert.strictEquals(effect.value, 1)
     })
 
     it("rejects a missing root output", () => {
@@ -1028,7 +1006,7 @@ describe("SchemaParser", () => {
       }))
       const result = SchemaParser.decodeUnknownExit(schema)("value")
 
-      assertTrue(Exit.isFailure(result))
+      Assert.isExitFailure(result)
     })
 
     it("rejects a missing root output after parsing structural schemas", () => {
@@ -1042,10 +1020,10 @@ describe("SchemaParser", () => {
         encode: missing
       }))
 
-      assertTrue(Exit.isFailure(SchemaParser.decodeUnknownExit(array)(["value"])))
-      assertTrue(Exit.isFailure(SchemaParser.encodeUnknownExit(array)(["value"])))
-      assertTrue(Exit.isFailure(SchemaParser.decodeUnknownExit(struct)({ value: "value" })))
-      assertTrue(Exit.isFailure(SchemaParser.encodeUnknownExit(struct)({ value: "value" })))
+      Assert.isExitFailure(SchemaParser.decodeUnknownExit(array)(["value"]))
+      Assert.isExitFailure(SchemaParser.encodeUnknownExit(array)(["value"]))
+      Assert.isExitFailure(SchemaParser.decodeUnknownExit(struct)({ value: "value" }))
+      Assert.isExitFailure(SchemaParser.encodeUnknownExit(struct)({ value: "value" }))
     })
 
     it("rejects an invalid root without compiling deeply nested structural parsers", () => {
@@ -1056,8 +1034,8 @@ describe("SchemaParser", () => {
         struct = Schema.Struct({ value: struct })
       }
 
-      assertTrue(Exit.isFailure(SchemaParser.decodeUnknownExit(array)(null)))
-      assertTrue(Exit.isFailure(SchemaParser.decodeUnknownExit(struct)(null)))
+      Assert.isExitFailure(SchemaParser.decodeUnknownExit(array)(null))
+      Assert.isExitFailure(SchemaParser.decodeUnknownExit(struct)(null))
     })
 
     it("stops outer checks after an aborting check in a FilterGroup", () => {
@@ -1079,9 +1057,9 @@ describe("SchemaParser", () => {
 
       const result = SchemaParser.decodeUnknownExit(schema, { errors: "all" })("value")
 
-      assertTrue(Exit.isFailure(result))
-      strictEqual(innerRuns, 0)
-      strictEqual(outerRuns, 0)
+      Assert.isExitFailure(result)
+      Assert.strictEquals(innerRuns, 0)
+      Assert.strictEquals(outerRuns, 0)
     })
 
     it.effect("preserves unchanged values through asynchronous middleware", () =>
@@ -1090,7 +1068,7 @@ describe("SchemaParser", () => {
           Schema.middlewareDecoding((effect) => Effect.yieldNow.pipe(Effect.andThen(effect)))
         )
 
-        strictEqual(yield* SchemaParser.decodeUnknownEffect(schema)("value"), "value")
+        Assert.strictEquals(yield* SchemaParser.decodeUnknownEffect(schema)("value"), "value")
       }))
 
     it.effect("wraps an asynchronous failure from a uniquely selected union member", () =>
@@ -1111,10 +1089,10 @@ describe("SchemaParser", () => {
         const exit = yield* Effect.exit(
           SchemaParser.decodeUnknownEffect(schema)({ kind: "b", value: "value" })
         )
-        assertTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         const error = Cause.findError(exit.cause)
-        assertTrue(Result.isSuccess(error))
-        strictEqual(error.success._tag, "AnyOf")
+        Assert.isSuccess(error)
+        Assert.strictEquals(error.success._tag, "AnyOf")
       }))
 
     it.effect("resolves an unchanged union candidate after an asynchronous failure", () =>
@@ -1129,7 +1107,7 @@ describe("SchemaParser", () => {
         }))
         const schema = Schema.Union([delayedFailure, Schema.String])
 
-        strictEqual(
+        Assert.strictEquals(
           yield* SchemaParser.decodeUnknownEffect(schema)("value"),
           "value"
         )
@@ -1153,8 +1131,8 @@ describe("SchemaParser", () => {
 
       const exit = SchemaParser.decodeUnknownExit(schema)({ a: "a", b: "b", c: "c" })
 
-      assertTrue(Exit.isSuccess(exit))
-      strictEqual(calls.join(","), "a,b,c")
+      Assert.isExitSuccess(exit)
+      Assert.strictEquals(calls.join(","), "a,b,c")
     })
 
     it.effect("keeps earlier results intact when a suspended Struct decoder is run again", () =>
@@ -1179,11 +1157,11 @@ describe("SchemaParser", () => {
         const program = SchemaParser.decodeUnknownEffect(schema)({ name: "a", id: 0, nextId: 0 })
         const first = yield* program
         const second = yield* program
-        deepStrictEqual([first, second], [
+        Assert.equals([first, second], [
           { name: "A", id: 1, nextId: 2 },
           { name: "A", id: 3, nextId: 4 }
         ])
-        strictEqual(names, 1)
+        Assert.strictEquals(names, 1)
       }))
 
     it("converts synchronous property parser throws into defects", () => {
@@ -1194,8 +1172,8 @@ describe("SchemaParser", () => {
 
       const exit = SchemaParser.decodeUnknownExit(schema)({ field: "value" })
 
-      assertTrue(Exit.isFailure(exit))
-      assertTrue(Cause.hasDies(exit.cause))
+      Assert.isExitFailure(exit)
+      Assert.isTrue(Cause.hasDies(exit.cause))
     })
 
     it("keeps encoding-link parser compilation lazy for Suspend", () => {
@@ -1209,11 +1187,11 @@ describe("SchemaParser", () => {
       }))
 
       const decode = SchemaParser.decodeUnknownExit(schema)
-      strictEqual(evaluations, 0)
-      strictEqual(decode("a")._tag, "Success")
-      strictEqual(evaluations, 1)
-      strictEqual(decode("b")._tag, "Success")
-      strictEqual(evaluations, 1)
+      Assert.strictEquals(evaluations, 0)
+      Assert.strictEquals(decode("a")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
+      Assert.strictEquals(decode("b")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
     })
 
     it("keeps direct Suspend parser compilation lazy", () => {
@@ -1224,11 +1202,11 @@ describe("SchemaParser", () => {
       })
 
       const decode = SchemaParser.decodeUnknownExit(schema)
-      strictEqual(evaluations, 0)
-      strictEqual(decode("a")._tag, "Success")
-      strictEqual(evaluations, 1)
-      strictEqual(decode("b")._tag, "Success")
-      strictEqual(evaluations, 1)
+      Assert.strictEquals(evaluations, 0)
+      Assert.strictEquals(decode("a")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
+      Assert.strictEquals(decode("b")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
     })
 
     it("supports mutually recursive Suspend parsers", () => {
@@ -1250,7 +1228,7 @@ describe("SchemaParser", () => {
       })
       const decode = SchemaParser.decodeUnknownExit(A)
 
-      strictEqual(decode({ _tag: "A", next: { _tag: "B", next: { _tag: "A", next: "end" } } })._tag, "Success")
+      Assert.strictEquals(decode({ _tag: "A", next: { _tag: "B", next: { _tag: "A", next: "end" } } })._tag, "Success")
     })
 
     it("keeps Declaration parser compilation lazy and shared by AST identity", () => {
@@ -1262,11 +1240,11 @@ describe("SchemaParser", () => {
 
       const decode = SchemaParser.decodeUnknownExit(schema)
       const decodeAgain = SchemaParser.decodeUnknownExit(schema)
-      strictEqual(evaluations, 0)
-      strictEqual(decode("a")._tag, "Success")
-      strictEqual(evaluations, 1)
-      strictEqual(decodeAgain("b")._tag, "Success")
-      strictEqual(evaluations, 1)
+      Assert.strictEquals(evaluations, 0)
+      Assert.strictEquals(decode("a")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
+      Assert.strictEquals(decodeAgain("b")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
     })
 
     it("keeps untried Declaration union members lazy", () => {
@@ -1277,10 +1255,10 @@ describe("SchemaParser", () => {
       })
       const decode = SchemaParser.decodeUnknownExit(Schema.Union([Schema.Literal("a"), declaration]))
 
-      strictEqual(decode("a")._tag, "Success")
-      strictEqual(evaluations, 0)
-      strictEqual(decode("b")._tag, "Success")
-      strictEqual(evaluations, 1)
+      Assert.strictEquals(decode("a")._tag, "Success")
+      Assert.strictEquals(evaluations, 0)
+      Assert.strictEquals(decode("b")._tag, "Success")
+      Assert.strictEquals(evaluations, 1)
     })
 
     it("keeps encode-side Declaration and Suspend parser compilation lazy", () => {
@@ -1297,16 +1275,16 @@ describe("SchemaParser", () => {
 
       const encodeDeclaration = SchemaParser.encodeUnknownExit(declaration)
       const encodeSuspend = SchemaParser.encodeUnknownExit(suspend)
-      strictEqual(declarationEvaluations, 0)
-      strictEqual(suspendEvaluations, 0)
-      strictEqual(encodeDeclaration("a")._tag, "Success")
-      strictEqual(encodeSuspend("a")._tag, "Success")
-      strictEqual(declarationEvaluations, 1)
-      strictEqual(suspendEvaluations, 1)
-      strictEqual(encodeDeclaration("b")._tag, "Success")
-      strictEqual(encodeSuspend("b")._tag, "Success")
-      strictEqual(declarationEvaluations, 1)
-      strictEqual(suspendEvaluations, 1)
+      Assert.strictEquals(declarationEvaluations, 0)
+      Assert.strictEquals(suspendEvaluations, 0)
+      Assert.strictEquals(encodeDeclaration("a")._tag, "Success")
+      Assert.strictEquals(encodeSuspend("a")._tag, "Success")
+      Assert.strictEquals(declarationEvaluations, 1)
+      Assert.strictEquals(suspendEvaluations, 1)
+      Assert.strictEquals(encodeDeclaration("b")._tag, "Success")
+      Assert.strictEquals(encodeSuspend("b")._tag, "Success")
+      Assert.strictEquals(declarationEvaluations, 1)
+      Assert.strictEquals(suspendEvaluations, 1)
     })
 
     for (const operation of ["decode", "encode"] as const) {
@@ -1327,14 +1305,13 @@ describe("SchemaParser", () => {
           ? SchemaParser.decodeUnknownEffect(schema)
           : SchemaParser.encodeUnknownEffect(schema)
 
-        strictEqual(factories, 0)
-        throws(() => parse("value"), (error) => {
-          strictEqual(error, factoryDefect)
-        })
-        deepStrictEqual(parse("bad"), Exit.die(parserDefect))
-        deepStrictEqual(parse("good"), Exit.succeed("good"))
-        deepStrictEqual(calls, ["bad", "good"])
-        strictEqual(factories, 2)
+        Assert.strictEquals(factories, 0)
+        const error = Assert.throws(() => parse("value"))
+        Assert.strictEquals(error, factoryDefect)
+        Assert.equals(parse("bad"), Exit.die(parserDefect))
+        Assert.equals(parse("good"), Exit.succeed("good"))
+        Assert.equals(calls, ["bad", "good"])
+        Assert.strictEquals(factories, 2)
       })
 
       for (const kind of ["Declaration", "Suspend"] as const) {
@@ -1355,15 +1332,15 @@ describe("SchemaParser", () => {
             ? SchemaParser.decodeUnknownExit(schema)
             : SchemaParser.encodeUnknownExit(schema)
 
-          strictEqual(factories, 0)
+          Assert.strictEquals(factories, 0)
           const failure = parse(Option.some("value"))
-          assertTrue(Exit.isFailure(failure))
+          Assert.isExitFailure(failure)
           const defect = Cause.findDefect(failure.cause)
-          assertTrue(Result.isSuccess(defect))
-          strictEqual(defect.success, factoryDefect)
-          strictEqual(factories, 1)
-          deepStrictEqual(parse(Option.some("value")), Exit.succeed(Option.some("value")))
-          strictEqual(factories, 2)
+          Assert.isSuccess(defect)
+          Assert.strictEquals(defect.success, factoryDefect)
+          Assert.strictEquals(factories, 1)
+          Assert.exitSuccess(parse(Option.some("value")), Option.some("value"))
+          Assert.strictEquals(factories, 2)
         })
       }
     }
@@ -1378,13 +1355,11 @@ describe("SchemaParser", () => {
       })
       const decode = SchemaParser.decodeUnknownExit(schema)
 
-      throws(() => decode("a"), (error) => {
-        assertTrue(error instanceof Error)
-        strictEqual(error.message, "thunk failure")
-      })
-      strictEqual(decode("b")._tag, "Success")
-      strictEqual(decode("c")._tag, "Success")
-      strictEqual(evaluations, 2)
+      const error = Assert.throws(() => decode("a"), Error)
+      Assert.strictEquals(error.message, "thunk failure")
+      Assert.strictEquals(decode("b")._tag, "Success")
+      Assert.strictEquals(decode("c")._tag, "Success")
+      Assert.strictEquals(evaluations, 2)
     })
 
     it("should preserve mixed causes in union candidates instead of trying later candidates", () => {
@@ -1407,11 +1382,11 @@ describe("SchemaParser", () => {
           SchemaParser.decodeUnknownExit(taggedSchema)({ kind: "a", value: "a" })
         ] as ReadonlyArray<Exit.Exit<unknown, SchemaIssue.Issue>>
       ) {
-        assertTrue(Exit.isFailure(exit))
-        assertTrue(Exit.hasDies(exit))
+        Assert.isExitFailure(exit)
+        Assert.isTrue(Exit.hasDies(exit))
         const error = Cause.findError(exit.cause)
-        assertTrue(Result.isSuccess(error))
-        assertTrue(SchemaIssue.isIssue(error.success))
+        Assert.isSuccess(error)
+        Assert.isTrue(SchemaIssue.isIssue(error.success))
       }
     })
   })

@@ -1,7 +1,6 @@
-import { assert } from "@effect/vitest"
 import { Cause, Exit, Schema, SchemaGetter, SchemaTransformation } from "effect"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
-import { assertFalse, assertTrue, strictEqual } from "../utils/assert.ts"
 
 describe("SchemaTransformation", () => {
   it.each(["abc", "1.5", "1e3"])("bigintFromString rejects %j with a typed failure", (input) => {
@@ -11,23 +10,23 @@ describe("SchemaTransformation", () => {
 
     const exit = Schema.decodeUnknownExit(schema)({ value: input })
 
-    assert(Exit.isFailure(exit))
-    assert.isFalse(Cause.hasDies(exit.cause))
-    assert.isTrue(Cause.hasFails(exit.cause))
+    Assert.ok(Exit.isFailure(exit))
+    Assert.isFalse(Cause.hasDies(exit.cause))
+    Assert.isTrue(Cause.hasFails(exit.cause))
   })
 
   it("snakeToCamel round-trips unless a segment starts with a digit", () => {
     const schema = Schema.String.pipe(Schema.decodeTo(Schema.String, SchemaTransformation.snakeToCamel()))
     const roundTrip = (input: string) => Schema.encodeSync(schema)(Schema.decodeSync(schema)(input))
 
-    strictEqual(roundTrip("my_field_name"), "my_field_name")
-    strictEqual(Schema.decodeSync(schema)("foo_2_bar"), "foo2Bar")
-    strictEqual(roundTrip("foo_2_bar"), "foo2_bar")
+    Assert.strictEquals(roundTrip("my_field_name"), "my_field_name")
+    Assert.strictEquals(Schema.decodeSync(schema)("foo_2_bar"), "foo2Bar")
+    Assert.strictEquals(roundTrip("foo_2_bar"), "foo2_bar")
   })
 
   it("isTransformation", () => {
-    assertTrue(SchemaTransformation.isTransformation(SchemaTransformation.passthrough()))
-    assertFalse(SchemaTransformation.isTransformation({ "~effect/SchemaTransformation/Transformation": false }))
+    Assert.isTrue(SchemaTransformation.isTransformation(SchemaTransformation.passthrough()))
+    Assert.isFalse(SchemaTransformation.isTransformation({ "~effect/SchemaTransformation/Transformation": false }))
   })
 
   it("pipe", () => {
@@ -37,8 +36,8 @@ describe("SchemaTransformation", () => {
       (effect) => effect
     )
 
-    strictEqual(transformation.pipe((self) => self), transformation)
-    strictEqual(middleware.pipe((self) => self), middleware)
+    Assert.strictEquals(transformation.pipe((self) => self), transformation)
+    Assert.strictEquals(middleware.pipe((self) => self), middleware)
   })
 
   it("makeTransformation preserves an existing transformation", () => {
@@ -47,6 +46,6 @@ describe("SchemaTransformation", () => {
       encode: SchemaGetter.transform(String)
     })
 
-    strictEqual(SchemaTransformation.makeTransformation(transformation), transformation)
+    Assert.strictEquals(SchemaTransformation.makeTransformation(transformation), transformation)
   })
 })

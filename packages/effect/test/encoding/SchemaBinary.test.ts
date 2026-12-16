@@ -1,7 +1,7 @@
 /** @effect-diagnostics schemaStructWithTag:off */
 /** @effect-diagnostics schemaNumber:off */
 /** @effect-diagnostics preferTypedSchemaDecoder:off */
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Array as Arr,
   BigDecimal,
@@ -24,6 +24,7 @@ import {
   Stream
 } from "effect"
 import * as SchemaBinary from "effect/encoding/SchemaBinary"
+import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 
 const encode = <A, I>(schema: Schema.Codec<A, I>, value: A): Uint8Array<ArrayBuffer> =>
@@ -85,7 +86,7 @@ const int64Frame = (value: bigint): Uint8Array<ArrayBuffer> => {
 }
 
 const sameNumber = (actual: unknown, expected: number) => {
-  assert.isTrue(
+  Assert.isTrue(
     Object.is(actual, expected),
     `expected ${globalThis.String(actual)} to be exactly ${globalThis.String(expected)}`
   )
@@ -109,7 +110,7 @@ const fingerprintFrame = <A, I>(
   let offset = 0
   while ((bytes[offset] & 0x80) !== 0) offset++
   offset++
-  assert.strictEqual(bytes[offset], 0x21)
+  Assert.strictEquals(bytes[offset], 0x21)
   return {
     fingerprint: Array.from(bytes.subarray(offset + 1, offset + 9)).join(","),
     payload: Array.from(bytes.subarray(offset + 9)).join(",")
@@ -152,31 +153,31 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const numberBytes = encode(Schema.Array(Schema.Number), numbers)
       const decoded = roundtrip(Schema.Array(Schema.Number), numbers)
       // length, envelope, count, mode byte, four f64 elements
-      assert.strictEqual(numberBytes.length, 36)
-      assert.strictEqual(decoded[0], 1.5)
-      assert.isTrue(Number.isNaN(decoded[1]))
-      assert.isTrue(Object.is(decoded[2], -0))
-      assert.strictEqual(decoded[3], Number.POSITIVE_INFINITY)
+      Assert.strictEquals(numberBytes.length, 36)
+      Assert.strictEquals(decoded[0], 1.5)
+      Assert.isTrue(Number.isNaN(decoded[1]))
+      Assert.isTrue(Object.is(decoded[2], -0))
+      Assert.strictEquals(decoded[3], Number.POSITIVE_INFINITY)
 
       const boolBytes = encode(Schema.Array(Schema.Boolean), [true, false, true])
-      assert.strictEqual(boolBytes.length, 6)
-      assert.deepStrictEqual(roundtrip(Schema.Array(Schema.Boolean), [true, false, true]), [true, false, true])
+      Assert.strictEquals(boolBytes.length, 6)
+      Assert.equals(roundtrip(Schema.Array(Schema.Boolean), [true, false, true]), [true, false, true])
     })
 
     it("length-prefixes variable-size array elements and nested arrays", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         roundtrip(Schema.Array(Schema.String), ["ab", "", "cdé"]),
         ["ab", "", "cdé"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         roundtrip(Schema.Array(Schema.Array(Schema.Number)), [[1, 2], [], [3]]),
         [[1, 2], [], [3]]
       )
     })
 
     it("round-trips zero-width array elements", () => {
-      assert.deepStrictEqual(roundtrip(Schema.Array(Schema.Null), [null, null, null]), [null, null, null])
-      assert.deepStrictEqual(
+      Assert.equals(roundtrip(Schema.Array(Schema.Null), [null, null, null]), [null, null, null])
+      Assert.equals(
         roundtrip(Schema.Array(Schema.Undefined), [undefined, undefined]),
         [undefined, undefined]
       )
@@ -187,18 +188,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const absent = roundtrip(schema, {})
       const present = roundtrip(schema, { value: undefined })
 
-      assert.isFalse(Object.hasOwn(absent, "value"))
-      assert.isTrue(Object.hasOwn(present, "value"))
-      assert.strictEqual(present.value, undefined)
-      assert.strictEqual(roundtrip(Schema.Null, null), null)
-      assert.strictEqual(roundtrip(Schema.Void, undefined), undefined)
+      Assert.isFalse(Object.hasOwn(absent, "value"))
+      Assert.isTrue(Object.hasOwn(present, "value"))
+      Assert.strictEquals(present.value, undefined)
+      Assert.isNull(roundtrip(Schema.Null, null))
+      Assert.isUndefined(roundtrip(Schema.Void, undefined))
     })
 
     it("includes non-enumerable fields in row presence masks", () => {
       const Row = Schema.Struct({ id: Schema.String, value: Schema.optionalKey(Schema.Undefined) })
       const row = Object.defineProperty({ id: "1" }, "value", { value: undefined })
       for (const decoded of [roundtrip(Schema.Array(Row), [row]), roundtripFingerprint(Schema.Array(Row), [row])]) {
-        assert.isTrue(Object.hasOwn(decoded[0], "value"))
+        Assert.isTrue(Object.hasOwn(decoded[0], "value"))
       }
     })
 
@@ -210,47 +211,47 @@ describe("SchemaBinary", { concurrent: false }, () => {
         Schema.Literal(2n)
       ])
       for (const value of ["text", 1, true, 2n] as const) {
-        assert.strictEqual(roundtrip(literals, value), value)
+        Assert.strictEquals(roundtrip(literals, value), value)
       }
 
       const registered = Symbol.for("SchemaBinary/registered")
-      assert.strictEqual(roundtrip(Schema.Symbol, registered), registered)
-      assert.strictEqual(roundtrip(Schema.UniqueSymbol(registered), registered), registered)
+      Assert.strictEquals(roundtrip(Schema.Symbol, registered), registered)
+      Assert.strictEquals(roundtrip(Schema.UniqueSymbol(registered), registered), registered)
     })
 
     it("omits the count for fixed tuples and includes it for optional tuples", () => {
       const pair = Schema.Tuple([Schema.String, Schema.Number])
       // length, envelope, then a length-prefixed slot each: "key" and varint 42
-      assert.strictEqual(encode(pair, ["key", 42]).length, 8)
-      assert.deepStrictEqual(roundtrip(pair, ["key", 42]), ["key", 42])
+      Assert.strictEquals(encode(pair, ["key", 42]).length, 8)
+      Assert.equals(roundtrip(pair, ["key", 42]), ["key", 42])
 
       const optional = Schema.Tuple([Schema.Number, Schema.optionalKey(Schema.Number)])
-      assert.deepStrictEqual(roundtrip(optional, [1]), [1])
-      assert.deepStrictEqual(roundtrip(optional, [1, 2]), [1, 2])
+      Assert.equals(roundtrip(optional, [1]), [1])
+      Assert.equals(roundtrip(optional, [1, 2]), [1, 2])
     })
 
     it("supports tuple rest and trailing slots", () => {
       const schema = Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number, Schema.Boolean])
-      assert.deepStrictEqual(
+      Assert.equals(
         roundtrip(schema, ["head", 1.5, 2.5, 3.5, true]),
         ["head", 1.5, 2.5, 3.5, true]
       )
-      assert.deepStrictEqual(roundtrip(schema, ["head", false]), ["head", false])
+      Assert.equals(roundtrip(schema, ["head", false]), ["head", false])
     })
 
     it("writes a length-first frame and rejects envelope or leftovers", () => {
       const codec = SchemaBinary.toCodec(Schema.Number)
       const bytes = Schema.encodeUnknownSync(codec)(1)
-      assert.deepStrictEqual(Array.from(bytes), [2, 0x20, 0x02])
+      Assert.equals(Array.from(bytes), [2, 0x20, 0x02])
 
       const flags = bytes.slice()
       flags[1] = 0x21
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(flags)).message, /version 2 envelope, flags 0/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(flags)).message, /version 2 envelope, flags 0/)
 
       const version = bytes.slice()
       version[1] = 0x30
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(version)).message, /version 2 envelope, flags 0/)
-      assert.match(
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(version)).message, /version 2 envelope, flags 0/)
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(codec)(concat(bytes, bytes))).message,
         /no leftover bytes/
       )
@@ -259,7 +260,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
   describe("string content", () => {
     it("preserves a leading U+FEFF in strings", () => {
-      assert.strictEqual(roundtrip(Schema.String, "\uFEFFreport"), "\uFEFFreport")
+      Assert.strictEquals(roundtrip(Schema.String, "\uFEFFreport"), "\uFEFFreport")
     })
   })
 
@@ -274,11 +275,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       for (let i = 0; i < 500; i++) {
         const later = encode(`later-${i}-${"x".repeat(512)}`)
         if (later.buffer !== first.buffer) rolledOver = true
-        assert.deepStrictEqual(first, expected)
+        Assert.equals(first, expected)
       }
 
-      assert.isTrue(rolledOver)
-      assert.strictEqual(Schema.decodeUnknownSync(codec)(first), "first")
+      Assert.isTrue(rolledOver)
+      Assert.strictEquals(Schema.decodeUnknownSync(codec)(first), "first")
     })
 
     it("keeps different results independent inside a shared arena", () => {
@@ -287,11 +288,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const decode = Schema.decodeUnknownSync(codec)
       const results = [encode("alpha"), encode("bravo"), encode("charlie")]
 
-      assert.deepStrictEqual(results.map((bytes) => decode(bytes)), ["alpha", "bravo", "charlie"])
+      Assert.equals(results.map((bytes) => decode(bytes)), ["alpha", "bravo", "charlie"])
       const shared = results.flatMap((left, index) => results.slice(index + 1).map((right) => [left, right] as const))
         .find(([left, right]) => left.buffer === right.buffer)
-      assert.isDefined(shared)
-      assert.notStrictEqual(shared![0].byteOffset, shared![1].byteOffset)
+      Assert.defined(shared)
+      Assert.notStrictEquals(shared![0].byteOffset, shared![1].byteOffset)
     })
 
     it("preserves nested two-phase codec composition", () => {
@@ -300,7 +301,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const codec = SchemaBinary.toCodec(Outer)
       const value = { id: "outer", inner: { id: 1, label: "inner" } }
 
-      assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(value)), value)
+      Assert.equals(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(value)), value)
     })
 
     it.effect("keeps concurrent fiber results readable after their producing turn", () => {
@@ -317,7 +318,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           { concurrency: "unbounded" }
         )
         yield* Effect.yieldNow
-        assert.deepStrictEqual(encoded.map((bytes) => decode(bytes)), values)
+        Assert.equals(encoded.map((bytes) => decode(bytes)), values)
       })
     })
   })
@@ -344,7 +345,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
     })
 
     it("writes large nested payloads with minimal length prefixes", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         encode(Envelope, envelope),
         sized(
           Uint8Array.of(0x20),
@@ -361,7 +362,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         [{ id: 3, data: payload(40_000, 3) }, { id: 4, data: payload(10, 5) }]
       ]
       const parser = SchemaBinary.parser(Rows)
-      assert.deepStrictEqual(parser.feedSync(SchemaBinary.encodeManyUnknownSync(Rows)(values)), values)
+      Assert.equals(parser.feedSync(SchemaBinary.encodeManyUnknownSync(Rows)(values)), values)
       parser.endSync()
     })
 
@@ -370,9 +371,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const earlier = encode(Schema.String, "earlier")
       const earlierBytes = earlier.slice()
       const expected = encodeEnvelope(envelope).slice()
-      assert.throws(() => encodeEnvelope({ ...envelope, body: { ...envelope.body, name: 1 } }))
-      assert.deepStrictEqual(encodeEnvelope(envelope), expected)
-      assert.deepStrictEqual(earlier, earlierBytes)
+      Assert.throws(() => encodeEnvelope({ ...envelope, body: { ...envelope.body, name: 1 } }))
+      Assert.equals(encodeEnvelope(envelope), expected)
+      Assert.equals(earlier, earlierBytes)
     })
 
     it("reads large payloads when the encode call returns", () => {
@@ -387,11 +388,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const codec = SchemaBinary.toCodec(Message)
       const bytes = Schema.encodeUnknownSync(codec)(mutating(data, 9))
-      assert.strictEqual(Schema.decodeUnknownSync(codec)(bytes).data[0], 9)
+      Assert.strictEquals(Schema.decodeUnknownSync(codec)(bytes).data[0], 9)
 
       // A later frame of the same call still reaches an earlier frame's payload.
       const batch = SchemaBinary.encoder(Message).encodeMany([{ data, n: 1 }, mutating(new Uint8Array(4), 5)])
-      assert.strictEqual(SchemaBinary.parser(Message).feedSync(batch)[0].data[0], 5)
+      Assert.strictEquals(SchemaBinary.parser(Message).feedSync(batch)[0].data[0], 5)
     })
 
     it("fails with a schema error when a large payload's buffer shrinks or detaches during the encode", () => {
@@ -414,10 +415,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
   describe("numbers", () => {
     it("encodes integral values as sign-magnitude varints", () => {
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, 0)), [2, 0x20, 0])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, -0)), [2, 0x20, 1])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, 1)), [2, 0x20, 2])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, -1)), [2, 0x20, 3])
+      Assert.equals(Array.from(encode(Schema.Number, 0)), [2, 0x20, 0])
+      Assert.equals(Array.from(encode(Schema.Number, -0)), [2, 0x20, 1])
+      Assert.equals(Array.from(encode(Schema.Number, 1)), [2, 0x20, 2])
+      Assert.equals(Array.from(encode(Schema.Number, -1)), [2, 0x20, 3])
       for (const value of [0, -0, 1, -1, 42, -42, 127, -128]) {
         sameNumber(roundtrip(Schema.Number, value), value)
       }
@@ -432,29 +433,29 @@ describe("SchemaBinary", { concurrent: false }, () => {
         for (const sign of [1, -1]) {
           const inside = sign * last
           const outside = sign * next
-          assert.strictEqual(encode(Schema.Number, inside).length, 2 + width, `${inside}`)
+          Assert.strictEquals(encode(Schema.Number, inside).length, 2 + width, `${inside}`)
           sameNumber(roundtrip(Schema.Number, inside), inside)
           // past the cap the value takes the f64 form instead of an eighth byte
-          assert.strictEqual(encode(Schema.Number, outside).length, width === 7 ? 10 : 3 + width, `${outside}`)
+          Assert.strictEquals(encode(Schema.Number, outside).length, width === 7 ? 10 : 3 + width, `${outside}`)
           sameNumber(roundtrip(Schema.Number, outside), outside)
         }
       }
     })
 
     it("encodes short decimals as a mantissa varint plus one scale byte", () => {
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, 1.5)), [3, 0x20, 30, 1])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, -0.5)), [3, 0x20, 11, 1])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, 0.001)), [3, 0x20, 2, 3])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number, 12.5)), [4, 0x20, 0xFA, 0x01, 1])
+      Assert.equals(Array.from(encode(Schema.Number, 1.5)), [3, 0x20, 30, 1])
+      Assert.equals(Array.from(encode(Schema.Number, -0.5)), [3, 0x20, 11, 1])
+      Assert.equals(Array.from(encode(Schema.Number, 0.001)), [3, 0x20, 2, 3])
+      Assert.equals(Array.from(encode(Schema.Number, 12.5)), [4, 0x20, 0xFA, 0x01, 1])
       for (const value of [0.1, 1.3, 4.7, 98.5, -123.456, 12345678.5, 0.00000001]) {
         sameNumber(roundtrip(Schema.Number, value), value)
       }
       // the widest mantissa a decimal may carry, and the first one past it
       const inside = 219902325555.1 // (2 ** 41 - 1) / 10
-      assert.strictEqual(encode(Schema.Number, inside).length, 9)
+      Assert.strictEquals(encode(Schema.Number, inside).length, 9)
       sameNumber(roundtrip(Schema.Number, inside), inside)
       const outside = 219902325555.3
-      assert.strictEqual(encode(Schema.Number, outside).length, 10)
+      Assert.strictEquals(encode(Schema.Number, outside).length, 10)
       sameNumber(roundtrip(Schema.Number, outside), outside)
     })
 
@@ -473,7 +474,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         -(2 ** 48)
       ]
       for (const value of values) {
-        assert.strictEqual(encode(Schema.Number, value).length, 10, `${value}`)
+        Assert.strictEquals(encode(Schema.Number, value).length, 10, `${value}`)
         sameNumber(roundtrip(Schema.Number, value), value)
       }
     })
@@ -481,46 +482,46 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("discriminates struct number forms with the field wire kind", () => {
       const schema = Schema.Struct({ n: Schema.Number })
       // length, envelope, five-byte field tag, payload
-      assert.strictEqual(encode(schema, { n: 7 }).length, 8)
-      assert.strictEqual(encode(schema, { n: 7.5 }).length, 10)
-      assert.strictEqual(encode(schema, { n: Math.PI }).length, 15)
-      assert.deepStrictEqual(roundtrip(schema, { n: 7 }), { n: 7 })
-      assert.deepStrictEqual(roundtrip(schema, { n: 7.5 }), { n: 7.5 })
-      assert.deepStrictEqual(roundtrip(schema, { n: Math.PI }), { n: Math.PI })
+      Assert.strictEquals(encode(schema, { n: 7 }).length, 8)
+      Assert.strictEquals(encode(schema, { n: 7.5 }).length, 10)
+      Assert.strictEquals(encode(schema, { n: Math.PI }).length, 15)
+      Assert.equals(roundtrip(schema, { n: 7 }), { n: 7 })
+      Assert.equals(roundtrip(schema, { n: 7.5 }), { n: 7.5 })
+      Assert.equals(roundtrip(schema, { n: Math.PI }), { n: Math.PI })
       sameNumber(roundtrip(schema, { n: -0 }).n, -0)
     })
 
     it("uses the decimal wire kind in struct fields and record pairs", () => {
       const Field = Schema.Struct({ n: Schema.Number.pipe(SchemaBinary.fieldId(1)) })
-      assert.deepStrictEqual([...encode(Field, { n: 7.5 })], [5, 0x20, 13, 0x96, 1, 1])
+      Assert.equals([...encode(Field, { n: 7.5 })], [5, 0x20, 13, 0x96, 1, 1])
 
       const Record = Schema.Record(Schema.String, Schema.Number)
-      assert.deepStrictEqual([...encode(Record, { x: 7.5 })], [8, 0x20, 0, 5, 13, 120, 0x96, 1, 1])
-      assert.deepStrictEqual(roundtrip(Record, { x: 7.5 }), { x: 7.5 })
+      Assert.equals([...encode(Record, { x: 7.5 })], [8, 0x20, 0, 5, 13, 120, 0x96, 1, 1])
+      Assert.equals(roundtrip(Record, { x: 7.5 }), { x: 7.5 })
     })
 
     it("packs a uniform number array behind one mode byte", () => {
       const integers = [0, -0, 1, -1, 1000, -1000]
       // length, envelope, count, mode, four one-byte and two two-byte varints
-      assert.strictEqual(encode(Schema.Array(Schema.Number), integers).length, 12)
+      Assert.strictEquals(encode(Schema.Array(Schema.Number), integers).length, 12)
       const decoded = roundtrip(Schema.Array(Schema.Number), integers)
       integers.forEach((value, index) => sameNumber(decoded[index], value))
 
       // one short decimal moves the run to the packed decimal mode
       const mixed = [1, 2.5]
       // length, envelope, count, mode, a one-byte and a two-byte code
-      assert.strictEqual(encode(Schema.Array(Schema.Number), mixed).length, 7)
-      assert.deepStrictEqual(roundtrip(Schema.Array(Schema.Number), mixed), mixed)
+      Assert.strictEquals(encode(Schema.Array(Schema.Number), mixed).length, 7)
+      Assert.equals(roundtrip(Schema.Array(Schema.Number), mixed), mixed)
       const decimals = [-0, 0.25, 1e6, -12.75]
       const decoded2 = roundtrip(Schema.Array(Schema.Number), decimals)
       decimals.forEach((value, index) => sameNumber(decoded2[index], value))
 
       // one value outside both varint and decimal moves the whole run to f64
       const wide = [1, Math.PI]
-      assert.strictEqual(encode(Schema.Array(Schema.Number), wide).length, 20)
-      assert.deepStrictEqual(roundtrip(Schema.Array(Schema.Number), wide), wide)
-      assert.deepStrictEqual(roundtrip(Schema.Array(Schema.Number), []), [])
-      assert.deepStrictEqual(
+      Assert.strictEquals(encode(Schema.Array(Schema.Number), wide).length, 20)
+      Assert.equals(roundtrip(Schema.Array(Schema.Number), wide), wide)
+      Assert.equals(roundtrip(Schema.Array(Schema.Number), []), [])
+      Assert.equals(
         roundtrip(Schema.Array(Schema.Array(Schema.Number)), [[1, 2], [], [3.5]]),
         [[1, 2], [], [3.5]]
       )
@@ -532,40 +533,40 @@ describe("SchemaBinary", { concurrent: false }, () => {
         // a leading Math.PI settles the run on f64 before value is reached
         for (const first of [1, Math.PI]) {
           const error = schemaError(() => Schema.encodeUnknownSync(codec)([first, value, 3] as any))
-          assert.include(error.message, "Expected a number")
-          assert.include(error.message, "at [1]")
+          Assert.includes(error.message, "Expected a number")
+          Assert.includes(error.message, "at [1]")
         }
       }
     })
 
     it("length-prefixes each number slot of a tuple", () => {
       const pair = Schema.Tuple([Schema.Number, Schema.Number])
-      assert.strictEqual(encode(pair, [1, 2]).length, 6)
-      assert.strictEqual(encode(pair, [1, 2.5]).length, 7)
-      assert.strictEqual(encode(pair, [1, Math.PI]).length, 13)
-      assert.deepStrictEqual(roundtrip(pair, [1, 2.5]), [1, 2.5])
-      assert.deepStrictEqual(roundtrip(pair, [1, Math.PI]), [1, Math.PI])
+      Assert.strictEquals(encode(pair, [1, 2]).length, 6)
+      Assert.strictEquals(encode(pair, [1, 2.5]).length, 7)
+      Assert.strictEquals(encode(pair, [1, Math.PI]).length, 13)
+      Assert.equals(roundtrip(pair, [1, 2.5]), [1, 2.5])
+      Assert.equals(roundtrip(pair, [1, Math.PI]), [1, Math.PI])
       const rest = Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number])
-      assert.deepStrictEqual(roundtrip(rest, ["head", 1, 2.5, 3]), ["head", 1, 2.5, 3])
+      Assert.equals(roundtrip(rest, ["head", 1, 2.5, 3]), ["head", 1, 2.5, 3])
     })
 
     it("carries every form behind the union kind byte", () => {
       const schema = Schema.Union([Schema.Number, Schema.String])
-      assert.strictEqual(encode(schema, 5).length, 4)
-      assert.strictEqual(encode(schema, 5.5).length, 5)
-      assert.strictEqual(encode(schema, Math.PI).length, 11)
-      assert.strictEqual(roundtrip(schema, 5), 5)
-      assert.strictEqual(roundtrip(schema, 5.5), 5.5)
-      assert.strictEqual(roundtrip(schema, Math.PI), Math.PI)
-      assert.strictEqual(roundtrip(schema, "x"), "x")
+      Assert.strictEquals(encode(schema, 5).length, 4)
+      Assert.strictEquals(encode(schema, 5.5).length, 5)
+      Assert.strictEquals(encode(schema, Math.PI).length, 11)
+      Assert.strictEquals(roundtrip(schema, 5), 5)
+      Assert.strictEquals(roundtrip(schema, 5.5), 5.5)
+      Assert.strictEquals(roundtrip(schema, Math.PI), Math.PI)
+      Assert.strictEquals(roundtrip(schema, "x"), "x")
       sameNumber(roundtrip(schema, -0), -0)
 
       const tagged = Schema.Union([
         Schema.Struct({ _tag: Schema.Literal("A"), n: Schema.Number }),
         Schema.Struct({ _tag: Schema.Literal("B"), n: Schema.Int })
       ])
-      assert.deepStrictEqual(roundtrip(tagged, { _tag: "A", n: 1.5 }), { _tag: "A", n: 1.5 })
-      assert.deepStrictEqual(roundtrip(tagged, { _tag: "B", n: -7 }), { _tag: "B", n: -7 })
+      Assert.equals(roundtrip(tagged, { _tag: "A", n: 1.5 }), { _tag: "A", n: 1.5 })
+      Assert.equals(roundtrip(tagged, { _tag: "B", n: -7 }), { _tag: "B", n: -7 })
     })
 
     it("parses a stream whose numbers change width", () => {
@@ -575,27 +576,27 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const out: Array<number> = []
       for (const byte of bytes) out.push(...parser.feedSync(Uint8Array.of(byte)))
       parser.endSync()
-      assert.strictEqual(out.length, values.length)
+      Assert.strictEquals(out.length, values.length)
       values.forEach((value, index) => sameNumber(out[index], value))
     })
 
     it("emits a bare varint when the schema proves the value is an integer", () => {
-      assert.deepStrictEqual(Array.from(encode(Schema.Int, 1)), [2, 0x20, 2])
-      assert.deepStrictEqual(Array.from(encode(Schema.Natural, 1)), [2, 0x20, 2])
-      assert.deepStrictEqual(Array.from(encode(Schema.Number.check(Schema.isInt32()), 1)), [2, 0x20, 2])
+      Assert.equals(Array.from(encode(Schema.Int, 1)), [2, 0x20, 2])
+      Assert.equals(Array.from(encode(Schema.Natural, 1)), [2, 0x20, 2])
+      Assert.equals(Array.from(encode(Schema.Number.check(Schema.isInt32()), 1)), [2, 0x20, 2])
 
       // no mode byte for an array, no length prefix for a tuple slot
-      assert.strictEqual(encode(Schema.Array(Schema.Int), [1, 2, 3]).length, 6)
-      assert.strictEqual(encode(Schema.Array(Schema.Number), [1, 2, 3]).length, 7)
-      assert.strictEqual(encode(Schema.Tuple([Schema.Int, Schema.Int]), [1, 2]).length, 4)
-      assert.strictEqual(encode(Schema.Tuple([Schema.Number, Schema.Number]), [1, 2]).length, 6)
+      Assert.strictEquals(encode(Schema.Array(Schema.Int), [1, 2, 3]).length, 6)
+      Assert.strictEquals(encode(Schema.Array(Schema.Number), [1, 2, 3]).length, 7)
+      Assert.strictEquals(encode(Schema.Tuple([Schema.Int, Schema.Int]), [1, 2]).length, 4)
+      Assert.strictEquals(encode(Schema.Tuple([Schema.Number, Schema.Number]), [1, 2]).length, 6)
 
       for (const value of [0, -0, 1, -1, 2 ** 48, -(2 ** 48), Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER]) {
         sameNumber(roundtrip(Schema.Int, value), value)
         sameNumber(roundtrip(Schema.Array(Schema.Int), [value])[0], value)
         sameNumber(roundtrip(Schema.Struct({ n: Schema.Int }), { n: value }).n, value)
       }
-      assert.deepStrictEqual(
+      Assert.equals(
         roundtrip(Schema.Array(Schema.Int), [1, -2, 3]),
         [1, -2, 3]
       )
@@ -603,7 +604,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("rejects a non-integer that reaches the integer layout", () => {
       const codec = SchemaBinary.toCodec(Schema.Int)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.encodeUnknownSync(codec, { disableChecks: true })(1.5)).message,
         /an integer/
       )
@@ -615,33 +616,33 @@ describe("SchemaBinary", { concurrent: false }, () => {
       // to number would silently round it down to MAX_SAFE_INTEGER + 1.
       const unsafe = Uint8Array.of(9, 0x20, 0x82, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x20)
 
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unsafe)).message, /integer/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unsafe)).message, /integer/)
     })
 
     it("rejects malformed number payloads", () => {
       const codec = SchemaBinary.toCodec(Schema.Number)
       // nine payload bytes are neither the varint nor the f64 form
       const wide = new Uint8Array([10, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(wide)).message, /Expected f64/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(wide)).message, /Expected f64/)
       // a varint that never terminates inside its extent
       const truncated = new Uint8Array([3, 0x20, 0x80, 0x80])
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(truncated)).message, /complete value/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(truncated)).message, /complete value/)
       // a decimal tail whose scale byte is zero or out of range
       const zeroScale = new Uint8Array([3, 0x20, 30, 0])
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(zeroScale)).message, /Expected decimal/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(zeroScale)).message, /Expected decimal/)
       const wideScale = new Uint8Array([3, 0x20, 30, 9])
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(wideScale)).message, /Expected decimal/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(wideScale)).message, /Expected decimal/)
       const longTail = new Uint8Array([4, 0x20, 30, 1, 1])
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(longTail)).message, /Expected decimal/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(longTail)).message, /Expected decimal/)
 
       const arrayCodec = SchemaBinary.toCodec(Schema.Array(Schema.Number))
       const run = Schema.encodeUnknownSync(arrayCodec)([1, 2, 3])
       const unknownMode = run.slice()
       unknownMode[3] = 3
-      assert.match(schemaError(() => Schema.decodeUnknownSync(arrayCodec)(unknownMode)).message, /Expected f64/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(arrayCodec)(unknownMode)).message, /Expected f64/)
       const shortRun = run.slice(0, run.length - 1)
       shortRun[0] -= 1
-      assert.match(schemaError(() => Schema.decodeUnknownSync(arrayCodec)(shortRun)).message, /complete value/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(arrayCodec)(shortRun)).message, /complete value/)
     })
   })
 
@@ -662,22 +663,22 @@ describe("SchemaBinary", { concurrent: false }, () => {
     const allSet = [255, 255, 255, 255, 255, 255, 255, 255]
 
     it("writes little-endian four and eight byte payloads", () => {
-      assert.deepStrictEqual([...encode(SchemaBinary.uint32, 1)], [5, 0x20, 1, 0, 0, 0])
-      assert.deepStrictEqual([...encode(SchemaBinary.int32, -1)], [5, 0x20, 255, 255, 255, 255])
-      assert.deepStrictEqual([...encode(SchemaBinary.uint64, 1n)], [9, 0x20, ...ones])
-      assert.deepStrictEqual([...encode(SchemaBinary.int64, -1n)], [9, 0x20, ...allSet])
+      Assert.equals([...encode(SchemaBinary.uint32, 1)], [5, 0x20, 1, 0, 0, 0])
+      Assert.equals([...encode(SchemaBinary.int32, -1)], [5, 0x20, 255, 255, 255, 255])
+      Assert.equals([...encode(SchemaBinary.uint64, 1n)], [9, 0x20, ...ones])
+      Assert.equals([...encode(SchemaBinary.int64, -1n)], [9, 0x20, ...allSet])
       // signedness is the schema's reading of the same bits
-      assert.deepStrictEqual([...encode(SchemaBinary.uint64, 2n ** 64n - 1n)], [9, 0x20, ...allSet])
+      Assert.equals([...encode(SchemaBinary.uint64, 2n ** 64n - 1n)], [9, 0x20, ...allSet])
       for (const value of [0, 1, 2 ** 32 - 1]) sameNumber(roundtrip(SchemaBinary.uint32, value), value)
       for (const value of [-(2 ** 31), -1, 0, 2 ** 31 - 1]) sameNumber(roundtrip(SchemaBinary.int32, value), value)
-      for (const value of [0n, 1n, 2n ** 64n - 1n]) assert.strictEqual(roundtrip(SchemaBinary.uint64, value), value)
+      for (const value of [0n, 1n, 2n ** 64n - 1n]) Assert.strictEquals(roundtrip(SchemaBinary.uint64, value), value)
       for (const value of [-(2n ** 63n), -1n, 0n, 2n ** 63n - 1n]) {
-        assert.strictEqual(roundtrip(SchemaBinary.int64, value), value)
+        Assert.strictEquals(roundtrip(SchemaBinary.int64, value), value)
       }
       const short32 = SchemaBinary.toCodec(SchemaBinary.uint32)
-      assert.match(schemaError(() => Schema.decodeUnknownSync(short32)(Uint8Array.of(3, 0x20, 1, 0))).message, /32/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(short32)(Uint8Array.of(3, 0x20, 1, 0))).message, /32/)
       const short64 = SchemaBinary.toCodec(SchemaBinary.int64)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(short64)(Uint8Array.of(5, 0x20, 1, 0, 0, 0))).message,
         /64/
       )
@@ -687,14 +688,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Packet = packet()
       // length, envelope, tag 1 * 8 + fixed32, payload
       const Fixed32 = Schema.Struct({ n: SchemaBinary.uint32.pipe(SchemaBinary.fieldId(1)) })
-      assert.deepStrictEqual([...encode(Fixed32, { n: 1 })], [6, 0x20, 14, 1, 0, 0, 0])
+      Assert.equals([...encode(Fixed32, { n: 1 })], [6, 0x20, 14, 1, 0, 0, 0])
       // fixed64 belongs to f64, so eight byte integers ride the sized kind
       const Sized64 = Schema.Struct({ n: SchemaBinary.int64.pipe(SchemaBinary.fieldId(1)) })
-      assert.deepStrictEqual([...encode(Sized64, { n: 1n })], [11, 0x20, 8, 8, ...ones])
-      for (const value of packets) assert.deepStrictEqual(roundtrip(Packet, value), value)
+      Assert.equals([...encode(Sized64, { n: 1n })], [11, 0x20, 8, 8, ...ones])
+      for (const value of packets) Assert.equals(roundtrip(Packet, value), value)
       // extra checks and annotations keep the opt-in
       const Narrowed = SchemaBinary.uint32.annotate({ description: "small" }).check(Schema.isLessThan(10))
-      assert.deepStrictEqual([...encode(Narrowed, 1)], [5, 0x20, 1, 0, 0, 0])
+      Assert.equals([...encode(Narrowed, 1)], [5, 0x20, 1, 0, 0, 0])
     })
 
     it("rejects out-of-range and non-integer values instead of wrapping, with or without the schema pass", () => {
@@ -713,12 +714,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
         }
       }
       const codec = SchemaBinary.toCodec(SchemaBinary.uint32)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.encodeUnknownSync(codec, { disableChecks: true })(2 ** 32)).message,
         /32-bit|integer/
       )
       // the binary layer validates these on its own, so the schema pass is redundant
-      assert.doesNotThrow(() => SchemaBinary.encoder(Packet, { dictionary: true }))
+      Assert.doesNotThrow(() => SchemaBinary.encoder(Packet, { dictionary: true }))
     })
 
     it("never reads another number form as a fixed-width integer, or the reverse", () => {
@@ -728,8 +729,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
         const bytes = encode(Number_, { n })
         for (const Reader of [Schema.Struct({ n: SchemaBinary.int32 }), Schema.Struct({ n: SchemaBinary.int64 })]) {
           const error = schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes))
-          assert.match(error.message, /Missing key/)
-          assert.include(error.message, "n")
+          Assert.match(error.message, /Missing key/)
+          Assert.includes(error.message, "n")
         }
       }
       const fixed32 = encode(Schema.Struct({ n: SchemaBinary.uint32 }), { n: 1 })
@@ -741,29 +742,29 @@ describe("SchemaBinary", { concurrent: false }, () => {
       }
       // an optional reader skips the unknown shape like any other evolution
       const Optional = Schema.Struct({ n: Schema.optionalKey(Schema.Number) })
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(Optional))(fixed32), {})
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(Optional))(fixed64), {})
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(Optional))(fixed32), {})
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(Optional))(fixed64), {})
     })
 
     it("packs uniform arrays and row runs without per-element framing", () => {
       const Packet = packet()
       // length, envelope, count, packed payloads
       const uint32s = [10, 0x20, 2, 1, 0, 0, 0, 2, 0, 0, 0]
-      assert.deepStrictEqual([...encode(Schema.Array(SchemaBinary.uint32), [1, 2])], uint32s)
-      assert.deepStrictEqual([...encode(Schema.Array(SchemaBinary.uint64), [1n])], [10, 0x20, 1, ...ones])
+      Assert.equals([...encode(Schema.Array(SchemaBinary.uint32), [1, 2])], uint32s)
+      Assert.equals([...encode(Schema.Array(SchemaBinary.uint64), [1n])], [10, 0x20, 1, ...ones])
       const int32s = [-(2 ** 31), -1, 0, 2 ** 31 - 1]
-      assert.deepStrictEqual(roundtrip(Schema.Array(SchemaBinary.int32), int32s), int32s)
+      Assert.equals(roundtrip(Schema.Array(SchemaBinary.int32), int32s), int32s)
       const int64s = [-(2n ** 63n), -1n, 0n, 2n ** 63n - 1n]
-      assert.deepStrictEqual(roundtrip(Schema.Array(SchemaBinary.int64), int64s), int64s)
-      assert.deepStrictEqual(roundtrip(Schema.Array(SchemaBinary.uint32), []), [])
+      Assert.equals(roundtrip(Schema.Array(SchemaBinary.int64), int64s), int64s)
+      Assert.equals(roundtrip(Schema.Array(SchemaBinary.uint32), []), [])
 
-      assert.deepStrictEqual(roundtrip(Schema.Array(Packet), packets), packets)
-      assert.deepStrictEqual(roundtripFingerprint(Schema.Array(Packet), packets), packets)
+      Assert.equals(roundtrip(Schema.Array(Packet), packets), packets)
+      Assert.equals(roundtripFingerprint(Schema.Array(Packet), packets), packets)
       // the row shape is declared once, so later rows all cost the same
       const one = encode(Schema.Array(Packet), packets.slice(0, 1)).length
       const two = encode(Schema.Array(Packet), packets.slice(0, 2)).length
       const three = encode(Schema.Array(Packet), packets).length
-      assert.strictEqual(three - two, two - one)
+      Assert.strictEquals(three - two, two - one)
     })
 
     it("fills positional fingerprint slots and tells the four widths apart", () => {
@@ -772,8 +773,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
         a: SchemaBinary.uint32.pipe(SchemaBinary.fieldId(1)),
         b: SchemaBinary.int64.pipe(SchemaBinary.fieldId(2))
       })
-      assert.strictEqual(fingerprintFrame(Pair, { a: 1, b: 1n }).payload, [1, 0, 0, 0, ...ones].join(","))
-      for (const value of packets) assert.deepStrictEqual(roundtripFingerprint(Packet, value), value)
+      Assert.strictEquals(fingerprintFrame(Pair, { a: 1, b: 1n }).payload, [1, 0, 0, 0, ...ones].join(","))
+      for (const value of packets) Assert.equals(roundtripFingerprint(Packet, value), value)
       const fingerprints = new Set([
         fingerprintOf(SchemaBinary.uint32, 1),
         fingerprintOf(SchemaBinary.int32, 1),
@@ -784,7 +785,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         fingerprintOf(Schema.BigInt, 1n),
         fingerprintOf(Schema.Date, new Date(1))
       ])
-      assert.strictEqual(fingerprints.size, 8)
+      Assert.strictEquals(fingerprints.size, 8)
     })
   })
 
@@ -793,11 +794,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Writer = Schema.Struct({ a: Schema.Number, extra: Schema.String, b: Schema.String })
       const Reader = Schema.Struct({ b: Schema.String, a: Schema.Number, optional: Schema.optionalKey(Schema.Boolean) })
       const bytes = encode(Writer, { a: 1, extra: "drop", b: "keep" })
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), { a: 1, b: "keep" })
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), { a: 1, b: "keep" })
 
       const OrderedA = Schema.Struct({ a: Schema.Number, b: Schema.String })
       const OrderedB = Schema.Struct({ b: Schema.String, a: Schema.Number })
-      assert.deepStrictEqual([...encode(OrderedA, { a: 1, b: "x" })], [...encode(OrderedB, { a: 1, b: "x" })])
+      Assert.equals([...encode(OrderedA, { a: 1, b: "x" })], [...encode(OrderedB, { a: 1, b: "x" })])
     })
 
     it("orders extra keys by raw UTF-8 whatever the insertion order", () => {
@@ -805,12 +806,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
       // Code unit order puts the surrogate pair first, raw UTF-8 does not.
       const wide = "\u{10000}"
       const replacement = "\uFFFD"
-      assert.deepStrictEqual(
+      Assert.equals(
         [...encode(record, { [wide]: 1, [replacement]: 2 })],
         [...encode(record, { [replacement]: 2, [wide]: 1 })]
       )
-      assert.deepStrictEqual(roundtrip(record, { [wide]: 1, [replacement]: 2 }), { [wide]: 1, [replacement]: 2 })
-      assert.deepStrictEqual(
+      Assert.equals(roundtrip(record, { [wide]: 1, [replacement]: 2 }), { [wide]: 1, [replacement]: 2 })
+      Assert.equals(
         [...encode(record, { b: 1, a: 2 })],
         [...encode(record, { a: 2, b: 1 })]
       )
@@ -819,8 +820,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("keeps canonical key order when record shapes change within a frame", () => {
       const rows = Schema.Array(Schema.Record(Schema.String, Schema.Number))
       const mixed = [{ b: 2, a: 1 }, { a: 1, b: 2 }, { a: 1 }, { c: 3, a: 1 }, { a: 1, b: 2 }]
-      assert.deepStrictEqual(roundtrip(rows, mixed), mixed)
-      assert.deepStrictEqual(
+      Assert.equals(roundtrip(rows, mixed), mixed)
+      Assert.equals(
         [...encode(rows, mixed)],
         [...encode(rows, [{ a: 1, b: 2 }, { b: 2, a: 1 }, { a: 1 }, { a: 1, c: 3 }, { b: 2, a: 1 }])]
       )
@@ -830,9 +831,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Before = Schema.Struct({ oldName: Schema.String.pipe(SchemaBinary.fieldId(1)) })
       const After = Schema.Struct({ newName: Schema.String.pipe(SchemaBinary.fieldId(1)) })
       const bytes = encode(Before, { oldName: "value" })
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(After))(bytes), { newName: "value" })
-      assert.throws(() => SchemaBinary.fieldId(0))
-      assert.throws(() => SchemaBinary.fieldId(1.5))
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(After))(bytes), { newName: "value" })
+      Assert.throws(() => SchemaBinary.fieldId(0))
+      Assert.throws(() => SchemaBinary.fieldId(1.5))
     })
 
     it("packs explicit field ids with scalar wire kinds", () => {
@@ -843,25 +844,25 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const value = { n: 7, flag: true, text: "x" }
 
-      assert.deepStrictEqual([...encode(schema, value)], [7, 0x20, 9, 14, 20, 24, 1, 120])
-      assert.deepStrictEqual(roundtrip(schema, value), value)
+      Assert.equals([...encode(schema, value)], [7, 0x20, 9, 14, 20, 24, 1, 120])
+      Assert.equals(roundtrip(schema, value), value)
     })
 
     it("validates the full fieldId range and ignores tuple annotations", () => {
       for (const id of [-1, Number.NaN, Number.POSITIVE_INFINITY, 0x1_0000_0000]) {
-        assert.throws(() => SchemaBinary.fieldId(id), /integer in \[1, 4294967295\]/)
+        Assert.match(Assert.throws(() => SchemaBinary.fieldId(id), Error).message, /integer in \[1, 4294967295\]/)
       }
-      assert.doesNotThrow(() => SchemaBinary.fieldId(0xFFFFFFFF))
+      Assert.doesNotThrow(() => SchemaBinary.fieldId(0xFFFFFFFF))
 
       const Max = Schema.Struct({ flag: Schema.Boolean.pipe(SchemaBinary.fieldId(0xFFFFFFFF)) })
       const maxBytes = encode(Max, { flag: true })
-      assert.strictEqual(maxBytes.length, 7)
-      assert.deepStrictEqual([...maxBytes.subarray(2)], [0xFC, 0xFF, 0xFF, 0xFF, 0x7F])
-      assert.deepStrictEqual(roundtrip(Max, { flag: true }), { flag: true })
+      Assert.strictEquals(maxBytes.length, 7)
+      Assert.equals([...maxBytes.subarray(2)], [0xFC, 0xFF, 0xFF, 0xFF, 0x7F])
+      Assert.equals(roundtrip(Max, { flag: true }), { flag: true })
 
       const plain = Schema.Tuple([Schema.String])
       const annotated = Schema.Tuple([Schema.String.pipe(SchemaBinary.fieldId(123))])
-      assert.deepStrictEqual([...encode(annotated, ["value"])], [...encode(plain, ["value"])])
+      Assert.equals([...encode(annotated, ["value"])], [...encode(plain, ["value"])])
     })
 
     it("keeps canonically distinct Unicode field names distinct", () => {
@@ -870,18 +871,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const schema = Schema.Struct({ [composed]: Schema.String, [decomposed]: Schema.String })
       const value = { [composed]: "composed", [decomposed]: "decomposed" }
 
-      assert.deepStrictEqual(roundtrip(schema, value), value)
+      Assert.equals(roundtrip(schema, value), value)
     })
 
     it("skips unknown fields as opaque bytes and still rejects repeated unknown ids", () => {
       const Writer = Schema.Struct({ future: Schema.Uint8Array.pipe(SchemaBinary.fieldId(7)) })
       const Reader = Schema.Struct({})
       const bytes = encode(Writer, { future: Uint8Array.of(0x80, 0xFF, 0x10) })
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), {})
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), {})
 
       const field = bytes.slice(2)
       const duplicate = concat(Uint8Array.of(1 + field.length * 2, 0x20), field, field)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(duplicate)).message,
         /unique field ids/
       )
@@ -903,7 +904,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         9 * 8 + 7
       )
 
-      assert.deepStrictEqual(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), {})
+      Assert.equals(Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(bytes), {})
     })
 
     it("skips an unknown union member on an optional struct field", () => {
@@ -911,11 +912,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const B = Schema.Struct({ _tag: Schema.Literal("B"), text: Schema.String })
       const Writer = Schema.Struct({ event: Schema.optionalKey(Schema.Union([A, B])) })
       const Reader = Schema.Struct({ event: Schema.optionalKey(Schema.Union([A])) })
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(encode(Writer, { event: { _tag: "B", text: "new" } })),
         {}
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(encode(Writer, { event: { _tag: "A", n: 1 } })),
         { event: { _tag: "A", n: 1 } }
       )
@@ -925,8 +926,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const A = Schema.Tuple([Schema.Literal("A"), Schema.Number])
       const B = Schema.Tuple([Schema.Literal("B"), Schema.String])
       const schema = Schema.Union([A, B])
-      assert.deepStrictEqual(roundtrip(schema, ["A", 1]), ["A", 1])
-      assert.deepStrictEqual(roundtrip(schema, ["B", "value"]), ["B", "value"])
+      Assert.equals(roundtrip(schema, ["A", 1]), ["A", 1])
+      Assert.equals(roundtrip(schema, ["B", "value"]), ["B", "value"])
     })
 
     it("rejects unknown union members in positional slots", () => {
@@ -934,7 +935,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const B = Schema.Struct({ _tag: Schema.Literal("B") })
       const WriterArray = Schema.Array(Schema.Union([A, B]))
       const ReaderArray = Schema.Array(Schema.Union([A]))
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(ReaderArray))(encode(WriterArray, [{ _tag: "B" }]))
         ).message,
@@ -943,7 +944,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
       const WriterTuple = Schema.Tuple([Schema.optionalKey(Schema.Union([A, B]))])
       const ReaderTuple = Schema.Tuple([Schema.optionalKey(Schema.Union([A]))])
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(ReaderTuple))(encode(WriterTuple, [{ _tag: "B" }]))
         ).message,
@@ -956,7 +957,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const B = Schema.Struct({ _tag: Schema.Literal("B") })
       const WriterArray = Schema.Struct({ xs: Schema.Array(Schema.Union([A, B])) })
       const ReaderArray = Schema.Struct({ xs: Schema.Array(Schema.Union([A])) })
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(ReaderArray))(
             encode(WriterArray, { xs: [{ _tag: "B" }] })
@@ -967,7 +968,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
       const WriterTuple = Schema.Struct({ xs: Schema.Tuple([Schema.String, Schema.Union([A, B])]) })
       const ReaderTuple = Schema.Struct({ xs: Schema.Tuple([Schema.String, Schema.Union([A])]) })
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(ReaderTuple))(
             encode(WriterTuple, { xs: ["head", { _tag: "B" }] })
@@ -980,15 +981,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("uses kind tags for mixed enums", () => {
       const Mixed = { Text: "text", Code: 1 } as const
       const schema = Schema.Enum(Mixed)
-      assert.strictEqual(roundtrip(schema, Mixed.Text), "text")
-      assert.strictEqual(roundtrip(schema, Mixed.Code), 1)
+      Assert.strictEquals(roundtrip(schema, Mixed.Text), "text")
+      Assert.strictEquals(roundtrip(schema, Mixed.Code), 1)
     })
 
     it("encodes record entries in the reserved field zero map", () => {
       const schema = Schema.Record(Schema.String, Schema.Number)
       const value = { z: 1, a: 2 }
-      assert.deepStrictEqual(roundtrip(schema, value), value)
-      assert.deepStrictEqual([...encode(schema, value)], [...encode(schema, { a: 2, z: 1 })])
+      Assert.equals(roundtrip(schema, value), value)
+      Assert.equals([...encode(schema, value)], [...encode(schema, { a: 2, z: 1 })])
     })
 
     it("round-trips __proto__ named fields without changing the prototype", () => {
@@ -996,10 +997,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value = { ["__proto__"]: "named", ok: "yes" }
 
       for (const result of [roundtrip(schema, value), roundtripFingerprint(schema, value)]) {
-        assert.strictEqual(Object.getPrototypeOf(result), Object.prototype)
-        assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
-        assert.strictEqual(result.__proto__, "named")
-        assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+        Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
+        Assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
+        Assert.strictEquals(result.__proto__, "named")
+        Assert.strictEquals(({} as Record<string, unknown>).polluted, undefined)
       }
     })
 
@@ -1008,10 +1009,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value = { ["__proto__"]: { polluted: true } }
 
       for (const result of [roundtrip(schema, value), roundtripFingerprint(schema, value)]) {
-        assert.strictEqual(Object.getPrototypeOf(result), Object.prototype)
-        assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
-        assert.deepStrictEqual(result.__proto__, { polluted: true })
-        assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+        Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
+        Assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
+        Assert.equals(result.__proto__, { polluted: true })
+        Assert.strictEquals(({} as Record<string, unknown>).polluted, undefined)
       }
     })
 
@@ -1022,10 +1023,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value = { ["__proto__"]: "A" as const, value: "a" }
 
       for (const result of [roundtrip(schema, value), roundtripFingerprint(schema, value)]) {
-        assert.strictEqual(Object.getPrototypeOf(result), Object.prototype)
-        assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
-        assert.strictEqual(result.__proto__, "A")
-        assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+        Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
+        Assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
+        Assert.strictEquals(result.__proto__, "A")
+        Assert.strictEquals(({} as Record<string, unknown>).polluted, undefined)
       }
     })
   })
@@ -1046,11 +1047,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
     const nonEmptyRows = rows as [typeof rows[number], ...Array<typeof rows[number]>]
 
     it("shares field ids and repeated strings across rows", () => {
-      assert.deepStrictEqual(roundtrip(Schema.Array(Row), rows), rows)
-      assert.deepStrictEqual(roundtrip(Schema.NonEmptyArray(Row), nonEmptyRows), nonEmptyRows)
+      Assert.equals(roundtrip(Schema.Array(Row), rows), rows)
+      Assert.equals(roundtrip(Schema.NonEmptyArray(Row), nonEmptyRows), nonEmptyRows)
       const one = encode(Schema.Array(Row), rows.slice(0, 1)).length
       const six = encode(Schema.Array(Row), rows).length
-      assert.isBelow(six, one * 6)
+      Assert.lessThan(six, one * 6)
     })
 
     it("keeps evolution rules inside a run", () => {
@@ -1059,14 +1060,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
         id: Schema.String,
         later: Schema.optionalKey(Schema.Boolean)
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Array(Reader)))(encode(Schema.Array(Row), rows)),
         rows.map(({ id, tags }) => ({ id, tags }))
       )
     })
 
     it("declares a new shape whenever the present fields change", () => {
-      assert.deepStrictEqual(roundtrip(Schema.Array(Varying), varying), varying)
+      Assert.equals(roundtrip(Schema.Array(Varying), varying), varying)
     })
 
     it("interns index signature keys on the row struct itself", () => {
@@ -1074,7 +1075,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         Schema.Record(Schema.String, Schema.String)
       ])
       const values = [{ id: "a", note: "1" }, { id: "b", note: "2" }, { id: "c" }]
-      assert.deepStrictEqual(roundtrip(Schema.Array(WithRest), values), values)
+      Assert.equals(roundtrip(Schema.Array(WithRest), values), values)
     })
 
     it("runs nested inside a run", () => {
@@ -1084,7 +1085,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         name: `n${index}`,
         items: [{ k: "a", v: "1" }, { k: "b", v: "1" }]
       }))
-      assert.deepStrictEqual(roundtrip(Schema.Array(Outer), outers), outers)
+      Assert.equals(roundtrip(Schema.Array(Outer), outers), outers)
     })
 
     it("keeps rows independent past the 30 field shape limit", () => {
@@ -1095,7 +1096,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         value[`f${i}`] = `v${i}`
       }
       const Wide = Schema.Struct(fields)
-      assert.deepStrictEqual(roundtrip(Schema.Array(Wide), [value, value, value]), [value, value, value])
+      Assert.equals(roundtrip(Schema.Array(Wide), [value, value, value]), [value, value, value])
     })
 
     it("rejects an unknown row shape and an out of range back-reference", () => {
@@ -1104,15 +1105,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       // The second row reuses shape 0 and back-references the first `a`, so its
       // last two bytes are the shape code and the region code.
       const bytes = encode(Simple, [{ a: "x" }, { a: "x" }])
-      assert.deepStrictEqual([...bytes.subarray(bytes.length - 2)], [1, 1])
+      Assert.equals([...bytes.subarray(bytes.length - 2)], [1, 1])
 
       const unknownShape = bytes.slice()
       unknownShape[unknownShape.length - 2] = 9
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unknownShape)).message, /row shape/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unknownShape)).message, /row shape/)
 
       const unknownRef = bytes.slice()
       unknownRef[unknownRef.length - 1] = 5
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unknownRef)).message, /back-reference/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(unknownRef)).message, /back-reference/)
     })
 
     it("keeps a skipped field's own run out of the reader's tables", () => {
@@ -1125,7 +1126,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         keep: `k${index}`,
         gone: [{ p: "z", q: "z" }, { p: "z", q: "z" }]
       }))
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Array(Reader)))(encode(Schema.Array(Writer), values)),
         values.map(({ keep }) => ({ keep }))
       )
@@ -1146,7 +1147,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         { attrs: { keep2: "b" } },
         { attrs: { keep1: "c" } }
       ]
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Array(Reader)))(encode(Schema.Array(Writer), values)),
         [{ attrs: { keep1: "a" } }, { attrs: { keep2: "b" } }, { attrs: { keep1: "c" } }]
       )
@@ -1160,7 +1161,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         { keep: "other", gone: "first" },
         { keep: "first", gone: "first" }
       ]
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Array(Reader)))(encode(Schema.Array(Writer), values)),
         values.map(({ keep }) => ({ keep }))
       )
@@ -1169,7 +1170,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("holds references past the point a slot switches to a map", () => {
       const Many = Schema.Struct({ v: Schema.String })
       const many = Array.from({ length: 60 }, (_, index) => ({ v: `v${index % 21}` }))
-      assert.deepStrictEqual(roundtrip(Schema.Array(Many), many), many)
+      Assert.equals(roundtrip(Schema.Array(Many), many), many)
     })
 
     it("round-trips a slot that stops interning values that never repeat", () => {
@@ -1177,12 +1178,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
       // All-distinct values disable the writer's table at the decide point;
       // repeats past it are written literally and must still round-trip.
       const many = Array.from({ length: 160 }, (_, index) => ({ v: `value-${index % 80}` }))
-      assert.deepStrictEqual(roundtrip(Schema.Array(Many), many), many)
+      Assert.equals(roundtrip(Schema.Array(Many), many), many)
       const keyed = Schema.Struct({ attributes: Schema.Record(Schema.String, Schema.String) })
       const rows = Array.from({ length: 160 }, (_, index) => ({
         attributes: { [`key-${index % 80}`]: `w${index}` }
       }))
-      assert.deepStrictEqual(roundtrip(Schema.Array(keyed), rows), rows)
+      Assert.equals(roundtrip(Schema.Array(keyed), rows), rows)
     })
 
     it("gives each recursive occurrence its own run", () => {
@@ -1198,12 +1199,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
         { name: "a", children: [{ name: "x", children: [] }, { name: "x", children: [] }] },
         { name: "a", children: [{ name: "y", children: [{ name: "x", children: [] }] }] }
       ]
-      assert.deepStrictEqual(roundtrip(Schema.Array(Node), tree), tree)
+      Assert.equals(roundtrip(Schema.Array(Node), tree), tree)
     })
 
     it("reports the row index and field name for a missing key", () => {
       const Required = Schema.Struct({ a: Schema.String, b: Schema.String })
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.encodeUnknownSync(SchemaBinary.toCodec(Schema.Array(Required)))(
             [{ a: "1", b: "2" }, { a: "1" } as never]
@@ -1214,26 +1215,26 @@ describe("SchemaBinary", { concurrent: false }, () => {
     })
 
     it("runs rows in fingerprint mode with mask-declared shapes", () => {
-      assert.deepStrictEqual(roundtripFingerprint(Schema.Array(Row), rows), rows)
+      Assert.equals(roundtripFingerprint(Schema.Array(Row), rows), rows)
       // repeated strings are interned across rows
       const one = encodeFingerprint(Schema.Array(Row), rows.slice(0, 1)).length
       const six = encodeFingerprint(Schema.Array(Row), rows).length
-      assert.isBelow(six, one * 6)
+      Assert.lessThan(six, one * 6)
       // the mask shape has no id list, so fingerprint rows undercut default rows
-      assert.isBelow(six, encode(Schema.Array(Row), rows).length)
+      Assert.lessThan(six, encode(Schema.Array(Row), rows).length)
     })
 
     it("declares fingerprint shapes whenever the present fields change", () => {
-      assert.deepStrictEqual(roundtripFingerprint(Schema.Array(Varying), varying), varying)
+      Assert.equals(roundtripFingerprint(Schema.Array(Varying), varying), varying)
     })
 
     it("rejects a fingerprint shape mask with unknown bits", () => {
       const codec = SchemaBinary.toCodec(Schema.Array(Row), { fingerprint: true })
       const bytes = Schema.encodeUnknownSync(codec)(rows.slice(0, 1)).slice()
       // length | envelope | 8-byte fingerprint | count | row length | code 0 | mask
-      assert.strictEqual(bytes[12], 0)
+      Assert.strictEquals(bytes[12], 0)
       bytes[13] = 0x7F
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(codec)(bytes)).message,
         /known row shape/
       )
@@ -1243,9 +1244,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
   describe("parser", () => {
     it("accepts empty input and spends the parser after a successful end", () => {
       const parser = SchemaBinary.parser(Schema.String)
-      assert.deepStrictEqual(parser.feedSync(new Uint8Array()), [])
+      Assert.equals(parser.feedSync(new Uint8Array()), [])
       parser.endSync()
-      assert.match(schemaError(() => parser.endSync()).message, /parser is spent/)
+      Assert.match(schemaError(() => parser.endSync()).message, /parser is spent/)
     })
 
     it("parses concatenated frames split across chunks", () => {
@@ -1254,10 +1255,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const second = encode(schema, { a: 2 })
       const bytes = concat(first, second)
       const parser = SchemaBinary.parser(schema)
-      assert.deepStrictEqual(parser.feedSync(bytes.slice(0, first.length + 3)), [{ a: 1 }])
-      assert.deepStrictEqual(parser.feedSync(bytes.slice(first.length + 3)), [{ a: 2 }])
+      Assert.equals(parser.feedSync(bytes.slice(0, first.length + 3)), [{ a: 1 }])
+      Assert.equals(parser.feedSync(bytes.slice(first.length + 3)), [{ a: 2 }])
       parser.endSync()
-      assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
+      Assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
     })
 
     it("parses exact nested structs, arrays, and string records", () => {
@@ -1270,7 +1271,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value = { id: 1, active: true, tags: ["a", "b"], metrics: { x: 1, y: 2 } }
       const parser = SchemaBinary.parser(schema)
 
-      assert.deepStrictEqual(parser.feedSync(encode(schema, value)), [value])
+      Assert.equals(parser.feedSync(encode(schema, value)), [value])
       parser.endSync()
     })
 
@@ -1280,8 +1281,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       Nested = Schema.Array(Schema.suspend(() => Nested))
       const parser = SchemaBinary.parser(Nested)
 
-      assert.match(schemaError(() => parser.feedSync(nestedArrayFrame(10_000))).message, /nesting depth at most/)
-      assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
+      Assert.match(schemaError(() => parser.feedSync(nestedArrayFrame(10_000))).message, /nesting depth at most/)
+      Assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
     })
 
     it("keeps __proto__ safe on the exact parser path", () => {
@@ -1290,10 +1291,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const parser = SchemaBinary.parser(schema)
       const [result] = parser.feedSync(encode(schema, value))
 
-      assert.strictEqual(Object.getPrototypeOf(result), Object.prototype)
-      assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
-      assert.strictEqual(result.__proto__, "own")
-      assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+      Assert.strictEquals(Object.getPrototypeOf(result), Object.prototype)
+      Assert.isTrue(Object.prototype.propertyIsEnumerable.call(result, "__proto__"))
+      Assert.strictEquals(result.__proto__, "own")
+      Assert.strictEquals(({} as Record<string, unknown>).polluted, undefined)
       parser.endSync()
     })
 
@@ -1304,7 +1305,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         value: unknown
       ) => {
         const parser = SchemaBinary.parser(reader)
-        assert.isTrue(Schema.isSchemaError(schemaError(() => parser.feedSync(encode(writer, value)))))
+        Assert.isTrue(Schema.isSchemaError(schemaError(() => parser.feedSync(encode(writer, value)))))
       }
 
       rejects(Schema.TemplateLiteral(["a"]), Schema.String, "zzz")
@@ -1319,7 +1320,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Reader = Schema.Record(Schema.Number, Schema.Number)
       const parser = SchemaBinary.parser(Reader)
 
-      assert.deepStrictEqual(parser.feedSync(encode(Writer, { "01": 1, "1e2": 2, "-0": 3 })), [{
+      Assert.equals(parser.feedSync(encode(Writer, { "01": 1, "1e2": 2, "-0": 3 })), [{
         "0": 3,
         "1": 1,
         "100": 2
@@ -1329,25 +1330,25 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("retains transformations, checks, unions, declarations, and recursive validation", () => {
       const transformed = SchemaBinary.parser(Schema.NumberFromString)
-      assert.deepStrictEqual(transformed.feedSync(encode(Schema.NumberFromString, 123)), [123])
+      Assert.equals(transformed.feedSync(encode(Schema.NumberFromString, 123)), [123])
       transformed.endSync()
 
       const NonNegative = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
-      assert.match(
+      Assert.match(
         schemaError(() => SchemaBinary.parser(NonNegative).feedSync(encode(Schema.Number, -1))).message,
         /greater than or equal to 0/
       )
 
       const CheckedUnion = Schema.Union([NonNegative, Schema.String])
       const BroadUnion = Schema.Union([Schema.Number, Schema.String])
-      assert.match(
+      Assert.match(
         schemaError(() => SchemaBinary.parser(CheckedUnion).feedSync(encode(BroadUnion, -1))).message,
         /greater than or equal to 0/
       )
 
       const CheckedOption = Schema.Option(NonNegative)
       const BroadOption = Schema.Option(Schema.Number)
-      assert.match(
+      Assert.match(
         schemaError(() => SchemaBinary.parser(CheckedOption).feedSync(encode(BroadOption, Option.some(-1)))).message,
         /greater than or equal to 0/
       )
@@ -1367,7 +1368,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         children: Schema.Array(Schema.suspend(() => Reader))
       })
       const invalid = { value: 1, children: [{ value: -1, children: [] }] }
-      assert.match(
+      Assert.match(
         schemaError(() => SchemaBinary.parser(Reader).feedSync(encode(Writer, invalid))).message,
         /greater than or equal to 0/
       )
@@ -1379,7 +1380,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const values: Array<number> = []
       for (const byte of bytes) values.push(...parser.feedSync(Uint8Array.of(byte)))
       parser.endSync()
-      assert.deepStrictEqual(values, Array.from({ length: 100 }, (_, i) => i))
+      Assert.equals(values, Array.from({ length: 100 }, (_, i) => i))
     })
 
     it("waits for a fragmented multi-byte frame header", () => {
@@ -1387,8 +1388,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const bytes = encode(Schema.String, value)
       const parser = SchemaBinary.parser(Schema.String)
 
-      assert.deepStrictEqual(parser.feedSync(bytes.slice(0, 1)), [])
-      assert.deepStrictEqual(parser.feedSync(bytes.slice(1)), [value])
+      Assert.equals(parser.feedSync(bytes.slice(0, 1)), [])
+      Assert.equals(parser.feedSync(bytes.slice(1)), [value])
       parser.endSync()
     })
 
@@ -1399,8 +1400,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const bytes = Uint8Array.of(0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F)
       const parser = SchemaBinary.parser(Schema.String, { maxFrameSize: 1 })
 
-      assert.deepStrictEqual(parser.feedSync(bytes.slice(0, 7)), [])
-      assert.match(schemaError(() => parser.feedSync(bytes.slice(7))).message, /frame within maxFrameSize/)
+      Assert.equals(parser.feedSync(bytes.slice(0, 7)), [])
+      Assert.match(schemaError(() => parser.feedSync(bytes.slice(7))).message, /frame within maxFrameSize/)
     })
 
     it("keeps parser index-signature caching bounded with FIFO eviction", () => {
@@ -1413,7 +1414,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const parser = SchemaBinary.parser(Schema.Record(Key, Schema.Number))
       const feed = (key: string) => {
         const value = { [key]: 1 }
-        assert.deepStrictEqual(parser.feedSync(encode(Writer, value)), [value])
+        Assert.equals(parser.feedSync(encode(Writer, value)), [value])
       }
 
       // The parser cache holds 256 attacker-controlled (layout, key) pairs.
@@ -1426,7 +1427,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       feed("key-0")
       const missChecks = checks - beforeMiss
 
-      assert.strictEqual(missChecks, hitChecks + 1)
+      Assert.strictEquals(missChecks, hitChecks + 1)
       parser.endSync()
     })
 
@@ -1442,9 +1443,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const allHitValue = Object.fromEntries(Array.from({ length: 256 }, (_, index) => [`hit-${index}`, index]))
       const allHitBytes = encode(Writer, allHitValue)
 
-      assert.deepStrictEqual(allHitParser.feedSync(allHitBytes), [allHitValue])
+      Assert.equals(allHitParser.feedSync(allHitBytes), [allHitValue])
       const beforeAllHit = checks
-      assert.deepStrictEqual(allHitParser.feedSync(allHitBytes), [allHitValue])
+      Assert.equals(allHitParser.feedSync(allHitBytes), [allHitValue])
       const allHitChecksPerKey = (checks - beforeAllHit) / 256
       allHitParser.endSync()
 
@@ -1452,15 +1453,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`key-${index}`, index]))
       const bytes = encode(Writer, value)
 
-      assert.deepStrictEqual(parser.feedSync(bytes), [value])
+      Assert.equals(parser.feedSync(bytes), [value])
       const firstChecks = checks
-      assert.deepStrictEqual(parser.feedSync(bytes), [value])
+      Assert.equals(parser.feedSync(bytes), [value])
       const secondChecks = checks - firstChecks
       const misses = secondChecks - allHitChecksPerKey * 300
 
       // Derive the decoder's per-key work from a fully warm parser. Each cache
       // miss adds one classification check beyond that all-hit baseline.
-      assert.strictEqual(misses, 45)
+      Assert.strictEquals(misses, 45)
       parser.endSync()
     })
 
@@ -1472,8 +1473,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const strict = SchemaBinary.parser(Reader)
       const unchecked = SchemaBinary.parser(Reader, { disableChecks: true })
 
-      assert.deepStrictEqual(strict.feedSync(bytes), [{}])
-      assert.deepStrictEqual(unchecked.feedSync(bytes), [{ denied: 1 }])
+      Assert.equals(strict.feedSync(bytes), [{}])
+      Assert.equals(unchecked.feedSync(bytes), [{ denied: 1 }])
       strict.endSync()
       unchecked.endSync()
     })
@@ -1485,7 +1486,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const second = { id: "second", inner: { id: 2, label: "two" } }
       const parser = SchemaBinary.parser(Outer)
 
-      assert.deepStrictEqual(parser.feedSync(concat(encode(Outer, first), encode(Outer, second))), [first, second])
+      Assert.equals(parser.feedSync(concat(encode(Outer, first), encode(Outer, second))), [first, second])
       parser.endSync()
     })
 
@@ -1493,17 +1494,17 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const codec = SchemaBinary.toCodec(Schema.String)
       const decode = Schema.decodeUnknownSync(codec)
 
-      assert.match(schemaError(() => decode(Uint8Array.of(2, 0x20, 0xFF))).message, /utf-8/)
-      assert.strictEqual(decode(encode(Schema.String, "after failure")), "after failure")
+      Assert.match(schemaError(() => decode(Uint8Array.of(2, 0x20, 0xFF))).message, /utf-8/)
+      Assert.strictEquals(decode(encode(Schema.String, "after failure")), "after failure")
     })
 
     it("delivers completed values before reporting a later failure", () => {
       const good = encode(Schema.Number, 1)
       const bad = encode(Schema.Number, 2).slice(0, 2)
       const parser = SchemaBinary.parser(Schema.Number)
-      assert.deepStrictEqual(parser.feedSync(concat(good, bad)), [1])
-      assert.match(schemaError(() => parser.endSync()).message, /complete value/)
-      assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
+      Assert.equals(parser.feedSync(concat(good, bad)), [1])
+      Assert.match(schemaError(() => parser.endSync()).message, /complete value/)
+      Assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
     })
 
     it("stashes a malformed complete frame after returning earlier values", () => {
@@ -1512,18 +1513,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
       bad[1] = 0x10
       const parser = SchemaBinary.parser(Schema.Number)
 
-      assert.deepStrictEqual(parser.feedSync(concat(good, bad)), [1])
-      assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /version 2 envelope, flags 0/)
-      assert.match(schemaError(() => parser.endSync()).message, /parser is spent/)
+      Assert.equals(parser.feedSync(concat(good, bad)), [1])
+      Assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /version 2 envelope, flags 0/)
+      Assert.match(schemaError(() => parser.endSync()).message, /parser is spent/)
     })
 
     it("enforces maxFrameSize", () => {
       const bytes = encode(Schema.String, "too large")
       const parser = SchemaBinary.parser(Schema.String, { maxFrameSize: 2 })
-      assert.match(schemaError(() => parser.feedSync(bytes)).message, /frame within maxFrameSize/)
+      Assert.match(schemaError(() => parser.feedSync(bytes)).message, /frame within maxFrameSize/)
 
       const exact = SchemaBinary.parser(Schema.String, { maxFrameSize: bytes[0] })
-      assert.deepStrictEqual(exact.feedSync(bytes), ["too large"])
+      Assert.equals(exact.feedSync(bytes), ["too large"])
       exact.endSync()
     })
 
@@ -1532,14 +1533,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const limit = bytes[0]
       const Checked = Schema.String.check(Schema.isMinLength(1))
       for (const schema of [Schema.String, Checked]) {
-        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit })("too large"), bytes)
-        assert.deepStrictEqual(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: Infinity })("too large"), bytes)
-        assert.match(
+        Assert.equals(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit })("too large"), bytes)
+        Assert.equals(SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: Infinity })("too large"), bytes)
+        Assert.match(
           schemaError(() => SchemaBinary.encodeUnknownSync(schema, { maxFrameSize: limit - 1 })("too large")).message,
           /frame within maxFrameSize/
         )
         const many = SchemaBinary.encodeManyUnknownSync(schema, { maxFrameSize: limit - 1 })
-        assert.match(schemaError(() => many(["ok", "too large"])).message, /frame within maxFrameSize/)
+        Assert.match(schemaError(() => many(["ok", "too large"])).message, /frame within maxFrameSize/)
       }
     })
 
@@ -1547,23 +1548,23 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const bytes = new Uint8Array(10).fill(0x80)
       const parser = SchemaBinary.parser(Schema.String, { reportInput: true })
       const error = schemaError(() => parser.feedSync(bytes))
-      assert.match(error.message, /uvarint/)
-      assert.isTrue(SchemaIssue.hasInput(error.issue))
+      Assert.match(error.message, /uvarint/)
+      Assert.isTrue(SchemaIssue.hasInput(error.issue))
     })
 
     it("rejects a terminated header above the safe-integer bound", () => {
       const bytes = Uint8Array.of(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10)
       const parser = SchemaBinary.parser(Schema.String)
 
-      assert.match(schemaError(() => parser.feedSync(bytes)).message, /safe integer length/)
-      assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
+      Assert.match(schemaError(() => parser.feedSync(bytes)).message, /safe integer length/)
+      Assert.match(schemaError(() => parser.feedSync(new Uint8Array())).message, /parser is spent/)
     })
 
     it.effect("wraps feed and end in SchemaError effects", () =>
       Effect.gen(function*() {
         const parser = SchemaBinary.parser(Schema.Number)
         const values = yield* parser.feed(encode(Schema.Number, 1))
-        assert.deepStrictEqual(values, [1])
+        Assert.equals(values, [1])
         yield* parser.end
       }))
 
@@ -1571,53 +1572,53 @@ describe("SchemaBinary", { concurrent: false }, () => {
       Effect.gen(function*() {
         const malformed = SchemaBinary.parser(Schema.Boolean)
         const feedError = yield* malformed.feed(Uint8Array.of(2, 0x20, 2)).pipe(Effect.flip)
-        assert.isTrue(Schema.isSchemaError(feedError))
+        Assert.isTrue(Schema.isSchemaError(feedError))
 
         const truncated = SchemaBinary.parser(Schema.String)
         yield* truncated.feed(Uint8Array.of(2, 0x20))
         const endError = yield* truncated.end.pipe(Effect.flip)
-        assert.isTrue(Schema.isSchemaError(endError))
+        Assert.isTrue(Schema.isSchemaError(endError))
       }))
   })
 
   describe("native declarations", () => {
     it("round-trips bigint, Date, bytes, Option, and Result", () => {
-      assert.strictEqual(roundtrip(Schema.BigInt, -12345678901234567890n), -12345678901234567890n)
-      assert.strictEqual(roundtrip(Schema.Date, new Date(-123456789)).getTime(), -123456789)
-      assert.deepStrictEqual([...roundtrip(Schema.Uint8Array, Uint8Array.of(0, 1, 255))], [0, 1, 255])
+      Assert.strictEquals(roundtrip(Schema.BigInt, -12345678901234567890n), -12345678901234567890n)
+      Assert.strictEquals(roundtrip(Schema.Date, new Date(-123456789)).getTime(), -123456789)
+      Assert.equals([...roundtrip(Schema.Uint8Array, Uint8Array.of(0, 1, 255))], [0, 1, 255])
 
       const option = roundtrip(Schema.Option(Schema.String), Option.some("value"))
-      assert.isTrue(Option.isSome(option))
-      if (Option.isSome(option)) assert.strictEqual(option.value, "value")
+      Assert.isSome(option)
+      if (Option.isSome(option)) Assert.strictEquals(option.value, "value")
 
       const result = roundtrip(Schema.Result(Schema.Number, Schema.String), Result.fail("error"))
-      assert.isTrue(Result.isFailure(result))
-      if (Result.isFailure(result)) assert.strictEqual(result.failure, "error")
+      Assert.isFailure(result)
+      if (Result.isFailure(result)) Assert.strictEquals(result.failure, "error")
     })
 
     it("round-trips Duration and normalized BigDecimal", () => {
       const duration = roundtrip(Schema.Duration, Duration.millis(1.5))
-      assert.strictEqual(Duration.toNanosUnsafe(duration), 1_500_000n)
-      assert.strictEqual(roundtrip(Schema.Duration, Duration.infinity), Duration.infinity)
-      assert.strictEqual(roundtrip(Schema.Duration, Duration.negativeInfinity), Duration.negativeInfinity)
-      assert.strictEqual(Duration.toNanosUnsafe(roundtrip(Schema.Duration, Duration.nanos(-7n))), -7n)
+      Assert.strictEquals(Duration.toNanosUnsafe(duration), 1_500_000n)
+      Assert.strictEquals(roundtrip(Schema.Duration, Duration.infinity), Duration.infinity)
+      Assert.strictEquals(roundtrip(Schema.Duration, Duration.negativeInfinity), Duration.negativeInfinity)
+      Assert.strictEquals(Duration.toNanosUnsafe(roundtrip(Schema.Duration, Duration.nanos(-7n))), -7n)
 
       const decimal = roundtrip(Schema.BigDecimal, BigDecimal.make(100n, 2))
-      assert.strictEqual(decimal.value, 1n)
-      assert.strictEqual(decimal.scale, 0)
-      assert.deepStrictEqual(roundtrip(Schema.BigDecimal, BigDecimal.make(-123n, -4)), BigDecimal.make(-123n, -4))
+      Assert.strictEquals(decimal.value, 1n)
+      Assert.strictEquals(decimal.scale, 0)
+      Assert.equals(roundtrip(Schema.BigDecimal, BigDecimal.make(-123n, -4)), BigDecimal.make(-123n, -4))
     })
 
     it("round-trips the empty and success branches of native sums", () => {
-      assert.isTrue(Option.isNone(roundtrip(Schema.Option(Schema.String), Option.none())))
+      Assert.isNone(roundtrip(Schema.Option(Schema.String), Option.none()))
 
       const result = roundtrip(Schema.Result(Schema.Number, Schema.String), Result.succeed(42))
-      assert.isTrue(Result.isSuccess(result))
-      if (Result.isSuccess(result)) assert.strictEqual(result.success, 42)
+      Assert.isSuccess(result)
+      if (Result.isSuccess(result)) Assert.strictEquals(result.success, 42)
 
       const exit = roundtrip(Schema.Exit(Schema.Number, Schema.String, Schema.Unknown), Exit.succeed(42))
-      assert.isTrue(Exit.isSuccess(exit))
-      if (Exit.isSuccess(exit)) assert.strictEqual(exit.value, 42)
+      Assert.isExitSuccess(exit)
+      if (Exit.isSuccess(exit)) Assert.strictEquals(exit.value, 42)
     })
 
     it("skips future CauseReason tags inside Cause", () => {
@@ -1625,10 +1626,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const bytes = Uint8Array.of(7, 0x20, 2, 1, 99, 2, 0, 0x78)
       const decoded = Schema.decodeUnknownSync(SchemaBinary.toCodec(schema))(bytes)
 
-      assert.strictEqual(decoded.reasons.length, 1)
-      assert.strictEqual(decoded.reasons[0]._tag, "Fail")
-      assert.strictEqual((decoded.reasons[0] as Cause.Fail<string>).error, "x")
-      assert.match(
+      Assert.strictEquals(decoded.reasons.length, 1)
+      Assert.strictEquals(decoded.reasons[0]._tag, "Fail")
+      Assert.strictEquals((decoded.reasons[0] as Cause.Fail<string>).error, "x")
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.CauseReason(Schema.String, Schema.Unknown)))(
             Uint8Array.of(2, 0x20, 99)
@@ -1640,7 +1641,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("round-trips UTC and zoned DateTime values", () => {
       const utc = DateTime.makeUnsafe(-123456789)
-      assert.strictEqual(DateTime.toEpochMillis(roundtrip(Schema.DateTimeUtc, utc)), -123456789)
+      Assert.strictEquals(DateTime.toEpochMillis(roundtrip(Schema.DateTimeUtc, utc)), -123456789)
 
       for (
         const zoned of [
@@ -1649,8 +1650,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
         ]
       ) {
         const decoded = roundtrip(Schema.DateTimeZoned, zoned)
-        assert.strictEqual(DateTime.toEpochMillis(decoded), DateTime.toEpochMillis(zoned))
-        assert.strictEqual(DateTime.zoneToString(decoded.zone), DateTime.zoneToString(zoned.zone))
+        Assert.strictEquals(DateTime.toEpochMillis(decoded), DateTime.toEpochMillis(zoned))
+        Assert.strictEquals(DateTime.zoneToString(decoded.zone), DateTime.zoneToString(zoned.zone))
       }
     })
 
@@ -1658,10 +1659,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const codec = SchemaBinary.toCodec(Schema.DateTimeUtc)
       for (const millis of [-8_640_000_000_000_000n, 8_640_000_000_000_000n]) {
         const decoded = Schema.decodeUnknownSync(codec)(int64Frame(millis))
-        assert.strictEqual(DateTime.toEpochMillis(decoded), Number(millis))
+        Assert.strictEquals(DateTime.toEpochMillis(decoded), Number(millis))
       }
       for (const millis of [-8_640_000_000_000_001n, 8_640_000_000_000_001n]) {
-        assert.match(
+        Assert.match(
           schemaError(() => Schema.decodeUnknownSync(codec)(int64Frame(millis))).message,
           /valid DateTime/
         )
@@ -1677,18 +1678,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
         Cause.makeInterruptReason()
       ])
       const decoded = roundtrip(causeSchema, cause)
-      assert.deepStrictEqual(decoded.reasons.map((reason) => reason._tag), ["Fail", "Die", "Interrupt", "Interrupt"])
-      assert.strictEqual((decoded.reasons[2] as Cause.Interrupt).fiberId, 0)
-      assert.strictEqual((decoded.reasons[3] as Cause.Interrupt).fiberId, undefined)
+      Assert.equals(decoded.reasons.map((reason) => reason._tag), ["Fail", "Die", "Interrupt", "Interrupt"])
+      Assert.strictEquals((decoded.reasons[2] as Cause.Interrupt).fiberId, 0)
+      Assert.strictEquals((decoded.reasons[3] as Cause.Interrupt).fiberId, undefined)
 
       const reason = roundtrip(
         Schema.CauseReason(Schema.String, Schema.Unknown),
         Cause.makeFailReason("failure")
       )
-      assert.strictEqual(reason._tag, "Fail")
+      Assert.strictEquals(reason._tag, "Fail")
 
       const exit = roundtrip(Schema.Exit(Schema.Number, Schema.String, Schema.Unknown), Exit.failCause(cause))
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.isExitFailure(exit)
     })
 
     // An `Exit` layout carries the `Cause` node its failure branch writes,
@@ -1700,15 +1701,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const ExitSchema = Schema.Exit(Schema.Number, Schema.String, Schema.Unknown)
       const cause = Cause.fromReasons([Cause.makeFailReason("boom"), Cause.makeDieReason({ defect: true })])
 
-      assert.isTrue(Exit.isSuccess(roundtripFingerprint(ExitSchema, Exit.succeed(7))))
+      Assert.isExitSuccess(roundtripFingerprint(ExitSchema, Exit.succeed(7)))
 
       const failure = roundtripFingerprint(ExitSchema, Exit.failCause(cause))
-      assert.deepStrictEqual(
+      Assert.equals(
         Exit.isFailure(failure) ? failure.cause.reasons.map((reason) => reason._tag) : [],
         ["Fail", "Die"]
       )
 
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         fingerprintFrame(ExitSchema, Exit.failCause(cause)).fingerprint,
         fingerprintFrame(Schema.Cause(Schema.String, Schema.Unknown), cause).fingerprint
       )
@@ -1718,29 +1719,29 @@ describe("SchemaBinary", { concurrent: false }, () => {
   describe("generic declarations and recursion", () => {
     it("uses declaration codec links for collections, Redacted, Class, and TaggedClass", () => {
       const chunk = roundtrip(Schema.Chunk(Schema.Number), Chunk.make(1, 2, 3))
-      assert.deepStrictEqual(Chunk.toReadonlyArray(chunk), [1, 2, 3])
+      Assert.equals(Chunk.toReadonlyArray(chunk), [1, 2, 3])
 
       const map = roundtrip(Schema.HashMap(Schema.String, Schema.Number), HashMap.make(["a", 1], ["b", 2]))
-      assert.strictEqual(HashMap.get(map, "a").pipe(Option.getOrUndefined), 1)
-      assert.strictEqual(HashMap.get(map, "b").pipe(Option.getOrUndefined), 2)
+      Assert.strictEquals(HashMap.get(map, "a").pipe(Option.getOrUndefined), 1)
+      Assert.strictEquals(HashMap.get(map, "b").pipe(Option.getOrUndefined), 2)
 
       const set = roundtrip(Schema.HashSet(Schema.String), HashSet.make("a", "b"))
-      assert.isTrue(HashSet.has(set, "a"))
-      assert.isTrue(HashSet.has(set, "b"))
+      Assert.isTrue(HashSet.has(set, "a"))
+      Assert.isTrue(HashSet.has(set, "b"))
 
       const redacted = roundtrip(Schema.Redacted(Schema.String), Redacted.make("secret"))
-      assert.strictEqual(Redacted.value(redacted), "secret")
+      Assert.strictEquals(Redacted.value(redacted), "secret")
 
       class Person extends Schema.Class<Person>("Person")({ name: Schema.String }) {}
       const person = roundtrip(Person, new Person({ name: "Ada" }))
-      assert.instanceOf(person, Person)
-      assert.strictEqual(person.name, "Ada")
+      Assert.instanceOf(person, Person)
+      Assert.strictEquals(person.name, "Ada")
 
       class Event extends Schema.TaggedClass<Event>()("Event", { value: Schema.Number }) {}
       const event = roundtrip(Event, new Event({ value: 1 }))
-      assert.instanceOf(event, Event)
-      assert.strictEqual(event._tag, "Event")
-      assert.strictEqual(event.value, 1)
+      Assert.instanceOf(event, Event)
+      Assert.strictEquals(event._tag, "Event")
+      Assert.strictEquals(event.value, 1)
     })
 
     it("compiles and round-trips recursive suspended schemas", () => {
@@ -1754,13 +1755,13 @@ describe("SchemaBinary", { concurrent: false }, () => {
         children: Schema.Array(Schema.suspend(() => Node))
       })
       const value: Node = { value: 1, children: [{ value: 2, children: [] }] }
-      assert.deepStrictEqual(roundtrip(Node, value), value)
+      Assert.equals(roundtrip(Node, value), value)
     })
 
     it("fails cyclic JSON values with the acyclic value issue", () => {
       const value: Record<string, unknown> = {}
       value.self = value
-      assert.match(schemaError(() => encode(Schema.Unknown, value)).message, /acyclic value/)
+      Assert.match(schemaError(() => encode(Schema.Unknown, value)).message, /acyclic value/)
     })
 
     it("fails cyclic recursive struct values with the acyclic value issue", () => {
@@ -1775,7 +1776,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const value: { value: number; next?: Node } = { value: 1 }
       value.next = value
-      assert.match(schemaError(() => encode(Node, value)).message, /acyclic value/)
+      Assert.match(schemaError(() => encode(Node, value)).message, /acyclic value/)
     })
 
     it("fails array-mediated cycles with the acyclic value issue", () => {
@@ -1790,11 +1791,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const node: { name: string; children: Array<Node> } = { name: "root", children: [] }
       node.children.push(node)
-      assert.match(schemaError(() => encode(Node, node)).message, /acyclic value/)
+      Assert.match(schemaError(() => encode(Node, node)).message, /acyclic value/)
 
       const unknown: Array<unknown> = []
       unknown.push(unknown)
-      assert.match(schemaError(() => encode(Schema.Unknown, unknown)).message, /acyclic value/)
+      Assert.match(schemaError(() => encode(Schema.Unknown, unknown)).message, /acyclic value/)
     })
 
     it("accepts shared recursive values that are DAGs rather than cycles", () => {
@@ -1810,7 +1811,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const leaf: Node = { value: 2, children: [] }
       const value: Node = { value: 1, children: [leaf, leaf] }
 
-      assert.deepStrictEqual(roundtrip(Node, value), {
+      Assert.equals(roundtrip(Node, value), {
         value: 1,
         children: [{ value: 2, children: [] }, { value: 2, children: [] }]
       })
@@ -1819,19 +1820,19 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("rejects non-serializable JSON values without calling them cycles", () => {
       for (const value of [undefined, 1n, Symbol.for("json"), () => 1]) {
         const error = schemaError(() => encode(Schema.Unknown, value))
-        assert.match(error.message, /JSON-serializable value/)
-        assert.isFalse(error.message.includes("acyclic value"))
+        Assert.match(error.message, /JSON-serializable value/)
+        Assert.isFalse(error.message.includes("acyclic value"))
       }
     })
 
     it("runs user encoding links before the binary layer", () => {
       const bytes = encode(Schema.NumberFromString, 123)
-      assert.strictEqual(bytes.length, 5)
-      assert.strictEqual(roundtrip(Schema.NumberFromString, 123), 123)
+      Assert.strictEquals(bytes.length, 5)
+      Assert.strictEquals(roundtrip(Schema.NumberFromString, 123), 123)
 
       const Before = Schema.Struct({ value: Schema.NumberFromString.pipe(SchemaBinary.fieldId(7)) })
       const After = Schema.Struct({ renamed: Schema.NumberFromString.pipe(SchemaBinary.fieldId(7)) })
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(After))(encode(Before, { value: 123 })),
         { renamed: 123 }
       )
@@ -1850,18 +1851,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
         )
         const codec = SchemaBinary.toCodec(schema)
         const bytes = yield* SchemaParser.encodeUnknownEffect(codec)(123)
-        assert.strictEqual(yield* SchemaParser.decodeUnknownEffect(codec)(bytes), 123)
+        Assert.strictEquals(yield* SchemaParser.decodeUnknownEffect(codec)(bytes), 123)
       }))
 
     it("keeps a sound runtime type guard on the derived codec", () => {
       const codec = SchemaBinary.toCodec(Schema.Struct({ name: Schema.String, age: Schema.Number }))
-      assert.isTrue(Schema.is(codec)({ name: "Ada", age: 42 }))
-      assert.isFalse(Schema.is(codec)({ nope: 1 }))
+      Assert.isTrue(Schema.is(codec)({ name: "Ada", age: 42 }))
+      Assert.isFalse(Schema.is(codec)({ nope: 1 }))
     })
 
     it("validates encoding through the codec's type projection", () => {
       const projected = Schema.toType(SchemaBinary.toCodec(Schema.Struct({ age: Schema.Number })))
-      assert.match(schemaError(() => Schema.encodeUnknownSync(projected)({ age: "wrong" })).message, /\["age"\]/)
+      Assert.match(schemaError(() => Schema.encodeUnknownSync(projected)({ age: "wrong" })).message, /\["age"\]/)
     })
 
     it("keeps a sound runtime type guard on recursive derived codecs", () => {
@@ -1876,9 +1877,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const codec = SchemaBinary.toCodec(Node)
 
-      assert.isTrue(Schema.is(codec)({ value: 1, children: [] }))
-      assert.isFalse(Schema.is(codec)({ nope: 1 }))
-      assert.isFalse(Schema.is(Schema.Struct({ inner: codec }))({ inner: { nope: 1 } }))
+      Assert.isTrue(Schema.is(codec)({ value: 1, children: [] }))
+      Assert.isFalse(Schema.is(codec)({ nope: 1 }))
+      Assert.isFalse(Schema.is(Schema.Struct({ inner: codec }))({ inner: { nope: 1 } }))
     })
   })
 
@@ -1886,13 +1887,13 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("honors checks and disableChecks", () => {
       const NonNegative = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
       const bytes = encode(Schema.Number, -1.5)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(NonNegative))(bytes)).message,
         /greater than or equal to 0/
       )
 
       const parser = SchemaBinary.parser(NonNegative, { disableChecks: true })
-      assert.deepStrictEqual(parser.feedSync(bytes), [-1.5])
+      Assert.equals(parser.feedSync(bytes), [-1.5])
       parser.endSync()
     })
 
@@ -1914,9 +1915,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const value: Node = { value: -1.5, children: [] }
       const parser = SchemaBinary.parser(Reader, { disableChecks: true })
 
-      assert.deepStrictEqual(parser.feedSync(encode(Writer, value)), [value])
+      Assert.equals(parser.feedSync(encode(Writer, value)), [value])
       parser.endSync()
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader), { disableChecks: true })(encode(Writer, value)),
         value
       )
@@ -1928,15 +1929,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const codec = SchemaBinary.toCodec(Schema.Record(Key, Schema.Number))
       const bytes = encode(Writer, { denied: 1 })
 
-      assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(bytes), {})
-      assert.deepStrictEqual(Schema.decodeUnknownSync(codec, { disableChecks: true })(bytes), { denied: 1 })
+      Assert.equals(Schema.decodeUnknownSync(codec)(bytes), {})
+      Assert.equals(Schema.decodeUnknownSync(codec, { disableChecks: true })(bytes), { denied: 1 })
     })
 
     it("honors errors all for missing fields", () => {
       const bytes = encode(Schema.Struct({}), {})
       const Reader = Schema.Struct({ a: Schema.String, b: Schema.Number })
       const error = schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader), { errors: "all" })(bytes))
-      assert.strictEqual(error.message.match(/Missing key/g)?.length, 2)
+      Assert.strictEquals(error.message.match(/Missing key/g)?.length, 2)
     })
 
     it("ignores excess-property options at the binary boundary", () => {
@@ -1944,11 +1945,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Reader = Schema.Struct({ known: Schema.Number })
       const bytes = encode(Writer, { extra: "drop", known: 1 })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader), { onExcessProperty: "error" })(bytes),
         { known: 1 }
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaBinary.parser(Reader, { onExcessProperty: "error" }).feedSync(bytes),
         [{ known: 1 }]
       )
@@ -1958,63 +1959,66 @@ describe("SchemaBinary", { concurrent: false }, () => {
   describe("layout and data errors", () => {
     it("throws Error while compiling invalid layouts", () => {
       const declaration = Schema.declare((_): _ is { readonly value: string } => true)
-      assert.throws(
-        () => SchemaBinary.toCodec(declaration),
+      Assert.match(
+        Assert.throws(() => SchemaBinary.toCodec(declaration), Error).message,
         /Binary layout: declaration <anonymous> has no toCodecJson or toCodec/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Union([
             Schema.Struct({ a: Schema.String }),
             Schema.Struct({ b: Schema.Number })
-          ])),
+          ])), Error).message,
         /union members are not uniquely identifiable/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Struct({
             a: Schema.String.pipe(SchemaBinary.fieldId(1)),
             b: Schema.String.pipe(SchemaBinary.fieldId(1))
-          })),
+          })), Error).message,
         /Binary layout field id collision: 1/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Struct({
             hashed: Schema.String,
             explicit: Schema.String.pipe(SchemaBinary.fieldId(1836165160))
-          })),
+          })), Error).message,
         /Binary layout field id collision: 1836165160 \(hashed, explicit\)/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Union([
             Schema.Literal("a"),
             Schema.UniqueSymbol(Symbol.for("SchemaBinary/symbol"))
-          ])),
+          ])), Error).message,
         /union members are not uniquely identifiable/
       )
-      assert.throws(
-        () => SchemaBinary.toCodec(Schema.Struct({ [Symbol.for("SchemaBinary/key")]: Schema.String })),
+      Assert.match(
+        Assert.throws(
+          () => SchemaBinary.toCodec(Schema.Struct({ [Symbol.for("SchemaBinary/key")]: Schema.String })),
+          Error
+        ).message,
         /symbol property names are illegal/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Union([
             Schema.Struct({ _tag: Schema.Literal("1a0a49t3mq") }),
             Schema.Struct({ _tag: Schema.Literal("m7r4q02dm7") })
-          ])),
+          ])), Error).message,
         /Binary layout sentinel collision: 3370793117/
       )
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           SchemaBinary.toCodec(Schema.Union([
             Schema.Struct({ _tag: Schema.UniqueSymbol(Symbol("local")) })
-          ])),
+          ])), Error).message,
         /unregistered unique symbol/
       )
-      assert.throws(
-        () => SchemaBinary.toCodec(Schema.Union([Schema.Date, Schema.DateTimeUtc])),
+      Assert.match(
+        Assert.throws(() => SchemaBinary.toCodec(Schema.Union([Schema.Date, Schema.DateTimeUtc])), Error).message,
         /union members are not uniquely identifiable/
       )
     })
@@ -2024,7 +2028,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const bytes = Schema.encodeSync(codec)([true]).slice()
       bytes[bytes.length - 1] = 2
       const error = schemaError(() => Schema.decodeUnknownSync(codec)(bytes))
-      assert.strictEqual(error.message, "Expected bool\n  at [0]")
+      Assert.strictEquals(error.message, "Expected bool\n  at [0]")
     })
 
     it.effect("preserves the SchemaParser Issue and Schema SchemaError surfaces", () =>
@@ -2032,9 +2036,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
         const codec = SchemaBinary.toCodec(Schema.Boolean)
         const bytes = Uint8Array.of(2, 0x20, 2)
         const issue = yield* SchemaParser.decodeUnknownEffect(codec)(bytes).pipe(Effect.flip)
-        assert.isTrue(SchemaIssue.isIssue(issue))
+        Assert.isTrue(SchemaIssue.isIssue(issue))
         const error = yield* Schema.decodeUnknownEffect(codec)(bytes).pipe(Effect.flip)
-        assert.isTrue(Schema.isSchemaError(error))
+        Assert.isTrue(Schema.isSchemaError(error))
       }))
 
     it("reports a missing fixed tuple slot as MissingKey", () => {
@@ -2042,37 +2046,37 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const error = schemaError(() =>
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Tuple([Schema.String])))(emptyTuple)
       )
-      assert.match(error.message, /Missing key/)
+      Assert.match(error.message, /Missing key/)
     })
 
     it("rejects malformed lengths and text", () => {
       const string = SchemaBinary.toCodec(Schema.String)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(string)(Uint8Array.of(0))).message,
         /nonzero frame length/
       )
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(string)(Uint8Array.of(0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x10))
         ).message,
         /safe integer length/
       )
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(string)(Uint8Array.of(2, 0x20, 0xFF))).message,
         /utf-8/
       )
-      assert.match(
+      Assert.match(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Date))(Uint8Array.of(8, 0x20, 0, 0, 0, 0, 0, 0, 0))
         ).message,
         /int64/
       )
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Null))(Uint8Array.of(2, 0x20, 0)))
           .message,
         /empty/
       )
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Unknown))(Uint8Array.of(2, 0x20, 0x7B)))
           .message,
         /json/
@@ -2081,7 +2085,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("rejects invalid native tags and payload shapes", () => {
       const rejects = <A, I>(schema: Schema.Codec<A, I>, bytes: Uint8Array, expected: RegExp) => {
-        assert.match(schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(schema))(bytes)).message, expected)
+        Assert.match(schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(schema))(bytes)).message, expected)
       }
       rejects(Schema.Duration, Uint8Array.of(2, 0x20, 3), /duration/)
       rejects(Schema.Option(Schema.String), Uint8Array.of(2, 0x20, 2), /bool/)
@@ -2095,7 +2099,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("rejects attacker-sized zero-width array counts", () => {
       const codec = SchemaBinary.toCodec(Schema.Array(Schema.Null))
       const bytes = Uint8Array.of(6, 0x20, 0x80, 0x80, 0x80, 0x80, 0x10)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(codec)(bytes)).message,
         /array count within allocation limit/
       )
@@ -2106,11 +2110,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
         const codec = SchemaBinary.toCodec(Schema.Array(schema))
         for (const count of [1_048_576, 1_048_577]) {
           const bytes = Schema.encodeUnknownSync(codec)(new Array<A>(count).fill(value))
-          assert.strictEqual(bytes.length, 5)
+          Assert.strictEquals(bytes.length, 5)
           const decoded = Schema.decodeUnknownSync(codec)(bytes)
-          assert.strictEqual(decoded.length, count)
-          assert.strictEqual(decoded[0], value)
-          assert.strictEqual(decoded[count - 1], value)
+          Assert.strictEquals(decoded.length, count)
+          Assert.strictEquals(decoded[0], value)
+          Assert.strictEquals(decoded[count - 1], value)
         }
       }
 
@@ -2123,7 +2127,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const encodedStruct = encode(struct, { value: "x" })
       const field = encodedStruct.slice(2)
       const duplicateField = concat(Uint8Array.of(1 + field.length * 2, 0x20), field, field)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(struct))(duplicateField)).message,
         /unique field ids/
       )
@@ -2132,7 +2136,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const encodedRecord = encode(record, { a: 1 })
       const pair = encodedRecord.slice(4)
       const duplicateKey = concat(Uint8Array.of(3 + pair.length * 2, 0x20, 0, pair.length * 2), pair, pair)
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(record))(duplicateKey)).message,
         /unique extra keys/
       )
@@ -2151,7 +2155,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const body = (frame: Uint8Array): Uint8Array => {
         let offset = 0
         while ((frame[offset] & 0x80) !== 0) offset++
-        assert.strictEqual(frame[++offset], 0x20)
+        Assert.strictEquals(frame[++offset], 0x20)
         return frame.subarray(offset + 1)
       }
       const collide = (key: "id" | "note") => {
@@ -2160,7 +2164,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       }
 
       for (const key of ["id", "note"] as const) {
-        assert.match(
+        Assert.match(
           schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(collide(key))).message,
           /declared field/
         )
@@ -2176,7 +2180,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const field = encoded.slice(2)
       const duplicateField = concat(Uint8Array.of(1 + field.length * 2, 0x20), field, field)
 
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Reader))(duplicateField)).message,
         /unique field ids/
       )
@@ -2195,25 +2199,25 @@ describe("SchemaBinary", { concurrent: false }, () => {
         Schema.decodeUnknownSync(SchemaBinary.toCodec(struct), { errors: "all" })(encode(record, extras))
       )
 
-      assert.strictEqual(error.message.match(/Missing key/g)?.length, 34)
+      Assert.strictEquals(error.message.match(/Missing key/g)?.length, 34)
     })
 
     it("validates literals instead of leaning on the schema pass", () => {
       const Tagged = Schema.Struct({ kind: Schema.Literal("ok") })
       const Loose = Schema.Struct({ kind: Schema.String })
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Tagged))(encode(Loose, { kind: "nope" })))
           .message,
         /"ok"/
       )
-      assert.match(schemaError(() => encode(Tagged, { kind: "nope" } as never)).message, /"ok"/)
+      Assert.match(schemaError(() => encode(Tagged, { kind: "nope" } as never)).message, /"ok"/)
 
       const Level = Schema.Struct({ kind: Schema.Literals(["info", "warning"]) })
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(SchemaBinary.toCodec(Level))(encode(Loose, { kind: "warning" })),
         { kind: "warning" }
       )
-      assert.match(
+      Assert.match(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Level))(encode(Loose, { kind: "debug" })))
           .message,
         /"info" \| "warning"/
@@ -2224,17 +2228,17 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const codec = SchemaBinary.toCodec(Schema.Date)
       const bytes = Schema.encodeUnknownSync(codec)(new Date(0))
       bytes.set(Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0x7F), bytes.length - 8)
-      assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(bytes)).message, /a valid Date/)
+      Assert.match(schemaError(() => Schema.decodeUnknownSync(codec)(bytes)).message, /a valid Date/)
     })
 
     it("fails Never values and unregistered symbols through SchemaError", () => {
-      assert.isTrue(Schema.isSchemaError(schemaError(() => encode(Schema.Never, undefined))))
-      assert.isTrue(
+      Assert.isTrue(Schema.isSchemaError(schemaError(() => encode(Schema.Never, undefined))))
+      Assert.isTrue(
         Schema.isSchemaError(
           schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Schema.Never))(Uint8Array.of(1, 0x20)))
         )
       )
-      assert.match(schemaError(() => encode(Schema.Symbol, Symbol("local"))).message, /registered symbol/)
+      Assert.match(schemaError(() => encode(Schema.Symbol, Symbol("local"))).message, /registered symbol/)
     })
   })
 
@@ -2249,7 +2253,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("writes a fingerprint envelope, a presence bitmap, and no field ids", () => {
       // length | envelope 0x21 | fingerprint | bitmap | age varint | name | active
-      assert.deepStrictEqual([...encodeFingerprint(Person, person)], [
+      Assert.equals([...encodeFingerprint(Person, person)], [
         16,
         0x21,
         184,
@@ -2270,7 +2274,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       ])
       // the same frame with the optional field present: its bit is set and it
       // moves ahead of `age`, which is where its wire id sorts it
-      assert.deepStrictEqual([...encodeFingerprint(Person, { ...person, nickname: "A" })], [
+      Assert.equals([...encodeFingerprint(Person, { ...person, nickname: "A" })], [
         19,
         0x21,
         184,
@@ -2296,9 +2300,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("leaves the default mode untouched", () => {
       const expected = [...encode(Person, person)]
-      assert.deepStrictEqual(expected[1], 0x20)
-      assert.deepStrictEqual([...Schema.encodeUnknownSync(SchemaBinary.toCodec(Person, {}))(person)], expected)
-      assert.deepStrictEqual(
+      Assert.equals(expected[1], 0x20)
+      Assert.equals([...Schema.encodeUnknownSync(SchemaBinary.toCodec(Person, {}))(person)], expected)
+      Assert.equals(
         [...Schema.encodeUnknownSync(SchemaBinary.toCodec(Person, { fingerprint: false }))(person)],
         expected
       )
@@ -2308,7 +2312,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const Click = Schema.Struct({ _tag: Schema.Literal("click"), x: Schema.Number.check(Schema.isInt()) })
       const Key = Schema.Struct({ _tag: Schema.Literal("key"), code: Schema.String })
       const Event = Schema.Union([Click, Key])
-      assert.deepStrictEqual([...encodeFingerprint(Event, { _tag: "click", x: 3 })], [
+      Assert.equals([...encodeFingerprint(Event, { _tag: "click", x: 3 })], [
         11,
         0x21,
         237,
@@ -2324,15 +2328,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       ])
       const key = { _tag: "key", code: "Esc" } as const
       const keyFrame = [...encodeFingerprint(Event, key)]
-      assert.deepStrictEqual(keyFrame, [14, 0x21, 237, 163, 78, 151, 96, 43, 76, 0, 1, 3, 69, 115, 99])
+      Assert.equals(keyFrame, [14, 0x21, 237, 163, 78, 151, 96, 43, 76, 0, 1, 3, 69, 115, 99])
       // declaration order never reaches the wire
-      assert.deepStrictEqual([...encodeFingerprint(Schema.Union([Key, Click]), key)], keyFrame)
-      assert.deepStrictEqual(roundtripFingerprint(Event, key), key)
+      Assert.equals([...encodeFingerprint(Schema.Union([Key, Click]), key)], keyFrame)
+      Assert.equals(roundtripFingerprint(Event, key), key)
     })
 
     it("counts the extra-key map instead of reserving field zero", () => {
       const schema = Schema.Record(Schema.String, Schema.Number)
-      assert.deepStrictEqual([...encodeFingerprint(schema, { b: 2, a: 1 })], [
+      Assert.equals([...encodeFingerprint(schema, { b: 2, a: 1 })], [
         16,
         0x21,
         189,
@@ -2351,12 +2355,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
         98,
         4
       ])
-      assert.deepStrictEqual(roundtripFingerprint(schema, { z: 1, a: 2 }), { z: 1, a: 2 })
-      assert.deepStrictEqual(roundtripFingerprint(schema, {}), {})
+      Assert.equals(roundtripFingerprint(schema, { z: 1, a: 2 }), { z: 1, a: 2 })
+      Assert.equals(roundtripFingerprint(schema, {}), {})
     })
 
     it("keeps the default tuple and array layout", () => {
-      assert.deepStrictEqual([...encodeFingerprint(Schema.Tuple([Schema.Boolean, Schema.String]), [true, "x"])], [
+      Assert.equals([...encodeFingerprint(Schema.Tuple([Schema.Boolean, Schema.String]), [true, "x"])], [
         12,
         0x21,
         3,
@@ -2371,7 +2375,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         1,
         120
       ])
-      assert.deepStrictEqual([...encodeFingerprint(Schema.Array(Schema.Number.check(Schema.isInt())), [1, -2, 3])], [
+      Assert.equals([...encodeFingerprint(Schema.Array(Schema.Number.check(Schema.isInt())), [1, -2, 3])], [
         13,
         0x21,
         206,
@@ -2400,8 +2404,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       })
       const value = { nothing: null, flag: true, missing: undefined, when: new Date(1000), count: -7, label: "hi" }
       // 1 envelope + 8 fingerprint + 1 varint + 8 int64 + 3 string + 1 bool
-      assert.strictEqual(encodeFingerprint(schema, value).length, 23)
-      assert.deepStrictEqual(roundtripFingerprint(schema, value), value)
+      Assert.strictEquals(encodeFingerprint(schema, value).length, 23)
+      Assert.equals(roundtripFingerprint(schema, value), value)
     })
 
     it("spans a presence bitmap across several bytes", () => {
@@ -2417,10 +2421,10 @@ describe("SchemaBinary", { concurrent: false }, () => {
         i: Schema.optional(Schema.Number),
         j: Schema.optional(Schema.Number)
       })
-      assert.deepStrictEqual(roundtripFingerprint(schema, {}), {})
-      assert.deepStrictEqual(roundtripFingerprint(schema, { a: 1, j: 2 }), { a: 1, j: 2 })
+      Assert.equals(roundtripFingerprint(schema, {}), {})
+      Assert.equals(roundtripFingerprint(schema, { a: 1, j: 2 }), { a: 1, j: 2 })
       const full = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9, j: 10 }
-      assert.deepStrictEqual(roundtripFingerprint(schema, full), full)
+      Assert.equals(roundtripFingerprint(schema, full), full)
     })
 
     it("round-trips native declarations, recursion, and mixed unions", () => {
@@ -2441,13 +2445,13 @@ describe("SchemaBinary", { concurrent: false }, () => {
         decimal: BigDecimal.make(123n, 2)
       }
       const natived = roundtripFingerprint(natives, nativeValue)
-      assert.deepStrictEqual(natived.option, nativeValue.option)
-      assert.deepStrictEqual(natived.result, nativeValue.result)
-      assert.strictEqual(natived.big, nativeValue.big)
-      assert.deepStrictEqual([...natived.bytes], [1, 2, 3])
-      assert.strictEqual(Duration.toNanosUnsafe(natived.duration), 1_500_000_000n)
-      assert.strictEqual(natived.decimal.value, 123n)
-      assert.strictEqual(natived.decimal.scale, 2)
+      Assert.equals(natived.option, nativeValue.option)
+      Assert.equals(natived.result, nativeValue.result)
+      Assert.strictEquals(natived.big, nativeValue.big)
+      Assert.equals([...natived.bytes], [1, 2, 3])
+      Assert.strictEquals(Duration.toNanosUnsafe(natived.duration), 1_500_000_000n)
+      Assert.strictEquals(natived.decimal.value, 123n)
+      Assert.strictEquals(natived.decimal.scale, 2)
 
       interface Tree {
         readonly value: number
@@ -2458,12 +2462,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
         children: Schema.Array(Schema.suspend((): Schema.Codec<Tree> => Tree))
       })
       const tree = { value: 1, children: [{ value: 2, children: [] }, { value: 3, children: [] }] }
-      assert.deepStrictEqual(roundtripFingerprint(Tree, tree), tree)
+      Assert.equals(roundtripFingerprint(Tree, tree), tree)
 
       const mixed = Schema.Union([Schema.String, Schema.Number, Schema.Struct({ n: Schema.Boolean })])
-      assert.deepStrictEqual(roundtripFingerprint(mixed, "x"), "x")
-      assert.deepStrictEqual(roundtripFingerprint(mixed, 1.5), 1.5)
-      assert.deepStrictEqual(roundtripFingerprint(mixed, { n: true }), { n: true })
+      Assert.equals(roundtripFingerprint(mixed, "x"), "x")
+      Assert.equals(roundtripFingerprint(mixed, 1.5), 1.5)
+      Assert.equals(roundtripFingerprint(mixed, { n: true }), { n: true })
     })
   })
 
@@ -2485,7 +2489,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
     const baseline = fingerprintOf(base, value)
 
     it("ignores schema changes that do not reach the wire", () => {
-      assert.strictEqual(
+      Assert.strictEquals(
         fingerprintOf(
           Schema.Struct({
             name: Schema.String.check(Schema.isMinLength(1)).annotate({ description: "the name" }),
@@ -2496,9 +2500,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
         baseline
       )
       // property declaration order: encode sorts by wire id
-      assert.strictEqual(fingerprintOf(Schema.Struct({ age: Schema.Number, name: Schema.String }), value), baseline)
+      Assert.strictEquals(fingerprintOf(Schema.Struct({ age: Schema.Number, name: Schema.String }), value), baseline)
       // a decoded-side transformation leaves the encoded layout alone
-      assert.strictEqual(
+      Assert.strictEquals(
         fingerprintOf(
           Schema.Struct({ name: Schema.String, age: Schema.Number.pipe(Schema.decodeTo(Schema.Number)) }),
           value
@@ -2508,15 +2512,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
     })
 
     it("does not depend on the order a literal union declares its members", () => {
-      assert.strictEqual(
+      Assert.strictEquals(
         fingerprintOf(Schema.Literals(["a", "b", "c"]), "a"),
         fingerprintOf(Schema.Literals(["c", "a", "b"]), "a")
       )
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         fingerprintOf(Schema.Literals(["a", "b"]), "a"),
         fingerprintOf(Schema.Literals(["a", "c"]), "a")
       )
-      assert.notStrictEqual(fingerprintOf(Schema.Literal("a"), "a"), fingerprintOf(Schema.String, "a"))
+      Assert.notStrictEquals(fingerprintOf(Schema.Literal("a"), "a"), fingerprintOf(Schema.String, "a"))
     })
 
     it("does not depend on whether an acyclic sub-schema is shared or repeated", () => {
@@ -2530,16 +2534,16 @@ describe("SchemaBinary", { concurrent: false }, () => {
         }),
         pair
       )
-      assert.strictEqual(shared, repeated)
+      Assert.strictEquals(shared, repeated)
 
       const leaf = { value: 1, children: [] }
-      assert.strictEqual(fingerprintOf(makeTree(), leaf), fingerprintOf(makeTree(), leaf))
+      Assert.strictEquals(fingerprintOf(makeTree(), leaf), fingerprintOf(makeTree(), leaf))
       // one recursive node reached from two fields, versus two of them. Both
       // sides have the same cycle structure, which is the only recursive case
       // the hash canonicalises; see the factoring test below for the limit.
       const both = { left: leaf, right: leaf }
       const one = makeTree()
-      assert.strictEqual(
+      Assert.strictEquals(
         fingerprintOf(Schema.Struct({ left: one, right: one }), both),
         fingerprintOf(Schema.Struct({ left: makeTree(), right: makeTree() }), both)
       )
@@ -2567,22 +2571,22 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const frames = [direct, aliased, mutualA].map((schema) => fingerprintFrame(schema, tree))
 
       // identical bytes on the wire
-      assert.strictEqual(new Set(frames.map((frame) => frame.payload)).size, 1)
+      Assert.strictEquals(new Set(frames.map((frame) => frame.payload)).size, 1)
       // and identical in the tolerant default mode, in both directions
       const directDefault = SchemaBinary.toCodec(direct)
       const aliasedDefault = SchemaBinary.toCodec(aliased)
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(aliasedDefault)(Schema.encodeUnknownSync(directDefault)(tree)),
         tree
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeUnknownSync(directDefault)(Schema.encodeUnknownSync(aliasedDefault)(tree)),
         tree
       )
 
       // but each factoring hashes differently, and they reject each other
-      assert.strictEqual(new Set(frames.map((frame) => frame.fingerprint)).size, 3)
-      assert.include(
+      Assert.strictEquals(new Set(frames.map((frame) => frame.fingerprint)).size, 3)
+      Assert.includes(
         schemaError(() =>
           Schema.decodeUnknownSync(SchemaBinary.toCodec(aliased, { fingerprint: true }))(
             encodeFingerprint(direct, tree)
@@ -2607,17 +2611,17 @@ describe("SchemaBinary", { concurrent: false }, () => {
         ),
         fingerprintOf(Schema.Struct({ name: Schema.String, age: Schema.String }), { name: "a", age: "1" })
       ]
-      assert.strictEqual(new Set([baseline, ...changed]).size, changed.length + 1)
+      Assert.strictEquals(new Set([baseline, ...changed]).size, changed.length + 1)
 
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         fingerprintOf(Schema.Tuple([Schema.Number, Schema.Number]), [1, 2]),
         fingerprintOf(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number]), [1, 2, 3])
       )
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         fingerprintOf(Schema.Array(Schema.Number), [1]),
         fingerprintOf(Schema.Tuple([Schema.Number]), [1])
       )
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         fingerprintOf(Schema.Date, new Date(0)),
         fingerprintOf(Schema.DateTimeUtc, DateTime.makeUnsafe(0))
       )
@@ -2626,8 +2630,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const B = Schema.Struct({ _tag: Schema.Literal("b"), s: Schema.String })
       const C = Schema.Struct({ _tag: Schema.Literal("c"), s: Schema.String })
       const a = { _tag: "a", n: 1 } as const
-      assert.strictEqual(fingerprintOf(Schema.Union([A, B]), a), fingerprintOf(Schema.Union([B, A]), a))
-      assert.notStrictEqual(fingerprintOf(Schema.Union([A, B]), a), fingerprintOf(Schema.Union([A, B, C]), a))
+      Assert.strictEquals(fingerprintOf(Schema.Union([A, B]), a), fingerprintOf(Schema.Union([B, A]), a))
+      Assert.notStrictEquals(fingerprintOf(Schema.Union([A, B]), a), fingerprintOf(Schema.Union([A, B, C]), a))
     })
   })
 
@@ -2640,7 +2644,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const other = SchemaBinary.toCodec(Schema.Struct({ label: Schema.String, age: Schema.Number }), {
         fingerprint: true
       })
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(other)(frame)).message,
         "Expected matching layout fingerprint"
       )
@@ -2649,11 +2653,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("rejects the other mode's frames in both directions", () => {
       const fingerprintFrame = encodeFingerprint(Person, person)
       const defaultFrame = encode(Person, person)
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Person))(fingerprintFrame)).message,
         "Expected version 2 envelope, flags 0"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(Person, { fingerprint: true }))(defaultFrame))
           .message,
         "Expected version 2 envelope, flags 1"
@@ -2665,21 +2669,21 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const frame = encodeFingerprint(Person, person)
       // the fingerprint itself does not fit
       const shortFrame = concat(new Uint8Array([5, 0x21]), frame.subarray(2, 6))
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(codec)(shortFrame)).message,
         "Expected complete value"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(codec)(frame.subarray(0, frame.length - 1))).message,
         "Expected complete value"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(codec)(concat(frame, new Uint8Array([0])))).message,
         "Expected no leftover bytes"
       )
       const withLeftover = new Uint8Array(frame)
       withLeftover[0] = frame[0] + 1
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(codec)(concat(withLeftover, new Uint8Array([0])))).message,
         "Expected no leftover bytes"
       )
@@ -2694,7 +2698,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const frame = new Uint8Array(encodeFingerprint(Event, { _tag: "b", s: "x" }))
       // the byte after the envelope and fingerprint is the member position
       frame[10] = 7
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(codec)(frame)).message,
         "Expected known union member"
       )
@@ -2708,8 +2712,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const error = schemaError(() =>
         Schema.decodeUnknownSync(SchemaBinary.toCodec(schema, { fingerprint: true }))(frame)
       )
-      assert.include(error.message, "reason")
-      assert.include(error.message, "Missing key")
+      Assert.includes(error.message, "reason")
+      Assert.includes(error.message, "Missing key")
     })
 
     it("rejects duplicate extra keys", () => {
@@ -2718,7 +2722,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const duplicated = new Uint8Array(frame)
       // rewrite the second key so both pairs claim "a"
       duplicated[duplicated.length - 2] = 97
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.decodeUnknownSync(SchemaBinary.toCodec(schema, { fingerprint: true }))(duplicated))
           .message,
         "Expected unique extra keys"
@@ -2731,24 +2735,24 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const schema = Schema.Struct({ id: Schema.Number, label: Schema.String })
 
       const codec = SchemaBinary.toCodec(schema)
-      assert.strictEqual(SchemaBinary.toCodec(schema), codec)
-      assert.strictEqual(SchemaBinary.toCodec(schema, {}), codec)
-      assert.strictEqual(SchemaBinary.toCodec(schema, { fingerprint: false }), codec)
+      Assert.strictEquals(SchemaBinary.toCodec(schema), codec)
+      Assert.strictEquals(SchemaBinary.toCodec(schema, {}), codec)
+      Assert.strictEquals(SchemaBinary.toCodec(schema, { fingerprint: false }), codec)
 
       const fingerprintCodec = SchemaBinary.toCodec(schema, { fingerprint: true })
-      assert.strictEqual(SchemaBinary.toCodec(schema, { fingerprint: true }), fingerprintCodec)
-      assert.notStrictEqual(fingerprintCodec, codec)
+      Assert.strictEquals(SchemaBinary.toCodec(schema, { fingerprint: true }), fingerprintCodec)
+      Assert.notStrictEquals(fingerprintCodec, codec)
 
       const directCodec = SchemaBinary.toCodecDirect(schema)
-      assert.strictEqual(SchemaBinary.toCodecDirect(schema), directCodec)
-      assert.strictEqual(SchemaBinary.toCodecDirect(schema, { fingerprint: false }), directCodec)
+      Assert.strictEquals(SchemaBinary.toCodecDirect(schema), directCodec)
+      Assert.strictEquals(SchemaBinary.toCodecDirect(schema, { fingerprint: false }), directCodec)
 
       const directFingerprintCodec = SchemaBinary.toCodecDirect(schema, { fingerprint: true })
-      assert.strictEqual(
+      Assert.strictEquals(
         SchemaBinary.toCodecDirect(schema, { fingerprint: true }),
         directFingerprintCodec
       )
-      assert.notStrictEqual(directFingerprintCodec, directCodec)
+      Assert.notStrictEquals(directFingerprintCodec, directCodec)
     })
   })
 
@@ -2802,11 +2806,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
             const optimizedFrame = SchemaBinary.encodeUnknownSync(Generated, options)(value)
             const statefulFrame = SchemaBinary.encoder(Generated, options).encode(value)
 
-            assert.deepStrictEqual(optimizedFrame, frame)
-            assert.deepStrictEqual(statefulFrame, frame)
-            assert.deepStrictEqual(Schema.decodeUnknownSync(codec)(frame), value)
-            assert.deepStrictEqual(Schema.decodeUnknownSync(direct)(frame), value)
-            assert.deepStrictEqual(SchemaBinary.parser(Generated, options).feedSync(frame), [value])
+            Assert.equals(optimizedFrame, frame)
+            Assert.equals(statefulFrame, frame)
+            Assert.equals(Schema.decodeUnknownSync(codec)(frame), value)
+            Assert.equals(Schema.decodeUnknownSync(direct)(frame), value)
+            Assert.equals(SchemaBinary.parser(Generated, options).feedSync(frame), [value])
           }
         }),
       { arbitrary: { runs: 200 } }
@@ -2836,7 +2840,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           }
           if (offset < bytes.length) decoded.push(...parser.feedSync(bytes.subarray(offset)))
           parser.endSync()
-          assert.deepStrictEqual(decoded, values)
+          Assert.equals(decoded, values)
         }),
       { arbitrary: { runs: 100 } }
     )
@@ -2855,8 +2859,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           const cut = 1 + offset % (bytes.length - 1)
           const parser = SchemaBinary.parser(Generated, options)
 
-          assert.deepStrictEqual(parser.feedSync(bytes.subarray(0, cut)), [])
-          assert.match(schemaError(() => parser.endSync()).message, /complete value/)
+          Assert.equals(parser.feedSync(bytes.subarray(0, cut)), [])
+          Assert.match(schemaError(() => parser.endSync()).message, /complete value/)
         }),
       { arbitrary: { runs: 100 } }
     )
@@ -2869,13 +2873,13 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const prefix = frame.slice(0, split)
       const parser = SchemaBinary.parser(schema)
 
-      assert.deepStrictEqual(parser.feedSync(prefix), [])
+      Assert.equals(parser.feedSync(prefix), [])
       prefix.fill(0)
       const [decoded] = parser.feedSync(frame.subarray(split))
       frame.fill(0)
 
-      assert.deepStrictEqual(decoded, value)
-      assert.notStrictEqual(decoded.bytes.buffer, frame.buffer)
+      Assert.equals(decoded, value)
+      Assert.notStrictEquals(decoded.bytes.buffer, frame.buffer)
       parser.endSync()
     })
 
@@ -2887,8 +2891,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const [decoded] = parser.feedSync(input)
       input.fill(0)
 
-      assert.strictEqual(Object.getPrototypeOf(decoded.bytes), Uint8Array.prototype)
-      assert.deepStrictEqual(decoded.bytes, value.bytes)
+      Assert.strictEquals(Object.getPrototypeOf(decoded.bytes), Uint8Array.prototype)
+      Assert.equals(decoded.bytes, value.bytes)
       parser.endSync()
     })
   })
@@ -2900,15 +2904,15 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const direct = SchemaBinary.toCodecDirect(Person)
       const value = { name: "Ada", age: 36 }
       const bytes = Schema.encodeUnknownSync(direct)(value)
-      assert.deepStrictEqual(Array.from(bytes), Array.from(encode(Person, value)))
-      assert.deepStrictEqual(Schema.decodeUnknownSync(direct)(bytes), value)
+      Assert.equals(Array.from(bytes), Array.from(encode(Person, value)))
+      Assert.equals(Schema.decodeUnknownSync(direct)(bytes), value)
     })
 
     it("still rejects invalid input, through the binary layer", () => {
       const direct = SchemaBinary.toCodecDirect(Person)
-      assert.include(schemaError(() => Schema.encodeUnknownSync(direct)({ name: "Ada", age: "old" })).message, "age")
-      assert.include(schemaError(() => Schema.encodeUnknownSync(direct)({ name: "Ada" })).message, "age")
-      assert.include(schemaError(() => Schema.encodeUnknownSync(direct)("Ada")).message, "Expected an object")
+      Assert.includes(schemaError(() => Schema.encodeUnknownSync(direct)({ name: "Ada", age: "old" })).message, "age")
+      Assert.includes(schemaError(() => Schema.encodeUnknownSync(direct)({ name: "Ada" })).message, "age")
+      Assert.includes(schemaError(() => Schema.encodeUnknownSync(direct)("Ada")).message, "Expected an object")
     })
 
     it("rejects a wrong runtime type for every leaf an exact schema can reach", () => {
@@ -2927,7 +2931,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       ]
       for (const [schema, value, expected] of cases) {
         const direct = SchemaBinary.toCodecDirect(schema as Schema.Codec<unknown>)
-        assert.include(
+        Assert.includes(
           schemaError(() => Schema.encodeUnknownSync(direct)(value)).message,
           `Expected ${expected}`,
           `${expected} for ${globalThis.String(value)}`
@@ -2951,8 +2955,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
       ]
       for (const exit of exits) {
         const bytes = Schema.encodeUnknownSync(direct)(exit)
-        assert.deepStrictEqual(Array.from(bytes), Array.from(Schema.encodeUnknownSync(sound)(exit)))
-        assert.deepStrictEqual(
+        Assert.equals(Array.from(bytes), Array.from(Schema.encodeUnknownSync(sound)(exit)))
+        Assert.equals(
           Schema.decodeUnknownSync(direct)(bytes.slice()),
           Schema.decodeUnknownSync(sound)(bytes.slice())
         )
@@ -2960,24 +2964,24 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const decodedDie = Schema.decodeUnknownSync(direct)(
         Schema.encodeUnknownSync(direct)(Exit.die(new Error("boom"))).slice()
       ) as Exit.Exit<unknown, unknown>
-      assert.isTrue(Exit.isFailure(decodedDie))
+      Assert.isExitFailure(decodedDie)
       const reason = (decodedDie as Exit.Failure<unknown, unknown>).cause.reasons[0] as Cause.Die
-      assert.instanceOf(reason.defect, Error)
-      assert.strictEqual((reason.defect as Error).message, "boom")
+      Assert.instanceOf(reason.defect, Error)
+      Assert.strictEquals((reason.defect as Error).message, "boom")
 
-      assert.isDefined(schemaError(() => Schema.encodeUnknownSync(direct)(Exit.succeed({ id: 42 }))))
-      assert.isDefined(schemaError(() => Schema.encodeUnknownSync(direct)("not an exit")))
+      Assert.defined(schemaError(() => Schema.encodeUnknownSync(direct)(Exit.succeed({ id: 42 }))))
+      Assert.defined(schemaError(() => Schema.encodeUnknownSync(direct)("not an exit")))
 
       const excess = Exit.succeed({ id: "ok", extra: true })
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(Schema.encodeUnknownSync(direct)(excess)),
         Array.from(Schema.encodeUnknownSync(sound)(excess))
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.encodeUnknownSync(direct, { onExcessProperty: "error" })(excess)).message,
         "extra"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() =>
           SchemaBinary.encodeUnknownSync(
             ExitSchema as Schema.Codec<unknown, unknown>,
@@ -2996,18 +3000,18 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const inherited = Object.assign(Object.create({ _tag: "A" }), { value: 1 })
       for (const options of [undefined, { fingerprint: true }]) {
         const encodeDirect = Schema.encodeUnknownSync(SchemaBinary.toCodecDirect(schema, options))
-        assert.isDefined(schemaError(() => encodeDirect(inherited)))
+        Assert.defined(schemaError(() => encodeDirect(inherited)))
       }
     })
 
     it("reports excess properties when the call site asks for it", () => {
       const direct = SchemaBinary.toCodecDirect(Person)
       const excess = { name: "Ada", age: 36, extra: true }
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(Schema.encodeUnknownSync(direct)(excess)),
         Array.from(encode(Person, { name: "Ada", age: 36 }))
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => Schema.encodeUnknownSync(direct, { onExcessProperty: "error" })(excess)).message,
         "extra"
       )
@@ -3015,7 +3019,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("reports excess properties through encodeUnknownSync", () => {
       const excess = { name: "Ada", age: 36, extra: true }
-      assert.include(
+      Assert.includes(
         schemaError(() => SchemaBinary.encodeUnknownSync(Person, { onExcessProperty: "error" })(excess)).message,
         "extra"
       )
@@ -3024,9 +3028,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
     it("falls back to toCodec when the binary layer cannot prove the schema", () => {
       const NonNegative = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
       const direct = SchemaBinary.toCodecDirect(NonNegative)
-      assert.isTrue(Schema.is(direct)(1))
-      assert.isFalse(Schema.is(direct)(-1))
-      assert.include(schemaError(() => Schema.encodeUnknownSync(direct)(-1)).message, "greater than or equal to 0")
+      Assert.isTrue(Schema.is(direct)(1))
+      Assert.isFalse(Schema.is(direct)(-1))
+      Assert.includes(schemaError(() => Schema.encodeUnknownSync(direct)(-1)).message, "greater than or equal to 0")
     })
   })
 
@@ -3036,30 +3040,30 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("writes the same bytes as concatenated single frames", () => {
       const many = SchemaBinary.encodeManyUnknownSync(Person, { fingerprint: true })
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(many(people)),
         Array.from(concat(...people.map((person) => encodeFingerprint(Person, person))))
       )
-      assert.deepStrictEqual(SchemaBinary.parser(Person, { fingerprint: true }).feedSync(many(people)), people)
-      assert.deepStrictEqual(Array.from(many([])), [])
+      Assert.equals(SchemaBinary.parser(Person, { fingerprint: true }).feedSync(many(people)), people)
+      Assert.equals(Array.from(many([])), [])
     })
 
     it("reports the failing frame and takes the fallback path for checked schemas", () => {
       const many = SchemaBinary.encodeManyUnknownSync(Person)
-      assert.include(schemaError(() => many([people[0], { name: "Grace" }])).message, "age")
+      Assert.includes(schemaError(() => many([people[0], { name: "Grace" }])).message, "age")
 
       const Checked = Schema.Struct({ age: Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)) })
       const checked = SchemaBinary.encodeManyUnknownSync(Checked)
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(checked([{ age: 1 }, { age: 2 }])),
         Array.from(concat(encode(Checked, { age: 1 }), encode(Checked, { age: 2 })))
       )
-      assert.include(schemaError(() => checked([{ age: -1 }])).message, "greater than or equal to 0")
+      Assert.includes(schemaError(() => checked([{ age: -1 }])).message, "greater than or equal to 0")
     })
 
     it("reports excess properties", () => {
       const excess = { name: "Ada", age: 36, extra: true }
-      assert.include(
+      Assert.includes(
         schemaError(() =>
           SchemaBinary.encodeManyUnknownSync(Person, { onExcessProperty: "error" })([people[0], excess])
         ).message,
@@ -3083,28 +3087,28 @@ describe("SchemaBinary", { concurrent: false }, () => {
     }
 
     it("covers never, which an inferred schema reaches through an empty array", () => {
-      assert.isTrue(validatesItself(Schema.Never))
+      Assert.isTrue(validatesItself(Schema.Never))
       const Row = Schema.Struct({ id: Schema.String, tags: Schema.Array(Schema.Never) })
-      assert.isTrue(validatesItself(Row))
+      Assert.isTrue(validatesItself(Row))
       const value = { id: "a", tags: [] as ReadonlyArray<never> }
-      assert.deepStrictEqual(roundtrip(Row, value), value)
-      assert.include(schemaError(() => encode(Row, { id: "a", tags: ["x"] } as any)).message, "never")
-      assert.isFalse(Schema.is(SchemaBinary.toCodec(Row))({ id: 1, tags: [] } as any))
+      Assert.equals(roundtrip(Row, value), value)
+      Assert.includes(schemaError(() => encode(Row, { id: "a", tags: ["x"] } as any)).message, "never")
+      Assert.isFalse(Schema.is(SchemaBinary.toCodec(Row))({ id: 1, tags: [] } as any))
     })
 
     it("covers unknown and any, which the JSON layer already rejects or accepts", () => {
-      assert.isTrue(validatesItself(Schema.Unknown))
-      assert.isTrue(validatesItself(Schema.Any))
+      Assert.isTrue(validatesItself(Schema.Unknown))
+      Assert.isTrue(validatesItself(Schema.Any))
       // A JSON payload can be a string, so an object keyword still needs the pass.
-      assert.isFalse(validatesItself(Schema.ObjectKeyword))
+      Assert.isFalse(validatesItself(Schema.ObjectKeyword))
       const Row = Schema.Struct({ id: Schema.String, payload: Schema.Unknown })
-      assert.isTrue(validatesItself(Row))
+      Assert.isTrue(validatesItself(Row))
       const value = { id: "a", payload: { nested: [1, "two", true, null] } }
-      assert.deepStrictEqual(roundtrip(Row, value), value)
-      assert.isFalse(Schema.is(SchemaBinary.toCodec(Row))({ id: 1, payload: 1 } as any))
+      Assert.equals(roundtrip(Row, value), value)
+      Assert.isFalse(Schema.is(SchemaBinary.toCodec(Row))({ id: 1, payload: 1 } as any))
       const cyclic: any = { id: "a", payload: {} }
       cyclic.payload.self = cyclic.payload
-      assert.include(schemaError(() => encode(Row, cyclic)).message, "acyclic value")
+      Assert.includes(schemaError(() => encode(Row, cyclic)).message, "acyclic value")
     })
 
     it("covers recursion on decode while encode keeps the cycle walk", () => {
@@ -3116,14 +3120,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
         value: Schema.String,
         children: Schema.Array(Schema.suspend((): Schema.Codec<TreeType> => Tree as any))
       })
-      assert.isTrue(validatesItself(Tree))
+      Assert.isTrue(validatesItself(Tree))
       const tree = { value: "root", children: [{ value: "leaf", children: [] }] }
-      assert.deepStrictEqual(roundtrip(Tree, tree), tree)
-      assert.isFalse(Schema.is(SchemaBinary.toCodec(Tree))({ value: 1, children: [] } as any))
-      assert.include(schemaError(() => encode(Tree, { value: "root", children: [1] } as any)).message, "object")
+      Assert.equals(roundtrip(Tree, tree), tree)
+      Assert.isFalse(Schema.is(SchemaBinary.toCodec(Tree))({ value: 1, children: [] } as any))
+      Assert.includes(schemaError(() => encode(Tree, { value: "root", children: [1] } as any)).message, "object")
       const cyclic: any = { value: "root", children: [] }
       cyclic.children.push(cyclic)
-      assert.include(schemaError(() => encode(Tree, cyclic)).message, "acyclic value")
+      Assert.includes(schemaError(() => encode(Tree, cyclic)).message, "acyclic value")
     })
   })
 
@@ -3155,11 +3159,11 @@ describe("SchemaBinary", { concurrent: false }, () => {
           sizes.push(frame.length)
           decoded.push(...parser.feedSync(frame))
         }
-        assert.deepStrictEqual(decoded, values)
+        Assert.equals(decoded, values)
         // The first frame carries every string, so it costs what no dictionary
         // would; later frames reference the ones that came back.
-        assert.strictEqual(sizes[0], plain.encode(values[0]).length)
-        assert.isBelow(sizes[sizes.length - 1], plain.encode(values[values.length - 1]).length * 0.6)
+        Assert.strictEquals(sizes[0], plain.encode(values[0]).length)
+        Assert.lessThan(sizes[sizes.length - 1], plain.encode(values[values.length - 1]).length * 0.6)
       }
     })
 
@@ -3168,7 +3172,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const encoder = SchemaBinary.encoder(Schema.Array(Schema.String), { dictionary: true })
       const parser = SchemaBinary.parser(Schema.Array(Schema.String), { dictionary: true })
       const decoded = values.flatMap((value) => parser.feedSync(encoder.encode(value)))
-      assert.deepStrictEqual(decoded, values)
+      Assert.equals(decoded, values)
 
       const Message = Schema.Struct({ name: Schema.String, tags: Schema.Array(Schema.String) })
       const messages = [
@@ -3179,7 +3183,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const messageEncoder = SchemaBinary.encoder(Message, { dictionary: true })
       const messageParser = SchemaBinary.parser(Message, { dictionary: true })
       const decodedMessages = messages.flatMap((value) => messageParser.feedSync(messageEncoder.encode(value)))
-      assert.deepStrictEqual(decodedMessages, messages)
+      Assert.equals(decodedMessages, messages)
     })
 
     it("round-trips arrays of strings inside row runs across frames", () => {
@@ -3193,14 +3197,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const encoder = SchemaBinary.encoder(Rows, { dictionary: true })
       const parser = SchemaBinary.parser(Rows, { dictionary: true })
       const decoded = values.flatMap((value) => parser.feedSync(encoder.encode(value)))
-      assert.deepStrictEqual(decoded, values)
+      Assert.equals(decoded, values)
     })
 
     it("round-trips batched frames and fragmented feeds", () => {
       const encoder = SchemaBinary.encoder(Message, { dictionary: true })
       const parser = SchemaBinary.parser(Message, { dictionary: true })
       const values = Array.from({ length: 12 }, (_, index) => message(index))
-      assert.deepStrictEqual(parser.feedSync(encoder.encodeMany(values)), values)
+      Assert.equals(parser.feedSync(encoder.encodeMany(values)), values)
 
       const fragmented = SchemaBinary.encoder(Message, { dictionary: true })
       const fragmentedParser = SchemaBinary.parser(Message, { dictionary: true })
@@ -3210,7 +3214,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
         decoded.push(...fragmentedParser.feedSync(frame.subarray(0, 1)))
         decoded.push(...fragmentedParser.feedSync(frame.subarray(1)))
       }
-      assert.deepStrictEqual(decoded, values)
+      Assert.equals(decoded, values)
     })
 
     it("keeps the reader in step when a frame fails to encode", () => {
@@ -3220,17 +3224,17 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const decoded: Array<unknown> = [...parser.feedSync(encoder.encode(first))]
       // Never reaches the reader, so its strings must not reach the writer's
       // tables either.
-      assert.include(
+      Assert.includes(
         schemaError(() => encoder.encode({ ...message(1), tag: "NeverSent", n: "not a number" })).message,
         "number"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => encoder.encodeMany([message(2), { ...message(3), n: "not a number" }])).message,
         "number"
       )
       const next = message(4)
       decoded.push(...parser.feedSync(encoder.encode(next)))
-      assert.deepStrictEqual(decoded, [first, next])
+      Assert.equals(decoded, [first, next])
     })
 
     it("reports excess properties before advancing the dictionary", () => {
@@ -3239,16 +3243,16 @@ describe("SchemaBinary", { concurrent: false }, () => {
         onExcessProperty: "error"
       })
       const parser = SchemaBinary.parser(Message, { dictionary: true })
-      assert.include(
+      Assert.includes(
         schemaError(() => encoder.encode({ ...message(0), extra: "NeverSent" })).message,
         "extra"
       )
-      assert.include(
+      Assert.includes(
         schemaError(() => encoder.encodeMany([message(1), { ...message(2), extra: "NeverSent" }])).message,
         "extra"
       )
       const next = message(3)
-      assert.deepStrictEqual(parser.feedSync(encoder.encode(next)), [next])
+      Assert.equals(parser.feedSync(encoder.encode(next)), [next])
     })
 
     it("costs nothing on a field whose strings never repeat", () => {
@@ -3266,14 +3270,17 @@ describe("SchemaBinary", { concurrent: false }, () => {
         plainBytes += plain.encode(value).length
         decoded.push(...parser.feedSync(frame))
       }
-      assert.deepStrictEqual(decoded, values)
-      assert.strictEqual(dictionaryBytes, plainBytes)
+      Assert.equals(decoded, values)
+      Assert.strictEquals(dictionaryBytes, plainBytes)
     })
 
     it("rejects a schema the binary layer does not validate on its own", () => {
       const Checked = Schema.Struct({ s: Schema.String.check(Schema.isMinLength(2)) })
-      assert.throws(() => SchemaBinary.encoder(Checked, { dictionary: true }), /dictionary/)
-      assert.throws(() => SchemaBinary.parser(Checked, { dictionary: true }), /dictionary/)
+      Assert.match(
+        Assert.throws(() => SchemaBinary.encoder(Checked, { dictionary: true }), Error).message,
+        /dictionary/
+      )
+      Assert.match(Assert.throws(() => SchemaBinary.parser(Checked, { dictionary: true }), Error).message, /dictionary/)
     })
 
     it("rejects a reference the stream never sent", () => {
@@ -3283,12 +3290,12 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const frame = encoder.encode(message(4)).slice()
       // Point the tag at a table entry past the end of what was sent.
       const tagged = frame.map((byte) => byte === 1 ? 0xFF : byte)
-      assert.throws(() => parser.feedSync(tagged))
+      Assert.throws(() => parser.feedSync(tagged))
     })
 
     it("stays off by default", () => {
       const encoder = SchemaBinary.encoder(Message, {})
-      assert.deepStrictEqual(Array.from(encoder.encode(message(0))), Array.from(encode(Message, message(0))))
+      Assert.equals(Array.from(encoder.encode(message(0))), Array.from(encode(Message, message(0))))
     })
   })
 
@@ -3299,7 +3306,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
 
     it("parses concatenated frames, one byte at a time, and mid-frame splits", () => {
       const frames = concat(encodeFingerprint(Person, first), encodeFingerprint(Person, second))
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaBinary.parser(Person, { fingerprint: true }).feedSync(frames),
         [first, second]
       )
@@ -3308,35 +3315,35 @@ describe("SchemaBinary", { concurrent: false }, () => {
       const out: Array<unknown> = []
       for (const byte of frames) out.push(...byteParser.feedSync(new Uint8Array([byte])))
       byteParser.endSync()
-      assert.deepStrictEqual(out, [first, second])
+      Assert.equals(out, [first, second])
 
       // a split inside the fingerprint must wait rather than fail
       const split = SchemaBinary.parser(Person, { fingerprint: true })
-      assert.deepStrictEqual(split.feedSync(frames.subarray(0, 6)), [])
-      assert.deepStrictEqual(split.feedSync(frames.subarray(6)), [first, second])
+      Assert.equals(split.feedSync(frames.subarray(0, 6)), [])
+      Assert.equals(split.feedSync(frames.subarray(6)), [first, second])
     })
 
     it("fails closed on a default-mode frame in a fingerprint stream", () => {
       const parser = SchemaBinary.parser(Person, { fingerprint: true })
       const mixed = concat(encodeFingerprint(Person, first), encode(Person, second))
-      assert.deepStrictEqual(parser.feedSync(mixed), [first])
-      assert.include(
+      Assert.equals(parser.feedSync(mixed), [first])
+      Assert.includes(
         schemaError(() => parser.feedSync(new Uint8Array(0))).message,
         "Expected version 2 envelope, flags 1"
       )
-      assert.include(schemaError(() => parser.endSync()).message, "Expected parser is spent")
+      Assert.includes(schemaError(() => parser.endSync()).message, "Expected parser is spent")
     })
 
     it("honours maxFrameSize and reports truncation at end", () => {
       const bounded = SchemaBinary.parser(Person, { fingerprint: true, maxFrameSize: 4 })
-      assert.include(
+      Assert.includes(
         schemaError(() => bounded.feedSync(encodeFingerprint(Person, first))).message,
         "Expected frame within maxFrameSize"
       )
       const truncated = SchemaBinary.parser(Person, { fingerprint: true })
       const frame = encodeFingerprint(Person, first)
-      assert.deepStrictEqual(truncated.feedSync(frame.subarray(0, frame.length - 2)), [])
-      assert.include(schemaError(() => truncated.endSync()).message, "Expected complete value")
+      Assert.equals(truncated.feedSync(frame.subarray(0, frame.length - 2)), [])
+      Assert.includes(schemaError(() => truncated.endSync()).message, "Expected complete value")
     })
   })
 
@@ -3353,7 +3360,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [ada, grace])
+        Assert.equals([...values], [ada, grace])
       }))
 
     it.effect("encode batches a chunk into one concatenated byte element", () =>
@@ -3363,7 +3370,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...frames], [concat(encode(Person, ada), encode(Person, grace))])
+        Assert.equals([...frames], [concat(encode(Person, ada), encode(Person, grace))])
       }))
 
     it.effect("encode rejects non-number elements in uniform number arrays", () =>
@@ -3374,9 +3381,9 @@ describe("SchemaBinary", { concurrent: false }, () => {
             Stream.runCollect,
             Effect.flip
           )
-          assert.instanceOf(error, Schema.SchemaError)
-          assert.include(error.message, "Expected a number")
-          assert.include(error.message, "at [1]")
+          Assert.instanceOf(error, Schema.SchemaError)
+          Assert.includes(error.message, "Expected a number")
+          Assert.includes(error.message, "at [1]")
         }
       }))
 
@@ -3387,8 +3394,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect,
           Effect.flip
         )
-        assert.instanceOf(error, Schema.SchemaError)
-        assert.include(error.message, "extra")
+        Assert.instanceOf(error, Schema.SchemaError)
+        Assert.includes(error.message, "extra")
       }))
 
     it.effect("decodes a value split across byte chunks", () =>
@@ -3399,7 +3406,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [ada])
+        Assert.equals([...values], [ada])
       }))
 
     it.effect("decodes concatenated frames in one chunk", () =>
@@ -3410,7 +3417,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [ada, grace])
+        Assert.equals([...values], [ada, grace])
       }))
 
     it.effect("fails deeply nested recursive frames in the error channel", () =>
@@ -3424,8 +3431,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Effect.flip
         )
 
-        assert.instanceOf(error, Schema.SchemaError)
-        assert.include(error.message, "nesting depth at most")
+        Assert.instanceOf(error, Schema.SchemaError)
+        Assert.includes(error.message, "nesting depth at most")
       }))
 
     it.effect("fails when the stream ends with an incomplete frame", () =>
@@ -3437,8 +3444,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Effect.flip
         )
 
-        assert.instanceOf(error, Schema.SchemaError)
-        assert.include(error.message, "Expected complete value")
+        Assert.instanceOf(error, Schema.SchemaError)
+        Assert.includes(error.message, "Expected complete value")
       }))
 
     it.effect("emits completed values before reporting a later failure", () =>
@@ -3460,8 +3467,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Effect.flip
         )
 
-        assert.deepStrictEqual(seen, [ada])
-        assert.include(error.message, "version 2 envelope, flags 0")
+        Assert.equals(seen, [ada])
+        Assert.includes(error.message, "version 2 envelope, flags 0")
       }))
 
     it.effect("enforces maxFrameSize on decode and ignores it on encode", () =>
@@ -3471,14 +3478,14 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.pipeThroughChannel(SchemaBinary.decode(Person)()),
           Stream.runCollect
         )
-        assert.deepStrictEqual([...values], [ada])
+        Assert.equals([...values], [ada])
 
         const error = yield* Stream.make(encode(Person, ada)).pipe(
           Stream.pipeThroughChannel(SchemaBinary.decode(Person, { maxFrameSize: 2 })()),
           Stream.runCollect,
           Effect.flip
         )
-        assert.include(error.message, "Expected frame within maxFrameSize")
+        Assert.includes(error.message, "Expected frame within maxFrameSize")
       }))
 
     it.effect("duplex encodes requests and decodes responses with different schemas", () =>
@@ -3497,7 +3504,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [{ id: 1, name: "user-1" }, { id: 2, name: "user-2" }])
+        Assert.equals([...values], [{ id: 1, name: "user-1" }, { id: 2, name: "user-2" }])
       }))
 
     it.effect("duplex supports the data-last call shape", () =>
@@ -3516,7 +3523,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [{ ok: true }])
+        Assert.equals([...values], [{ ok: true }])
       }))
 
     it.effect("round-trips fingerprint mode through the channel path", () =>
@@ -3525,7 +3532,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.pipeThroughChannel(SchemaBinary.encode(Person, { fingerprint: true })()),
           Stream.runCollect
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           [...frames],
           [concat(encodeFingerprint(Person, ada), encodeFingerprint(Person, grace))]
         )
@@ -3534,7 +3541,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.pipeThroughChannel(SchemaBinary.decode(Person, { fingerprint: true })()),
           Stream.runCollect
         )
-        assert.deepStrictEqual([...values], [ada, grace])
+        Assert.equals([...values], [ada, grace])
       }))
 
     const AsyncName = Schema.String.pipe(
@@ -3555,7 +3562,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
         // the async encode transformation ran before the bytes hit the wire
-        assert.deepStrictEqual(
+        Assert.equals(
           [...frames],
           [concat(encode(Person, { name: "ada", age: 36 }), encode(Person, { name: "grace", age: 45 }))]
         )
@@ -3564,7 +3571,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.pipeThroughChannel(SchemaBinary.decode(AsyncPerson)()),
           Stream.runCollect
         )
-        assert.deepStrictEqual([...values], [{ name: "ADA", age: 36 }, { name: "GRACE", age: 45 }])
+        Assert.equals([...values], [{ name: "ADA", age: 36 }, { name: "GRACE", age: 45 }])
       }))
 
     it.effect("supports async transformations across a duplex channel", () =>
@@ -3582,7 +3589,7 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual([...values], [{ name: "ADA", age: 36 }])
+        Assert.equals([...values], [{ name: "ADA", age: 36 }])
       }))
 
     it.effect("emits values decoded before an async transformation failure", () =>
@@ -3615,8 +3622,8 @@ describe("SchemaBinary", { concurrent: false }, () => {
           Effect.flip
         )
 
-        assert.deepStrictEqual(seen, [{ name: "ada" }])
-        assert.include(error.message, "not bob")
+        Assert.equals(seen, [{ name: "ada" }])
+        Assert.includes(error.message, "not bob")
       }))
   })
 })

@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertNone, assertSome } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Channel, Effect, Ref, Result, Stream } from "effect"
 import { Xml } from "effect/encoding"
+import { Assert } from "effect/testing"
 
 const textEncoder = new TextEncoder()
 const BOM = String.fromCharCode(0xFEFF)
@@ -62,9 +62,9 @@ const byteSplits = (bytes: Uint8Array): Array<Array<Uint8Array>> => {
 
 describe("Xml", () => {
   it("identifies Xml errors", () => {
-    assert.isTrue(Xml.isXmlError(new Xml.XmlError({ kind: "Syntax", message: "boom" })))
-    assert.isFalse(Xml.isXmlError({ _tag: "XmlError" }))
-    assert.isFalse(Xml.isXmlError(null))
+    Assert.isTrue(Xml.isXmlError(new Xml.XmlError({ kind: "Syntax", message: "boom" })))
+    Assert.isFalse(Xml.isXmlError({ _tag: "XmlError" }))
+    Assert.isFalse(Xml.isXmlError(null))
   })
 
   describe("decode", () => {
@@ -96,12 +96,12 @@ describe("Xml", () => {
           pi("xml-stylesheet", "d")
         ]
         for (const chunks of splits(document)) {
-          assert.deepStrictEqual(yield* decodeString(chunks), expected)
+          Assert.equals(yield* decodeString(chunks), expected)
         }
         const channel = Xml.decodeString()
         const run = (xml: string) => Stream.make(xml).pipe(Stream.pipeThroughChannel(channel), Stream.runCollect)
-        assert.deepStrictEqual(yield* run("<a/>"), [start("a"), end("a")])
-        assert.deepStrictEqual(yield* run("<b/>"), [start("b"), end("b")])
+        Assert.equals(yield* run("<a/>"), [start("a"), end("a")])
+        Assert.equals(yield* run("<b/>"), [start("b"), end("b")])
       }))
 
     it.effect("does not expose inherited attribute values", () =>
@@ -109,12 +109,12 @@ describe("Xml", () => {
         const events = yield* decodeString(["<a><b id='1'/><c __proto__='literal' constructor='own'/></a>"])
         const attributes = events.filter((event) => event._tag === "StartElement").map((event) => event.attributes)
         for (const absent of attributes.slice(0, 2)) {
-          assert.isUndefined(absent["constructor"])
-          assert.isUndefined(absent["toString"])
-          assert.isUndefined(absent["__proto__"])
+          Assert.isUndefined(absent["constructor"])
+          Assert.isUndefined(absent["toString"])
+          Assert.isUndefined(absent["__proto__"])
         }
-        assert.strictEqual(attributes[2]["__proto__"], "literal")
-        assert.strictEqual(attributes[2]["constructor"], "own")
+        Assert.strictEquals(attributes[2]["__proto__"], "literal")
+        Assert.strictEquals(attributes[2]["constructor"], "own")
       }))
 
     it.effect("decodes character data and attribute values", () =>
@@ -124,7 +124,7 @@ describe("Xml", () => {
         const xml = "<a>p<b c=\"x\ty\r\nz&#10;&#9;&quot;]]>\" __proto__='&apos;\"'/>" +
           "&lt;&gt;&amp;&apos;&quot;&#65;&#x42;\r\n\r&#13;<![CDATA[<y>&amp;\r]]]]>\r\nz<!--c--><![CDATA[]]></a>"
         for (const chunks of splits(xml)) {
-          assert.deepStrictEqual(yield* decodeString(chunks), [
+          Assert.equals(yield* decodeString(chunks), [
             start("a"),
             text("p"),
             start("b", Object.fromEntries([["c", "x y z\n\t\"]]>"], ["__proto__", "'\""]])),
@@ -143,28 +143,28 @@ describe("Xml", () => {
 <!ENTITY e "]>"><!ENTITY f SYSTEM "file:///etc/passwd"><!ENTITY g "&e;&f;">
 <!ENTITY % p '<!ENTITY q "">'>%p;<!-- ]> --><?p ]>?>]>`
         for (const chunks of splits(doctype + "<a/>")) {
-          assert.deepStrictEqual(yield* decodeString(chunks), [
+          Assert.equals(yield* decodeString(chunks), [
             { _tag: "Doctype", name: "a", publicId: "-//A//B C", systemId: "a[1]>.dtd" },
             start("a"),
             end("a")
           ])
         }
         // References to declared entities, such as external or nested ones, fail instead of being expanded
-        assert.deepStrictEqual(yield* failure(decodeString([doctype + "\n<a>&g;</a>"])), ["Unsupported", 5, 4])
-        assert.deepStrictEqual(yield* decodeString(["<!DOCTYPE r SYSTEM 'r.dtd'><r/>"]), [
+        Assert.equals(yield* failure(decodeString([doctype + "\n<a>&g;</a>"])), ["Unsupported", 5, 4])
+        Assert.equals(yield* decodeString(["<!DOCTYPE r SYSTEM 'r.dtd'><r/>"]), [
           { _tag: "Doctype", name: "r", systemId: "r.dtd" },
           start("r"),
           end("r")
         ])
         for (const chunks of splits("<!DOCTYPE a [text]><a/>")) {
-          assert.deepStrictEqual(yield* decodeString(chunks), [
+          Assert.equals(yield* decodeString(chunks), [
             { _tag: "Doctype", name: "a" },
             start("a"),
             end("a")
           ])
         }
         for (const chunks of splits("<!DOCTYPE a [>]><a/>")) {
-          assert.deepStrictEqual(yield* failure(decodeString(chunks)), ["Syntax", 1, 14])
+          Assert.equals(yield* failure(decodeString(chunks)), ["Syntax", 1, 14])
         }
       }))
 
@@ -172,7 +172,7 @@ describe("Xml", () => {
       Effect.gen(function*() {
         const bytes = textEncoder.encode(BOM + "<名前 é=\"日本\">😀 &#x1F600;</名前>")
         for (const chunks of byteSplits(bytes)) {
-          assert.deepStrictEqual(yield* decodeBytes(chunks), [
+          Assert.equals(yield* decodeBytes(chunks), [
             start("名前", { "é": "日本" }),
             text("😀 😀"),
             end("名前")
@@ -194,13 +194,13 @@ describe("Xml", () => {
         ]
         for (const [input, line, column] of invalid) {
           for (const chunks of byteSplits(input)) {
-            assert.deepStrictEqual(yield* failure(decodeBytes(chunks)), ["Syntax", line, column])
+            Assert.equals(yield* failure(decodeBytes(chunks)), ["Syntax", line, column])
           }
         }
         // Byte input accepts only UTF-8 and US-ASCII encoding declarations
         const latin1 = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>"
-        assert.deepStrictEqual(yield* failure(decodeBytes([textEncoder.encode(latin1)])), ["Unsupported", 1, 1])
-        assert.deepStrictEqual((yield* decodeString([latin1]))[0], {
+        Assert.equals(yield* failure(decodeBytes([textEncoder.encode(latin1)])), ["Unsupported", 1, 1])
+        Assert.equals((yield* decodeString([latin1]))[0], {
           _tag: "Declaration",
           version: "1.0",
           encoding: "ISO-8859-1"
@@ -223,10 +223,10 @@ describe("Xml", () => {
         ) {
           const document = prefix + `<?xml version="1.0" encoding="${encoding}"?><a/>`
           for (const chunks of byteSplits(textEncoder.encode(document))) {
-            assert.deepStrictEqual(yield* failure(decodeBytes(chunks)), [kind, 1, 1])
+            Assert.equals(yield* failure(decodeBytes(chunks)), [kind, 1, 1])
           }
         }
-        assert.deepStrictEqual(
+        Assert.equals(
           (yield* decodeString([BOM + "<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>"])).map((event) => event._tag),
           ["Declaration", "StartElement", "EndElement"]
         )
@@ -241,7 +241,7 @@ describe("Xml", () => {
           ]
         ) {
           for (const chunks of byteSplits(bytes)) {
-            assert.deepStrictEqual(yield* failure(decodeBytes(chunks)), ["Unsupported", 1, 1])
+            Assert.equals(yield* failure(decodeBytes(chunks)), ["Unsupported", 1, 1])
           }
         }
       }))
@@ -252,7 +252,7 @@ describe("Xml", () => {
           "<?xml version=\"1.0\" encoding=\"US-ASCII\"?><a>ASCII &#233;</a>"
         )
         for (const chunks of [[bytes], ...byteSplits(bytes)]) {
-          assert.deepStrictEqual(yield* decodeBytes(chunks), [
+          Assert.equals(yield* decodeBytes(chunks), [
             { _tag: "Declaration", version: "1.0", encoding: "US-ASCII" },
             start("a"),
             text("ASCII é"),
@@ -269,7 +269,7 @@ describe("Xml", () => {
           )
           for (const chunks of chunked ? byteSplits(bytes) : [[bytes]]) {
             const error = yield* Effect.flip(decodeBytes(chunks))
-            assert.strictEqual(error.kind, "Syntax")
+            Assert.strictEquals(error.kind, "Syntax")
           }
         }))
     }
@@ -293,10 +293,10 @@ describe("Xml", () => {
           end("a")
         ]
         for (const chunks of splits(xml)) {
-          assert.deepStrictEqual(yield* decodeString(chunks, { positions: true }), expected, JSON.stringify(chunks))
+          Assert.equals(yield* decodeString(chunks, { positions: true }), expected, JSON.stringify(chunks))
         }
         for (const chunks of byteSplits(textEncoder.encode(xml))) {
-          assert.deepStrictEqual(yield* decodeBytes(chunks, { positions: true }), expected)
+          Assert.equals(yield* decodeBytes(chunks, { positions: true }), expected)
         }
       }))
 
@@ -316,7 +316,7 @@ describe("Xml", () => {
         ]
         for (const [xml, kind, line, column] of cases) {
           for (const chunks of splits(xml)) {
-            assert.deepStrictEqual(yield* failure(decodeString(chunks)), [kind, line, column], JSON.stringify(chunks))
+            Assert.equals(yield* failure(decodeString(chunks)), [kind, line, column], JSON.stringify(chunks))
           }
         }
         // Events completed before an error are emitted first
@@ -327,7 +327,7 @@ describe("Xml", () => {
             Stream.map(Result.match({ onFailure: (error) => error.kind, onSuccess: (event) => event._tag })),
             Stream.runCollect
           )
-          assert.deepStrictEqual(results, ["StartElement", "StartElement", "EndElement", "Syntax"])
+          Assert.equals(results, ["StartElement", "StartElement", "EndElement", "Syntax"])
         }
       }))
 
@@ -343,42 +343,42 @@ describe("Xml", () => {
         ]
         for (const [before, token, after] of limits) {
           for (const chunks of splits(before + token + after)) {
-            assert.isTrue((yield* decodeString(chunks, { maxTokenSize: token.length })).length > 0)
-            assert.deepStrictEqual(
+            Assert.isTrue((yield* decodeString(chunks, { maxTokenSize: token.length })).length > 0)
+            Assert.equals(
               yield* failure(decodeString(chunks, { maxTokenSize: token.length - 1 })),
               ["Limit", 1, before.length + 1]
             )
           }
         }
         const nested = "<a><a><a/></a></a>"
-        assert.strictEqual((yield* decodeString([nested], { maxDepth: 3 })).length, 6)
-        assert.deepStrictEqual(yield* failure(decodeString([nested], { maxDepth: 2 })), ["Limit", 1, 7])
+        Assert.strictEquals((yield* decodeString([nested], { maxDepth: 3 })).length, 6)
+        Assert.equals(yield* failure(decodeString([nested], { maxDepth: 2 })), ["Limit", 1, 7])
       }))
 
     it.effect("bounds aggregate open names and releases them on close", () =>
       Effect.gen(function*() {
         const xml = "<aaaa><bbbb><cccc></cccc><dddd></dddd></bbbb><eeee></eeee></aaaa>"
         for (const chunks of splits(xml)) {
-          assert.strictEqual((yield* decodeString(chunks, { maxTokenSize: 12 })).length, 10)
+          Assert.strictEquals((yield* decodeString(chunks, { maxTokenSize: 12 })).length, 10)
         }
         const oversized = "<aaaa><bbbb><cccc><dddd></dddd></cccc></bbbb></aaaa>"
         for (const chunks of splits(oversized)) {
           const error = yield* Effect.flip(decodeString(chunks, { maxTokenSize: 12 }))
-          assert.strictEqual(error.kind, "Limit")
+          Assert.strictEquals(error.kind, "Limit")
         }
       }))
 
     it("rejects invalid options at construction", () => {
       for (const value of [0, Number.NaN]) {
-        assert.throws(() => Xml.decodeString({ maxTokenSize: value }))
-        assert.throws(() => Xml.decode({ maxDepth: value }))
-        assert.throws(() => Xml.elements(["a"], { maxElementSize: value }))
+        Assert.throws(() => Xml.decodeString({ maxTokenSize: value }))
+        Assert.throws(() => Xml.decode({ maxDepth: value }))
+        Assert.throws(() => Xml.elements(["a"], { maxElementSize: value }))
       }
-      assert.throws(() => Xml.elements([]))
+      Assert.throws(() => Xml.elements([]))
       for (const segment of ["a b", "{urn:a", "{*}*", "{urn:a}b:c", "a}b"]) {
-        assert.throws(() => Xml.elements([segment]), segment)
+        Assert.includes(Assert.throws(() => Xml.elements([segment]), Error).message, segment)
       }
-      assert.throws(() => Xml.decodeString({ namespaces: "lenient" } as unknown as Xml.DecodeOptions))
+      Assert.throws(() => Xml.decodeString({ namespaces: "lenient" } as unknown as Xml.DecodeOptions))
     })
   })
 
@@ -408,11 +408,11 @@ describe("Xml", () => {
           ["EndElement", "r", "urn:d", "r"]
         ]
         for (const chunks of splits(document)) {
-          assert.deepStrictEqual(names(yield* decodeString(chunks, strict)), expected)
+          Assert.equals(names(yield* decodeString(chunks, strict)), expected)
         }
         // Attributes stay keyed as written, including declarations
         const [root] = yield* decodeString([document], { namespaces: "strict", positions: true })
-        assert.deepStrictEqual(root, {
+        Assert.equals(root, {
           _tag: "StartElement",
           name: "r",
           attributes: { "xmlns:p": "urn:a", xmlns: "urn:d" },
@@ -441,20 +441,20 @@ describe("Xml", () => {
         ]
         for (const [document, column] of cases) {
           for (const chunks of splits(document)) {
-            assert.deepStrictEqual(yield* failure(decodeString(chunks, strict)), ["Syntax", 1, column], document)
+            Assert.equals(yield* failure(decodeString(chunks, strict)), ["Syntax", 1, column], document)
           }
-          assert.isTrue((yield* decodeString([document])).length > 0)
+          Assert.isTrue((yield* decodeString([document])).length > 0)
         }
         // Enough released declarations that the bindings are compacted while p
         // is shadowed
         const released = Array.from({ length: 1000 }, (_, i) => `<c xmlns:q${i}="urn:q"/>`).join("")
         const shadowed = `<r xmlns:p="urn:x"><a xmlns:p="urn:y">${released}</a><b xmlns:s="urn:x" p:x="1" s:x="2"/></r>`
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* failure(decodeString([shadowed], strict)),
           ["Syntax", 1, shadowed.lastIndexOf("<b") + 1]
         )
         // A DTD could declare the prefix with a default attribute value
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* failure(decodeString(["<!DOCTYPE a><a p:x=\"1\"/>"], strict)),
           ["Unsupported", 1, 13]
         )
@@ -468,10 +468,10 @@ describe("Xml", () => {
         const siblings = "<a>" + tag("p") + tag("q") + "</q>" + tag("r") + "</r>" + tag("s") + "</s></p></a>"
         const nested = "<a>" + tag("p") + tag("q") + tag("r") + tag("s") + "</s></r></q></p></a>"
         for (const chunks of splits(siblings)) {
-          assert.isTrue((yield* decodeString(chunks, options)).length > 0)
+          Assert.isTrue((yield* decodeString(chunks, options)).length > 0)
         }
         for (const chunks of splits(nested)) {
-          assert.deepStrictEqual(yield* failure(decodeString(chunks, options)), ["Limit", 1, 76])
+          Assert.equals(yield* failure(decodeString(chunks, options)), ["Limit", 1, 76])
         }
       }))
   })
@@ -488,15 +488,15 @@ describe("Xml", () => {
           Stream.take(1),
           Stream.runCollect
         )
-        assert.deepStrictEqual(output, ["<stream xmlns=\"jabber:client\">"])
-        assert.strictEqual(yield* Ref.get(pulls), 1)
+        Assert.equals(output, ["<stream xmlns=\"jabber:client\">"])
+        Assert.strictEquals(yield* Ref.get(pulls), 1)
       }))
 
     it.effect("writes events as escaped XML", () =>
       Effect.gen(function*() {
         const empty = [start("a"), start("b"), end("b"), end("a")]
-        assert.strictEqual(yield* encodeString(empty), "<a><b></b></a>")
-        assert.deepStrictEqual(
+        Assert.strictEquals(yield* encodeString(empty), "<a><b></b></a>")
+        Assert.equals(
           yield* Stream.fromIterable(empty, { chunkSize: 1 }).pipe(
             Stream.pipeThroughChannel(Xml.encodeString()),
             Stream.runCollect
@@ -505,8 +505,8 @@ describe("Xml", () => {
         )
         const escaped = [start("a", { b: "<&>\"'\t\n\r" }), text("<&> ]]> \"' \t\n\r"), end("a")]
         const xml = "<a b=\"&lt;&amp;>&quot;'&#9;&#10;&#13;\">&lt;&amp;&gt; ]]&gt; \"' \t\n&#13;</a>"
-        assert.strictEqual(yield* encodeString(escaped), xml)
-        assert.deepStrictEqual(yield* decodeString([xml]), escaped)
+        Assert.strictEquals(yield* encodeString(escaped), xml)
+        Assert.equals(yield* decodeString([xml]), escaped)
         // Decoded documents round trip through bytes
         const document = "<?xml version=\"1.0\"?><!DOCTYPE feed SYSTEM \"feed.dtd\"><!--c-->" +
           "<feed xmlns:a=\"urn:a\" a:b='&lt;\"'><a:entry>x &amp; <![CDATA[<y>]]>\r\n</a:entry><e/><?p d?></feed>"
@@ -515,7 +515,7 @@ describe("Xml", () => {
           Stream.pipeThroughChannel(Xml.encode()),
           Stream.runCollect
         )
-        assert.deepStrictEqual(yield* decodeBytes(bytes), decoded)
+        Assert.equals(yield* decodeBytes(bytes), decoded)
       }))
 
     it.effect("fails on events that do not form a document", () =>
@@ -550,8 +550,8 @@ describe("Xml", () => {
         ]
         for (const events of cases) {
           const error = yield* Effect.flip(encodeString(events))
-          assert.strictEqual(error.kind, "InvalidEvent", JSON.stringify(events))
-          assert.deepStrictEqual([error.line, error.column], [undefined, undefined])
+          Assert.strictEquals(error.kind, "InvalidEvent", JSON.stringify(events))
+          Assert.equals([error.line, error.column], [undefined, undefined])
         }
         // Byte output can only declare UTF-8; string output preserves other encoding labels
         for (const encoding of ["ISO-8859-1", "US-ASCII"]) {
@@ -560,7 +560,7 @@ describe("Xml", () => {
             start("a"),
             end("a")
           )
-          assert.strictEqual(
+          Assert.strictEquals(
             yield* events.pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
             `<?xml version="1.0" encoding="${encoding}"?><a></a>`
           )
@@ -569,7 +569,7 @@ describe("Xml", () => {
             Stream.runDrain,
             Effect.match({ onFailure: (error) => error.kind, onSuccess: () => "success" })
           )
-          assert.strictEqual(result, "InvalidEvent", encoding)
+          Assert.strictEquals(result, "InvalidEvent", encoding)
         }
         // Each input chunk is written as one string, and output written before an invalid event is emitted first
         const results = yield* Stream.make(start("a"), text("x"), end("b")).pipe(
@@ -578,7 +578,7 @@ describe("Xml", () => {
           Stream.map(Result.match({ onFailure: (error) => error.kind, onSuccess: (xml) => xml })),
           Stream.runCollect
         )
-        assert.deepStrictEqual(results, ["<a>x", "InvalidEvent"])
+        Assert.equals(results, ["<a>x", "InvalidEvent"])
       }))
   })
 
@@ -586,7 +586,7 @@ describe("Xml", () => {
     it.effect("collects the elements at a path", () =>
       Effect.gen(function*() {
         const xml = "<a><item id='1'><item id='2'>x</item></item><b><item/></b> <item id='3'/></a>"
-        assert.deepStrictEqual(yield* elements(xml, ["a", "item"]), [
+        Assert.equals(yield* elements(xml, ["a", "item"]), [
           {
             name: "item",
             attributes: { id: "1" },
@@ -594,7 +594,7 @@ describe("Xml", () => {
           },
           { name: "item", attributes: { id: "3" }, children: [] }
         ])
-        assert.deepStrictEqual((yield* elements(xml, ["a", "*", "item"])).map((element) => element.attributes), [
+        Assert.equals((yield* elements(xml, ["a", "*", "item"])).map((element) => element.attributes), [
           { id: "2" },
           {}
         ])
@@ -605,11 +605,11 @@ describe("Xml", () => {
         const xml = "<r xmlns:x='urn:a}b' xmlns:y='urn:a}b'><x:item><y:child/></x:item><y:item/><item/><other/></r>"
         const collect = (segment: string) => elements(xml, ["r", segment], { namespaces: "strict" })
         const names = (segment: string) => Effect.map(collect(segment), (items) => items.map((item) => item.name))
-        assert.deepStrictEqual(yield* names("{*}item"), ["x:item", "y:item", "item"])
-        assert.deepStrictEqual(yield* names("{}item"), ["item"])
-        assert.deepStrictEqual(yield* names("x:item"), ["x:item"])
+        Assert.equals(yield* names("{*}item"), ["x:item", "y:item", "item"])
+        Assert.equals(yield* names("{}item"), ["item"])
+        Assert.equals(yield* names("x:item"), ["x:item"])
         const namespaces: Xml.Namespaces = { declarations: { x: "urn:a}b", y: "urn:a}b" }, parent: undefined }
-        assert.deepStrictEqual(yield* collect("{urn:a}b}item"), [
+        Assert.equals(yield* collect("{urn:a}b}item"), [
           {
             name: "x:item",
             namespace: "urn:a}b",
@@ -622,7 +622,7 @@ describe("Xml", () => {
           },
           { name: "y:item", namespace: "urn:a}b", localName: "item", namespaces, attributes: {}, children: [] }
         ])
-        assert.strictEqual((yield* Effect.flip(elements("<r/>", ["other", "{}item"]))).kind, "InvalidEvent")
+        Assert.strictEquals((yield* Effect.flip(elements("<r/>", ["other", "{}item"]))).kind, "InvalidEvent")
       }))
 
     it.effect("resolves names against the namespaces in scope", () =>
@@ -633,32 +633,32 @@ describe("Xml", () => {
         const [a] = yield* elements(xml, ["r", "a"], { namespaces: "strict" })
         const [c, b] = a.children as ReadonlyArray<Xml.Element>
         // Inherit bindings from outside the collected tree
-        assertSome(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
-        assertSome(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
-        assertSome(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
-        assertSome(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
-        assertNone(Xml.resolveQName(b, "p:Item"))
+        Assert.some(Xml.resolveQName(b, " t:Item\n"), { namespace: "urn:t", localName: "Item" })
+        Assert.some(Xml.resolveQName(b, "Item"), { namespace: "urn:d", localName: "Item" })
+        Assert.some(Xml.resolveQName(c, "t:Item"), { namespace: "urn:u", localName: "Item" })
+        Assert.some(Xml.resolveQName(c, "Item"), { namespace: "", localName: "Item" })
+        Assert.isNone(Xml.resolveQName(b, "p:Item"))
         // Match attributes by namespace URI
-        assertSome(Xml.attribute(a, xsi, "type"), "t:Order")
-        assertSome(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
-        assertSome(Xml.attribute(a, "", "n"), "1")
-        assertNone(Xml.attribute(a, "urn:d", "n"))
+        Assert.some(Xml.attribute(a, xsi, "type"), "t:Order")
+        Assert.some(Xml.attribute(a, "http://www.w3.org/XML/1998/namespace", "lang"), "en")
+        Assert.some(Xml.attribute(a, "", "n"), "1")
+        Assert.isNone(Xml.attribute(a, "urn:d", "n"))
         // Read only element-local declarations in the xmlns namespace
         const xmlns = "http://www.w3.org/2000/xmlns/"
-        assertSome(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
-        assertSome(Xml.attribute(c, xmlns, "t"), "urn:u")
-        assertNone(Xml.attribute(a, xmlns, "t"))
+        Assert.some(Xml.attribute(a, xmlns, "xmlns"), "urn:d")
+        Assert.some(Xml.attribute(c, xmlns, "t"), "urn:u")
+        Assert.isNone(Xml.attribute(a, xmlns, "t"))
         const plain: Xml.Element = { name: "a", attributes: { n: "1" }, children: [] }
-        assert.throws(() => Xml.attribute(plain, "", "n"))
-        assert.throws(() => Xml.resolveQName(plain, "a"))
+        Assert.throws(() => Xml.attribute(plain, "", "n"))
+        Assert.throws(() => Xml.resolveQName(plain, "a"))
       }))
 
     it.effect("fails on oversized elements and unbalanced events", () =>
       Effect.gen(function*() {
         // Sizes count names, attribute names and values, and text, and restart for each element
         const xml = "<a>" + "<b c='12'><d>3</d></b>".repeat(2) + "</a>"
-        assert.strictEqual((yield* elements(xml, ["a", "b"], { maxElementSize: 6 })).length, 2)
-        assert.strictEqual((yield* Effect.flip(elements(xml, ["a", "b"], { maxElementSize: 5 }))).kind, "Limit")
+        Assert.strictEquals((yield* elements(xml, ["a", "b"], { maxElementSize: 6 })).length, 2)
+        Assert.strictEquals((yield* Effect.flip(elements(xml, ["a", "b"], { maxElementSize: 5 }))).kind, "Limit")
         // The collector also validates directly supplied events.
         const cases: ReadonlyArray<readonly [ReadonlyArray<Xml.Event>, Xml.XmlError["kind"]]> = [
           [[end("a")], "InvalidEvent"],
@@ -670,8 +670,8 @@ describe("Xml", () => {
             Stream.runDrain,
             Effect.flip
           )
-          assert.strictEqual(error.kind, kind)
-          assert.deepStrictEqual([error.line, error.column], [undefined, undefined])
+          Assert.strictEquals(error.kind, kind)
+          Assert.equals([error.line, error.column], [undefined, undefined])
         }
       }))
   })
@@ -683,7 +683,7 @@ describe("Xml", () => {
         attributes: { x: "1" },
         children: ["", "t", "u", { name: "b", attributes: {}, children: [] }, "v"]
       }
-      assert.deepStrictEqual(Xml.toEvents(element), [
+      Assert.equals(Xml.toEvents(element), [
         start("a", { x: "1" }),
         text(""),
         text("t"),
@@ -699,7 +699,7 @@ describe("Xml", () => {
       Effect.gen(function*() {
         const [tree] = yield* elements("<p:r xmlns:p='urn:p'><c/></p:r>", ["{urn:p}r"], { namespaces: "strict" })
         const events = Xml.toEvents(tree)
-        assert.deepStrictEqual(events, [
+        Assert.equals(events, [
           { _tag: "StartElement", name: "p:r", attributes: { "xmlns:p": "urn:p" }, namespace: "urn:p", localName: "r" },
           { _tag: "StartElement", name: "c", attributes: {}, namespace: "", localName: "c" },
           { _tag: "EndElement", name: "c", namespace: "", localName: "c" },
@@ -709,7 +709,7 @@ describe("Xml", () => {
           Stream.pipeThroughChannel(Xml.elements(["{urn:p}r", "{}c"])),
           Stream.runCollect
         )
-        assert.deepStrictEqual(collected, [
+        Assert.equals(collected, [
           { name: "c", namespace: "", localName: "c", namespaces: tree.namespaces, attributes: {}, children: [] }
         ])
       }))
@@ -717,7 +717,7 @@ describe("Xml", () => {
     it("converts deep trees without overflowing the stack", () => {
       let element: Xml.Element = { name: "a", attributes: {}, children: [] }
       for (let i = 0; i < 100_000; i++) element = { name: "a", attributes: {}, children: [element] }
-      assert.strictEqual(Xml.toEvents(element).length, 200_002)
+      Assert.strictEquals(Xml.toEvents(element).length, 200_002)
     })
   })
 
@@ -731,12 +731,12 @@ describe("Xml", () => {
           Stream.runDrain,
           Effect.flip
         )
-        assert.strictEqual(error, "upstream")
+        Assert.strictEquals(error, "upstream")
         const events = Channel.fromIteratorArray(function*(): Generator<Xml.Event, string> {
           yield* [start("a"), end("a")]
           return "done"
         })
-        assert.strictEqual(yield* Channel.runDrain(Channel.pipeTo(events, Xml.encode())), "done")
+        Assert.strictEquals(yield* Channel.runDrain(Channel.pipeTo(events, Xml.encode())), "done")
       }))
 
     it.effect("emit elements before pulling the rest of the input", () =>
@@ -749,8 +749,8 @@ describe("Xml", () => {
           Stream.take(1),
           Stream.runCollect
         )
-        assert.deepStrictEqual(item, [{ name: "item", attributes: {}, children: [] }])
-        assert.strictEqual(yield* Ref.get(pulls), 2)
+        Assert.equals(item, [{ name: "item", attributes: {}, children: [] }])
+        Assert.strictEquals(yield* Ref.get(pulls), 2)
       }))
   })
 })

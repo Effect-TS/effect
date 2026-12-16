@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { TestSchema } from "effect/testing"
+import { Assert, TestSchema } from "effect/testing"
 
 describe("code point checks", () => {
   const cases = [
@@ -24,9 +24,9 @@ describe("code point checks", () => {
       const max = Schema.is(Schema.String.check(Schema.isMaxCodePoints(bound)))
       const exact = Schema.is(Schema.String.check(Schema.isBetweenCodePoints(bound, bound)))
       for (const [value, count] of cases) {
-        assert.strictEqual(min(value), count >= bound)
-        assert.strictEqual(max(value), count <= bound)
-        assert.strictEqual(exact(value), count === bound)
+        Assert.strictEquals(min(value), count >= bound)
+        Assert.strictEquals(max(value), count <= bound)
+        Assert.strictEquals(exact(value), count === bound)
       }
     }
   })
@@ -35,24 +35,24 @@ describe("code point checks", () => {
     const between = Schema.is(Schema.String.check(Schema.isBetweenCodePoints(1, 3)))
     const inverted = Schema.is(Schema.String.check(Schema.isBetweenCodePoints(3, 1)))
     for (const [value, count] of cases) {
-      assert.strictEqual(between(value), count >= 1 && count <= 3)
-      assert.isFalse(inverted(value))
+      Assert.strictEquals(between(value), count >= 1 && count <= 3)
+      Assert.isFalse(inverted(value))
     }
   })
 
   it("rounds down bounds and clamps negative bounds to zero", () => {
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isMinCodePoints(1.9)))("😀"))
-    assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxCodePoints(1.9)))("😀a"))
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isBetweenCodePoints(1.9, 2.9)))("😀a"))
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isMinCodePoints(-1)))(""))
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isMaxCodePoints(-1)))(""))
-    assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxCodePoints(-1)))("a"))
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isBetweenCodePoints(-2, -1)))(""))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isMinCodePoints(1.9)))("😀"))
+    Assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxCodePoints(1.9)))("😀a"))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isBetweenCodePoints(1.9, 2.9)))("😀a"))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isMinCodePoints(-1)))(""))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isMaxCodePoints(-1)))(""))
+    Assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxCodePoints(-1)))("a"))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isBetweenCodePoints(-2, -1)))(""))
   })
 
   it("preserves length checks based on UTF-16 code units", () => {
-    assert.isTrue(Schema.is(Schema.String.check(Schema.isMinLength(2)))("😀"))
-    assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxLength(1)))("😀"))
+    Assert.isTrue(Schema.is(Schema.String.check(Schema.isMinLength(2)))("😀"))
+    Assert.isFalse(Schema.is(Schema.String.check(Schema.isMaxLength(1)))("😀"))
   })
 
   it("validates decoding and encoding with code point error messages", async () => {

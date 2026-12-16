@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema, SchemaAST, SchemaRepresentation } from "effect"
+import { Assert } from "effect/testing"
 
 describe("SchemaRepresentation.toRepresentations", () => {
   describe("root identity and sharing", () => {
@@ -10,7 +11,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
         Schema.Boolean.ast
       ])
 
-      assert.deepStrictEqual(document, {
+      Assert.equals(document, {
         representations: [
           { _tag: "String", checks: [] },
           { _tag: "Number", checks: [] },
@@ -24,7 +25,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const shared = Schema.String.annotate({ identifier: "Shared" })
       const document = SchemaRepresentation.toRepresentations([shared.ast, shared.ast])
 
-      assert.deepStrictEqual(document, {
+      Assert.equals(document, {
         representations: [
           { _tag: "Reference", $ref: "Shared" },
           { _tag: "Reference", $ref: "Shared" }
@@ -45,8 +46,8 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const second = Schema.toCodecJson(Schema.fromJsonString(Content))
       const document = SchemaRepresentation.toRepresentations([first.ast, second.ast])
 
-      assert.notStrictEqual(first.ast, second.ast)
-      assert.deepStrictEqual(document, {
+      Assert.notStrictEquals(first.ast, second.ast)
+      Assert.equals(document, {
         representations: [
           { _tag: "Reference", $ref: "Tool.ContentEncoded" },
           { _tag: "Reference", $ref: "Tool.ContentEncoded" }
@@ -86,7 +87,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
         Schema.fromJsonString(Schema.String).ast
       ])
 
-      assert.deepStrictEqual(document, {
+      Assert.equals(document, {
         representations: [
           {
             _tag: "String",
@@ -121,8 +122,8 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const first = SchemaAST.replaceContext(ast, context)
       const second = SchemaAST.replaceContext(ast, context)
 
-      assert.notStrictEqual(first, second)
-      assert.deepStrictEqual(SchemaRepresentation.toRepresentations([first, second]), {
+      Assert.notStrictEquals(first, second)
+      Assert.equals(SchemaRepresentation.toRepresentations([first, second]), {
         representations: [
           { _tag: "Reference", $ref: "Value" },
           { _tag: "Reference", $ref: "Value" }
@@ -143,9 +144,9 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const chained = SchemaAST.replaceContext(first, new SchemaAST.Context(false, true))
       const direct = SchemaAST.replaceContext(ast, new SchemaAST.Context(false, true))
 
-      assert.strictEqual(SchemaAST.getContextOwner(first), ast)
-      assert.strictEqual(SchemaAST.getContextOwner(chained), ast)
-      assert.deepStrictEqual(SchemaRepresentation.toRepresentations([chained, direct]), {
+      Assert.strictEquals(SchemaAST.getContextOwner(first), ast)
+      Assert.strictEquals(SchemaAST.getContextOwner(chained), ast)
+      Assert.equals(SchemaRepresentation.toRepresentations([chained, direct]), {
         representations: [
           { _tag: "Reference", $ref: "Value" },
           { _tag: "Reference", $ref: "Value" }
@@ -166,24 +167,24 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const forward = SchemaRepresentation.toRepresentations([base.ast, refined.ast])
       const reversed = SchemaRepresentation.toRepresentations([refined.ast, base.ast])
 
-      assert.deepStrictEqual(forward.representations[0], { _tag: "Reference", $ref: "Text" })
-      assert.strictEqual(forward.representations[1]._tag, "String")
+      Assert.equals(forward.representations[0], { _tag: "Reference", $ref: "Text" })
+      Assert.strictEquals(forward.representations[1]._tag, "String")
       if (forward.representations[1]._tag === "String") {
-        assert.strictEqual(forward.representations[1].checks.length, 1)
+        Assert.strictEquals(forward.representations[1].checks.length, 1)
       }
-      assert.strictEqual(reversed.representations[0]._tag, "String")
+      Assert.strictEquals(reversed.representations[0]._tag, "String")
       if (reversed.representations[0]._tag === "String") {
-        assert.strictEqual(reversed.representations[0].checks.length, 1)
+        Assert.strictEquals(reversed.representations[0].checks.length, 1)
       }
-      assert.deepStrictEqual(reversed.representations[1], { _tag: "Reference", $ref: "Text" })
-      assert.deepStrictEqual(forward.references, {
+      Assert.equals(reversed.representations[1], { _tag: "Reference", $ref: "Text" })
+      Assert.equals(forward.references, {
         Text: {
           _tag: "String",
           annotations: { identifier: "Text" },
           checks: []
         }
       })
-      assert.deepStrictEqual(reversed.references, forward.references)
+      Assert.equals(reversed.references, forward.references)
     })
   })
 
@@ -221,8 +222,8 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const expected = SchemaRepresentation.toRepresentation(project(value.ast))
       const document = SchemaRepresentation.toRepresentations([project(struct.ast), project(value.ast)])
 
-      assert.deepStrictEqual(document.references, expected.references)
-      assert.deepStrictEqual(document.representations, [
+      Assert.equals(document.references, expected.references)
+      Assert.equals(document.representations, [
         {
           _tag: "Objects",
           propertySignatures: [
@@ -252,17 +253,17 @@ describe("SchemaRepresentation.toRepresentations", () => {
         project(node)
       ])
 
-      assert.deepStrictEqual(document.representations, [
+      Assert.equals(document.representations, [
         { _tag: "Reference", $ref: "Node" },
         { _tag: "Reference", $ref: "Node" }
       ])
-      assert.deepStrictEqual(Object.keys(document.references), ["Node"])
+      Assert.equals(Object.keys(document.references), ["Node"])
       const representation = document.references.Node
-      assert.strictEqual(representation._tag, "Suspend")
+      Assert.strictEquals(representation._tag, "Suspend")
       if (representation._tag !== "Suspend") return
-      assert.strictEqual(representation.thunk._tag, "Objects")
+      Assert.strictEquals(representation.thunk._tag, "Objects")
       if (representation.thunk._tag !== "Objects") return
-      assert.deepStrictEqual(representation.thunk.propertySignatures[1], {
+      Assert.equals(representation.thunk.propertySignatures[1], {
         name: "next",
         type: { _tag: "Reference", $ref: "Node" },
         isOptional: true,
@@ -280,17 +281,17 @@ describe("SchemaRepresentation.toRepresentations", () => {
     }))
     const document = Schema.toRepresentation(schema)
 
-    assert.deepStrictEqual(Object.keys(document.references), ["Value"])
-    assert.strictEqual(document.representation._tag, "Objects")
+    Assert.equals(Object.keys(document.references), ["Value"])
+    Assert.strictEquals(document.representation._tag, "Objects")
     if (document.representation._tag !== "Objects") return
-    assert.deepStrictEqual(document.representation.propertySignatures[0], {
+    Assert.equals(document.representation.propertySignatures[0], {
       name: "annotated",
       type: { _tag: "Reference", $ref: "Value" },
       isOptional: false,
       isMutable: false,
       annotations: { description: "field" }
     })
-    assert.deepStrictEqual(schema.make({ annotated: 2, required: 3 }), { annotated: 2, defaulted: 1, required: 3 })
+    Assert.equals(schema.make({ annotated: 2, required: 3 }), { annotated: 2, defaulted: 1, required: 3 })
   })
 
   it("keeps projected checks and value annotations distinct from the source", () => {
@@ -303,17 +304,17 @@ describe("SchemaRepresentation.toRepresentations", () => {
       SchemaAST.toType(annotated.ast)
     ])
 
-    assert.deepStrictEqual(document.representations[0], { _tag: "Reference", $ref: "Value" })
-    assert.strictEqual(document.representations[1]._tag, "Number")
+    Assert.equals(document.representations[0], { _tag: "Reference", $ref: "Value" })
+    Assert.strictEquals(document.representations[1]._tag, "Number")
     if (document.representations[1]._tag !== "Number") return
-    assert.strictEqual(document.representations[1].checks.length, 1)
-    assert.deepStrictEqual(document.representations[2], { _tag: "Reference", $ref: "Value_1" })
-    assert.deepStrictEqual(document.references.Value, {
+    Assert.strictEquals(document.representations[1].checks.length, 1)
+    Assert.equals(document.representations[2], { _tag: "Reference", $ref: "Value_1" })
+    Assert.equals(document.references.Value, {
       _tag: "Number",
       annotations: { identifier: "Value" },
       checks: []
     })
-    assert.deepStrictEqual(document.references.Value_1, {
+    Assert.equals(document.references.Value_1, {
       _tag: "Number",
       annotations: { identifier: "Value_1", description: "another value" },
       checks: []
@@ -334,10 +335,10 @@ describe("SchemaRepresentation.toRepresentations", () => {
         }
       })
 
-      assert.strictEqual(inputs.length, 1)
-      assert.strictEqual(inputs[0].occurrences, 2)
-      assert.strictEqual(inputs[0].ast.encoding, undefined)
-      assert.deepStrictEqual(document, {
+      Assert.strictEquals(inputs.length, 1)
+      Assert.strictEquals(inputs[0].occurrences, 2)
+      Assert.strictEquals(inputs[0].ast.encoding, undefined)
+      Assert.equals(document, {
         representations: [
           { _tag: "Reference", $ref: "Number" },
           { _tag: "Reference", $ref: "Number" }
@@ -361,13 +362,13 @@ describe("SchemaRepresentation.toRepresentations", () => {
       })
       const repeated = SchemaRepresentation.toRepresentations([shared.ast, shared.ast], { referencePolicy })
 
-      assert.deepStrictEqual(single.references, {})
-      assert.deepStrictEqual(distinct.references, {})
-      assert.deepStrictEqual(repeated.representations, [
+      Assert.equals(single.references, {})
+      Assert.equals(distinct.references, {})
+      Assert.equals(repeated.representations, [
         { _tag: "Reference", $ref: "Objects_" },
         { _tag: "Reference", $ref: "Objects_" }
       ])
-      assert.deepStrictEqual(Object.keys(repeated.references), ["Objects_"])
+      Assert.equals(Object.keys(repeated.references), ["Objects_"])
     })
 
     it("suffixes policy name collisions", () => {
@@ -377,11 +378,11 @@ describe("SchemaRepresentation.toRepresentations", () => {
         referencePolicy: ({ ast }) => ast._tag === "Objects" ? "Model" : undefined
       })
 
-      assert.deepStrictEqual(document.representations, [
+      Assert.equals(document.representations, [
         { _tag: "Reference", $ref: "Model" },
         { _tag: "Reference", $ref: "Model_1" }
       ])
-      assert.deepStrictEqual(Object.keys(document.references), ["Model", "Model_1"])
+      Assert.equals(Object.keys(document.references), ["Model", "Model_1"])
     })
 
     it("distinguishes identifiers that share the same encoded AST owner", () => {
@@ -395,16 +396,16 @@ describe("SchemaRepresentation.toRepresentations", () => {
         }
       })
 
-      assert.deepStrictEqual(document.representations, [
+      Assert.equals(document.representations, [
         { _tag: "Reference", $ref: "FirstEncoded" },
         { _tag: "Reference", $ref: "SecondEncoded" }
       ])
-      assert.deepStrictEqual(Object.keys(document.references), ["FirstEncoded", "SecondEncoded"])
-      assert.deepStrictEqual(inputs.map(({ identifier, occurrences }) => ({ identifier, occurrences })), [
+      Assert.equals(Object.keys(document.references), ["FirstEncoded", "SecondEncoded"])
+      Assert.equals(inputs.map(({ identifier, occurrences }) => ({ identifier, occurrences })), [
         { identifier: "FirstEncoded", occurrences: 1 },
         { identifier: "SecondEncoded", occurrences: 1 }
       ])
-      assert.strictEqual(inputs[0].ast, inputs[1].ast)
+      Assert.strictEquals(inputs[0].ast, inputs[1].ast)
     })
   })
 
@@ -413,7 +414,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const first = Schema.String.annotate({ identifier: "Value", description: "first" })
       const second = Schema.Number.annotate({ identifier: "Value", description: "second" })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaRepresentation.toRepresentations([first.ast, second.ast]),
         {
           representations: [
@@ -440,7 +441,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const first = Schema.String.annotate({ identifier: "Value" })
       const second = Schema.String.annotate({ identifier: "Value" })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaRepresentation.toRepresentations([first.ast, second.ast]),
         {
           representations: [
@@ -468,7 +469,7 @@ describe("SchemaRepresentation.toRepresentations", () => {
       const second = Schema.Number.annotate({ "~identifier": "Person" })
       const explicit = Schema.Boolean.annotate({ identifier: "PersonEncoded" })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         SchemaRepresentation.toRepresentations([first.ast, second.ast, explicit.ast]),
         {
           representations: [

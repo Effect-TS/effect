@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, SchemaParser } from "effect"
 import * as CompilerRegistry from "effect/internal/schema/compilerRegistry"
 import * as SchemaAOTCompilerBuild from "effect/schema/SchemaAOTCompiler/Build"
+import { Assert } from "effect/testing"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -42,31 +43,31 @@ describe("SchemaAOTCompilerBuild", { concurrent: false }, () => {
       )
       const secondSource = yield* Effect.sync(() => readFileSync(outFile, "utf8"))
 
-      assert.deepStrictEqual(first, {
+      Assert.equals(first, {
         outFile,
         modules: 1,
         schemas: 2
       })
-      assert.deepStrictEqual(second, first)
-      assert.strictEqual(secondSource, source)
-      assert.include(source, "effect/SchemaAST")
-      assert.include(source, "A.flip(m0[\"Port\"].ast)")
-      assert.include(source, "A.toType(m0[\"Port\"].ast)")
-      assert.notInclude(source, "ignored")
+      Assert.equals(second, first)
+      Assert.strictEquals(secondSource, source)
+      Assert.includes(source, "effect/SchemaAST")
+      Assert.includes(source, "A.flip(m0[\"Port\"].ast)")
+      Assert.includes(source, "A.toType(m0[\"Port\"].ast)")
+      Assert.notIncludes(source, "ignored")
 
       const before = CompilerRegistry.resolve(Schemas.User.ast)
       yield* Effect.promise(() => import(`${pathToFileURL(outFile).href}?test=${Date.now()}`))
-      assert.notStrictEqual(CompilerRegistry.resolve(Schemas.User.ast), before)
-      assert.deepStrictEqual(SchemaParser.decodeUnknownSync(Schemas.User)({ name: "Ada", port: "8080" }), {
+      Assert.notStrictEquals(CompilerRegistry.resolve(Schemas.User.ast), before)
+      Assert.equals(SchemaParser.decodeUnknownSync(Schemas.User)({ name: "Ada", port: "8080" }), {
         name: "Ada",
         port: 8080
       })
-      assert.strictEqual(SchemaParser.is(Schemas.User)({ name: "Ada", port: 8080 }), true)
-      assert.deepStrictEqual(SchemaParser.make(Schemas.User)({ name: "Ada", port: 8080 }), {
+      Assert.isTrue(SchemaParser.is(Schemas.User)({ name: "Ada", port: 8080 }))
+      Assert.equals(SchemaParser.make(Schemas.User)({ name: "Ada", port: 8080 }), {
         name: "Ada",
         port: 8080
       })
-      assert.deepStrictEqual(SchemaParser.encodeUnknownSync(Schemas.User)({ name: "Ada", port: 8080 }), {
+      Assert.equals(SchemaParser.encodeUnknownSync(Schemas.User)({ name: "Ada", port: 8080 }), {
         name: "Ada",
         port: "8080"
       })
@@ -93,17 +94,17 @@ describe("SchemaAOTCompilerBuild", { concurrent: false }, () => {
         Effect.provide(Path.layer)
       )
 
-      assert.deepStrictEqual(result, {
+      Assert.equals(result, {
         outFile: "/generated/schema-aot.mjs",
         modules: 1,
         schemas: 2
       })
-      assert.notInclude(written, "import * as A from \"effect/SchemaAST\"")
-      assert.notInclude(written, "ignored.ts")
-      assert.notInclude(written, "case \"is\":{")
-      assert.notInclude(written, "case \"make\":{")
-      assert.notInclude(written, "case \"makeEffect\":{")
-      assert.include(written, "install([m0[\"Port\"].ast,m0[\"User\"].ast]);")
+      Assert.notIncludes(written, "import * as A from \"effect/SchemaAST\"")
+      Assert.notIncludes(written, "ignored.ts")
+      Assert.notIncludes(written, "case \"is\":{")
+      Assert.notIncludes(written, "case \"make\":{")
+      Assert.notIncludes(written, "case \"makeEffect\":{")
+      Assert.includes(written, "install([m0[\"Port\"].ast,m0[\"User\"].ast]);")
     }))
 
   it.effect("reports module loading failures", () =>
@@ -120,10 +121,10 @@ describe("SchemaAOTCompilerBuild", { concurrent: false }, () => {
         Effect.flip
       )
 
-      assert.instanceOf(error, SchemaAOTCompilerBuild.BuildError)
-      assert.strictEqual(error.kind, "LoadModule")
-      assert.strictEqual(error.module, "./fixtures/failing.ts")
-      assert.strictEqual(error.cause, "boom")
+      Assert.instanceOf(error, SchemaAOTCompilerBuild.BuildError)
+      Assert.strictEquals(error.kind, "LoadModule")
+      Assert.strictEquals(error.module, "./fixtures/failing.ts")
+      Assert.strictEquals(error.cause, "boom")
     }))
 
   it.effect("reports invalid loaded modules", () =>
@@ -140,9 +141,9 @@ describe("SchemaAOTCompilerBuild", { concurrent: false }, () => {
         Effect.flip
       )
 
-      assert.instanceOf(error, SchemaAOTCompilerBuild.BuildError)
-      assert.strictEqual(error.kind, "InvalidModule")
-      assert.strictEqual(error.module, "./fixtures/invalid.ts")
-      assert.strictEqual(error.cause, 1)
+      Assert.instanceOf(error, SchemaAOTCompilerBuild.BuildError)
+      Assert.strictEquals(error.kind, "InvalidModule")
+      Assert.strictEquals(error.module, "./fixtures/invalid.ts")
+      Assert.strictEquals(error.cause, 1)
     }))
 })

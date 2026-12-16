@@ -13,7 +13,8 @@ import {
 import { SchemaCompiler } from "effect/schema"
 // oxlint-disable-next-line no-unassigned-import
 import "effect/schema/SchemaJITCompiler/enable"
-import { assertSchemaIssueError, deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
+import { Assert } from "effect/testing"
+import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
 
 const schema = Schema.Struct({
   name: Schema.String,
@@ -36,39 +37,33 @@ describe("SchemaJITCompiler", () => {
     }
     const output = decode(input)
 
-    deepStrictEqual(output, {
+    Assert.equals(output, {
       name: "a",
       count: 1,
       active: true,
       nested: { value: "b" }
     })
-    assert.notStrictEqual(output, input)
-    assert.notStrictEqual(output.nested, input.nested)
+    Assert.notStrictEquals(output, input)
+    Assert.notStrictEquals(output.nested, input.nested)
   })
 
   it("compiles type guards", () => {
-    strictEqual(
-      is({
-        name: "a",
-        count: 1,
-        active: true,
-        nested: { value: "b" }
-      }),
-      true
-    )
-    strictEqual(
-      is({
-        name: 1,
-        count: 1,
-        active: true,
-        nested: { value: "b" }
-      }),
-      false
-    )
+    Assert.isTrue(is({
+      name: "a",
+      count: 1,
+      active: true,
+      nested: { value: "b" }
+    }))
+    Assert.isFalse(is({
+      name: 1,
+      count: 1,
+      active: true,
+      nested: { value: "b" }
+    }))
 
     const defect = new Error("boom")
     let reads = 0
-    throws(() =>
+    const error = Assert.throws(() =>
       is({
         get name(): string {
           reads++
@@ -77,12 +72,12 @@ describe("SchemaJITCompiler", () => {
         count: 1,
         active: true,
         nested: { value: "b" }
-      }), (error) => {
-      assert(error instanceof Error)
-      strictEqual(error.message, "Type guard adapter can only return false for schema issues")
-      assert(Cause.hasDies(error.cause as Cause.Cause<never>))
-    })
-    strictEqual(reads, 1)
+      })
+    )
+    assert(error instanceof Error)
+    Assert.strictEquals(error.message, "Type guard adapter can only return false for schema issues")
+    assert(Cause.hasDies(error.cause as Cause.Cause<never>))
+    Assert.strictEquals(reads, 1)
   })
 
   it("treats declared fields named after Object.prototype members as absent from a plain object", () => {
@@ -92,15 +87,14 @@ describe("SchemaJITCompiler", () => {
       valueOf: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("default")))
     })
 
-    deepStrictEqual<unknown>(SchemaParser.decodeUnknownSync(schema)({}), { valueOf: "default" })
-    strictEqual(SchemaParser.is(Schema.Struct({ constructor: Schema.optionalKey(Schema.String) }))({}), true)
+    Assert.equals<unknown>(SchemaParser.decodeUnknownSync(schema)({}), { valueOf: "default" })
+    Assert.isTrue(SchemaParser.is(Schema.Struct({ constructor: Schema.optionalKey(Schema.String) }))({}))
   })
 
   it("reports an inherited required Object.prototype field as missing", () => {
     const input = Object.create({ toString: "inherited" })
-    throws(() => SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.String }))(input), (error) => {
-      assertSchemaIssueError(error, `Missing key\n  at ["toString"]`)
-    })
+    const error = Assert.throws(() => SchemaParser.decodeUnknownSync(Schema.Struct({ toString: Schema.String }))(input))
+    assertSchemaIssueError(error, `Missing key\n  at ["toString"]`)
   })
 
   it("does not confuse a valid value with the invalid sentinel", () => {
@@ -109,26 +103,26 @@ describe("SchemaJITCompiler", () => {
       Schema.Union([Schema.UniqueSymbol(SchemaCompiler.invalid), Schema.Literal("valid")])
     ]
     for (const schema of schemas) {
-      strictEqual(SchemaParser.is(schema)(SchemaCompiler.invalid), true)
-      strictEqual(SchemaParser.decodeUnknownSync(schema)(SchemaCompiler.invalid), SchemaCompiler.invalid)
+      Assert.isTrue(SchemaParser.is(schema)(SchemaCompiler.invalid))
+      Assert.strictEquals(SchemaParser.decodeUnknownSync(schema)(SchemaCompiler.invalid), SchemaCompiler.invalid)
     }
   })
 
   it("uses default options in compiled type guards", () => {
     const structural = Schema.Struct({ value: Schema.String })
     const is = SchemaParser.is(structural)
-    strictEqual(is({ value: "a" }), true)
-    strictEqual(is({ value: "a", extra: true }), true)
-    strictEqual(is({ value: 1 }), false)
+    Assert.isTrue(is({ value: "a" }))
+    Assert.isTrue(is({ value: "a", extra: true }))
+    Assert.isFalse(is({ value: 1 }))
 
     const checked = Schema.Struct({ a: Schema.String, b: Schema.String }).check(
       Schema.makeFilter((value, _ast, options) => options.reportInput === true && !Object.hasOwn(value, "extra"))
     )
     const input = { b: "b", a: "a", extra: true }
-    strictEqual(SchemaParser.is(checked)(input), false)
-    deepStrictEqual(SchemaParser.decodeUnknownSync(checked)(input, { reportInput: true }), { a: "a", b: "b" })
-    deepStrictEqual(SchemaParser.decodeUnknownSync(checked)(input, { disableChecks: true }), { a: "a", b: "b" })
-    strictEqual(SchemaParser.is(checked)(input), false)
+    Assert.isFalse(SchemaParser.is(checked)(input))
+    Assert.equals(SchemaParser.decodeUnknownSync(checked)(input, { reportInput: true }), { a: "a", b: "b" })
+    Assert.equals(SchemaParser.decodeUnknownSync(checked)(input, { disableChecks: true }), { a: "a", b: "b" })
+    Assert.isFalse(SchemaParser.is(checked)(input))
   })
 
   it("accepts the invalid sentinel inside a checked composite", () => {
@@ -136,8 +130,8 @@ describe("SchemaJITCompiler", () => {
       Schema.makeFilter(() => true)
     )
     const input = { value: SchemaCompiler.invalid }
-    strictEqual(SchemaParser.is(schema)(input), true)
-    deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(input), input)
+    Assert.isTrue(SchemaParser.is(schema)(input))
+    Assert.equals(SchemaParser.decodeUnknownSync(schema)(input), input)
   })
 
   it("keeps runtime options for nested checks, template parts and record keys", () => {
@@ -147,22 +141,22 @@ describe("SchemaJITCompiler", () => {
       )
     })
     const value = { nested: { value: "valid" } }
-    strictEqual(SchemaParser.is(checked)(value), false)
-    deepStrictEqual(SchemaParser.decodeUnknownSync(checked)(value, { reportInput: true }), value)
+    Assert.isFalse(SchemaParser.is(checked)(value))
+    Assert.equals(SchemaParser.decodeUnknownSync(checked)(value, { reportInput: true }), value)
 
     const template = Schema.Struct({
       value: Schema.TemplateLiteral(["prefix-", Schema.String.check(Schema.isMinLength(2))])
     })
-    strictEqual(SchemaParser.is(template)({ value: "prefix-a" }), false)
-    deepStrictEqual(SchemaParser.decodeUnknownSync(template)({ value: "prefix-a" }, { disableChecks: true }), {
+    Assert.isFalse(SchemaParser.is(template)({ value: "prefix-a" }))
+    Assert.equals(SchemaParser.decodeUnknownSync(template)({ value: "prefix-a" }, { disableChecks: true }), {
       value: "prefix-a"
     })
-    strictEqual(SchemaParser.is(template)({ value: "prefix-a" }), false)
+    Assert.isFalse(SchemaParser.is(template)({ value: "prefix-a" }))
 
     const record = Schema.Record(Schema.String.check(Schema.isStartingWith("x")), Schema.Number)
     const decode = SchemaParser.decodeUnknownSync(record)
-    deepStrictEqual(decode({ x: 1, y: 2 }), { x: 1 })
-    deepStrictEqual(decode({ x: 1, y: 2 }, { disableChecks: true }), { x: 1, y: 2 })
+    Assert.equals(decode({ x: 1, y: 2 }), { x: 1 })
+    Assert.equals(decode({ x: 1, y: 2 }, { disableChecks: true }), { x: 1, y: 2 })
   })
 
   it("runs the diagnostic phase after fast validation fails", () => {
@@ -177,10 +171,9 @@ describe("SchemaJITCompiler", () => {
       nested: { value: "b" }
     }
 
-    throws(() => decode(input), (error) => {
-      assertSchemaIssueError(error, `Expected string\n  at ["name"]`)
-    })
-    strictEqual(reads, 2)
+    const error = Assert.throws(() => decode(input))
+    assertSchemaIssueError(error, `Expected string\n  at ["name"]`)
+    Assert.strictEquals(reads, 2)
   })
 
   it("runs one diagnostic pass for a nested failure", () => {
@@ -194,35 +187,36 @@ describe("SchemaJITCompiler", () => {
       })
     }))
 
-    throws(() => decode({ nested: { value: "invalid" } }), (error) => {
-      assertSchemaIssueError(
-        error,
-        `Expected <filter>
+    const error = Assert.throws(() => decode({ nested: { value: "invalid" } }))
+    assertSchemaIssueError(
+      error,
+      `Expected <filter>
   at ["nested"]["value"]`
-      )
-    })
-    strictEqual(checks, 2)
+    )
+    Assert.strictEquals(checks, 2)
   })
 
   it("preserves diagnostics with shared parser helpers", () => {
     const schema = Schema.Struct({ value: Schema.String })
     const decode = SchemaParser.decodeUnknownSync(schema)
 
-    deepStrictEqual(decode({ value: "a", extra: true }), { value: "a" })
-    throws(() => decode({ value: 1 }), (error) => {
+    Assert.equals(decode({ value: "a", extra: true }), { value: "a" })
+    {
+      const error = Assert.throws(() => decode({ value: 1 }))
       assertSchemaIssueError(
         error,
         `Expected string
   at ["value"]`
       )
-    })
-    throws(() => decode({ value: "a", extra: true }, { onExcessProperty: "error" }), (error) => {
+    }
+    {
+      const error = Assert.throws(() => decode({ value: "a", extra: true }, { onExcessProperty: "error" }))
       assertSchemaIssueError(
         error,
         `Expected no excess property
   at ["extra"]`
       )
-    })
+    }
   })
 
   it("executes transformations and middleware once", () => {
@@ -241,10 +235,10 @@ describe("SchemaJITCompiler", () => {
     )
     const decodeTransformed = SchemaParser.decodeUnknownSync(transformed)
 
-    strictEqual(decodeTransformed("  valid  "), "valid")
-    strictEqual(transformations, 1)
-    throws(() => decodeTransformed(" x "))
-    strictEqual(transformations, 2)
+    Assert.strictEquals(decodeTransformed("  valid  "), "valid")
+    Assert.strictEquals(transformations, 1)
+    Assert.throws(() => decodeTransformed(" x "))
+    Assert.strictEquals(transformations, 2)
 
     let middlewareRuns = 0
     const middleware = Schema.Struct({ value: Schema.String }).pipe(
@@ -254,8 +248,8 @@ describe("SchemaJITCompiler", () => {
       })
     )
 
-    deepStrictEqual(SchemaParser.decodeUnknownSync(middleware)({ value: "valid" }), { value: "valid" })
-    strictEqual(middlewareRuns, 1)
+    Assert.equals(SchemaParser.decodeUnknownSync(middleware)({ value: "valid" }), { value: "valid" })
+    Assert.strictEquals(middlewareRuns, 1)
   })
 
   it("decodes transformed Struct properties with runtime options", () => {
@@ -275,7 +269,7 @@ describe("SchemaJITCompiler", () => {
         { disableChecks: true }
       ] as const
     ) {
-      deepStrictEqual(decode({ first: "1", second: "2" }, options), { first: 1, second: 2 })
+      Assert.equals(decode({ first: "1", second: "2" }, options), { first: 1, second: 2 })
     }
   })
 
@@ -295,12 +289,12 @@ describe("SchemaJITCompiler", () => {
     )
     const decode = SchemaParser.decodeUnknownSync(Schema.Struct({ value: transformed }))
 
-    deepStrictEqual(decode({ value: "1" }), { value: 1 })
-    strictEqual(transformations, 1)
-    throws(() => decode({ value: false }))
-    strictEqual(transformations, 1)
-    throws(() => decode({ value: "invalid" }))
-    strictEqual(transformations, 2)
+    Assert.equals(decode({ value: "1" }), { value: 1 })
+    Assert.strictEquals(transformations, 1)
+    Assert.throws(() => decode({ value: false }))
+    Assert.strictEquals(transformations, 1)
+    Assert.throws(() => decode({ value: "invalid" }))
+    Assert.strictEquals(transformations, 2)
   })
 
   it("applies Struct output and encoding checks after compiled fields without replay", () => {
@@ -319,7 +313,7 @@ describe("SchemaJITCompiler", () => {
       ))
     }).check(Schema.makeFilter((output) => {
       checks++
-      deepStrictEqual(Object.keys(output), ["value"])
+      Assert.equals(Object.keys(output), ["value"])
       return output.value > 0
     })).pipe(
       Schema.flip,
@@ -327,19 +321,19 @@ describe("SchemaJITCompiler", () => {
       Schema.flip
     )
     const decode = SchemaParser.decodeUnknownSync(schema)
-    deepStrictEqual(decode({ value: "1", extra: true }), { value: 1 })
-    throws(() => decode({ value: "-1", extra: true }))
-    strictEqual(transformations, 2)
-    strictEqual(checks, 2)
+    Assert.equals(decode({ value: "1", extra: true }), { value: 1 })
+    Assert.throws(() => decode({ value: "-1", extra: true }))
+    Assert.strictEquals(transformations, 2)
+    Assert.strictEquals(checks, 2)
 
-    deepStrictEqual(decode({ value: "-1" }, { disableChecks: true }), { value: -1 })
-    strictEqual(checks, 2)
-    throws(() => decode({ value: "-1" }, { errors: "all" }))
-    strictEqual(transformations, 4)
-    strictEqual(checks, 3)
-    throws(() => decode({ value: "01" }))
-    strictEqual(transformations, 5)
-    strictEqual(checks, 3)
+    Assert.equals(decode({ value: "-1" }, { disableChecks: true }), { value: -1 })
+    Assert.strictEquals(checks, 2)
+    Assert.throws(() => decode({ value: "-1" }, { errors: "all" }))
+    Assert.strictEquals(transformations, 4)
+    Assert.strictEquals(checks, 3)
+    Assert.throws(() => decode({ value: "01" }))
+    Assert.strictEquals(transformations, 5)
+    Assert.strictEquals(checks, 3)
   })
 
   it("replaces the parser used by the other decoding adapters", () => {
@@ -349,8 +343,8 @@ describe("SchemaJITCompiler", () => {
       return false
     }))
 
-    assert(Result.isFailure(SchemaParser.decodeUnknownResult(schema)("value")))
-    strictEqual(checks, 2)
+    Assert.ok(Result.isFailure(SchemaParser.decodeUnknownResult(schema)("value")))
+    Assert.strictEquals(checks, 2)
   })
 
   it("replaces the parser used by encoding adapters", () => {
@@ -360,8 +354,8 @@ describe("SchemaJITCompiler", () => {
       return false
     }))
 
-    assert(Result.isFailure(SchemaParser.encodeUnknownResult(schema)("value")))
-    strictEqual(checks, 2)
+    Assert.ok(Result.isFailure(SchemaParser.encodeUnknownResult(schema)("value")))
+    Assert.strictEquals(checks, 2)
   })
 
   it("does not replay defects", () => {
@@ -377,31 +371,30 @@ describe("SchemaJITCompiler", () => {
       nested: { value: "b" }
     }
 
-    throws(() => decode(input), (error) => {
-      assert(error instanceof Error)
-      strictEqual(error.message, "Sync adapter can only throw schema issues")
-      assert(Cause.hasDies(error.cause as Cause.Cause<never>))
-    })
-    strictEqual(reads, 1)
+    const error = Assert.throws(() => decode(input))
+    assert(error instanceof Error)
+    Assert.strictEquals(error.message, "Sync adapter can only throw schema issues")
+    assert(Cause.hasDies(error.cause as Cause.Cause<never>))
+    Assert.strictEquals(reads, 1)
   })
 
   it("honors explicit ParseOptions in the compiled diagnostic phase", () => {
-    throws(() =>
+    const error = Assert.throws(() =>
       decode({
         name: "a",
         count: 1,
         active: true,
         nested: { value: "b", nestedExtra: true },
         extra: true
-      }, { onExcessProperty: "error", errors: "all" }), (error) => {
-      assertSchemaIssueError(
-        error,
-        `Expected no excess property
+      }, { onExcessProperty: "error", errors: "all" })
+    )
+    assertSchemaIssueError(
+      error,
+      `Expected no excess property
   at ["extra"]
 Expected no excess property
   at ["nested"]["nestedExtra"]`
-      )
-    })
+    )
   })
 
   it("compiles symbol-keyed Struct properties", () => {
@@ -412,15 +405,15 @@ Expected no excess property
     }))
     const output = decode({ text: "value", [key]: 1, extra: true })
 
-    strictEqual(output.text, "value")
-    strictEqual(output[key], 1)
-    deepStrictEqual(Reflect.ownKeys(output), ["text", key])
+    Assert.strictEquals(output.text, "value")
+    Assert.strictEquals(output[key], 1)
+    Assert.equals(Reflect.ownKeys(output), ["text", key])
   })
 
   it("uses the interpreter for unsupported schemas", () => {
     const date = new Date(0)
     const decode = SchemaParser.decodeUnknownSync(Schema.instanceOf(Date))
-    strictEqual(decode(date), date)
+    Assert.strictEquals(decode(date), date)
   })
 
   it("uses the interpreter when dynamic function generation is unavailable", () => {
@@ -441,15 +434,14 @@ Expected no excess property
       })
       const decode = SchemaParser.decodeUnknownSync(schema)
 
-      deepStrictEqual(decode({ value: "a" }), { value: "a" })
-      strictEqual(interpreterConstructions, 1)
-      throws(() => decode({ value: 1 }), (error) => {
-        assertSchemaIssueError(
-          error,
-          `Expected string
+      Assert.equals(decode({ value: "a" }), { value: "a" })
+      Assert.strictEquals(interpreterConstructions, 1)
+      const error = Assert.throws(() => decode({ value: 1 }))
+      assertSchemaIssueError(
+        error,
+        `Expected string
   at ["value"]`
-        )
-      })
+      )
     } finally {
       globalThis.Function = Function
     }
@@ -465,26 +457,24 @@ Expected no excess property
     }))
     const symbol = globalThis.Symbol("a")
 
-    deepStrictEqual(
+    Assert.equals(
       decode({ undefined, unknown: undefined, bigint: 1n, symbol, literal: "a", extra: true }),
       { undefined, unknown: undefined, bigint: 1n, symbol, literal: "a" }
     )
-    throws(() => decode({ unknown: undefined, bigint: 1n, symbol, literal: "a" }), (error) => {
-      assertSchemaIssueError(error, `Missing key\n  at ["undefined"]`)
-    })
+    const error = Assert.throws(() => decode({ unknown: undefined, bigint: 1n, symbol, literal: "a" }))
+    assertSchemaIssueError(error, `Missing key\n  at ["undefined"]`)
   })
 
   it("compiles arrays and tuples with rest and tail elements", () => {
     const decodeArray = SchemaParser.decodeUnknownSync(Schema.Array(Schema.String))
-    deepStrictEqual(decodeArray(["a", "b"]), ["a", "b"])
+    Assert.equals(decodeArray(["a", "b"]), ["a", "b"])
 
     const decodeTuple = SchemaParser.decodeUnknownSync(
       Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Number, Schema.Boolean])
     )
-    deepStrictEqual(decodeTuple(["a", 1, 2, true]), ["a", 1, 2, true])
-    throws(() => decodeTuple(["a", 1, 2]), (error) => {
-      assertSchemaIssueError(error, `Expected boolean\n  at [2]`)
-    })
+    Assert.equals(decodeTuple(["a", 1, 2, true]), ["a", 1, 2, true])
+    const error = Assert.throws(() => decodeTuple(["a", 1, 2]))
+    assertSchemaIssueError(error, `Expected boolean\n  at [2]`)
   })
 
   it("compiles optional tuple elements", () => {
@@ -492,30 +482,32 @@ Expected no excess property
     const decode = SchemaParser.decodeUnknownSync(schema)
     const is = SchemaParser.is(schema)
 
-    deepStrictEqual(decode([]), [])
-    deepStrictEqual(decode(["a"]), ["a"])
-    strictEqual(is([]), true)
-    strictEqual(is(["a"]), true)
-    strictEqual(is([1]), false)
+    Assert.equals(decode([]), [])
+    Assert.equals(decode(["a"]), ["a"])
+    Assert.isTrue(is([]))
+    Assert.isTrue(is(["a"]))
+    Assert.isFalse(is([1]))
   })
 
   it("compiles primitive anyOf and oneOf unions", () => {
     const decodeAnyOf = SchemaParser.decodeUnknownSync(
       Schema.Union([Schema.Literal("a"), Schema.Literal("b"), Schema.Number])
     )
-    strictEqual(decodeAnyOf("b"), "b")
-    strictEqual(decodeAnyOf(1), 1)
-    throws(() => decodeAnyOf(true), (error) => {
+    Assert.strictEquals(decodeAnyOf("b"), "b")
+    Assert.strictEquals(decodeAnyOf(1), 1)
+    {
+      const error = Assert.throws(() => decodeAnyOf(true))
       assertSchemaIssueError(error, "Expected \"a\" | \"b\" | number")
-    })
+    }
 
     const decodeOneOf = SchemaParser.decodeUnknownSync(
       Schema.Union([Schema.String, Schema.Literal("a")], { mode: "oneOf" })
     )
-    strictEqual(decodeOneOf("b"), "b")
-    throws(() => decodeOneOf("a"), (error) => {
+    Assert.strictEquals(decodeOneOf("b"), "b")
+    {
+      const error = Assert.throws(() => decodeOneOf("a"))
       assertSchemaIssueError(error, "Expected exactly one member to match")
-    })
+    }
   })
 
   it("compiles structural unions through canonical candidate selection", () => {
@@ -523,7 +515,7 @@ Expected no excess property
       Schema.Struct({ kind: Schema.Literal("a"), value: Schema.String }),
       Schema.Struct({ kind: Schema.Literal("b"), value: Schema.Number })
     ]))
-    deepStrictEqual(
+    Assert.equals(
       decodeTagged({ kind: "b", value: 1, extra: true }),
       { kind: "b", value: 1 }
     )
@@ -532,7 +524,7 @@ Expected no excess property
       Schema.Struct({ first: Schema.String }),
       Schema.Struct({ second: Schema.String })
     ]))
-    deepStrictEqual(
+    Assert.equals(
       decodeUntagged({ first: "a", second: "b" }),
       { first: "a" }
     )
@@ -541,9 +533,8 @@ Expected no excess property
       Schema.Struct({ first: Schema.String }),
       Schema.Struct({ second: Schema.String })
     ], { mode: "oneOf" }))
-    throws(() => decodeOneOf({ first: "a", second: "b" }), (error) => {
-      assertSchemaIssueError(error, "Expected exactly one member to match")
-    })
+    const error = Assert.throws(() => decodeOneOf({ first: "a", second: "b" }))
+    assertSchemaIssueError(error, "Expected exactly one member to match")
   })
 
   it("compiles optional object properties", () => {
@@ -553,40 +544,38 @@ Expected no excess property
       undefined: Schema.optionalKey(Schema.Undefined)
     }))
 
-    deepStrictEqual(decode({ required: "a" }), { required: "a" })
-    deepStrictEqual(
+    Assert.equals(decode({ required: "a" }), { required: "a" })
+    Assert.equals(
       decode({ required: "a", optional: 1, undefined, extra: true }),
       { required: "a", optional: 1, undefined }
     )
-    throws(() => decode({ required: "a", optional: "invalid" }), (error) => {
-      assertSchemaIssueError(error, `Expected number\n  at ["optional"]`)
-    })
+    const error = Assert.throws(() => decode({ required: "a", optional: "invalid" }))
+    assertSchemaIssueError(error, `Expected number\n  at ["optional"]`)
   })
 
   it("compiles string records", () => {
     const decode = SchemaParser.decodeUnknownSync(
       Schema.Record(Schema.String, Schema.Struct({ count: Schema.Number }))
     )
-    deepStrictEqual(
+    Assert.equals(
       decode({ a: { count: 1 }, b: { count: 2 }, extra: { count: 3, ignored: true } }),
       { a: { count: 1 }, b: { count: 2 }, extra: { count: 3 } }
     )
-    throws(() => decode({ a: { count: "invalid" } }), (error) => {
-      assertSchemaIssueError(error, `Expected number\n  at ["a"]["count"]`)
-    })
+    const error = Assert.throws(() => decode({ a: { count: "invalid" } }))
+    assertSchemaIssueError(error, `Expected number\n  at ["a"]["count"]`)
   })
 
   it("compiles symbol and template-literal records", () => {
     const symbol = Symbol("key")
     const decodeSymbols = SchemaParser.decodeUnknownSync(Schema.Record(Schema.Symbol, Schema.Number))
     const symbolOutput = decodeSymbols({ text: "ignored", [symbol]: 1 })
-    strictEqual(symbolOutput[symbol], 1)
-    deepStrictEqual(Reflect.ownKeys(symbolOutput), [symbol])
+    Assert.strictEquals(symbolOutput[symbol], 1)
+    Assert.equals(Reflect.ownKeys(symbolOutput), [symbol])
 
     const decodeTemplates = SchemaParser.decodeUnknownSync(
       Schema.Record(Schema.TemplateLiteral(["data-", Schema.String]), Schema.Number)
     )
-    deepStrictEqual(
+    Assert.equals(
       decodeTemplates({ "data-a": 1, ignored: 2, "data-b": 3 }),
       { "data-a": 1, "data-b": 3 }
     )
@@ -599,12 +588,12 @@ Expected no excess property
         [Schema.Record(Schema.String, Schema.String)]
       )
     )
-    deepStrictEqual(decode({ fixed: "  value  ", other: "other" }), { fixed: "value", other: "other" })
+    Assert.equals(decode({ fixed: "  value  ", other: "other" }), { fixed: "value", other: "other" })
   })
 
   it("compiles decoded index keys", () => {
     const decodeNumbers = SchemaParser.decodeUnknownSync(Schema.Record(Schema.Number, Schema.Number))
-    deepStrictEqual(decodeNumbers({ 1: 1, other: "ignored" }), { 1: 1 })
+    Assert.equals(decodeNumbers({ 1: 1, other: "ignored" }), { 1: 1 })
 
     const decodeCamelCase = SchemaParser.decodeUnknownSync(
       Schema.Record(
@@ -612,7 +601,7 @@ Expected no excess property
         Schema.Number
       )
     )
-    deepStrictEqual(decodeCamelCase({ a: 1, b: 2 }), { A: 1, B: 2 })
+    Assert.equals(decodeCamelCase({ a: 1, b: 2 }), { A: 1, B: 2 })
   })
 
   it("compiles encoding checks", () => {
@@ -622,23 +611,22 @@ Expected no excess property
       Schema.flip
     )
     const decode = SchemaParser.decodeUnknownSync(checked)
-    deepStrictEqual(decode({ value: "valid" }), { value: "valid" })
-    throws(() => decode({ value: "" }))
+    Assert.equals(decode({ value: "valid" }), { value: "valid" })
+    Assert.throws(() => decode({ value: "" }))
   })
 
   it("runs checks against decoded output", () => {
     const decodeString = SchemaParser.decodeUnknownSync(
       Schema.String.check(Schema.isMinLength(2))
     )
-    strictEqual(decodeString("ab"), "ab")
-    throws(() => decodeString("a"), (error) => {
-      assertSchemaIssueError(error, "Expected a value with a length of at least 2")
-    })
+    Assert.strictEquals(decodeString("ab"), "ab")
+    const error = Assert.throws(() => decodeString("a"))
+    assertSchemaIssueError(error, "Expected a value with a length of at least 2")
 
     const decodeObject = SchemaParser.decodeUnknownSync(
       Schema.Struct({ value: Schema.String }).check(Schema.isMaxProperties(1))
     )
-    deepStrictEqual(decodeObject({ value: "a", extra: true }), { value: "a" })
+    Assert.equals(decodeObject({ value: "a", extra: true }), { value: "a" })
   })
 
   it("runs compiled type guard checks against decoded output", () => {
@@ -646,9 +634,9 @@ Expected no excess property
     const isRoot = SchemaParser.is(checked)
     const isNested = SchemaParser.is(Schema.Struct({ nested: checked }))
 
-    strictEqual(isRoot({ value: "a", extra: true }), true)
-    strictEqual(isNested({ nested: { value: "a", extra: true }, extra: true }), true)
-    strictEqual(isNested({ nested: { value: 1 } }), false)
+    Assert.isTrue(isRoot({ value: "a", extra: true }))
+    Assert.isTrue(isNested({ nested: { value: "a", extra: true }, extra: true }))
+    Assert.isFalse(isNested({ nested: { value: 1 } }))
   })
 
   it("uses compiled checkpoints around interpreted declarations and transformations", () => {
@@ -659,22 +647,21 @@ Expected no excess property
     }))
 
     const output = decode({ date, count: "1", extra: true })
-    strictEqual(output.date, date)
-    strictEqual(output.count, 1)
-    deepStrictEqual(Reflect.ownKeys(output), ["date", "count"])
+    Assert.strictEquals(output.date, date)
+    Assert.strictEquals(output.count, 1)
+    Assert.equals(Reflect.ownKeys(output), ["date", "count"])
   })
 
   it("uses compiled checkpoints inside root encoding chains", () => {
     const decodeNumber = SchemaParser.decodeUnknownSync(Schema.FiniteFromString)
-    strictEqual(decodeNumber("1"), 1)
-    throws(() => decodeNumber("invalid"), (error) => {
-      assertSchemaIssueError(error, "Expected a finite number")
-    })
+    Assert.strictEquals(decodeNumber("1"), 1)
+    const error = Assert.throws(() => decodeNumber("invalid"))
+    assertSchemaIssueError(error, "Expected a finite number")
 
     const decodeJson = SchemaParser.decodeUnknownSync(
       Schema.fromJsonString(Schema.Struct({ value: Schema.Number }))
     )
-    deepStrictEqual(decodeJson("{\"value\":1,\"extra\":true}"), { value: 1 })
+    Assert.equals(decodeJson("{\"value\":1,\"extra\":true}"), { value: 1 })
   })
 
   it("does not replay transformations when a compiled checkpoint fails", () => {
@@ -713,17 +700,17 @@ Expected no excess property
       )
     })
 
-    throws(() => SchemaParser.decodeUnknownSync(schema)({ value: "blocked" }))
-    strictEqual(sourceChecks, 1)
-    strictEqual(firstTransformations, 0)
-    strictEqual(secondTransformations, 0)
+    Assert.throws(() => SchemaParser.decodeUnknownSync(schema)({ value: "blocked" }))
+    Assert.strictEquals(sourceChecks, 1)
+    Assert.strictEquals(firstTransformations, 0)
+    Assert.strictEquals(secondTransformations, 0)
 
     sourceChecks = 0
-    throws(() => SchemaParser.decodeUnknownSync(schema)({ value: "-1" }))
-    strictEqual(sourceChecks, 1)
-    strictEqual(firstTransformations, 1)
-    strictEqual(secondTransformations, 0)
-    strictEqual(checks, 1)
+    Assert.throws(() => SchemaParser.decodeUnknownSync(schema)({ value: "-1" }))
+    Assert.strictEquals(sourceChecks, 1)
+    Assert.strictEquals(firstTransformations, 1)
+    Assert.strictEquals(secondTransformations, 0)
+    Assert.strictEquals(checks, 1)
   })
 
   it("preserves mixed causes from interpreted encoding chains", () => {
@@ -736,14 +723,13 @@ Expected no excess property
       encode: SchemaGetter.passthrough()
     }))
 
-    throws(() => SchemaParser.decodeUnknownSync(schema)("value"), (error) => {
-      assert(error instanceof Error)
-      strictEqual(error.message, "Sync adapter can only throw schema issues")
-      const issue = Cause.findError(error.cause as Cause.Cause<SchemaIssue.Issue>)
-      assert(Result.isSuccess(issue))
-      strictEqual(issue.success._tag, "Encoding")
-      assert(Cause.hasDies(error.cause as Cause.Cause<never>))
-    })
+    const error = Assert.throws(() => SchemaParser.decodeUnknownSync(schema)("value"))
+    assert(error instanceof Error)
+    Assert.strictEquals(error.message, "Sync adapter can only throw schema issues")
+    const issue = Cause.findError(error.cause as Cause.Cause<SchemaIssue.Issue>)
+    assert(Result.isSuccess(issue))
+    Assert.strictEquals(issue.success._tag, "Encoding")
+    assert(Cause.hasDies(error.cause as Cause.Cause<never>))
   })
 
   it("keeps Suspend parsers lazy", () => {
@@ -761,13 +747,13 @@ Expected no excess property
     })
     const decode = SchemaParser.decodeUnknownSync(schema)
 
-    deepStrictEqual(decode({ value: "root", children: [] }), { value: "root", children: [] })
-    strictEqual(evaluations, 0)
-    deepStrictEqual(
+    Assert.equals(decode({ value: "root", children: [] }), { value: "root", children: [] })
+    Assert.strictEquals(evaluations, 0)
+    Assert.equals(
       decode({ value: "root", children: [{ value: "child", children: [] }] }),
       { value: "root", children: [{ value: "child", children: [] }] }
     )
-    strictEqual(evaluations, 1)
+    Assert.strictEquals(evaluations, 1)
   })
 
   it("does not replay declaration defects", () => {
@@ -779,12 +765,11 @@ Expected no excess property
     })
     const decode = SchemaParser.decodeUnknownSync(Schema.Struct({ declaration }))
 
-    throws(() => decode({ declaration: "value" }), (error) => {
-      assert(error instanceof Error)
-      strictEqual(error.message, "Sync adapter can only throw schema issues")
-      assert(Cause.hasDies(error.cause as Cause.Cause<never>))
-    })
-    strictEqual(runs, 1)
+    const error = Assert.throws(() => decode({ declaration: "value" }))
+    assert(error instanceof Error)
+    Assert.strictEquals(error.message, "Sync adapter can only throw schema issues")
+    assert(Cause.hasDies(error.cause as Cause.Cause<never>))
+    Assert.strictEquals(runs, 1)
   })
 
   it("inlines nested nullable/optional primitive and literal unions and preserves key order", () => {
@@ -804,9 +789,9 @@ Expected no excess property
     const validSha = "a".repeat(64)
 
     const minimal = decode({ id: "1", createdAt: 100, status: "active" })
-    assert(Exit.isSuccess(minimal))
-    deepStrictEqual(Object.keys(minimal.value), ["id", "createdAt", "status"])
-    strictEqual(guard({ id: "1", createdAt: 100, status: "active" }), true)
+    Assert.ok(Exit.isSuccess(minimal))
+    Assert.equals(Object.keys(minimal.value), ["id", "createdAt", "status"])
+    Assert.isTrue(guard({ id: "1", createdAt: 100, status: "active" }))
 
     const full = decode({
       id: "2",
@@ -817,8 +802,8 @@ Expected no excess property
       digest: validSha,
       status: "active"
     })
-    assert(Exit.isSuccess(full))
-    deepStrictEqual(Object.keys(full.value), [
+    Assert.ok(Exit.isSuccess(full))
+    Assert.equals(Object.keys(full.value), [
       "id",
       "createdAt",
       "rowKind",
@@ -827,7 +812,7 @@ Expected no excess property
       "digest",
       "status"
     ])
-    strictEqual(guard(full.value), true)
+    Assert.isTrue(guard(full.value))
 
     for (
       const invalid of [
@@ -839,12 +824,12 @@ Expected no excess property
         { id: "8", createdAt: 10, digest: "not-a-sha", status: "active" }
       ]
     ) {
-      assert(Exit.isFailure(decode(invalid)))
-      strictEqual(guard(invalid), false)
+      Assert.ok(Exit.isFailure(decode(invalid)))
+      Assert.isFalse(guard(invalid))
     }
 
-    assert(Exit.isSuccess(decode({ id: "3", createdAt: Number.NaN, status: "active" }, { disableChecks: true })))
-    assert(
+    Assert.ok(Exit.isSuccess(decode({ id: "3", createdAt: Number.NaN, status: "active" }, { disableChecks: true })))
+    Assert.ok(
       Exit.isFailure(decode({ id: "1", createdAt: 100, status: "active", extra: true }, { onExcessProperty: "error" }))
     )
   })
@@ -879,16 +864,16 @@ Expected no excess property
     }
 
     // Repeated calls verify stateful /g and /y regexes reset lastIndex each time.
-    assert(Exit.isSuccess(decode(base)))
-    assert(Exit.isSuccess(decode(base)))
-    strictEqual(guard(base), true)
-    strictEqual(guard(base), true)
+    Assert.ok(Exit.isSuccess(decode(base)))
+    Assert.ok(Exit.isSuccess(decode(base)))
+    Assert.isTrue(guard(base))
+    Assert.isTrue(guard(base))
 
     // Order.Number treats NaN as less than finite numbers.
-    assert(Exit.isSuccess(decode({ ...base, lessOnly: Number.NaN })))
-    assert(Exit.isSuccess(decode({ ...base, lessEqOnly: Number.NaN })))
-    strictEqual(guard({ ...base, lessOnly: Number.NaN }), true)
-    strictEqual(guard({ ...base, lessEqOnly: Number.NaN }), true)
+    Assert.ok(Exit.isSuccess(decode({ ...base, lessOnly: Number.NaN })))
+    Assert.ok(Exit.isSuccess(decode({ ...base, lessEqOnly: Number.NaN })))
+    Assert.isTrue(guard({ ...base, lessOnly: Number.NaN }))
+    Assert.isTrue(guard({ ...base, lessEqOnly: Number.NaN }))
 
     for (
       const invalid of [
@@ -908,11 +893,11 @@ Expected no excess property
         { ...base, stickyRegex: "xab" }
       ]
     ) {
-      assert(Exit.isFailure(decode(invalid)))
-      strictEqual(guard(invalid), false)
+      Assert.ok(Exit.isFailure(decode(invalid)))
+      Assert.isFalse(guard(invalid))
     }
 
-    assert(Exit.isSuccess(decode({ ...base, intPositive: 0, label: "" }, { disableChecks: true })))
+    Assert.ok(Exit.isSuccess(decode({ ...base, intPositive: 0, label: "" }, { disableChecks: true })))
   })
 
   it("keeps custom filters with unrecognized representations on the runtime path", () => {
@@ -940,9 +925,9 @@ Expected no excess property
     const decode = SchemaParser.decodeUnknownExit(schema)
     const guard = SchemaParser.is(schema)
 
-    assert(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: 5, token: "ok", realInt: -4 })))
-    assert(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: null, token: "ok", realInt: 0 })))
-    strictEqual(guard({ positiveInt: 1, token: "ok", realInt: 42 }), true)
+    Assert.ok(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: 5, token: "ok", realInt: -4 })))
+    Assert.ok(Exit.isSuccess(decode({ positiveInt: 1, nullableNonZero: null, token: "ok", realInt: 0 })))
+    Assert.isTrue(guard({ positiveInt: 1, token: "ok", realInt: 42 }))
 
     for (
       const invalid of [
@@ -953,8 +938,8 @@ Expected no excess property
         { positiveInt: 1, nullableNonZero: 5, token: "ok", realInt: 1.5 }
       ]
     ) {
-      assert(Exit.isFailure(decode(invalid)))
-      strictEqual(guard(invalid), false)
+      Assert.ok(Exit.isFailure(decode(invalid)))
+      Assert.isFalse(guard(invalid))
     }
   })
 
@@ -970,17 +955,17 @@ Expected no excess property
 
     for (const input of [{}, { value: undefined }, { value: null }, { value: -1 }, { value: 42 }]) {
       const result = decode(input)
-      assert(Exit.isSuccess(result))
-      deepStrictEqual(result.value, input)
-      strictEqual(guard(input), true)
+      Assert.ok(Exit.isSuccess(result))
+      Assert.equals(result.value, input)
+      Assert.isTrue(guard(input))
     }
-    strictEqual(guard({ value: 1.5 }), false)
-    assert(Exit.isSuccess(decode({ value: 1.5 }, { disableChecks: true })))
-    strictEqual(runs, 0)
+    Assert.isFalse(guard({ value: 1.5 }))
+    Assert.ok(Exit.isSuccess(decode({ value: 1.5 }, { disableChecks: true })))
+    Assert.strictEquals(runs, 0)
 
     const invalid = decode({ value: 1.5 })
-    assert(Exit.isFailure(invalid))
-    assert(runs > 0)
+    Assert.ok(Exit.isFailure(invalid))
+    Assert.ok(runs > 0)
   })
 
   it("preserves enum aliases, mixed values, empty enums, and unions with other primitives", () => {
@@ -995,15 +980,15 @@ Expected no excess property
         for (const mixed of [value, true, false]) {
           const input = { value, mixed }
           const result = decode(input)
-          assert(Exit.isSuccess(result))
-          deepStrictEqual(result.value, input)
-          strictEqual(guard(input), true)
+          Assert.ok(Exit.isSuccess(result))
+          Assert.equals(result.value, input)
+          Assert.isTrue(guard(input))
         }
       }
       for (const value of ["absent", NaN, undefined, null, false]) {
         const input = { value, mixed: true }
-        assert(Exit.isFailure(decode(input)))
-        strictEqual(guard(input), false)
+        Assert.ok(Exit.isFailure(decode(input)))
+        Assert.isFalse(guard(input))
       }
     }
   })
@@ -1016,13 +1001,13 @@ Expected no excess property
     const decode = SchemaParser.decodeUnknownExit(schema)
     const guard = SchemaParser.is(schema)
 
-    strictEqual(guard({ id: "n1", properties: { a: 1, b: "two" } }), true)
-    strictEqual(guard({ properties: {} }), true)
-    strictEqual(guard({ properties: null }), false)
-    strictEqual(guard({ properties: [] }), false)
+    Assert.isTrue(guard({ id: "n1", properties: { a: 1, b: "two" } }))
+    Assert.isTrue(guard({ properties: {} }))
+    Assert.isFalse(guard({ properties: null }))
+    Assert.isFalse(guard({ properties: [] }))
     const decoded = decode({ id: "n1", properties: { a: 1 }, extra: true })
-    assert(Exit.isSuccess(decoded))
-    deepStrictEqual(decoded.value, { id: "n1", properties: { a: 1 } })
-    assert(Exit.isFailure(decode({ id: "n1", properties: {}, extra: true }, { onExcessProperty: "error" })))
+    Assert.ok(Exit.isSuccess(decoded))
+    Assert.equals(decoded.value, { id: "n1", properties: { a: 1 } })
+    Assert.ok(Exit.isFailure(decode({ id: "n1", properties: {}, extra: true }, { onExcessProperty: "error" })))
   })
 })

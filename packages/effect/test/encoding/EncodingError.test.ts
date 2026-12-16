@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as EncodingError from "effect/encoding/EncodingError"
+import { Assert } from "effect/testing"
 
 describe("EncodingError", () => {
   it("constructs errors with encoding failure metadata", () => {
@@ -10,12 +11,12 @@ describe("EncodingError", () => {
       message: "Invalid input"
     })
 
-    assert.strictEqual(error._tag, "EncodingError")
-    assert.strictEqual(error.kind, "Decode")
-    assert.strictEqual(error.module, "Base64")
-    assert.strictEqual(error.input, "!!!!")
-    assert.strictEqual(error.message, "Invalid input")
-    assert.strictEqual(
+    Assert.strictEquals(error._tag, "EncodingError")
+    Assert.strictEquals(error.kind, "Decode")
+    Assert.strictEquals(error.module, "Base64")
+    Assert.strictEquals(error.input, "!!!!")
+    Assert.strictEquals(error.message, "Invalid input")
+    Assert.strictEquals(
       error[EncodingError.EncodingErrorTypeId],
       EncodingError.EncodingErrorTypeId
     )
@@ -29,8 +30,8 @@ describe("EncodingError", () => {
       message: "Invalid input"
     })
 
-    assert.isTrue(EncodingError.isEncodingError(error))
-    assert.isFalse(EncodingError.isEncodingError(new Error("Invalid input")))
-    assert.isFalse(EncodingError.isEncodingError({ _tag: "EncodingError" }))
+    Assert.isTrue(EncodingError.isEncodingError(error))
+    Assert.isFalse(EncodingError.isEncodingError(new Error("Invalid input")))
+    Assert.isFalse(EncodingError.isEncodingError({ _tag: "EncodingError" }))
   })
 })

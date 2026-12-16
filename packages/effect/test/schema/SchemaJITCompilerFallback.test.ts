@@ -1,9 +1,10 @@
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { Cause, Schema, SchemaParser, SchemaTransformation } from "effect"
 import * as Codegen from "effect/internal/schema/codegen"
 // oxlint-disable-next-line no-unassigned-import
 import "effect/schema/SchemaJITCompiler/enable"
-import { assertSchemaIssueError, deepStrictEqual, strictEqual, throws } from "../utils/assert.ts"
+import { Assert } from "effect/testing"
+import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
 
 describe("Schema JIT compilation fallback", () => {
   for (const phase of ["construction", "factory"] as const) {
@@ -26,19 +27,21 @@ describe("Schema JIT compilation fallback", () => {
           const decode = SchemaParser.decodeUnknownSync(schema)
           const is = SchemaParser.is(schema)
           const input = { value: "valid", extra: true }
-          if (firstOperation === "is") strictEqual(is(input), true)
-          deepStrictEqual(decode(input), { value: "valid" })
-          strictEqual(is(input), true)
-          strictEqual(is({ value: 1 }), false)
-          throws(() => decode({ value: 1 }), (error) => {
+          if (firstOperation === "is") Assert.isTrue(is(input))
+          Assert.equals(decode(input), { value: "valid" })
+          Assert.isTrue(is(input))
+          Assert.isFalse(is({ value: 1 }))
+          {
+            const error = Assert.throws(() => decode({ value: 1 }))
             assertSchemaIssueError(error, `Expected string\n  at ["value"]`)
-          })
-          throws(() => decode(input, { onExcessProperty: "error" }), (error) => {
+          }
+          {
+            const error = Assert.throws(() => decode(input, { onExcessProperty: "error" }))
             assertSchemaIssueError(error, `Expected no excess property\n  at ["extra"]`)
-          })
-          deepStrictEqual(SchemaParser.decodeUnknownSync(schema)(input), { value: "valid" })
-          strictEqual(attempts, 1)
-          strictEqual(getParser.mock.calls.length, 1)
+          }
+          Assert.equals(SchemaParser.decodeUnknownSync(schema)(input), { value: "valid" })
+          Assert.strictEquals(attempts, 1)
+          Assert.strictEquals(getParser.mock.calls.length, 1)
         } finally {
           globalThis.Function = Function
           getParser.mockRestore()
@@ -56,17 +59,17 @@ describe("Schema JIT compilation fallback", () => {
       const getParser = vi.spyOn(schema.ast, "getParser")
       try {
         const decode = SchemaParser.decodeUnknownSync(schema)
-        deepStrictEqual(decode({ value: "valid" }), { value: "valid" })
-        strictEqual(getParser.mock.calls.length, 1)
+        Assert.equals(decode({ value: "valid" }), { value: "valid" })
+        Assert.strictEquals(getParser.mock.calls.length, 1)
         const attempts = failure.mock.calls.length
-        deepStrictEqual(decode({ value: "again" }), { value: "again" })
-        strictEqual(failure.mock.calls.length, attempts)
+        Assert.equals(decode({ value: "again" }), { value: "again" })
+        Assert.strictEquals(failure.mock.calls.length, attempts)
 
         const other = Schema.Struct({ value: Schema.String })
         const otherParser = vi.spyOn(other.ast, "getParser")
         try {
-          deepStrictEqual(SchemaParser.decodeUnknownSync(other)({ value: "compiled" }), { value: "compiled" })
-          strictEqual(otherParser.mock.calls.length, 0)
+          Assert.equals(SchemaParser.decodeUnknownSync(other)({ value: "compiled" }), { value: "compiled" })
+          Assert.strictEquals(otherParser.mock.calls.length, 0)
         } finally {
           otherParser.mockRestore()
         }
@@ -97,10 +100,10 @@ describe("Schema JIT compilation fallback", () => {
     })
     try {
       const decode = SchemaParser.decodeUnknownSync(schema)
-      deepStrictEqual(decode({ value: " a " }), { value: "a" })
-      deepStrictEqual(decode({ value: " b " }), { value: "b" })
-      strictEqual(transformations, 2)
-      strictEqual(failure.mock.calls.filter(([ast]) => ast === schema.ast).length, 1)
+      Assert.equals(decode({ value: " a " }), { value: "a" })
+      Assert.equals(decode({ value: " b " }), { value: "b" })
+      Assert.strictEquals(transformations, 2)
+      Assert.strictEquals(failure.mock.calls.filter(([ast]) => ast === schema.ast).length, 1)
     } finally {
       failure.mockRestore()
     }
@@ -138,14 +141,14 @@ describe("Schema JIT compilation fallback", () => {
     })
     try {
       const decode = SchemaParser.decodeUnknownSync(schema)
-      deepStrictEqual(decode(" valid "), { value: "valid" })
-      strictEqual(transformationsAtFailure, 0)
-      strictEqual(transformations, 1)
-      strictEqual(middlewareRuns, 1)
-      throws(() => decode(" x "))
-      strictEqual(transformations, 2)
-      strictEqual(middlewareRuns, 2)
-      strictEqual(attempts, 1)
+      Assert.equals(decode(" valid "), { value: "valid" })
+      Assert.strictEquals(transformationsAtFailure, 0)
+      Assert.strictEquals(transformations, 1)
+      Assert.strictEquals(middlewareRuns, 1)
+      Assert.throws(() => decode(" x "))
+      Assert.strictEquals(transformations, 2)
+      Assert.strictEquals(middlewareRuns, 2)
+      Assert.strictEquals(attempts, 1)
     } finally {
       failure.mockRestore()
     }
@@ -166,10 +169,10 @@ describe("Schema JIT compilation fallback", () => {
         }
       }) as FunctionConstructor
       const result = SchemaParser.decodeUnknownExit(schema)({ value: "valid" })
-      assert(result._tag === "Failure")
-      assert(Cause.hasDies(result.cause))
-      strictEqual(executions, 1)
-      strictEqual(getParser.mock.calls.length, 0)
+      Assert.ok(result._tag === "Failure")
+      Assert.ok(Cause.hasDies(result.cause))
+      Assert.strictEquals(executions, 1)
+      Assert.strictEquals(getParser.mock.calls.length, 0)
     } finally {
       globalThis.Function = Function
       getParser.mockRestore()

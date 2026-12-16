@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { SchemaRepresentation } from "effect"
-import { throws } from "../../utils/assert.ts"
+import { Assert } from "effect/testing"
 
 describe("SchemaRepresentation.fromJson", () => {
   it("decodes a document", () => {
@@ -13,62 +13,62 @@ describe("SchemaRepresentation.fromJson", () => {
       references: {}
     } as const
 
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Null", () => {
     const input = { representation: { _tag: "Null", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Undefined", () => {
     const input = { representation: { _tag: "Undefined", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Void", () => {
     const input = { representation: { _tag: "Void", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Never", () => {
     const input = { representation: { _tag: "Never", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Unknown", () => {
     const input = { representation: { _tag: "Unknown", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Any", () => {
     const input = { representation: { _tag: "Any", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Number", () => {
     const input = { representation: { _tag: "Number", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Boolean", () => {
     const input = { representation: { _tag: "Boolean", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes BigInt", () => {
     const input = { representation: { _tag: "BigInt", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Symbol", () => {
     const input = { representation: { _tag: "Symbol", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes ObjectKeyword", () => {
     const input = { representation: { _tag: "ObjectKeyword", checks: [] }, references: {} } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Enum", () => {
@@ -83,7 +83,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), {
+    Assert.equals(SchemaRepresentation.fromJson(input), {
       representation: {
         _tag: "Enum",
         enums: [["A", "a"], ["One", 1]],
@@ -105,7 +105,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), {
+    Assert.equals(SchemaRepresentation.fromJson(input), {
       representation: {
         _tag: "TemplateLiteral",
         parts: [
@@ -128,7 +128,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Objects", () => {
@@ -149,7 +149,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), {
+    Assert.equals(SchemaRepresentation.fromJson(input), {
       representation: {
         _tag: "Objects",
         propertySignatures: [{
@@ -178,7 +178,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Reference", () => {
@@ -186,7 +186,7 @@ describe("SchemaRepresentation.fromJson", () => {
       representation: { _tag: "Reference", $ref: "Value" },
       references: { Value: { _tag: "String", checks: [] } }
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Suspend", () => {
@@ -198,7 +198,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: { Value: { _tag: "String", checks: [] } }
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Declaration", () => {
@@ -212,7 +212,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes Filter", () => {
@@ -228,7 +228,7 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes FilterGroup", () => {
@@ -247,11 +247,11 @@ describe("SchemaRepresentation.fromJson", () => {
       },
       references: {}
     } as const
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), input)
+    Assert.equals(SchemaRepresentation.fromJson(input), input)
   })
 
   it("decodes bigint structural values", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       SchemaRepresentation.fromJson({
         representation: {
           _tag: "Literal",
@@ -275,12 +275,12 @@ describe("SchemaRepresentation.fromJson", () => {
         { _tag: "Literal", literal: { type: "string", value: 1 }, checks: [] }
       ] as const
     ) {
-      throws(() => SchemaRepresentation.fromJson({ representation, references: {} }))
+      Assert.throws(() => SchemaRepresentation.fromJson({ representation, references: {} }))
     }
   })
 
   it("rejects mismatched Enum value types", () => {
-    throws(() =>
+    Assert.throws(() =>
       SchemaRepresentation.fromJson({
         representation: {
           _tag: "Enum",
@@ -293,7 +293,7 @@ describe("SchemaRepresentation.fromJson", () => {
   })
 
   it("rejects mismatched property name types", () => {
-    throws(() =>
+    Assert.throws(() =>
       SchemaRepresentation.fromJson({
         representation: {
           _tag: "Objects",
@@ -317,7 +317,7 @@ describe("SchemaRepresentation.fromJson", () => {
         representation: { _tag: "Literal", literal: { type: "string", value: literal }, checks: [] },
         references: {}
       } as const
-      assert.deepStrictEqual(SchemaRepresentation.fromJson(input), {
+      Assert.equals(SchemaRepresentation.fromJson(input), {
         representation: { _tag: "Literal", literal, checks: [] },
         references: {}
       })
@@ -325,7 +325,7 @@ describe("SchemaRepresentation.fromJson", () => {
   })
 
   it("decodes global symbols", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       SchemaRepresentation.fromJson({
         representation: {
           _tag: "UniqueSymbol",
@@ -351,48 +351,48 @@ describe("SchemaRepresentation.fromJson", () => {
       references: {}
     } as const
 
-    assert.deepStrictEqual(SchemaRepresentation.fromJson(input), {
+    Assert.equals(SchemaRepresentation.fromJson(input), {
       representation: { _tag: "Literal", literal: "Symbol(a)", checks: [] },
       references: {}
     })
   })
 
   it("requires representation on persisted Filters", () => {
-    throws(
-      () =>
+    Assert.strictEquals(
+      Assert.throws(() =>
         SchemaRepresentation.fromJson({
           representation: { _tag: "String", checks: [{ _tag: "Filter", aborted: false }] },
           references: {}
-        }),
+        }), Error).message,
       `Missing key\n  at ["representation"]["checks"][0]["representation"]`
     )
   })
 
   it("requires representation on persisted Declarations", () => {
-    throws(
-      () =>
+    Assert.strictEquals(
+      Assert.throws(() =>
         SchemaRepresentation.fromJson({
           representation: { _tag: "Declaration", typeParameters: [], checks: [] },
           references: {}
-        }),
+        }), Error).message,
       `Missing key\n  at ["representation"]["representation"]`
     )
   })
 
   it("rejects empty references", () => {
-    throws(
-      () =>
+    Assert.strictEquals(
+      Assert.throws(() =>
         SchemaRepresentation.fromJson({
           representation: { _tag: "Reference", $ref: "" },
           references: {}
-        }),
+        }), Error).message,
       `Expected a value with a length of at least 1\n  at ["representation"]["$ref"]`
     )
   })
 
   it("rejects non-JSON annotations", () => {
-    throws(
-      () =>
+    Assert.strictEquals(
+      Assert.throws(() =>
         SchemaRepresentation.fromJson({
           representation: {
             _tag: "String",
@@ -400,15 +400,15 @@ describe("SchemaRepresentation.fromJson", () => {
             checks: []
           },
           references: {}
-        } as never),
+        } as never), Error).message,
       `Expected JSON value\n  at ["representation"]["annotations"]["invalid"]`
     )
   })
 
   it("rejects non-JSON roots", () => {
     const input = () => undefined
-    throws(
-      () => SchemaRepresentation.fromJson(input as never),
+    Assert.strictEquals(
+      Assert.throws(() => SchemaRepresentation.fromJson(input as never), Error).message,
       `Expected object`
     )
   })
@@ -424,13 +424,13 @@ describe("SchemaRepresentation.fromJson", () => {
       }
     }
 
-    assert.deepStrictEqual(
+    Assert.equals(
       SchemaRepresentation.fromJson(input as never),
       {
         representation: { _tag: "String", checks: [] },
         references: {}
       }
     )
-    assert.strictEqual(calls, 0)
+    Assert.strictEquals(calls, 0)
   })
 })

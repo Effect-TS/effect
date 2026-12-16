@@ -1,13 +1,7 @@
 import { Cause, Exit, HashMap, Option, Predicate, Record, Result, Schema, SchemaTransformation } from "effect"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
-import {
-  assertNone,
-  assertSchemaIssueError,
-  assertSome,
-  deepStrictEqual,
-  strictEqual,
-  throws
-} from "../utils/assert.ts"
+import { assertSchemaIssueError } from "./assertSchemaIssueError.ts"
 
 class Value extends Schema.Class<Value, { readonly brand: unique symbol }>("Value")({
   a: Schema.Date
@@ -31,7 +25,9 @@ describe("Optic generation", () => {
     const schema = Schema.URL.pipe(Schema.overrideToCodecIso(Schema.String, SchemaTransformation.urlFromString))
     const optic = Schema.toIso(schema)
     const modify = optic.modify((s) => s + "test")
-    deepStrictEqual(modify(new URL("https://example.com")), new URL("https://example.com/test"))
+    const url = modify(new URL("https://example.com"))
+    Assert.instanceOf(url, URL)
+    Assert.strictEquals(url.href, "https://example.com/test")
   })
 
   describe("toIso", () => {
@@ -44,7 +40,7 @@ describe("Optic generation", () => {
         const optic = Schema.toIso(schema).key("a").key("value").key("a")
         const modify = optic.modify(addOne)
 
-        deepStrictEqual(
+        Assert.equals(
           modify(B.make({ a: A.make({ value: Value.make({ a: new Date(0) }) }) })),
           B.make({ a: A.make({ value: Value.make({ a: new Date(1) }) }) })
         )
@@ -56,7 +52,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
+      Assert.equals(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
     })
 
     it("toEncoded(Class)", () => {
@@ -64,7 +60,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(modify({ a: new Date(0) }), { a: new Date(1) })
+      Assert.equals(modify({ a: new Date(0) }), { a: new Date(1) })
     })
 
     describe("brand", () => {
@@ -73,10 +69,9 @@ describe("Optic generation", () => {
         const optic = Schema.toIso(schema)
         const modify = optic.modify((n) => schema.make(n - 1))
 
-        strictEqual(modify(schema.make(2)), 1)
-        throws(() => modify(schema.make(1)), (error) => {
-          assertSchemaIssueError(error, "Expected a value greater than 0")
-        })
+        Assert.strictEquals(modify(schema.make(2)), 1)
+        const error = Assert.throws(() => modify(schema.make(1)))
+        assertSchemaIssueError(error, "Expected a value greater than 0")
       })
     })
 
@@ -85,7 +80,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("0").key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(
+      Assert.equals(
         modify([Value.make({ a: new Date(0) })]),
         [Value.make({ a: new Date(1) })]
       )
@@ -97,7 +92,7 @@ describe("Optic generation", () => {
       const item = Schema.toIsoFocus(Value).key("a")
       const modify = optic.modify((as) => as.map(item.modify(addOne)))
 
-      deepStrictEqual(modify([Value.make({ a: new Date(0) })]), [Value.make({ a: new Date(1) })])
+      Assert.equals(modify([Value.make({ a: new Date(0) })]), [Value.make({ a: new Date(1) })])
     })
 
     it("NonEmptyArray", () => {
@@ -106,7 +101,7 @@ describe("Optic generation", () => {
       const item = Schema.toIsoFocus(Value).key("a")
       const modify = optic.modify(([a, ...rest]) => [item.modify(addOne)(a), ...rest.map(item.modify(addTwo))])
 
-      deepStrictEqual(
+      Assert.equals(
         modify([
           Value.make({ a: new Date(0) }),
           Value.make({ a: new Date(1) }),
@@ -128,7 +123,7 @@ describe("Optic generation", () => {
         [value, ...rest]
       ) => [item.modify(addOne)(value), ...rest.map((r) => item.modify(addTwo)(r))])
 
-      deepStrictEqual(
+      Assert.equals(
         modify([
           Value.make({ a: new Date(0) }),
           Value.make({ a: new Date(1) }),
@@ -150,7 +145,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("value").key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(
+      Assert.equals(
         modify({
           value: Value.make({ a: new Date(0) })
         }),
@@ -158,7 +153,7 @@ describe("Optic generation", () => {
           value: Value.make({ a: new Date(1) })
         }
       )
-      deepStrictEqual(
+      Assert.equals(
         modify({
           value: Value.make({ a: new Date(0) }),
           optionalValue: Value.make({ a: new Date(2) })
@@ -176,7 +171,7 @@ describe("Optic generation", () => {
       const item = Schema.toIsoFocus(Value).key("a")
       const modify = optic.modify((rec) => Record.map(rec, item.modify(addOne)))
 
-      deepStrictEqual(
+      Assert.equals(
         modify({
           a: Value.make({ a: new Date(0) }),
           b: Value.make({ a: new Date(1) })
@@ -200,7 +195,7 @@ describe("Optic generation", () => {
         ...Record.map(rest, item.modify(addTwo))
       }))
 
-      deepStrictEqual(
+      Assert.equals(
         modify({ a: Value.make({ a: new Date(0) }), b: Value.make({ a: new Date(1) }) }),
         { a: Value.make({ a: new Date(1) }), b: Value.make({ a: new Date(3) }) }
       )
@@ -212,8 +207,8 @@ describe("Optic generation", () => {
       const item = Schema.toIsoFocus(Value).key("a")
       const modify = optic.modify((x) => Predicate.isString(x) ? x : item.modify(addOne)(x))
 
-      deepStrictEqual(modify("a"), "a")
-      deepStrictEqual(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
+      Assert.equals(modify("a"), "a")
+      Assert.equals(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
     })
 
     it("suspend", () => {
@@ -237,7 +232,7 @@ describe("Optic generation", () => {
       })
       const modify = optic.modify(f)
 
-      deepStrictEqual(
+      Assert.equals(
         modify({ a: Value.make({ a: new Date(0) }), as: [{ a: Value.make({ a: new Date(1) }), as: [] }] }),
         {
           a: Value.make({ a: new Date(1) }),
@@ -251,7 +246,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(modify(Value.make({ a: new Date(0) })), { a: new Date(1) })
+      Assert.equals(modify(Value.make({ a: new Date(0) })), { a: new Date(1) })
     })
 
     it("flip(flip(schema))", () => {
@@ -259,7 +254,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
+      Assert.equals(modify(Value.make({ a: new Date(0) })), Value.make({ a: new Date(1) }))
     })
 
     it("Opaque", () => {
@@ -268,7 +263,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(modify({ a: new Date(0) }), { a: new Date(1) })
+      Assert.equals(modify({ a: new Date(0) }), { a: new Date(1) })
     })
 
     it("Option", () => {
@@ -276,11 +271,11 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).tag("Some").key("value").key("a")
       const modify = optic.modify(addOne)
 
-      assertSome(
+      Assert.some(
         modify(Option.some(Value.make({ a: new Date(0) }))),
         Value.make({ a: new Date(1) })
       )
-      assertNone(modify(Option.none()))
+      Assert.isNone(modify(Option.none()))
     })
 
     it("Result", () => {
@@ -288,10 +283,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).tag("Success").key("success").key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(
-        modify(Result.succeed(Value.make({ a: new Date(0) }))),
-        Result.succeed(Value.make({ a: new Date(1) }))
-      )
+      Assert.success(modify(Result.succeed(Value.make({ a: new Date(0) }))), Value.make({ a: new Date(1) }))
     })
 
     it("CauseReason", () => {
@@ -299,7 +291,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).tag("Fail").key("error").key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(
+      Assert.equals(
         modify(Cause.makeFailReason(Value.make({ a: new Date(0) }))),
         Cause.makeFailReason(Value.make({ a: new Date(1) }))
       )
@@ -311,7 +303,7 @@ describe("Optic generation", () => {
       const failure = Schema.toIsoFocus(Schema.CauseReason(Value, Value)).tag("Fail").key("error").key("a")
       const modify = optic.modify((failures) => failures.map(failure.modify(addOne)))
 
-      deepStrictEqual(
+      Assert.equals(
         modify(Cause.fail(Value.make({ a: new Date(0) }))),
         Cause.fail(Value.make({ a: new Date(1) }))
       )
@@ -322,7 +314,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema)
       const modify = optic.modify((e) => new Error(e.message + "!"))
 
-      deepStrictEqual(modify(new Error("a")), new Error("a!"))
+      Assert.equals(modify(new Error("a")), new Error("a!"))
     })
 
     it("Exit", () => {
@@ -330,10 +322,7 @@ describe("Optic generation", () => {
       const optic = Schema.toIso(schema).tag("Success").key("value").key("a")
       const modify = optic.modify(addOne)
 
-      deepStrictEqual(
-        modify(Exit.succeed(Value.make({ a: new Date(0) }))),
-        Exit.succeed(Value.make({ a: new Date(1) }))
-      )
+      Assert.exitSuccess(modify(Exit.succeed(Value.make({ a: new Date(0) }))), Value.make({ a: new Date(1) }))
     })
 
     it("ReadonlySet", () => {
@@ -342,7 +331,7 @@ describe("Optic generation", () => {
       const item = Schema.toIsoFocus(Value).key("a")
       const modify = optic.modify((as) => as.map(item.modify(addOne)))
 
-      deepStrictEqual(
+      Assert.equals(
         modify(new Set([Value.make({ a: new Date(0) })])),
         new Set([Value.make({ a: new Date(1) })])
       )
@@ -354,7 +343,7 @@ describe("Optic generation", () => {
       const entry = Schema.toIsoFocus(Schema.Tuple([Schema.String, Value])).key("1").key("a")
       const modify = optic.modify((entries) => entries.map(([key, value]) => entry.modify(addOne)([key, value])))
 
-      deepStrictEqual(
+      Assert.equals(
         modify(new Map([["a", Value.make({ a: new Date(0) })]])),
         new Map([["a", Value.make({ a: new Date(1) })]])
       )
@@ -366,7 +355,7 @@ describe("Optic generation", () => {
       const entry = Schema.toIsoFocus(Schema.Tuple([Schema.String, Value])).key("1").key("a")
       const modify = optic.modify((entries) => entries.map(([key, value]) => entry.modify(addOne)([key, value])))
 
-      deepStrictEqual(
+      Assert.equals(
         HashMap.toEntries(modify(HashMap.make(["a", Value.make({ a: new Date(0) })]))),
         HashMap.toEntries(HashMap.make(["a", Value.make({ a: new Date(1) })]))
       )

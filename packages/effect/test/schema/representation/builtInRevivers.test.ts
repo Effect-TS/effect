@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Formatter, Schema, type SchemaAST, SchemaRepresentation } from "effect"
-import { throws } from "../../utils/assert.ts"
+import { Assert } from "effect/testing"
 import { makeModule } from "../../utils/schemaCodegen.ts"
 
 function print(document: SchemaRepresentation.Document): string {
@@ -19,10 +19,10 @@ function assertFilterReviver<T>(input: {
   readonly hasToJsonSchema?: boolean
 }): void {
   const check = input.schema.ast.checks?.at(-1)
-  assert.isDefined(check)
-  assert.strictEqual(check._tag, "Filter")
+  Assert.defined(check)
+  Assert.strictEquals(check._tag, "Filter")
   if (check._tag !== "Filter") return
-  assert.deepStrictEqual(check.annotations?.representation, {
+  Assert.equals(check.annotations?.representation, {
     id: input.id,
     payload: input.payload,
     ...(input.schemas === undefined ? undefined : { schemas: input.schemas })
@@ -34,24 +34,24 @@ function assertFilterReviver<T>(input: {
     revivers: [input.reviver, ...(input.dependencies ?? [])]
   }) as Schema.Codec<unknown>
 
-  assert.strictEqual(Schema.decodeUnknownResult(revived)(input.valid)._tag, "Success")
-  assert.strictEqual(Schema.decodeUnknownResult(revived)(input.invalid)._tag, "Failure")
-  assert.deepStrictEqual(
+  Assert.strictEquals(Schema.decodeUnknownResult(revived)(input.valid)._tag, "Success")
+  Assert.strictEquals(Schema.decodeUnknownResult(revived)(input.invalid)._tag, "Failure")
+  Assert.equals(
     SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(revived.ast)),
     json
   )
   const revivedCheck = revived.ast.checks?.at(-1)
-  assert.isDefined(revivedCheck)
-  assert.strictEqual(revivedCheck._tag, "Filter")
+  Assert.defined(revivedCheck)
+  Assert.strictEquals(revivedCheck._tag, "Filter")
   if (revivedCheck._tag !== "Filter") return
-  assert.strictEqual(revivedCheck.annotations?.representation?.id, input.id)
-  assert.strictEqual(
+  Assert.strictEquals(revivedCheck.annotations?.representation?.id, input.id)
+  Assert.strictEquals(
     typeof revivedCheck.annotations?.toJsonSchema,
     input.hasToJsonSchema === false ? "undefined" : "function"
   )
   const expected = print(document)
-  assert.strictEqual(print(SchemaRepresentation.fromJson(json)), expected)
-  assert.strictEqual(print(SchemaRepresentation.toRepresentation(revived.ast)), expected)
+  Assert.strictEquals(print(SchemaRepresentation.fromJson(json)), expected)
+  Assert.strictEquals(print(SchemaRepresentation.toRepresentation(revived.ast)), expected)
 }
 
 function assertDeclarationReviver(input: {
@@ -62,7 +62,7 @@ function assertDeclarationReviver(input: {
   readonly dependencies?: ReadonlyArray<SchemaRepresentation.AnyReviver>
 }): void {
   const representation = input.schema.ast.annotations?.representation
-  assert.deepStrictEqual(representation, {
+  Assert.equals(representation, {
     id: input.id,
     payload: input.payload
   })
@@ -73,17 +73,17 @@ function assertDeclarationReviver(input: {
     revivers: [input.reviver, ...(input.dependencies ?? [])]
   })
 
-  assert.deepStrictEqual(
+  Assert.equals(
     SchemaRepresentation.toJson(SchemaRepresentation.toRepresentation(revived.ast)),
     json
   )
-  assert.strictEqual(
+  Assert.strictEquals(
     (revived.ast.annotations?.representation as { readonly id?: string } | undefined)?.id,
     input.id
   )
   const expected = print(document)
-  assert.strictEqual(print(SchemaRepresentation.fromJson(json)), expected)
-  assert.strictEqual(print(SchemaRepresentation.toRepresentation(revived.ast)), expected)
+  Assert.strictEquals(print(SchemaRepresentation.fromJson(json)), expected)
+  Assert.strictEquals(print(SchemaRepresentation.toRepresentation(revived.ast)), expected)
 }
 
 describe("SchemaRepresentation built-in string revivers", () => {
@@ -360,8 +360,12 @@ function expectInvalidPayload(json: Schema.Json, reviver: SchemaRepresentation.A
     "representation",
     "payload"
   ])
-  throws(
-    () => SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(json), { revivers: [reviver] }),
+  Assert.strictEquals(
+    Assert.throws(
+      () => SchemaRepresentation.fromRepresentation(SchemaRepresentation.fromJson(json), { revivers: [reviver] }),
+      Error
+    )
+      .message,
     `Invalid representation payload for ${reviver.id}\n  at ${path}`
   )
 }
@@ -465,7 +469,7 @@ describe("SchemaRepresentation built-in number revivers", () => {
       exclusiveMaximum: true
     })
 
-    assert.deepStrictEqual(check.annotations?.representation, {
+    Assert.equals(check.annotations?.representation, {
       id: "effect/schema/isBetween",
       payload: { minimum: 1, maximum: 3, exclusiveMaximum: true }
     })
@@ -552,14 +556,14 @@ describe("SchemaRepresentation built-in BigInt revivers", () => {
 
   it("persists large bounds as canonical decimal strings", () => {
     const value = 900719925474099312345678901234567890n
-    assert.deepStrictEqual(Schema.isGreaterThanBigInt(value).annotations?.representation, {
+    Assert.equals(Schema.isGreaterThanBigInt(value).annotations?.representation, {
       id: "effect/schema/isGreaterThanBigInt",
       payload: { exclusiveMinimum: "900719925474099312345678901234567890" }
     })
   })
 
   it("normalizes isBetweenBigInt flags", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.isBetweenBigInt({
         minimum: -1n,
         maximum: 1n,
@@ -643,14 +647,14 @@ describe("SchemaRepresentation built-in Date revivers", () => {
   })
 
   it("persists millisecond precision", () => {
-    assert.deepStrictEqual(Schema.isGreaterThanDate(date(123)).annotations?.representation, {
+    Assert.equals(Schema.isGreaterThanDate(date(123)).annotations?.representation, {
       id: "effect/schema/isGreaterThanDate",
       payload: { exclusiveMinimum: "1970-01-01T00:00:00.123Z" }
     })
   })
 
   it("normalizes isBetweenDate flags", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.isBetweenDate({
         minimum: date(-1),
         maximum: date(1),
@@ -727,21 +731,21 @@ describe("SchemaRepresentation built-in collection revivers", () => {
   })
 
   it("normalizes isMinSize", () => {
-    assert.deepStrictEqual(Schema.isMinSize(-1).annotations?.representation, {
+    Assert.equals(Schema.isMinSize(-1).annotations?.representation, {
       id: "effect/schema/isMinSize",
       payload: { minSize: 0 }
     })
   })
 
   it("normalizes isMaxSize", () => {
-    assert.deepStrictEqual(Schema.isMaxSize(2.9).annotations?.representation, {
+    Assert.equals(Schema.isMaxSize(2.9).annotations?.representation, {
       id: "effect/schema/isMaxSize",
       payload: { maxSize: 2 }
     })
   })
 
   it("normalizes isBetweenSize", () => {
-    assert.deepStrictEqual(Schema.isBetweenSize(1.9, 3.7).annotations?.representation, {
+    Assert.equals(Schema.isBetweenSize(1.9, 3.7).annotations?.representation, {
       id: "effect/schema/isBetweenSize",
       payload: { minimum: 1, maximum: 3 }
     })
@@ -800,8 +804,8 @@ describe("SchemaRepresentation built-in object revivers", () => {
     const names = Schema.NumberFromString
     const check = Schema.isPropertyNames(names)
 
-    assert.isTrue(Schema.is(Schema.ObjectKeyword.check(check))({ label: 1 }))
-    assert.deepStrictEqual(check.annotations?.representation, {
+    Assert.isTrue(Schema.is(Schema.ObjectKeyword.check(check))({ label: 1 }))
+    Assert.equals(check.annotations?.representation, {
       id: "effect/schema/isPropertyNames",
       payload: null,
       schemas: [Schema.toEncoded(names).ast]
@@ -809,21 +813,21 @@ describe("SchemaRepresentation built-in object revivers", () => {
   })
 
   it("normalizes isMinProperties", () => {
-    assert.deepStrictEqual(Schema.isMinProperties(-1).annotations?.representation, {
+    Assert.equals(Schema.isMinProperties(-1).annotations?.representation, {
       id: "effect/schema/isMinProperties",
       payload: { minProperties: 0 }
     })
   })
 
   it("normalizes isMaxProperties", () => {
-    assert.deepStrictEqual(Schema.isMaxProperties(2.9).annotations?.representation, {
+    Assert.equals(Schema.isMaxProperties(2.9).annotations?.representation, {
       id: "effect/schema/isMaxProperties",
       payload: { maxProperties: 2 }
     })
   })
 
   it("normalizes isBetweenProperties", () => {
-    assert.deepStrictEqual(Schema.isBetweenProperties(1.9, 3.7).annotations?.representation, {
+    Assert.equals(Schema.isBetweenProperties(1.9, 3.7).annotations?.representation, {
       id: "effect/schema/isBetweenProperties",
       payload: { minimum: 1, maximum: 3 }
     })
@@ -1129,42 +1133,42 @@ describe("SchemaRepresentation built-in declaration revivers", () => {
   })
 
   it("persists Error includeStack", () => {
-    assert.deepStrictEqual(Schema.ErrorInstance({ includeStack: true }).ast.annotations?.representation, {
+    Assert.equals(Schema.ErrorInstance({ includeStack: true }).ast.annotations?.representation, {
       id: "effect/schema/Error",
       payload: { includeStack: true }
     })
   })
 
   it("persists Error excludeCause", () => {
-    assert.deepStrictEqual(Schema.ErrorInstance({ excludeCause: true }).ast.annotations?.representation, {
+    Assert.equals(Schema.ErrorInstance({ excludeCause: true }).ast.annotations?.representation, {
       id: "effect/schema/Error",
       payload: { excludeCause: true }
     })
   })
 
   it("omits disabled Error options", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.ErrorInstance({ includeStack: false, excludeCause: false }).ast.annotations?.representation,
       { id: "effect/schema/Error", payload: null }
     )
   })
 
   it("persists a Redacted label", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.Redacted(Schema.String, { label: "password" }).ast.annotations?.representation,
       { id: "effect/schema/Redacted", payload: { label: "password" } }
     )
   })
 
   it("persists Redacted disallowJsonEncode", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.Redacted(Schema.String, { disallowJsonEncode: true }).ast.annotations?.representation,
       { id: "effect/schema/Redacted", payload: { disallowJsonEncode: true } }
     )
   })
 
   it("omits disabled Redacted options", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.Redacted(Schema.String, {
         label: undefined,
         disallowJsonEncode: false

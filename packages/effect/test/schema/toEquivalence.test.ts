@@ -11,8 +11,8 @@ import {
   Schema,
   SchemaGetter
 } from "effect"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
-import { assertFalse, assertTrue, strictEqual } from "../utils/assert.ts"
 
 const Modulo2 = Schema.Number.annotate({
   toEquivalence: (): Equivalence.Equivalence<number> => Equivalence.make((a, b) => a % 2 === b % 2)
@@ -27,79 +27,79 @@ describe("toEquivalence", () => {
     const equivalence = Schema.toEquivalence(Schema.Never)
     const value = {} as never
 
-    assertTrue(equivalence(value, value))
-    assertFalse(equivalence({} as never, {} as never))
+    Assert.isTrue(equivalence(value, value))
+    Assert.isFalse(equivalence({} as never, {} as never))
   })
 
   it("String", () => {
     const schema = Schema.String
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence("a", "a"))
-    assertFalse(equivalence("a", "b"))
+    Assert.isTrue(equivalence("a", "a"))
+    Assert.isFalse(equivalence("a", "b"))
   })
 
   describe("Tuple", () => {
     it("should fail on non-array inputs", () => {
       const schema = Schema.Tuple([Schema.String, Schema.Number])
       const equivalence = Schema.toEquivalence(schema)
-      assertFalse(equivalence(["a", 1], null as never))
+      Assert.isFalse(equivalence(["a", 1], null as never))
     })
 
     it("empty", () => {
       const schema = Schema.Tuple([])
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence([], []))
+      Assert.isTrue(equivalence([], []))
     })
 
     it("required elements", () => {
       const schema = Schema.Tuple([Schema.String, Schema.Number])
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence(["a", 1], ["a", 1]))
-      assertFalse(equivalence(["a", 1], ["b", 1]))
+      Assert.isTrue(equivalence(["a", 1], ["a", 1]))
+      Assert.isFalse(equivalence(["a", 1], ["b", 1]))
     })
 
     it("optionalKey elements", () => {
       const schema = Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Number)])
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence(["a", 1], ["a", 1]))
-      assertTrue(equivalence(["a"], ["a"]))
-      assertFalse(equivalence(["a", 1], ["b", 1]))
-      assertFalse(equivalence(["a"], ["b"]))
+      Assert.isTrue(equivalence(["a", 1], ["a", 1]))
+      Assert.isTrue(equivalence(["a"], ["a"]))
+      Assert.isFalse(equivalence(["a", 1], ["b", 1]))
+      Assert.isFalse(equivalence(["a"], ["b"]))
     })
 
     it("optional elements", () => {
       const schema = Schema.Tuple([Schema.String, Schema.optional(Schema.Number)])
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence(["a", 1], ["a", 1]))
-      assertTrue(equivalence(["a"], ["a"]))
-      assertTrue(equivalence(["a", undefined], ["a", undefined]))
-      assertFalse(equivalence(["a", 1], ["b", 1]))
-      assertFalse(equivalence(["a"], ["b"]))
-      assertFalse(equivalence(["a", undefined], ["b", undefined]))
+      Assert.isTrue(equivalence(["a", 1], ["a", 1]))
+      Assert.isTrue(equivalence(["a"], ["a"]))
+      Assert.isTrue(equivalence(["a", undefined], ["a", undefined]))
+      Assert.isFalse(equivalence(["a", 1], ["b", 1]))
+      Assert.isFalse(equivalence(["a"], ["b"]))
+      Assert.isFalse(equivalence(["a", undefined], ["b", undefined]))
     })
   })
 
   it("Array", () => {
     const schema = Schema.Array(Schema.String)
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(["a", "b", "c"], ["a", "b", "c"]))
-    assertFalse(equivalence(["a", "b", "c"], ["a", "b", "d"]))
-    assertFalse(equivalence(["a", "b", "c"], ["a", "b"]))
-    assertFalse(equivalence(["a", "b", "c"], ["a", "b", "c", "d"]))
+    Assert.isTrue(equivalence(["a", "b", "c"], ["a", "b", "c"]))
+    Assert.isFalse(equivalence(["a", "b", "c"], ["a", "b", "d"]))
+    Assert.isFalse(equivalence(["a", "b", "c"], ["a", "b"]))
+    Assert.isFalse(equivalence(["a", "b", "c"], ["a", "b", "c", "d"]))
   })
 
   it("TupleWithRest", () => {
     const schema = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Number]), [Schema.String, Schema.Number])
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(["a", 1, 2], ["a", 1, 2]))
-    assertTrue(equivalence(["a", 1, "b", 2], ["a", 1, "b", 2]))
+    Assert.isTrue(equivalence(["a", 1, 2], ["a", 1, 2]))
+    Assert.isTrue(equivalence(["a", 1, "b", 2], ["a", 1, "b", 2]))
 
-    assertFalse(equivalence(["a", 1, 2], ["a", 2, 2]))
-    assertFalse(equivalence(["a", 1, 2], ["a", 1, 3]))
-    assertFalse(equivalence(["a", 1, "b", 2], ["c", 1, "b", 2]))
-    assertFalse(equivalence(["a", 1, "b", 2], ["a", 1, "c", 2]))
-    assertFalse(equivalence(["a", 1, "b", 2], ["a", 2, "b", 2]))
-    assertFalse(equivalence(["a", 1, "b", 2], ["a", 1, "b", 3]))
+    Assert.isFalse(equivalence(["a", 1, 2], ["a", 2, 2]))
+    Assert.isFalse(equivalence(["a", 1, 2], ["a", 1, 3]))
+    Assert.isFalse(equivalence(["a", 1, "b", 2], ["c", 1, "b", 2]))
+    Assert.isFalse(equivalence(["a", 1, "b", 2], ["a", 1, "c", 2]))
+    Assert.isFalse(equivalence(["a", 1, "b", 2], ["a", 2, "b", 2]))
+    Assert.isFalse(equivalence(["a", 1, "b", 2], ["a", 1, "b", 3]))
   })
 
   it("TupleWithRest with multiple post-rest elements", () => {
@@ -110,8 +110,8 @@ describe("toEquivalence", () => {
       Schema.String
     ])
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(["head", "tail", 1, true, "last"], ["head", "tail", 1, true, "last"]))
-    assertFalse(equivalence(["head", "tail", 1, true, "A"], ["head", "tail", 1, true, "B"]))
+    Assert.isTrue(equivalence(["head", "tail", 1, true, "last"], ["head", "tail", 1, true, "last"]))
+    Assert.isFalse(equivalence(["head", "tail", 1, true, "A"], ["head", "tail", 1, true, "B"]))
   })
 
   describe("rest elements", () => {
@@ -124,24 +124,24 @@ describe("toEquivalence", () => {
     it("one trailing element after the rest element", () => {
       const schema = Schema.TupleWithRest(Schema.Tuple([Mod(2)]), [Mod(3), Mod(5)])
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence([2, 5], [4, 10]))
-      assertFalse(equivalence([2, 5], [4, 7]))
-      assertTrue(equivalence([2, 3, 5], [4, 6, 10]))
-      assertFalse(equivalence([2, 3, 5], [4, 7, 10]))
-      assertFalse(equivalence([2, 3, 5], [4, 6, 7]))
-      assertTrue(equivalence([2, 3, 6, 5], [4, 6, 9, 10]))
-      assertFalse(equivalence([2, 3, 6, 5], [4, 6, 10, 10]))
+      Assert.isTrue(equivalence([2, 5], [4, 10]))
+      Assert.isFalse(equivalence([2, 5], [4, 7]))
+      Assert.isTrue(equivalence([2, 3, 5], [4, 6, 10]))
+      Assert.isFalse(equivalence([2, 3, 5], [4, 7, 10]))
+      Assert.isFalse(equivalence([2, 3, 5], [4, 6, 7]))
+      Assert.isTrue(equivalence([2, 3, 6, 5], [4, 6, 9, 10]))
+      Assert.isFalse(equivalence([2, 3, 6, 5], [4, 6, 10, 10]))
     })
 
     it("multiple trailing elements after the rest element", () => {
       const equivalence = Schema.toEquivalence(
         Schema.TupleWithRest(Schema.Tuple([Mod(2)]), [Mod(3), Mod(5), Mod(7)])
       )
-      assertTrue(equivalence([2, 5, 7], [4, 10, 14]))
-      assertFalse(equivalence([2, 5, 7], [4, 7, 14]))
-      assertFalse(equivalence([2, 5, 7], [4, 10, 9]))
-      assertTrue(equivalence([2, 3, 5, 7], [4, 6, 10, 14]))
-      assertFalse(equivalence([2, 3, 5, 7], [4, 7, 10, 14]))
+      Assert.isTrue(equivalence([2, 5, 7], [4, 10, 14]))
+      Assert.isFalse(equivalence([2, 5, 7], [4, 7, 14]))
+      Assert.isFalse(equivalence([2, 5, 7], [4, 10, 9]))
+      Assert.isTrue(equivalence([2, 3, 5, 7], [4, 6, 10, 14]))
+      Assert.isFalse(equivalence([2, 3, 5, 7], [4, 7, 10, 14]))
     })
   })
 
@@ -149,15 +149,15 @@ describe("toEquivalence", () => {
     it("should fail on non-record inputs", () => {
       const schema = Schema.Struct({ a: Schema.String })
       const equivalence = Schema.toEquivalence(schema)
-      assertFalse(equivalence({ a: "a" }, 1 as never))
+      Assert.isFalse(equivalence({ a: "a" }, 1 as never))
     })
 
     it("empty", () => {
       const schema = Schema.Struct({})
       const equivalence = Schema.toEquivalence(schema)
       const a = {}
-      assertTrue(equivalence(a, a))
-      assertTrue(equivalence({}, {})) // Now supports structural equality
+      Assert.isTrue(equivalence(a, a))
+      Assert.isTrue(equivalence({}, {})) // Now supports structural equality
     })
 
     it("required fields", () => {
@@ -166,9 +166,9 @@ describe("toEquivalence", () => {
         b: Schema.Number
       })
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
+      Assert.isTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
     })
 
     it("symbol keys", () => {
@@ -179,13 +179,13 @@ describe("toEquivalence", () => {
         [b]: Schema.Number
       })
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(
+      Assert.isTrue(
         equivalence({ [a]: "a", [b]: 1 }, { [a]: "a", [b]: 1 })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: "a", [b]: 1 }, { [a]: "b", [b]: 1 })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: "a", [b]: 1 }, { [a]: "a", [b]: 2 })
       )
     })
@@ -196,11 +196,11 @@ describe("toEquivalence", () => {
         b: Schema.optionalKey(Schema.Number)
       })
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
-      assertTrue(equivalence({ a: "a" }, { a: "a" }))
-      assertFalse(equivalence({ a: "a" }, { a: "b" }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
+      Assert.isTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
+      Assert.isTrue(equivalence({ a: "a" }, { a: "a" }))
+      Assert.isFalse(equivalence({ a: "a" }, { a: "b" }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
     })
 
     it("optional fields", () => {
@@ -209,13 +209,13 @@ describe("toEquivalence", () => {
         b: Schema.optional(Schema.Number)
       })
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
-      assertTrue(equivalence({ a: "a" }, { a: "a" }))
-      assertTrue(equivalence({ a: "a", b: undefined }, { a: "a", b: undefined }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
-      assertFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: undefined }))
-      assertFalse(equivalence({ a: "a", b: undefined }, { a: "a", b: 1 }))
+      Assert.isTrue(equivalence({ a: "a", b: 1 }, { a: "a", b: 1 }))
+      Assert.isTrue(equivalence({ a: "a" }, { a: "a" }))
+      Assert.isTrue(equivalence({ a: "a", b: undefined }, { a: "a", b: undefined }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "b", b: 1 }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: 2 }))
+      Assert.isFalse(equivalence({ a: "a", b: 1 }, { a: "a", b: undefined }))
+      Assert.isFalse(equivalence({ a: "a", b: undefined }, { a: "a", b: 1 }))
     })
   })
 
@@ -229,34 +229,34 @@ describe("toEquivalence", () => {
     const b = new A({ value: "a" })
     ;(b as A & { metadata?: number }).metadata = 1
 
-    assertTrue(equivalence(a, b))
-    assertFalse(equivalence(a, new A({ value: "b" })))
+    Assert.isTrue(equivalence(a, b))
+    Assert.isFalse(equivalence(a, new A({ value: "b" })))
   })
 
   describe("Record", () => {
     it("Record(String, Number)", () => {
       const schema = Schema.Record(Schema.String, Schema.Number)
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: 1, b: 2 }, { a: 1, b: 2 }))
-      assertFalse(equivalence({ a: 1, b: 2 }, { a: 1, b: 3 }))
-      assertFalse(equivalence({ a: 1, b: 2 }, { a: 2, b: 2 }))
-      assertFalse(equivalence({ a: 1, b: 2 }, { a: 1, b: 2, c: 3 }))
-      assertFalse(equivalence({ a: 1, b: 2, c: 3 }, { a: 1, b: 2 }))
+      Assert.isTrue(equivalence({ a: 1, b: 2 }, { a: 1, b: 2 }))
+      Assert.isFalse(equivalence({ a: 1, b: 2 }, { a: 1, b: 3 }))
+      Assert.isFalse(equivalence({ a: 1, b: 2 }, { a: 2, b: 2 }))
+      Assert.isFalse(equivalence({ a: 1, b: 2 }, { a: 1, b: 2, c: 3 }))
+      Assert.isFalse(equivalence({ a: 1, b: 2, c: 3 }, { a: 1, b: 2 }))
     })
 
     it("Record(String, UndefinedOr(Number))", () => {
       const schema = Schema.Record(Schema.String, Schema.UndefinedOr(Schema.Number))
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: 1, b: undefined }, { a: 1, b: undefined }))
-      assertFalse(equivalence({ a: 1, b: undefined }, { a: 1 }))
-      assertFalse(equivalence({ a: 1 }, { a: 1, b: undefined }))
+      Assert.isTrue(equivalence({ a: 1, b: undefined }, { a: 1, b: undefined }))
+      Assert.isFalse(equivalence({ a: 1, b: undefined }, { a: 1 }))
+      Assert.isFalse(equivalence({ a: 1 }, { a: 1, b: undefined }))
     })
 
     it("Record(String.check, Number) should use the key checks to select keys", () => {
       const schema = Schema.Record(Schema.String.check(Schema.isPattern(/^a/)), Schema.Number)
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: 1, b: 1 }, { a: 1, b: 2 }))
-      assertFalse(equivalence({ a: 1 }, { a: 2 }))
+      Assert.isTrue(equivalence({ a: 1, b: 1 }, { a: 1, b: 2 }))
+      Assert.isFalse(equivalence({ a: 1 }, { a: 2 }))
     })
 
     it("Record with a transformed key should select keys by the decoded key", () => {
@@ -267,9 +267,9 @@ describe("toEquivalence", () => {
         })
       )
       const equivalence = Schema.toEquivalence(Schema.Record(UpperCase, Schema.Number))
-      assertTrue(equivalence({ A: 1 }, { A: 1 }))
-      assertFalse(equivalence({ A: 1 }, { A: 2 }))
-      assertFalse(equivalence({ A: 1 }, {}))
+      Assert.isTrue(equivalence({ A: 1 }, { A: 1 }))
+      Assert.isFalse(equivalence({ A: 1 }, { A: 2 }))
+      Assert.isFalse(equivalence({ A: 1 }, {}))
     })
 
     it("Record(Symbol, Number)", () => {
@@ -278,23 +278,23 @@ describe("toEquivalence", () => {
       const c = Symbol.for("c")
       const schema = Schema.Record(Schema.Symbol, Schema.Number)
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(
+      Assert.isTrue(
         equivalence({ [a]: 1, [b]: 2 }, { [a]: 1, [b]: 2 })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: 1, [b]: 2 }, { [a]: 1, [b]: 3 })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: 1, [b]: 2 }, { [a]: 2, [b]: 2 })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: 1, [b]: 2 }, {
           [a]: 1,
           [b]: 2,
           [c]: 3
         })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({ [a]: 1, [b]: 2, [c]: 3 }, {
           [a]: 1,
           [b]: 2
@@ -326,11 +326,11 @@ describe("toEquivalence", () => {
       })
       const equivalence = Schema.toEquivalence(schema)
 
-      strictEqual(derivations, 1)
+      Assert.strictEquals(derivations, 1)
       for (const depth of [1, 8, 32]) {
-        assertTrue(equivalence(make(depth), make(depth)))
-        assertFalse(equivalence(make(depth), make(depth, -1)))
-        strictEqual(derivations, 1)
+        Assert.isTrue(equivalence(make(depth), make(depth)))
+        Assert.isFalse(equivalence(make(depth), make(depth, -1)))
+        Assert.strictEquals(derivations, 1)
       }
     })
 
@@ -344,10 +344,10 @@ describe("toEquivalence", () => {
         as: Schema.Array(Schema.suspend((): Schema.Codec<A> => schema))
       })
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(equivalence({ a: "a", as: [] }, { a: "a", as: [] }))
-      assertFalse(equivalence({ a: "a", as: [] }, { a: "b", as: [] }))
-      assertFalse(equivalence({ a: "a", as: [{ a: "a", as: [] }] }, { a: "a", as: [] }))
-      assertFalse(equivalence({ a: "a", as: [] }, { a: "a", as: [{ a: "a", as: [] }] }))
+      Assert.isTrue(equivalence({ a: "a", as: [] }, { a: "a", as: [] }))
+      Assert.isFalse(equivalence({ a: "a", as: [] }, { a: "b", as: [] }))
+      Assert.isFalse(equivalence({ a: "a", as: [{ a: "a", as: [] }] }, { a: "a", as: [] }))
+      Assert.isFalse(equivalence({ a: "a", as: [] }, { a: "a", as: [{ a: "a", as: [] }] }))
     })
 
     it("mutually recursive schemas", () => {
@@ -377,7 +377,7 @@ describe("toEquivalence", () => {
 
       const schema = Operation
       const equivalence = Schema.toEquivalence(schema)
-      assertTrue(
+      Assert.isTrue(
         equivalence({
           type: "operation",
           operator: "+",
@@ -390,7 +390,7 @@ describe("toEquivalence", () => {
           right: { type: "expression", value: 2 }
         })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({
           type: "operation",
           operator: "+",
@@ -403,7 +403,7 @@ describe("toEquivalence", () => {
           right: { type: "expression", value: 3 }
         })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({
           type: "operation",
           operator: "+",
@@ -416,7 +416,7 @@ describe("toEquivalence", () => {
           right: { type: "expression", value: 2 }
         })
       )
-      assertFalse(
+      Assert.isFalse(
         equivalence({
           type: "operation",
           operator: "+",
@@ -445,10 +445,10 @@ describe("toEquivalence", () => {
     )
     const equivalence = Schema.toEquivalence(Schema.Union([member, Schema.Never]))
 
-    strictEqual(derivations, 1)
-    assertTrue(equivalence({ tag: "a", value: "a" }, { tag: "a", value: "a" }))
-    assertFalse(equivalence({ tag: "a", value: "a" }, { tag: "a", value: "b" }))
-    strictEqual(derivations, 1)
+    Assert.strictEquals(derivations, 1)
+    Assert.isTrue(equivalence({ tag: "a", value: "a" }, { tag: "a", value: "a" }))
+    Assert.isFalse(equivalence({ tag: "a", value: "a" }, { tag: "a", value: "b" }))
+    Assert.strictEquals(derivations, 1)
   })
 
   it("compiles a shared nested schema once", () => {
@@ -471,7 +471,7 @@ describe("toEquivalence", () => {
     })
 
     Schema.toEquivalence(schema)
-    strictEqual(derivations, 1)
+    Assert.strictEquals(derivations, 1)
   })
 
   it("selects transformed Union members on the Type side", () => {
@@ -486,8 +486,8 @@ describe("toEquivalence", () => {
     )
     const equivalence = Schema.toEquivalence(Schema.Union([Transformed, Schema.Boolean]))
 
-    assertTrue(equivalence({ value: "a" }, { value: "a" }))
-    assertFalse(equivalence({ value: "a" }, { value: "b" }))
+    Assert.isTrue(equivalence({ value: "a" }, { value: "a" }))
+    Assert.isFalse(equivalence({ value: "a" }, { value: "b" }))
   })
 
   it("preserves Union member equivalence annotations", () => {
@@ -499,79 +499,79 @@ describe("toEquivalence", () => {
     )
     const equivalence = Schema.toEquivalence(Schema.Union([member, Schema.Number]))
 
-    assertTrue(equivalence("ab", "ac"))
-    assertFalse(equivalence("ab", "bc"))
+    Assert.isTrue(equivalence("ab", "ac"))
+    Assert.isFalse(equivalence("ab", "bc"))
   })
 
   it("Date", () => {
     const schema = Schema.Date
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(new Date(0), new Date(0)))
-    assertFalse(equivalence(new Date(0), new Date(1)))
+    Assert.isTrue(equivalence(new Date(0), new Date(0)))
+    Assert.isFalse(equivalence(new Date(0), new Date(1)))
   })
 
   it("URL", () => {
     const schema = Schema.URL
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(new URL("https://example.com"), new URL("https://example.com")))
-    assertFalse(equivalence(new URL("https://example.com"), new URL("https://example.org")))
+    Assert.isTrue(equivalence(new URL("https://example.com"), new URL("https://example.com")))
+    Assert.isFalse(equivalence(new URL("https://example.com"), new URL("https://example.org")))
   })
 
   it("RegExp", () => {
     const schema = Schema.RegExp
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(new RegExp("a"), new RegExp("a")))
-    assertTrue(equivalence(new RegExp("a", "i"), new RegExp("a", "i")))
-    assertFalse(equivalence(new RegExp("a"), new RegExp("b")))
-    assertFalse(equivalence(new RegExp("a", "i"), new RegExp("a", "g")))
+    Assert.isTrue(equivalence(new RegExp("a"), new RegExp("a")))
+    Assert.isTrue(equivalence(new RegExp("a", "i"), new RegExp("a", "i")))
+    Assert.isFalse(equivalence(new RegExp("a"), new RegExp("b")))
+    Assert.isFalse(equivalence(new RegExp("a", "i"), new RegExp("a", "g")))
   })
 
   it("Redacted(String)", () => {
     const schema = Schema.Redacted(Schema.String)
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(Redacted.make("a"), Redacted.make("a")))
-    assertFalse(equivalence(Redacted.make("a"), Redacted.make("b")))
+    Assert.isTrue(equivalence(Redacted.make("a"), Redacted.make("a")))
+    Assert.isFalse(equivalence(Redacted.make("a"), Redacted.make("b")))
   })
 
   it("Option(Modulo2)", () => {
     const schema = Schema.Option(Modulo2)
     const equivalence = Schema.toEquivalence(schema)
 
-    assertTrue(equivalence(Option.none(), Option.none()))
-    assertTrue(equivalence(Option.some(0), Option.some(2)))
-    assertTrue(equivalence(Option.some(1), Option.some(3)))
+    Assert.isTrue(equivalence(Option.none(), Option.none()))
+    Assert.isTrue(equivalence(Option.some(0), Option.some(2)))
+    Assert.isTrue(equivalence(Option.some(1), Option.some(3)))
 
-    assertFalse(equivalence(Option.none(), Option.some(0)))
-    assertFalse(equivalence(Option.some(0), Option.none()))
-    assertFalse(equivalence(Option.some(0), Option.some(1)))
+    Assert.isFalse(equivalence(Option.none(), Option.some(0)))
+    Assert.isFalse(equivalence(Option.some(0), Option.none()))
+    Assert.isFalse(equivalence(Option.some(0), Option.some(1)))
   })
 
   it("Result(Modulo2, Modulo3)", () => {
     const schema = Schema.Result(Modulo2, Modulo3)
     const equivalence = Schema.toEquivalence(schema)
 
-    assertTrue(equivalence(Result.succeed(0), Result.succeed(2)))
-    assertTrue(equivalence(Result.succeed(1), Result.succeed(3)))
-    assertTrue(equivalence(Result.fail(0), Result.fail(3)))
-    assertTrue(equivalence(Result.fail(1), Result.fail(4)))
-    assertTrue(equivalence(Result.fail(2), Result.fail(5)))
+    Assert.isTrue(equivalence(Result.succeed(0), Result.succeed(2)))
+    Assert.isTrue(equivalence(Result.succeed(1), Result.succeed(3)))
+    Assert.isTrue(equivalence(Result.fail(0), Result.fail(3)))
+    Assert.isTrue(equivalence(Result.fail(1), Result.fail(4)))
+    Assert.isTrue(equivalence(Result.fail(2), Result.fail(5)))
 
-    assertFalse(equivalence(Result.succeed(0), Result.fail(2)))
-    assertFalse(equivalence(Result.fail(0), Result.succeed(3)))
+    Assert.isFalse(equivalence(Result.succeed(0), Result.fail(2)))
+    Assert.isFalse(equivalence(Result.fail(0), Result.succeed(3)))
   })
 
   it("ReadonlySet(Modulo2)", () => {
     const schema = Schema.ReadonlySet(Modulo2)
     const equivalence = Schema.toEquivalence(schema)
 
-    assertTrue(equivalence(new Set(), new Set()))
-    assertTrue(equivalence(new Set([0]), new Set([0])))
-    assertTrue(equivalence(new Set([0]), new Set([2])))
-    assertTrue(equivalence(new Set([0, 1]), new Set([1, 0])))
-    assertTrue(equivalence(new Set([0, 1]), new Set([2, 3])))
+    Assert.isTrue(equivalence(new Set(), new Set()))
+    Assert.isTrue(equivalence(new Set([0]), new Set([0])))
+    Assert.isTrue(equivalence(new Set([0]), new Set([2])))
+    Assert.isTrue(equivalence(new Set([0, 1]), new Set([1, 0])))
+    Assert.isTrue(equivalence(new Set([0, 1]), new Set([2, 3])))
 
-    assertFalse(equivalence(new Set([0]), new Set([1])))
-    assertFalse(equivalence(new Set([0, 1]), new Set([2, 2])))
+    Assert.isFalse(equivalence(new Set([0]), new Set([1])))
+    Assert.isFalse(equivalence(new Set([0, 1]), new Set([2, 2])))
   })
 
   it.each([0, 1])("ReadonlySet rejects a proper subset of size %i in both orders", (size) => {
@@ -579,24 +579,24 @@ describe("toEquivalence", () => {
     const subset = new Set([0, 1].slice(0, size))
     const superset = new Set([0, 1])
 
-    assertFalse(equivalence(superset, subset))
-    assertFalse(equivalence(subset, superset))
+    Assert.isFalse(equivalence(superset, subset))
+    Assert.isFalse(equivalence(subset, superset))
   })
 
   it("ReadonlyMap(Modulo2, Modulo3)", () => {
     const schema = Schema.ReadonlyMap(Modulo2, Modulo3)
     const equivalence = Schema.toEquivalence(schema)
 
-    assertTrue(equivalence(new Map(), new Map()))
-    assertTrue(equivalence(new Map([[0, 1]]), new Map([[0, 1]])))
-    assertTrue(equivalence(new Map([[0, 1]]), new Map([[2, 4]])))
-    assertTrue(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [1, 2]])))
-    assertTrue(equivalence(new Map([[0, 1], [1, 2]]), new Map([[1, 2], [0, 1]])))
+    Assert.isTrue(equivalence(new Map(), new Map()))
+    Assert.isTrue(equivalence(new Map([[0, 1]]), new Map([[0, 1]])))
+    Assert.isTrue(equivalence(new Map([[0, 1]]), new Map([[2, 4]])))
+    Assert.isTrue(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [1, 2]])))
+    Assert.isTrue(equivalence(new Map([[0, 1], [1, 2]]), new Map([[1, 2], [0, 1]])))
 
-    assertFalse(equivalence(new Map([[0, 1]]), new Map([[1, 1]])))
-    assertFalse(equivalence(new Map([[0, 1]]), new Map([[0, 2]])))
-    assertFalse(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [1, 3]])))
-    assertFalse(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [2, 2]])))
+    Assert.isFalse(equivalence(new Map([[0, 1]]), new Map([[1, 1]])))
+    Assert.isFalse(equivalence(new Map([[0, 1]]), new Map([[0, 2]])))
+    Assert.isFalse(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [1, 3]])))
+    Assert.isFalse(equivalence(new Map([[0, 1], [1, 2]]), new Map([[0, 1], [2, 2]])))
   })
 
   it.each([0, 1])("ReadonlyMap rejects a proper subset of size %i in both orders", (size) => {
@@ -605,8 +605,8 @@ describe("toEquivalence", () => {
     const subset = new Map(entries.slice(0, size))
     const superset = new Map(entries)
 
-    assertFalse(equivalence(superset, subset))
-    assertFalse(equivalence(subset, superset))
+    Assert.isFalse(equivalence(superset, subset))
+    Assert.isFalse(equivalence(subset, superset))
   })
 
   it.each([0, 1])("HashSet rejects a proper subset of size %i in both orders", (size) => {
@@ -614,24 +614,24 @@ describe("toEquivalence", () => {
     const subset = HashSet.fromIterable([0, 1].slice(0, size))
     const superset = HashSet.make(0, 1)
 
-    assertFalse(equivalence(superset, subset))
-    assertFalse(equivalence(subset, superset))
+    Assert.isFalse(equivalence(superset, subset))
+    Assert.isFalse(equivalence(subset, superset))
   })
 
   it("HashMap(Modulo2, Modulo3)", () => {
     const schema = Schema.HashMap(Modulo2, Modulo3)
     const equivalence = Schema.toEquivalence(schema)
 
-    assertTrue(equivalence(HashMap.empty(), HashMap.empty()))
-    assertTrue(equivalence(HashMap.make([0, 1]), HashMap.make([0, 1])))
-    assertTrue(equivalence(HashMap.make([0, 1]), HashMap.make([2, 4])))
-    assertTrue(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [1, 2])))
-    assertTrue(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([1, 2], [0, 1])))
+    Assert.isTrue(equivalence(HashMap.empty(), HashMap.empty()))
+    Assert.isTrue(equivalence(HashMap.make([0, 1]), HashMap.make([0, 1])))
+    Assert.isTrue(equivalence(HashMap.make([0, 1]), HashMap.make([2, 4])))
+    Assert.isTrue(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [1, 2])))
+    Assert.isTrue(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([1, 2], [0, 1])))
 
-    assertFalse(equivalence(HashMap.make([0, 1]), HashMap.make([1, 1])))
-    assertFalse(equivalence(HashMap.make([0, 1]), HashMap.make([0, 2])))
-    assertFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [1, 3])))
-    assertFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [2, 2])))
+    Assert.isFalse(equivalence(HashMap.make([0, 1]), HashMap.make([1, 1])))
+    Assert.isFalse(equivalence(HashMap.make([0, 1]), HashMap.make([0, 2])))
+    Assert.isFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [1, 3])))
+    Assert.isFalse(equivalence(HashMap.make([0, 1], [1, 2]), HashMap.make([0, 1], [2, 2])))
   })
 
   it.each([0, 1])("HashMap rejects a proper subset of size %i in both orders", (size) => {
@@ -640,69 +640,69 @@ describe("toEquivalence", () => {
     const subset = HashMap.fromIterable(entries.slice(0, size))
     const superset = HashMap.fromIterable(entries)
 
-    assertFalse(equivalence(superset, subset))
-    assertFalse(equivalence(subset, superset))
+    Assert.isFalse(equivalence(superset, subset))
+    Assert.isFalse(equivalence(subset, superset))
   })
 
   it("Duration", () => {
     const schema = Schema.Duration
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(Duration.millis(1), Duration.millis(1)))
-    assertFalse(equivalence(Duration.millis(1), Duration.millis(2)))
-    assertTrue(equivalence(Duration.nanos(1n), Duration.nanos(1n)))
-    assertTrue(equivalence(Duration.millis(1), Duration.nanos(1_000_000n)))
-    assertFalse(equivalence(Duration.nanos(1n), Duration.nanos(2n)))
-    assertTrue(equivalence(Duration.infinity, Duration.infinity))
-    assertFalse(equivalence(Duration.infinity, Duration.millis(1)))
-    assertTrue(equivalence(Duration.negativeInfinity, Duration.negativeInfinity))
-    assertFalse(equivalence(Duration.negativeInfinity, Duration.infinity))
+    Assert.isTrue(equivalence(Duration.millis(1), Duration.millis(1)))
+    Assert.isFalse(equivalence(Duration.millis(1), Duration.millis(2)))
+    Assert.isTrue(equivalence(Duration.nanos(1n), Duration.nanos(1n)))
+    Assert.isTrue(equivalence(Duration.millis(1), Duration.nanos(1_000_000n)))
+    Assert.isFalse(equivalence(Duration.nanos(1n), Duration.nanos(2n)))
+    Assert.isTrue(equivalence(Duration.infinity, Duration.infinity))
+    Assert.isFalse(equivalence(Duration.infinity, Duration.millis(1)))
+    Assert.isTrue(equivalence(Duration.negativeInfinity, Duration.negativeInfinity))
+    Assert.isFalse(equivalence(Duration.negativeInfinity, Duration.infinity))
   })
 
   it("BigDecimal", () => {
     const schema = Schema.BigDecimal
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(equivalence(BigDecimal.fromStringUnsafe("1.5"), BigDecimal.fromStringUnsafe("1.50")))
-    assertFalse(equivalence(BigDecimal.fromStringUnsafe("1.5"), BigDecimal.fromStringUnsafe("2")))
-    assertTrue(equivalence(BigDecimal.fromStringUnsafe("0"), BigDecimal.fromStringUnsafe("0")))
+    Assert.isTrue(equivalence(BigDecimal.fromStringUnsafe("1.5"), BigDecimal.fromStringUnsafe("1.50")))
+    Assert.isFalse(equivalence(BigDecimal.fromStringUnsafe("1.5"), BigDecimal.fromStringUnsafe("2")))
+    Assert.isTrue(equivalence(BigDecimal.fromStringUnsafe("0"), BigDecimal.fromStringUnsafe("0")))
   })
 
   it("DateTimeUtc", () => {
     const schema = Schema.DateTimeUtc
     const equivalence = Schema.toEquivalence(schema)
-    assertTrue(
+    Assert.isTrue(
       equivalence(DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"), DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"))
     )
-    assertFalse(
+    Assert.isFalse(
       equivalence(DateTime.makeUnsafe("2021-01-01T00:00:00.000Z"), DateTime.makeUnsafe("2021-01-01T00:00:00.001Z"))
     )
   })
 
   it("TimeZoneOffset", () => {
     const equivalence = Schema.toEquivalence(Schema.TimeZoneOffset)
-    assertTrue(
+    Assert.isTrue(
       equivalence(DateTime.zoneMakeOffset(3 * 60 * 60 * 1000), DateTime.zoneMakeOffset(3 * 60 * 60 * 1000))
     )
-    assertFalse(
+    Assert.isFalse(
       equivalence(DateTime.zoneMakeOffset(3 * 60 * 60 * 1000), DateTime.zoneMakeOffset(4 * 60 * 60 * 1000))
     )
   })
 
   it("TimeZoneNamed", () => {
     const equivalence = Schema.toEquivalence(Schema.TimeZoneNamed)
-    assertTrue(
+    Assert.isTrue(
       equivalence(DateTime.zoneMakeNamedUnsafe("Europe/London"), DateTime.zoneMakeNamedUnsafe("Europe/London"))
     )
-    assertFalse(
+    Assert.isFalse(
       equivalence(DateTime.zoneMakeNamedUnsafe("Europe/London"), DateTime.zoneMakeNamedUnsafe("America/New_York"))
     )
   })
 
   it("TimeZone", () => {
     const equivalence = Schema.toEquivalence(Schema.TimeZone)
-    assertTrue(
+    Assert.isTrue(
       equivalence(DateTime.zoneMakeOffset(0), DateTime.zoneMakeOffset(0))
     )
-    assertFalse(
+    Assert.isFalse(
       equivalence(DateTime.zoneMakeOffset(0), DateTime.zoneMakeOffset(3 * 60 * 60 * 1000))
     )
   })
@@ -712,9 +712,9 @@ describe("toEquivalence", () => {
     const z1 = DateTime.makeZonedUnsafe("2024-01-01T00:00:00.000Z", { timeZone: "Europe/London" })
     const sameInstant = DateTime.makeZonedUnsafe("2024-01-01T00:00:00.000Z", { timeZone: "America/New_York" })
     const z2 = DateTime.makeZonedUnsafe("2024-01-02T00:00:00.000Z", { timeZone: "Europe/London" })
-    assertTrue(equivalence(z1, z1))
-    assertTrue(equivalence(z1, sameInstant))
-    assertFalse(equivalence(z1, z2))
+    Assert.isTrue(equivalence(z1, z1))
+    Assert.isTrue(equivalence(z1, sameInstant))
+    Assert.isFalse(equivalence(z1, z2))
   })
 
   describe("Annotations", () => {
@@ -724,7 +724,7 @@ describe("toEquivalence", () => {
           Schema.overrideToEquivalence(() => Equivalence.make((a, b) => a.substring(0, 1) === b.substring(0, 1)))
         )
         const equivalence = Schema.toEquivalence(schema)
-        assertTrue(equivalence("ab", "ac"))
+        Assert.isTrue(equivalence("ab", "ac"))
       })
 
       it("String & isMinLength(1)", () => {
@@ -732,7 +732,7 @@ describe("toEquivalence", () => {
           Schema.overrideToEquivalence(() => Equivalence.make((a, b) => a.substring(0, 1) === b.substring(0, 1)))
         )
         const equivalence = Schema.toEquivalence(schema)
-        assertTrue(equivalence("ab", "ac"))
+        Assert.isTrue(equivalence("ab", "ac"))
       })
 
       it("overrides a compiler-owned Declaration", () => {
@@ -740,7 +740,7 @@ describe("toEquivalence", () => {
           Schema.overrideToEquivalence(() => () => true)
         )
         const equivalence = Schema.toEquivalence(schema)
-        assertTrue(equivalence(Option.none(), Option.some(1)))
+        Assert.isTrue(equivalence(Option.none(), Option.some(1)))
       })
     })
   })

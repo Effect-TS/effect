@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
 import * as Ndjson from "effect/encoding/Ndjson"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 
 const encoder = new TextEncoder()
 
@@ -26,8 +27,8 @@ describe("Ndjson", () => {
           Effect.flip
         )
 
-        assert.instanceOf(error, Ndjson.NdjsonError)
-        assert.strictEqual(error.kind, "Pack")
+        Assert.instanceOf(error, Ndjson.NdjsonError)
+        Assert.strictEquals(error.kind, "Pack")
       }
     }))
 
@@ -40,7 +41,7 @@ describe("Ndjson", () => {
         Stream.runCollect
       )
 
-      assert.deepStrictEqual([...messages], [{ foo: "bar" }])
+      Assert.equals([...messages], [{ foo: "bar" }])
     }))
 
   it.effect("decode handles a leading BOM, CRLF split across chunks and a bare CR", () =>
@@ -54,7 +55,7 @@ describe("Ndjson", () => {
         Stream.runCollect
       )
 
-      assert.deepStrictEqual(values, [1, 2, 3])
+      Assert.equals(values, [1, 2, 3])
     }))
 
   it.effect("ignoreEmptyLines skips lines containing only spaces or tabs", () =>
@@ -69,8 +70,8 @@ describe("Ndjson", () => {
         Stream.runCollect
       )
 
-      assert.deepStrictEqual(fromString, [1, 2])
-      assert.deepStrictEqual(fromBytes, [1, 2])
+      Assert.equals(fromString, [1, 2])
+      Assert.equals(fromBytes, [1, 2])
     }))
 
   it.effect("decode fails a line over maxLineBytes before reading the rest of it", () =>
@@ -82,14 +83,14 @@ describe("Ndjson", () => {
         )
       )
 
-      assert.deepStrictEqual(values, ["é"])
-      assert.instanceOf(error, Ndjson.NdjsonError)
-      assert.strictEqual(error.reason, "LineTooLarge")
+      Assert.equals(values, ["é"])
+      Assert.instanceOf(error, Ndjson.NdjsonError)
+      Assert.strictEquals(error.reason, "LineTooLarge")
     }))
 
   it("identifies Ndjson errors", () => {
-    assert.isTrue(Ndjson.isNdjsonError(new Ndjson.NdjsonError({ kind: "Pack", cause: new Error("boom") })))
-    assert.isFalse(Ndjson.isNdjsonError({ _tag: "NdjsonError" }))
-    assert.isFalse(Ndjson.isNdjsonError(null))
+    Assert.isTrue(Ndjson.isNdjsonError(new Ndjson.NdjsonError({ kind: "Pack", cause: new Error("boom") })))
+    Assert.isFalse(Ndjson.isNdjsonError({ _tag: "NdjsonError" }))
+    Assert.isFalse(Ndjson.isNdjsonError(null))
   })
 })
