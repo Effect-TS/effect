@@ -1327,6 +1327,32 @@ describe("Story", () => {
     it.effect("runs generated messages across pending Commands and settles them from their Service schema", () =>
       Story.check(Editor, {}, { seed: 1 }))
 
+    it.effect("runs with the shared values it is given", () => {
+      const LocaleProvider = Component.define({
+        message: Schema.Never,
+        model: Schema.Null,
+        name: "LocaleProvider",
+        props: Schema.Struct({ locale: Schema.String }),
+        shares: { schema: Schema.String, value: ($) => $.props.locale }
+      }).make({ init: () => null, update: ($) => $.model })
+      const GreetingMessage = UiSchema.TaggedEnum({ Clicked: {} })
+      const Greeting = Component.define({
+        message: GreetingMessage,
+        model: Schema.Struct({ clicks: Schema.Int }),
+        name: "Greeting",
+        reads: { locale: LocaleProvider }
+      }).make({
+        init: () => ({ clicks: 0 }),
+        update: ($) => $.evolve({ clicks: $.model.clicks + $.reads.locale.length }),
+        view: (h, model) => h.el("button", model.clicks.toString())
+      })
+      return Story.check(Greeting, {}, {
+        seed: 1,
+        messages: GreetingMessage.cases.Clicked,
+        shared: [[LocaleProvider, "en-US"]]
+      })
+    })
+
     it.effect("finds an interleaved invariant failure and reports shrunk replayable Story steps", () =>
       Effect.gen(function*() {
         const message = yield* defect(
@@ -1548,6 +1574,34 @@ describe("Story", () => {
       }
       assert.fail("expected Story.explore to throw")
     }
+
+    it("explores with the shared values it is given", () => {
+      const LocaleProvider = Component.define({
+        message: Schema.Never,
+        model: Schema.Null,
+        name: "LocaleProvider",
+        props: Schema.Struct({ locale: Schema.String }),
+        shares: { schema: Schema.String, value: ($) => $.props.locale }
+      }).make({ init: () => null, update: ($) => $.model })
+      const GreetingMessage = UiSchema.TaggedEnum({ Clicked: {} })
+      const Greeting = Component.define({
+        message: GreetingMessage,
+        model: Schema.Struct({ clicks: Schema.Int }),
+        name: "Greeting",
+        reads: { locale: LocaleProvider }
+      }).make({
+        init: () => ({ clicks: 0 }),
+        update: ($) => $.evolve({ clicks: $.model.clicks + $.reads.locale.length }),
+        view: (h, model) => h.el("button", model.clicks.toString())
+      })
+      const explored = Story.explore(Greeting, {}, {
+        messages: [GreetingMessage.Clicked()],
+        shared: [[LocaleProvider, "en-US"]],
+        depth: 2
+      })
+      assert.strictEqual(explored.states, 3)
+      assert.isFalse(explored.closed)
+    })
 
     it("finds the shortest stale-result interleaving under concurrent mode", () => {
       const concurrent = makeSearch("concurrent")

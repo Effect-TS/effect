@@ -15,6 +15,7 @@ import type * as Component from "../Component.ts"
 import * as Query from "../Query.ts"
 import type { Pending } from "../testing/Steps.ts"
 import { isNoop, isNoopSchema, noop } from "./noop.ts"
+import * as sharedReads from "./shared.ts"
 import { atSite, callSite, type Cursor } from "./steps.ts"
 import * as engine from "./story.ts"
 import * as rules from "./storyRules.ts"
@@ -35,6 +36,9 @@ export interface Options extends Arbitrary.CheckOptions {
   readonly messages?: Source | undefined
   readonly commands?:
     | ReadonlyArray<readonly [Command.Definition.Any, Results]>
+    | undefined
+  readonly shared?:
+    | ReadonlyArray<readonly [Component.Shared.Provider, unknown]>
     | undefined
   readonly transition?: ((update: any) => boolean | void) | undefined
   readonly invariant?: ((story: any) => boolean | void) | undefined
@@ -76,6 +80,7 @@ interface Context {
   /** None for `Schema.Never`, which makes settle-only scripts. */
   readonly messages: Source | undefined
   readonly commands: ReadonlyMap<string, Results>
+  readonly shared: ReadonlyArray<readonly [Component.Shared.Provider, unknown]>
   readonly rules: rules.Rules
 }
 
@@ -277,7 +282,10 @@ const runScript = (
     const story = ctx.start(ctx.rules.component)
     const component = story.state.component
     const lines = [
-      `Story.start(${component.definition.name}, ${show(component.props, story.state.props)})`
+      `Story.start(${component.definition.name}, ${show(component.props, story.state.props)})`,
+      ...ctx.shared.map(([provider, value]) =>
+        `.shared(${sharedReads.keyOf(provider).name}, ${show(undefined, value)})`
+      )
     ]
     const failed = (problem: rules.Problem): Effect.Effect<never, Failure> =>
       Effect.fail({ ...problem, lines, state: story.state })
@@ -383,6 +391,7 @@ export const check = (
         [definition, results]
       ) => [Command.nameOf(definition), results])
     ),
+    shared: options.shared ?? [],
     rules: rules.make(component, options)
   }
   return Effect.flatMap(
