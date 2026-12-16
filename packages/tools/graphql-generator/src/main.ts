@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Runtime from "effect/Runtime"
+import type * as Stdio from "effect/Stdio"
 import type * as Config from "./Config.ts"
 import * as Generator from "./Generator.ts"
 import {
@@ -122,7 +123,7 @@ const root = Command.make("graphqlgen", { config, watch, check }).pipe(
 export const run: Effect.Effect<
   void,
   CliError.CliError | ConfigLoadError | GenerateError | CheckError,
-  Command.Environment
+  Command.Environment | Stdio.Stdio
 > = Command.run(root, { version: "0.0.0" }).pipe(
   Effect.mapError((error) =>
     CliError.isCliError(error) && Runtime.getErrorExitCode(error) !== 0
