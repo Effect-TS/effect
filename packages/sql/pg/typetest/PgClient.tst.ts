@@ -18,6 +18,20 @@ describe("PgClient onAcquire", () => {
     expect<Layer.Services<typeof layer>>().type.toBe<Host | Prefix>()
   })
 
+  it("accepts different field services combined before layer construction", () => {
+    class Host extends Context.Service<Host, string>()("Host") {}
+    class Port extends Context.Service<Port, number>()("Port") {}
+    const fields = {
+      host: Config.String("host").pipe(Config.mapEffect(() => Host)),
+      port: Config.Int("port").pipe(Config.mapEffect(() => Port)),
+      onAcquire: Config.succeed(onAcquire)
+    }
+    const combined = PgClient.layerConfig(Config.all(fields))
+    const unwrapped = PgClient.layerConfig(Config.unwrap(fields))
+    expect<Layer.Services<typeof combined>>().type.toBe<Host | Port | Prefix>()
+    expect<Layer.Services<typeof unwrapped>>().type.toBe<Host | Port | Prefix>()
+  })
+
   it("propagates the hook's requirements, except those the layers supply", () => {
     expect(PgClient.make({ onAcquire })).type.toBe<
       Effect.Effect<

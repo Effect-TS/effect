@@ -20,11 +20,25 @@ describe("Config", () => {
       expect(make<Options, Host>({ host })).type.toBe<Config.Config<Options, Host>>()
     })
 
+    it("narrows config unions without losing success or service types", () => {
+      const read = Effect.fnUntraced(function*(value: string | Config.Config<string>) {
+        if (Config.isConfig(value)) return yield* value
+        return value
+      })
+      expect<ReturnType<typeof read>>().type.toBe<Effect.Effect<string, Config.ConfigError>>()
+      const guarded = (value: typeof host | string) => Config.isConfig(value) ? value : host
+      expect<ReturnType<typeof guarded>>().type.toBe<Config.Config<string, Host>>()
+      const unwrap = (wrapped: Config.Wrap<{ host: string }>) =>
+        Config.isConfig(wrapped) ? wrapped : Config.all(wrapped)
+      expect<ReturnType<typeof unwrap>>().type.toBe<Config.Config<{ host: string }>>()
+      const narrow = (value: any) => Config.isConfig(value) ? value : undefined
+      expect<ReturnType<typeof narrow>>().type.toBe<Config.Config<unknown> | undefined>()
+      expect(Config.isConfig).type.toBeAssignableTo<(value: unknown) => value is Config.Config<unknown>>()
+    })
+
     it("tracks both parsing and yielding", () => {
       expect(host).type.toBe<Config.Config<string, Host>>()
       expect(host).type.not.toBeAssignableTo<Config.Config<string>>()
-      const guarded = (value: typeof host | string) => Config.isConfig(value) ? value : host
-      expect<Config.Services<ReturnType<typeof guarded>>>().type.toBe<Host>()
       expect<Config.Success<typeof host>>().type.toBe<string>()
       expect<Config.Services<typeof host>>().type.toBe<Host>()
       expect(host.parse(ConfigProvider.fromUnknown({}))).type.toBe<Effect.Effect<string, Config.ConfigError, Host>>()

@@ -556,6 +556,11 @@ export const layerFrom = <E, R>(
 /**
  * Creates a client layer from wrapped pool configuration.
  *
+ * **Gotchas**
+ *
+ * When fields require different services, use `PgClient.layerConfig(Config.all(fields))`
+ * to infer the union of their requirements.
+ *
  * @stability unstable
  * @category layers
  * @since 4.0.0

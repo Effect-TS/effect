@@ -56,7 +56,9 @@ const TypeId = "~effect/Config"
  * @category guards
  * @since 2.0.0
  */
-export const isConfig = <T>(u: T): u is T & Config<unknown, Effect.Services<T>> => Predicate.hasProperty(u, TypeId)
+export const isConfig = <T>(u: T): u is unknown extends T ? Extract<Config<unknown>, T>
+  : [Extract<T, Config<unknown, unknown>>] extends [never] ? T & Config<unknown, Effect.Services<T>>
+  : Extract<T, Config<unknown, unknown>> => Predicate.hasProperty(u, TypeId)
 
 /**
  * Represents the error type produced when config loading or validation fails.
@@ -618,6 +620,13 @@ export type Services<T> = T extends Config<infer _A, infer R> ? R : never
  * **Details**
  *
  * `Config.Wrap<{ key: string }>` becomes `{ key: Config<string> } | Config<{ key: string }>`
+ *
+ * **Gotchas**
+ *
+ * A layer constructor accepting `Config.Wrap<Options, R>` may infer `R` from
+ * a single field. If fields require different services, pass `Config.all(fields)`
+ * for a flat record or `Config.unwrap(fields)` for a nested record so their
+ * requirements are combined before calling the constructor.
  *
  * @see {@link unwrap} – construct a `Config` from a `Wrap<T>`
  *
