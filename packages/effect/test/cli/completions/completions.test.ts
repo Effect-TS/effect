@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
+import { Effect, FileSystem, Layer, Path } from "effect"
 import { Argument, CliConfig, Command, Flag, GlobalFlag } from "effect/cli"
 import * as Completions from "effect/cli/Completions"
 import * as Bash from "effect/cli/internal/completions/bash"
@@ -7,7 +7,6 @@ import { fromCommand } from "effect/cli/internal/completions/descriptor"
 import * as Fish from "effect/cli/internal/completions/fish"
 import * as PowerShell from "effect/cli/internal/completions/powershell"
 import * as Zsh from "effect/cli/internal/completions/zsh"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestConsole, TestTerminal } from "effect/testing"
 import { execFileSync, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -1270,12 +1269,7 @@ describe("Built-in global flags", () => {
     TestConsole.layer,
     FileSystem.layerNoop({}),
     Path.layer,
-    TestTerminal.layer(),
-    Stdio.layerTest({}),
-    Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-    )
+    TestTerminal.layer()
   )
 
   it.effect("--completions offers the active CliConfig.builtIns on every command", () =>
