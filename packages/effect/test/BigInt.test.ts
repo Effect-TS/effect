@@ -3,12 +3,12 @@ import * as BigInt from "effect/BigInt"
 import { Assert } from "effect/testing"
 
 describe("BigInt", () => {
-  it("re-exports the global BigInt constructor", () => {
+  it("Equivalence compares bigints", () => {
     Assert.isTrue(BigInt.Equivalence(1n, 1n))
     Assert.isFalse(BigInt.Equivalence(1n, 2n))
   })
 
-  it("divide returns some for non-zero divisors in data-first and data-last forms", () => {
+  it("divide returns none for zero divisors and some otherwise", () => {
     Assert.some(BigInt.divide(6n, 3n), 2n)
     Assert.isNone(BigInt.divide(6n, 0n))
     Assert.strictEquals(BigInt.divideUnsafe(6n, 3n), 2n)
@@ -45,7 +45,7 @@ describe("BigInt", () => {
     Assert.isNone(BigInt.toNumber(BigInt.BigInt(Number.MAX_SAFE_INTEGER) + 1n))
   })
 
-  it("toNumber returns none outside the safe integer range", () => {
+  it("fromString parses integers and rejects invalid input", () => {
     Assert.some(BigInt.fromString("42"), 42n)
     Assert.isNone(BigInt.fromString(" "))
     Assert.isNone(BigInt.fromString("a"))
@@ -56,7 +56,7 @@ describe("BigInt", () => {
     Assert.isNone(BigInt.fromNumber(Number.MAX_SAFE_INTEGER + 1))
   })
 
-  it("fromNumber returns none for unsafe or non-integral numbers", () => {
+  it("ReducerSum combines values with zero as the identity", () => {
     Assert.strictEquals(BigInt.ReducerSum.combine(1n, 2n), 3n)
     Assert.strictEquals(BigInt.ReducerSum.combine(BigInt.ReducerSum.initialValue, 2n), 2n)
     Assert.strictEquals(BigInt.ReducerSum.combine(2n, BigInt.ReducerSum.initialValue), 2n)
@@ -166,11 +166,13 @@ describe("BigInt", () => {
     Assert.strictEquals(BigInt.sqrtUnsafe(17n), 4n)
     Assert.strictEquals(BigInt.sqrtUnsafe(2n ** 65536n), 2n ** 32768n)
     Assert.strictEquals(BigInt.sqrtUnsafe(2n ** 65536n - 1n), 2n ** 32768n - 1n)
-    Assert.throws(() => BigInt.sqrtUnsafe(-1n), RangeError)
+    const error = Assert.throws(() => BigInt.sqrtUnsafe(-1n), RangeError)
+    Assert.strictEquals(error.message, "Cannot take the square root of a negative number")
   })
 
   it("nthRootUnsafe returns integer n-th roots and throws when there is none", () => {
     Assert.strictEquals(BigInt.nthRootUnsafe(10)(1023n), 1n)
-    Assert.throws(() => BigInt.nthRootUnsafe(-16n, 4), RangeError)
+    const error = Assert.throws(() => BigInt.nthRootUnsafe(-16n, 4), RangeError)
+    Assert.strictEquals(error.message, "Cannot take an integer root of degree 4 of -16")
   })
 })
