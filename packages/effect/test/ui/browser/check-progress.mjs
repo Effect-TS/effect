@@ -16,6 +16,8 @@ await run("progress", `
   await page.locator('[aria-valuenow="70"]').waitFor()
   const updated = await page.locator(".fill").boundingBox()
   expect(updated.width === 140, "70% of the track after an update", updated)
+  const progress = await page.locator("form").evaluate(form => getComputedStyle(form).getPropertyValue("--progress"))
+  expect(progress === "70%", "form styles update despite a control named style", progress)
   const violations = await page.evaluate(() => globalThis.violations)
   expect(violations.length === 0, "no CSP violations", violations)
 }, {

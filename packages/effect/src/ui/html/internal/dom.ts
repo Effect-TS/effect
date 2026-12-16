@@ -972,12 +972,15 @@ export const makeHost = (
       ) {
         value = undefined
       }
-      if (normalized !== "style" || element.style === undefined) {
+      // A control named "style" can shadow the form's native getter.
+      const style = normalized === "style"
+        ? Reflect.get(Object.getPrototypeOf(element) as HTMLElement, "style", element)
+        : undefined
+      if (style === undefined) {
         if (value === undefined) element.removeAttribute(normalized)
         else element.setAttribute(normalized, value)
         return
       }
-      const style = element.style
       // CSSOM writes work under style-src-attr 'none'. The browser normalizes
       // the text, so compare declarations to find changes made outside the view.
       let kept: Array<string> | undefined

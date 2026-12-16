@@ -10,13 +10,16 @@ const Upload = Html.component({
   init: () => 40,
   update: (_, value) => value,
   view: (h, value) =>
-    Progress(h, {
-      props: { value },
-      view: (progress) =>
-        progress.root(h.div.attr("aria-label", "Upload")).children(
-          progress.track(h.div.class("track")).children(progress.indicator(h.div.class("fill")))
-        )
-    })
+    h.form.style({ "--progress": `${value}%` }).children(
+      h.input.attrs({ type: "hidden", name: "style" }),
+      Progress(h, {
+        props: { value },
+        view: (progress) =>
+          progress.root(h.div.attr("aria-label", "Upload")).children(
+            progress.track(h.div.class("track")).children(progress.indicator(h.div.class("fill")))
+          )
+      })
+    )
 })
 
 Effect.runFork(
