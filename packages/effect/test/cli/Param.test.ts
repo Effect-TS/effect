@@ -1,34 +1,26 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema, Stdio } from "effect"
+import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
-import { ChildProcessSpawner } from "effect/process"
 import { TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
 const TerminalLayer = TestTerminal.layer()
-const StdioLayer = Stdio.layerTest({})
 const TerminalCapabilitiesLayer = Layer.succeed(TerminalCapabilities.TerminalCapabilities, {
   canColor: false,
   canAnimate: false,
   canPrompt: true
 })
-const ChildProcessSpawnerLayer = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-)
 
 const TestLayer = Layer.mergeAll(
   ConsoleLayer,
   FileSystemLayer,
   PathLayer,
   TerminalLayer,
-  StdioLayer,
-  TerminalCapabilitiesLayer,
-  ChildProcessSpawnerLayer
+  TerminalCapabilitiesLayer
 )
 
 describe("Param", () => {
