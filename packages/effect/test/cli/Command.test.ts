@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest"
-import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema, Stdio } from "effect"
+import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema } from "effect"
 import {
   Argument,
   CliConfig,
@@ -12,7 +12,6 @@ import {
   TerminalCapabilities
 } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
-import { ChildProcessSpawner } from "effect/process"
 import { TestConsole, TestTerminal } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
@@ -35,12 +34,7 @@ const TestLayer = Layer.mergeAll(
   FileSystemLayer,
   PathLayer,
   TerminalLayer,
-  CliOutputLayer,
-  Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-  ),
-  Stdio.layerTest({})
+  CliOutputLayer
 )
 
 const TestLayerWithoutFormatter = Layer.mergeAll(
@@ -48,12 +42,7 @@ const TestLayerWithoutFormatter = Layer.mergeAll(
   ConsoleLayer,
   FileSystemLayer,
   PathLayer,
-  TerminalLayer,
-  Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-  ),
-  Stdio.layerTest({})
+  TerminalLayer
 )
 
 describe("Command", () => {

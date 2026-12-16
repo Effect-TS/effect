@@ -15,13 +15,10 @@ import type { NonEmptyArray, NonEmptyReadonlyArray } from "../Array.ts"
 import * as Console from "../Console.ts"
 import * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
-import type * as FileSystem from "../FileSystem.ts"
 import { dual } from "../Function.ts"
 import type * as Layer from "../Layer.ts"
 import * as Option from "../Option.ts"
-import type * as Path from "../Path.ts"
 import * as Predicate from "../Predicate.ts"
-import type { ChildProcessSpawner } from "../process/ChildProcessSpawner.ts"
 import * as References from "../References.ts"
 import * as Result from "../Result.ts"
 import * as Runtime from "../Runtime.ts"
@@ -66,14 +63,12 @@ import * as Prompt from "./Prompt.ts"
  * **Example** (Defining CLI commands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -81,11 +76,7 @@ import * as Prompt from "./Prompt.ts"
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Simple command with no configuration
@@ -408,19 +399,18 @@ export declare namespace Command {
 }
 
 /**
- * Services required by CLI parsing and execution.
+ * Services required by CLI parsing, prompts, and the wizard.
  *
  * **Details**
  *
- * This includes file-system and path services for arguments, terminal and
- * stdio services for running commands, and child-process spawning for
- * process-related CLI features.
+ * `Command.run` additionally requires `Stdio` to read command-line arguments.
+ * `Command.runWith` accepts arguments directly.
  *
  * @stability unstable
  * @category utility types
  * @since 4.0.0
  */
-export type Environment = FileSystem.FileSystem | Path.Path | Terminal.Terminal | ChildProcessSpawner | Stdio.Stdio
+export type Environment = Prompt.Environment
 
 /**
  * A utility type to extract the error type from a `Command`.
@@ -487,14 +477,12 @@ export type Services<C> = HandlerServices<C> | ParserServices<C>
  * **Example** (Accessing parent command context)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -502,11 +490,7 @@ export type Services<C> = HandlerServices<C> | ParserServices<C>
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const parent = Command.make("app").pipe(
@@ -607,14 +591,12 @@ type ConfigServices<A> = A extends Param.Param.Variance<infer _A, infer R> ? R
  * **Example** (Creating commands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -622,11 +604,7 @@ type ConfigServices<A> = A extends Param.Param.Variance<infer _A, infer R> ? R
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Simple command with no configuration
@@ -726,14 +704,12 @@ export const make: {
  * **Example** (Adding command handlers)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -741,11 +717,7 @@ export const make: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Command without initial handler
@@ -822,15 +794,13 @@ export const withHandler: {
  * **Example** (Rejecting mutually exclusive flags)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { CliError, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  * import { TestConsole } from "effect/testing"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   TestConsole.layer,
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
@@ -839,11 +809,7 @@ export const withHandler: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const download = Command.make("download", {
@@ -874,15 +840,13 @@ export const withHandler: {
  * **Example** (Failing with a domain error)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Schema, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Schema, Terminal } from "effect"
  * import { CliError, Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  * import { TestConsole } from "effect/testing"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   TestConsole.layer,
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
@@ -891,11 +855,7 @@ export const withHandler: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * class ConflictingFlags extends Schema.TaggedError<ConflictingFlags>()("ConflictingFlags", {
@@ -1014,14 +974,12 @@ const normalizeSubcommandEntries = (
  * **Example** (Adding subcommands)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1029,11 +987,7 @@ const normalizeSubcommandEntries = (
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * // Parent command with shared flags
@@ -1384,14 +1338,12 @@ type ExtractSubcommandErrors<T extends ReadonlyArray<Command.SubcommandEntry>> =
  * **Example** (Setting descriptions)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1399,11 +1351,7 @@ type ExtractSubcommandErrors<T extends ReadonlyArray<Command.SubcommandEntry>> =
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -1710,14 +1658,12 @@ const mapHandler = <Name extends string, Input, E, R, ContextInput, RParse, E2, 
  * **Example** (Providing command services)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, PlatformError, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, PlatformError, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1725,11 +1671,7 @@ const mapHandler = <Name extends string, Input, E, R, ContextInput, RParse, E2, 
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -1908,14 +1850,12 @@ export const provideEffectDiscard: {
  * **Example** (Constructing command arguments)
  *
  * ```ts import.meta.vitest
- * import { Console, Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Console, Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1923,11 +1863,7 @@ export const provideEffectDiscard: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const command = Command.make("app")
@@ -2041,7 +1977,6 @@ const showUserError = (error: object, userMessage: string): Effect.Effect<void> 
  * ```ts import.meta.vitest
  * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
@@ -2056,11 +1991,7 @@ const showUserError = (error: object, userMessage: string): Effect.Effect<void> 
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []
@@ -2092,14 +2023,14 @@ export const run: {
     readonly renderErrors?: boolean | undefined
   }): <Name extends string, Input, E, R, ContextInput, RParse>(
     command: Command<Name, Input, ContextInput, E, R, RParse>
-  ) => Effect.Effect<void, E | CliError.CliError, R | RParse | Environment>
+  ) => Effect.Effect<void, E | CliError.CliError, R | RParse | Environment | Stdio.Stdio>
   <Name extends string, Input, E, R, ContextInput, RParse = never>(
     command: Command<Name, Input, ContextInput, E, R, RParse>,
     config: {
       readonly version: string
       readonly renderErrors?: boolean | undefined
     }
-  ): Effect.Effect<void, E | CliError.CliError, R | RParse | Environment>
+  ): Effect.Effect<void, E | CliError.CliError, R | RParse | Environment | Stdio.Stdio>
 } = dual(2, <Name extends string, Input, E, R, ContextInput, RParse>(
   command: Command<Name, Input, ContextInput, E, R, RParse>,
   config: {
@@ -2132,14 +2063,12 @@ export const run: {
  * **Example** (Running commands with explicit arguments)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Command, Flag } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -2147,11 +2076,7 @@ export const run: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const output: Array<string> = []

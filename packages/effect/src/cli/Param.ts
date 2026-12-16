@@ -1233,14 +1233,12 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
  * **Example** (Mapping parsed values effectfully)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { CliError, Param } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1248,11 +1246,7 @@ const transform = <Kind extends ParamKind, A, B, R, R2, RAlt = never>(
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const validatedEmail = Param.String(Param.flagKind, "email").pipe(
@@ -1311,14 +1305,12 @@ export const mapEffect: {
  * **Example** (Mapping thrown errors)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Param } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -1326,11 +1318,7 @@ export const mapEffect: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const parsedJson = Param.String(Param.flagKind, "config").pipe(

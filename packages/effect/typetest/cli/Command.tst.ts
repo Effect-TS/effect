@@ -1,6 +1,6 @@
-import { Context, Effect } from "effect"
-import type { CliError } from "effect/cli"
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli"
+import { Context, Effect, Stdio } from "effect"
+import { Argument, type CliError, Command, Flag, GlobalFlag, type Prompt } from "effect/cli"
+import { ChildProcessSpawner } from "effect/process"
 import { describe, expect, it } from "tstyche"
 
 describe("Command", () => {
@@ -9,6 +9,22 @@ describe("Command", () => {
     class Lookup extends Context.Service<Lookup, number>()("Lookup") {}
     class Check extends Context.Service<Check, void>()("Check") {}
 
+    it("requires Stdio only when reading arguments and tracks explicit parser dependencies", () => {
+      const command = Command.make("app")
+      const runWith = Command.runWith(command, { version: "1" })([])
+      const run = Command.run({ version: "1" })(command)
+      expect<Effect.Services<typeof runWith>>().type.toBe<Prompt.Environment>()
+      expect<Effect.Services<typeof run>>().type.toBe<Prompt.Environment | Stdio.Stdio>()
+
+      const custom = Command.make("custom", {
+        input: Flag.String("input").pipe(Flag.withDefault(Effect.as(Stdio.Stdio, "stdin"))),
+        process: Flag.String("process").pipe(
+          Flag.mapEffect(() => Effect.asVoid(ChildProcessSpawner.ChildProcessSpawner))
+        )
+      })
+      expect<Command.ParserServices<typeof custom>>().type.toBe<Stdio.Stdio | ChildProcessSpawner.ChildProcessSpawner>()
+    })
+
     it("does not infer undefined from optional config keys", () => {
       const make = (include: boolean) =>
         Command.make("app", {
@@ -16,7 +32,7 @@ describe("Command", () => {
           count: Flag.Int("count")
         }, () => Effect.void)
       const run = Command.run(make(true), { version: "1" })
-      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment>()
+      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment | Stdio.Stdio>()
 
       const flags: { name?: Flag.Flag<string, Settings> } = {
         name: Flag.String("name").pipe(Flag.withDefault(Settings))
@@ -80,7 +96,7 @@ describe("Command", () => {
         Command.withSubcommands([{ group: "commands", commands: [child] }])
       )
       const run = Command.run(root, { version: "1" })
-      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment | Settings | Lookup | Check>()
+      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment | Stdio.Stdio | Settings | Lookup | Check>()
       const wizard = Command.wizard(root)
       expect<Effect.Services<typeof wizard>>().type.toBe<Command.Environment | Settings | Lookup | Check>()
     })
