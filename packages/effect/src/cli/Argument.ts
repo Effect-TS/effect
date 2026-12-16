@@ -29,7 +29,8 @@ import type * as Primitive from "./Primitive.ts"
 // -------------------------------------------------------------------------------------
 
 /**
- * Represents a positional command-line argument.
+ * Represents a positional command-line argument that parses a value of type `A`
+ * and requires services `R` in addition to the CLI environment.
  *
  * **Gotchas**
  *
@@ -39,7 +40,7 @@ import type * as Primitive from "./Primitive.ts"
  * @category models
  * @since 4.0.0
  */
-export interface Argument<A> extends Param.Param<typeof Param.argumentKind, A> {}
+export interface Argument<out A, out R = never> extends Param.Param<typeof Param.argumentKind, A, R> {}
 
 // -------------------------------------------------------------------------------------
 // constructors
@@ -285,11 +286,11 @@ export const FileParse = (
  * @category constructors
  * @since 4.0.0
  */
-export const FileSchema = <A>(
+export const FileSchema = <A, R = never>(
   name: string,
-  schema: Schema.ConstraintDecoder<A, Environment>,
+  schema: Schema.ConstraintDecoder<A, Environment | R>,
   options?: Primitive.FileSchemaOptions | undefined
-): Argument<A> => Param.FileSchema(Param.argumentKind, name, schema, options)
+): Argument<A, Exclude<R, Environment>> => Param.FileSchema(Param.argumentKind, name, schema, options)
 
 /**
  * An argument that always fails to parse.
@@ -329,7 +330,7 @@ export const Never: Argument<never> = Param.Never(Param.argumentKind)
  * @category combinators
  * @since 4.0.0
  */
-export const optional = <A>(arg: Argument<A>): Argument<Option.Option<A>> => Param.optional(arg)
+export const optional = <A, R = never>(arg: Argument<A, R>): Argument<Option.Option<A>, R> => Param.optional(arg)
 
 /**
  * Adds a description to a positional argument.
@@ -350,9 +351,9 @@ export const optional = <A>(arg: Argument<A>): Argument<Option.Option<A>> => Par
  * @since 4.0.0
  */
 export const withDescription: {
-  <A>(description: string): (self: Argument<A>) => Argument<A>
-  <A>(self: Argument<A>, description: string): Argument<A>
-} = dual(2, <A>(self: Argument<A>, description: string) => Param.withDescription(self, description))
+  <A>(description: string): <R>(self: Argument<A, R>) => Argument<A, R>
+  <A, R = never>(self: Argument<A, R>, description: string): Argument<A, R>
+} = dual(2, <A, R>(self: Argument<A, R>, description: string) => Param.withDescription(self, description))
 
 /**
  * Provides a default value for a positional argument.
@@ -378,13 +379,13 @@ export const withDescription: {
  * @since 4.0.0
  */
 export const withDefault: {
-  <const B>(
-    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>
-  ): <A>(self: Argument<A>) => Argument<A | B>
-  <A, const B>(
-    self: Argument<A>,
-    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment>
-  ): Argument<A | B>
+  <const B, R2 = never>(
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): <A, R>(self: Argument<A, R>) => Argument<A | B, R | Exclude<R2, Environment>>
+  <A, const B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    defaultValue: B | Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): Argument<A | B, R | Exclude<R2, Environment>>
 } = Param.withDefault
 
 /**
@@ -407,9 +408,9 @@ export const withDefault: {
  * @since 4.0.0
  */
 export const withFallbackConfig: {
-  <B>(config: Config.Config<B>): <A>(self: Argument<A>) => Argument<A | B>
-  <A, B>(self: Argument<A>, config: Config.Config<B>): Argument<A | B>
-} = dual(2, <A, B>(self: Argument<A>, config: Config.Config<B>) => Param.withFallbackConfig(self, config))
+  <B>(config: Config.Config<B>): <A, R>(self: Argument<A, R>) => Argument<A | B, R>
+  <A, B, R = never>(self: Argument<A, R>, config: Config.Config<B>): Argument<A | B, R>
+} = dual(2, <A, B, R>(self: Argument<A, R>, config: Config.Config<B>) => Param.withFallbackConfig(self, config))
 
 /**
  * Adds a fallback prompt that is shown when a required argument is missing.
@@ -435,9 +436,18 @@ export const withFallbackConfig: {
  * @since 4.0.0
  */
 export const withFallbackPrompt: {
-  <B>(prompt: Param.FallbackPrompt<B>): <A>(self: Argument<A>) => Argument<A | B>
-  <A, B>(self: Argument<A>, prompt: Param.FallbackPrompt<B>): Argument<A | B>
-} = dual(2, <A, B>(self: Argument<A>, prompt: Param.FallbackPrompt<B>) => Param.withFallbackPrompt(self, prompt))
+  <B, R2 = never>(
+    prompt: Param.FallbackPrompt<B, R2>
+  ): <A, R>(self: Argument<A, R>) => Argument<A | B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    prompt: Param.FallbackPrompt<B, R2>
+  ): Argument<A | B, R | Exclude<R2, Environment>>
+} = dual(
+  2,
+  <A, B, R = never, R2 = never>(self: Argument<A, R>, prompt: Param.FallbackPrompt<B, R2>) =>
+    Param.withFallbackPrompt(self, prompt)
+)
 
 /**
  * Creates a variadic positional argument that accepts multiple values.
@@ -468,12 +478,12 @@ export const withFallbackPrompt: {
  * @since 4.0.0
  */
 export const variadic: {
-  (options?: Param.VariadicParamOptions | undefined): <A>(self: Argument<A>) => Argument<ReadonlyArray<A>>
-  <A>(self: Argument<A>, options?: Param.VariadicParamOptions | undefined): Argument<ReadonlyArray<A>>
-} = dual((args) => Param.isParam(args[0]), <A>(
-  self: Argument<A>,
+  (options?: Param.VariadicParamOptions | undefined): <A, R>(self: Argument<A, R>) => Argument<ReadonlyArray<A>, R>
+  <A, R = never>(self: Argument<A, R>, options?: Param.VariadicParamOptions | undefined): Argument<ReadonlyArray<A>, R>
+} = dual((args) => Param.isParam(args[0]), <A, R>(
+  self: Argument<A, R>,
   options?: Param.VariadicParamOptions | undefined
-): Argument<ReadonlyArray<A>> => Param.variadic(self, options))
+): Argument<ReadonlyArray<A>, R> => Param.variadic(self, options))
 
 /**
  * Transforms the parsed value of a positional argument.
@@ -494,9 +504,9 @@ export const variadic: {
  * @since 4.0.0
  */
 export const map: {
-  <A, B>(f: (a: A) => B): (self: Argument<A>) => Argument<B>
-  <A, B>(self: Argument<A>, f: (a: A) => B): Argument<B>
-} = dual(2, <A, B>(self: Argument<A>, f: (a: A) => B) => Param.map(self, f))
+  <A, B>(f: (a: A) => B): <R>(self: Argument<A, R>) => Argument<B, R>
+  <A, B, R = never>(self: Argument<A, R>, f: (a: A) => B): Argument<B, R>
+} = dual(2, <A, B, R>(self: Argument<A, R>, f: (a: A) => B) => Param.map(self, f))
 
 /**
  * Transforms the parsed value of a positional argument using an effectful function.
@@ -504,14 +514,12 @@ export const map: {
  * **Example** (Validating values effectfully)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument, CliError } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -519,11 +527,7 @@ export const map: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const files = Argument.String("files").pipe(
@@ -550,16 +554,16 @@ export const map: {
  * @since 4.0.0
  */
 export const mapEffect: {
-  <A, B>(
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
-  ): (self: Argument<A>) => Argument<B>
-  <A, B>(
-    self: Argument<A>,
-    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
-  ): Argument<B>
-} = dual(2, <A, B>(
-  self: Argument<A>,
-  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment>
+  <A, B, R2 = never>(
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): <R>(self: Argument<A, R>) => Argument<B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
+  ): Argument<B, R | Exclude<R2, Environment>>
+} = dual(2, <A, B, R, R2 = never>(
+  self: Argument<A, R>,
+  f: (a: A) => Effect.Effect<B, CliError.CliError, Environment | R2>
 ) => Param.mapEffect(self, f))
 
 /**
@@ -568,14 +572,12 @@ export const mapEffect: {
  * **Example** (Mapping values that may throw)
  *
  * ```ts import.meta.vitest
- * import { Effect, FileSystem, Layer, Path, Stdio, Terminal } from "effect"
+ * import { Effect, FileSystem, Layer, Path, Terminal } from "effect"
  * import { Argument } from "effect/cli"
- * import { ChildProcessSpawner } from "effect/process"
  *
  * const CliTestLayer = Layer.mergeAll(
  *   FileSystem.layerNoop({}),
  *   Path.layer,
- *   Stdio.layerTest({}),
  *   Layer.succeed(Terminal.Terminal, Terminal.make({
  *     columns: Effect.succeed(80),
  *     rows: Effect.succeed(24),
@@ -583,11 +585,7 @@ export const mapEffect: {
  *     readInput: Effect.die("unused"),
  *     readLine: Effect.die("unused"),
  *     display: () => Effect.void
- *   })),
- *   Layer.succeed(
- *     ChildProcessSpawner.ChildProcessSpawner,
- *     ChildProcessSpawner.make(() => Effect.die("unused"))
- *   )
+ *   }))
  * )
  *
  * const json = Argument.String("data").pipe(
@@ -612,10 +610,10 @@ export const mapTryCatch: {
   <A, B>(
     f: (a: A) => B,
     onError: (error: unknown) => string
-  ): (self: Argument<A>) => Argument<B>
-  <A, B>(self: Argument<A>, f: (a: A) => B, onError: (error: unknown) => string): Argument<B>
-} = dual(3, <A, B>(
-  self: Argument<A>,
+  ): <R>(self: Argument<A, R>) => Argument<B, R>
+  <A, B, R = never>(self: Argument<A, R>, f: (a: A) => B, onError: (error: unknown) => string): Argument<B, R>
+} = dual(3, <A, B, R>(
+  self: Argument<A, R>,
   f: (a: A) => B,
   onError: (error: unknown) => string
 ) => Param.mapTryCatch(self, f, onError))
@@ -637,9 +635,9 @@ export const mapTryCatch: {
  * @since 4.0.0
  */
 export const atLeast: {
-  <A>(min: number): (self: Argument<A>) => Argument<ReadonlyArray<A>>
-  <A>(self: Argument<A>, min: number): Argument<ReadonlyArray<A>>
-} = dual(2, <A>(self: Argument<A>, min: number) => Param.atLeast(self, min))
+  <A>(min: number): <R>(self: Argument<A, R>) => Argument<ReadonlyArray<A>, R>
+  <A, R = never>(self: Argument<A, R>, min: number): Argument<ReadonlyArray<A>, R>
+} = dual(2, <A, R>(self: Argument<A, R>, min: number) => Param.atLeast(self, min))
 
 /**
  * Creates a variadic argument that accepts at most n values.
@@ -658,9 +656,9 @@ export const atLeast: {
  * @since 4.0.0
  */
 export const atMost: {
-  <A>(max: number): (self: Argument<A>) => Argument<ReadonlyArray<A>>
-  <A>(self: Argument<A>, max: number): Argument<ReadonlyArray<A>>
-} = dual(2, <A>(self: Argument<A>, max: number) => Param.atMost(self, max))
+  <A>(max: number): <R>(self: Argument<A, R>) => Argument<ReadonlyArray<A>, R>
+  <A, R = never>(self: Argument<A, R>, max: number): Argument<ReadonlyArray<A>, R>
+} = dual(2, <A, R>(self: Argument<A, R>, max: number) => Param.atMost(self, max))
 
 /**
  * Creates a variadic argument that accepts between min and max values.
@@ -679,9 +677,9 @@ export const atMost: {
  * @since 4.0.0
  */
 export const between: {
-  <A>(min: number, max: number): (self: Argument<A>) => Argument<ReadonlyArray<A>>
-  <A>(self: Argument<A>, min: number, max: number): Argument<ReadonlyArray<A>>
-} = dual(3, <A>(self: Argument<A>, min: number, max: number) => Param.between(self, min, max))
+  <A>(min: number, max: number): <R>(self: Argument<A, R>) => Argument<ReadonlyArray<A>, R>
+  <A, R = never>(self: Argument<A, R>, min: number, max: number): Argument<ReadonlyArray<A>, R>
+} = dual(3, <A, R>(self: Argument<A, R>, min: number, max: number) => Param.between(self, min, max))
 
 /**
  * Validates parsed values against a Schema.
@@ -703,12 +701,19 @@ export const between: {
  * @since 4.0.0
  */
 export const withSchema: {
-  <A, B>(schema: Schema.ConstraintCodec<B, A, Environment, unknown>): (self: Argument<A>) => Argument<B>
-  <A, B>(self: Argument<A>, schema: Schema.ConstraintCodec<B, A, Environment, unknown>): Argument<B>
+  <A, B, R2 = never>(
+    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  ): <R>(self: Argument<A, R>) => Argument<B, R | Exclude<R2, Environment>>
+  <A, B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  ): Argument<B, R | Exclude<R2, Environment>>
 } = dual(
   2,
-  <A, B>(self: Argument<A>, schema: Schema.ConstraintCodec<B, A, Environment, unknown>): Argument<B> =>
-    Param.withSchema(self, schema)
+  <A, B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    schema: Schema.ConstraintCodec<B, A, Environment | R2, unknown>
+  ): Argument<B, R | R2> => Param.withSchema(self, schema)
 )
 
 /**
@@ -765,9 +770,9 @@ export const ChoiceWithValue = <const Choices extends ReadonlyArray<readonly [st
  * @since 4.0.0
  */
 export const withMetavar: {
-  <A>(metavar: string): (self: Argument<A>) => Argument<A>
-  <A>(self: Argument<A>, metavar: string): Argument<A>
-} = dual(2, <A>(self: Argument<A>, metavar: string) => Param.withMetavar(self, metavar))
+  <A>(metavar: string): <R>(self: Argument<A, R>) => Argument<A, R>
+  <A, R = never>(self: Argument<A, R>, metavar: string): Argument<A, R>
+} = dual(2, <A, R>(self: Argument<A, R>, metavar: string) => Param.withMetavar(self, metavar))
 
 /**
  * Filters parsed values, failing with a custom error message if the predicate returns false.
@@ -791,10 +796,10 @@ export const withMetavar: {
  * @since 4.0.0
  */
 export const filter: {
-  <A>(predicate: (a: A) => boolean, onFalse: (a: A) => string): (self: Argument<A>) => Argument<A>
-  <A>(self: Argument<A>, predicate: (a: A) => boolean, onFalse: (a: A) => string): Argument<A>
-} = dual(3, <A>(
-  self: Argument<A>,
+  <A>(predicate: (a: A) => boolean, onFalse: (a: A) => string): <R>(self: Argument<A, R>) => Argument<A, R>
+  <A, R = never>(self: Argument<A, R>, predicate: (a: A) => boolean, onFalse: (a: A) => string): Argument<A, R>
+} = dual(3, <A, R>(
+  self: Argument<A, R>,
   predicate: (a: A) => boolean,
   onFalse: (a: A) => string
 ) => Param.filter(self, predicate, onFalse))
@@ -823,10 +828,10 @@ export const filter: {
  * @since 4.0.0
  */
 export const filterMap: {
-  <A, B>(f: (a: A) => Option.Option<B>, onNone: (a: A) => string): (self: Argument<A>) => Argument<B>
-  <A, B>(self: Argument<A>, f: (a: A) => Option.Option<B>, onNone: (a: A) => string): Argument<B>
-} = dual(3, <A, B>(
-  self: Argument<A>,
+  <A, B>(f: (a: A) => Option.Option<B>, onNone: (a: A) => string): <R>(self: Argument<A, R>) => Argument<B, R>
+  <A, B, R = never>(self: Argument<A, R>, f: (a: A) => Option.Option<B>, onNone: (a: A) => string): Argument<B, R>
+} = dual(3, <A, B, R>(
+  self: Argument<A, R>,
   f: (a: A) => Option.Option<B>,
   onNone: (a: A) => string
 ) => Param.filterMap(self, f, onNone))
@@ -850,9 +855,9 @@ export const filterMap: {
  * @since 4.0.0
  */
 export const orElse: {
-  <B>(that: LazyArg<Argument<B>>): <A>(self: Argument<A>) => Argument<A | B>
-  <A, B>(self: Argument<A>, that: LazyArg<Argument<B>>): Argument<A | B>
-} = dual(2, <A, B>(self: Argument<A>, that: LazyArg<Argument<B>>) => Param.orElse(self, that))
+  <B, R2 = never>(that: LazyArg<Argument<B, R2>>): <A, R>(self: Argument<A, R>) => Argument<A | B, R | R2>
+  <A, B, R = never, R2 = never>(self: Argument<A, R>, that: LazyArg<Argument<B, R2>>): Argument<A | B, R | R2>
+} = dual(2, <A, B, R, R2 = never>(self: Argument<A, R>, that: LazyArg<Argument<B, R2>>) => Param.orElse(self, that))
 
 /**
  * Provides a fallback argument, wrapping results in Result to distinguish which succeeded.
@@ -874,9 +879,15 @@ export const orElse: {
  * @since 4.0.0
  */
 export const orElseResult: {
-  <B>(that: LazyArg<Argument<B>>): <A>(self: Argument<A>) => Argument<Result.Result<A, B>>
-  <A, B>(self: Argument<A>, that: LazyArg<Argument<B>>): Argument<Result.Result<A, B>>
-} = dual(2, <A, B>(self: Argument<A>, that: LazyArg<Argument<B>>) => Param.orElseResult(self, that))
+  <B, R2 = never>(that: LazyArg<Argument<B, R2>>): <A, R>(self: Argument<A, R>) => Argument<Result.Result<A, B>, R | R2>
+  <A, B, R = never, R2 = never>(
+    self: Argument<A, R>,
+    that: LazyArg<Argument<B, R2>>
+  ): Argument<Result.Result<A, B>, R | R2>
+} = dual(
+  2,
+  <A, B, R = never, R2 = never>(self: Argument<A, R>, that: LazyArg<Argument<B, R2>>) => Param.orElseResult(self, that)
+)
 
 /**
  * Attaches a user-defined annotation to a positional argument, keyed by a `Context.Key`.
@@ -904,10 +915,10 @@ export const orElseResult: {
  * @since 4.1.3
  */
 export const annotate: {
-  <I, S>(key: Context.Key<I, S>, value: NoInfer<S>): <A>(self: Argument<A>) => Argument<A>
-  <A, I, S>(self: Argument<A>, key: Context.Key<I, S>, value: NoInfer<S>): Argument<A>
+  <I, S>(key: Context.Key<I, S>, value: NoInfer<S>): <A, R>(self: Argument<A, R>) => Argument<A, R>
+  <A, I, S, R = never>(self: Argument<A, R>, key: Context.Key<I, S>, value: NoInfer<S>): Argument<A, R>
 } = dual(
   3,
-  <A, I, S>(self: Argument<A>, key: Context.Key<I, S>, value: NoInfer<S>): Argument<A> =>
+  <A, I, S, R = never>(self: Argument<A, R>, key: Context.Key<I, S>, value: NoInfer<S>): Argument<A, R> =>
     Param.annotate(self, key, value)
 )

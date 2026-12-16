@@ -221,7 +221,7 @@ export interface ResolveOptions {
    * Built-in global flags to report. Defaults to `GlobalFlag.BuiltIns`; pass
    * the value configured in `CliConfig` when it differs.
    */
-  readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any>> | undefined
+  readonly builtIns?: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>> | undefined
 }
 
 /**
@@ -313,9 +313,9 @@ export const resolve = (
     })
   }
 
-  const seenGlobals = new Set<GlobalFlag.GlobalFlag<any>>()
+  const seenGlobals = new Set<GlobalFlag.GlobalFlag<any, unknown>>()
   const addGlobals = (
-    globals: ReadonlyArray<GlobalFlag.GlobalFlag<any>>,
+    globals: ReadonlyArray<GlobalFlag.GlobalFlag<any, unknown>>,
     declaredBy: ReadonlyArray<string> | undefined
   ): void => {
     for (const global of globals) {
