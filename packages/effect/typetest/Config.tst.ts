@@ -1,7 +1,63 @@
-import { Config, ConfigProvider, Schema } from "effect"
+import { Config, ConfigProvider, Context, Effect, Schema } from "effect"
 import { describe, expect, it } from "tstyche"
 
 describe("Config", () => {
+  describe("services", () => {
+    class Host extends Context.Service<Host, string>()("Host") {}
+    class Port extends Context.Service<Port, number>()("Port") {}
+    const host = Config.String("host").pipe(Config.mapEffect(() => Host))
+    const port = Config.mapEffect(Config.Int("port"), () => Port)
+
+    it("preserves service-free annotations and explicit generic calls", () => {
+      type Options = { host: string }
+      const options: Config.Wrap<Options> = { host: Config.String("host") }
+      expect(Config.unwrap<Options>(options)).type.toBe<Config.Config<Options>>()
+      expect(Config.mapEffect<string, number>(options.host, (value) => Effect.succeed(value.length)))
+        .type.toBe<Config.Config<number>>()
+      const read = (value: unknown) => Config.isConfig(value) ? value : undefined
+      expect<ReturnType<typeof read>>().type.toBe<Config.Config<unknown> | undefined>()
+      const make = <T, R>(wrapped: Config.Wrap<T, R>): Config.Config<T, R> => Config.unwrap(wrapped)
+      expect(make<Options, Host>({ host })).type.toBe<Config.Config<Options, Host>>()
+    })
+
+    it("tracks both parsing and yielding", () => {
+      expect(host).type.toBe<Config.Config<string, Host>>()
+      expect(host).type.not.toBeAssignableTo<Config.Config<string>>()
+      const guarded = (value: typeof host | string) => Config.isConfig(value) ? value : host
+      expect<Config.Services<ReturnType<typeof guarded>>>().type.toBe<Host>()
+      expect<Config.Success<typeof host>>().type.toBe<string>()
+      expect<Config.Services<typeof host>>().type.toBe<Host>()
+      expect(host.parse(ConfigProvider.fromUnknown({}))).type.toBe<Effect.Effect<string, Config.ConfigError, Host>>()
+      const program = Effect.gen(function*() {
+        return yield* host
+      })
+      expect<Effect.Services<typeof program>>().type.toBe<Host>()
+    })
+
+    it("unions requirements through branches and collections", () => {
+      const both = host.pipe(Config.map((s) => s.trim()), Config.flatMap(() => port), Config.nested("server"))
+      expect(both).type.toBe<Config.Config<number, Host | Port>>()
+      expect(Config.orElse(host, () => port)).type.toBe<Config.Config<string | number, Host | Port>>()
+      expect(Config.all([host, port])).type.toBe<Config.Config<[string, number], Host | Port>>()
+      expect(Config.all({ host, port })).type.toBe<Config.Config<{ host: string; port: number }, Host | Port>>()
+      expect(Config.all(new Set([host]))).type.toBe<Config.Config<Array<string>, Host>>()
+      expect(Config.withDefault(port, 80)).type.toBe<Config.Config<number, Port>>()
+      const wrapped: Config.Wrap<{ host: string; port?: number }, Host | Port> = { host, port }
+      expect(Config.unwrap(wrapped)).type.toBe<Config.Config<{ host: string; port?: number }, Host | Port>>()
+      expect(Config.unwrap({ host, nested: { port } })).type.toBe<
+        Config.Config<{ host: string; nested: { port: number } }, Host | Port>
+      >()
+    })
+
+    it("requires only decoding services", () => {
+      const schema = {} as Schema.Codec<string, string, Host, Port>
+      expect(Config.schema(schema)).type.toBe<Config.Config<string, Host>>()
+      expect(Config.Array(schema)).type.toBe<Config.Config<ReadonlyArray<string>, Host>>()
+      const record = Config.Record(Schema.String, schema)
+      expect<Config.Services<typeof record>>().type.toBe<Host>()
+    })
+  })
+
   it("all checks symbol fields and accepts object type aliases", () => {
     const key = Symbol()
     type Fields = {

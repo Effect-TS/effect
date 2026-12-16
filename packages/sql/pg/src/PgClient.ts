@@ -560,12 +560,12 @@ export const layerFrom = <E, R>(
  * @category layers
  * @since 4.0.0
  */
-export const layerConfig = <R = never>(
-  config: Config.Wrap<PgPoolConfig<R>>
+export const layerConfig = <R = never, R2 = never>(
+  config: Config.Wrap<PgPoolConfig<R>, R2>
 ): Layer.Layer<
   PgClient | Client.SqlClient,
   Config.ConfigError | SqlError,
-  Exclude<R, Scope.Scope | Reactivity.Reactivity>
+  Exclude<R | R2, Scope.Scope | Reactivity.Reactivity>
 > =>
   layerFrom(Effect.flatMap(
     Config.unwrap(config),
