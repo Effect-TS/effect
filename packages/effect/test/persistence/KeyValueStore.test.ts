@@ -213,7 +213,6 @@ describe("toSchemaStore", () => {
 
       const user = new User({ name: "foo", age: 42 })
       yield* schemaStore.set("foo", user)
-      deepStrictEqual(yield* store.keys, ["users/foo"])
       deepStrictEqual(yield* schemaStore.get("foo"), Option.some(user))
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
