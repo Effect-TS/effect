@@ -65,7 +65,7 @@ export const captureSite = (boundary: Function): CallSite => {
     const { captureStackTrace } = Error as ErrorConstructor & {
       captureStackTrace?: (target: object, boundary: Function) => void
     }
-    if (captureStackTrace !== undefined) {
+    if (typeof captureStackTrace === "function") {
       const site: CallSite = Object.create(Error.prototype)
       captureStackTrace(site, boundary)
       return site

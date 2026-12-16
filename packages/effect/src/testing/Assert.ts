@@ -23,19 +23,151 @@
  * @since 4.2.2
  */
 import * as Cause from "../Cause.ts"
+import * as Chunk from "../Chunk.ts"
 import * as Data from "../Data.ts"
 import * as Equal from "../Equal.ts"
 import type * as Equivalence from "../Equivalence.ts"
 import * as Exit from "../Exit.ts"
+import * as Fiber from "../Fiber.ts"
 import * as Formatter from "../Formatter.ts"
 import * as Hash from "../Hash.ts"
+import * as HashMap from "../HashMap.ts"
+import * as HashSet from "../HashSet.ts"
+import { ownEnumerableKeys } from "../internal/record.ts"
 import { type CallSite, captureSite, frames, setStack } from "../internal/tracer.ts"
-import * as Iterable from "../Iterable.ts"
 import * as Option from "../Option.ts"
 import * as Order from "../Order.ts"
 import * as Predicate from "../Predicate.ts"
+import * as Redactable from "../Redactable.ts"
+import * as Redacted from "../Redacted.ts"
 import * as Result from "../Result.ts"
-import * as Internal from "./internal/assert.ts"
+
+// -----------------------------------------------------------------------------
+// Diagnostics & Formatting
+// -----------------------------------------------------------------------------
+
+const isRedactable = (u: unknown): boolean => Redactable.isRedactable(u) || Redacted.isRedacted(u)
+
+const FORMAT_LIMIT = 4096
+const truncate = (text: string): string => text.length > FORMAT_LIMIT ? text.slice(0, FORMAT_LIMIT) + "…" : text
+
+// Inspect data properties and known collections without invoking getters or
+// replaying arbitrary iterables. Fibers are rendered by ID so their service
+// context is never traversed.
+const format = (input: unknown): string => {
+  const ancestors = new Set<object>()
+  let remaining = 100
+
+  function list<A>(items: Iterable<A>, render: (item: A) => string): string {
+    const parts: Array<string> = []
+    for (const item of items) {
+      if (remaining <= 0 || parts.length >= 100) {
+        parts.push("…")
+        break
+      }
+      parts.push(render(item))
+    }
+    return parts.join(",")
+  }
+
+  function field(value: object, key: PropertyKey): string {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) return "<empty>"
+    return "value" in descriptor ? visit(descriptor.value) : "<accessor>"
+  }
+
+  function visit(value: unknown): string {
+    if (--remaining < 0) return "…"
+    if (typeof value === "string") return Formatter.format(truncate(value))
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) return Formatter.format(value)
+    if (isRedactable(value)) return "<redacted>"
+    if (Fiber.isFiber(value)) return `Fiber(${value.id})`
+    if (ancestors.has(value)) return "[Circular]"
+    if (ancestors.size >= 10) return "…"
+    ancestors.add(value)
+    try {
+      if (Option.isOption(value)) return Option.isSome(value) ? `some(${visit(value.value)})` : "none()"
+      if (Result.isResult(value)) {
+        return Result.isSuccess(value)
+          ? `success(${visit(value.success)})`
+          : `failure(${visit(value.failure)})`
+      }
+      if (Exit.isExit(value)) {
+        return Exit.isSuccess(value)
+          ? `Success(${visit(value.value)})`
+          : `Failure(${visit(value.cause)})`
+      }
+      if (Cause.isCause(value)) return `Cause(${visit(value.reasons)})`
+      if (Cause.isReason(value)) {
+        const payload = Cause.isFailReason(value)
+          ? value.error
+          : Cause.isDieReason(value)
+          ? value.defect
+          : value.fiberId
+        return `${value._tag}(${visit(payload)})`
+      }
+      if (Array.isArray(value)) return `[${list(Array.prototype.keys.call(value), (i) => field(value, i))}]`
+      if (Chunk.isChunk(value)) return `Chunk([${list(value, visit)}])`
+      if (HashMap.isHashMap(value)) return `HashMap([${list(value, visit)}])`
+      if (HashSet.isHashSet(value)) return `HashSet([${list(value, visit)}])`
+      if (value instanceof Map) return `Map([${list(Map.prototype.entries.call(value), visit)}])`
+      if (value instanceof Set) return `Set([${list(Set.prototype.values.call(value), visit)}])`
+      if (value instanceof Date || value instanceof RegExp) return Formatter.format(value)
+      if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+        const name = value.constructor?.name || "TypedArray"
+        return `${name}([${list(Array.prototype.values.call(value), visit)}])`
+      }
+      if (typeof value === "function") return `[Function ${value.name}]`
+      if (value instanceof Promise) return "[Promise]"
+      if (!(value instanceof Error) && Symbol.iterator in value) return "[Iterable]"
+      const fields = list(ownEnumerableKeys(value), (key) => `${Formatter.formatPropertyKey(key)}:${field(value, key)}`)
+      if (value instanceof Error) {
+        const message = value.message ? `: ${value.message}` : ""
+        const cause = Object.hasOwn(value, "cause") ? ` (cause: ${field(value, "cause")})` : ""
+        return `${value.name}${message}${fields ? ` {${fields}}` : ""}${cause}`
+      }
+      return `{${fields}}`
+    } finally {
+      ancestors.delete(value)
+    }
+  }
+
+  try {
+    return truncate(visit(input))
+  } catch {
+    return "[inspection threw]"
+  }
+}
+
+interface FailureOptions {
+  readonly assertion: string
+  readonly label: string | undefined
+  readonly reason?: string | undefined
+  readonly expectation?: string | undefined
+  readonly note?: string | undefined
+  readonly expected?: unknown
+  readonly actual?: unknown
+  readonly cause?: unknown
+}
+
+const formatBody = (options: FailureOptions): string | undefined => {
+  if (options.reason !== undefined) return options.reason
+  const expected = options.expectation ?? ("expected" in options ? format(options.expected) : undefined)
+  if (!("actual" in options)) return expected === undefined ? undefined : `expected ${expected}`
+  const actual = format(options.actual)
+  return expected === undefined ? `got ${actual}` : `expected ${expected}, got ${actual}`
+}
+
+const formatMessage = (options: FailureOptions): string => {
+  const body = formatBody(options)
+  const label = options.label || options.assertion
+  const message = body === undefined ? options.label || `${options.assertion} failed` : `${label}: ${body}`
+  return options.note === undefined ? message : `${message} (${options.note})`
+}
+
+// -----------------------------------------------------------------------------
+// Error & Stack Framing
+// -----------------------------------------------------------------------------
 
 /**
  * Error thrown by a failed assertion. It preserves the original compared
@@ -65,25 +197,21 @@ export class AssertionError extends Data.TaggedError("AssertionError")<{
       message: this.message,
       operator: this.operator,
       stack: this.stack,
-      ...(Object.hasOwn(this, "actual") ? { actual: Internal.format(this.actual) } : {}),
-      ...(Object.hasOwn(this, "expected") ? { expected: Internal.format(this.expected) } : {}),
-      ...(Object.hasOwn(this, "cause") ? { cause: Internal.format(this.cause) } : {})
+      ...(Object.hasOwn(this, "actual") ? { actual: format(this.actual) } : {}),
+      ...(Object.hasOwn(this, "expected") ? { expected: format(this.expected) } : {}),
+      ...(Object.hasOwn(this, "cause") ? { cause: format(this.cause) } : {})
     }
   }
 }
-
-// -----------------------------------------------------------------------------
-// Failing
-// -----------------------------------------------------------------------------
 
 const stackHeader = (name: string, message: string): string => `${name}: ${message.replace(/[\r\n]+/g, " ")}`
 
 // Keep the assertion on the stack when calling fatal. A tail call can discard
 // the boundary before captureStackTrace sees it on JavaScriptCore.
-function fatal(boundary: Function, options: Internal.FailureOptions): never {
+function fatal(boundary: Function, options: FailureOptions): never {
   const site = captureSite(boundary)
   const error = new AssertionError({
-    message: Internal.formatMessage(options),
+    message: formatMessage(options),
     operator: options.assertion,
     ...("actual" in options ? { actual: options.actual } : {}),
     ...("expected" in options ? { expected: options.expected } : {}),
@@ -184,7 +312,7 @@ export function notEquals<A>(
       assertion: "notEquals",
       label,
       actual,
-      expectation: `a value not equal to ${Internal.format(expected)}`
+      expectation: `a value not equal to ${format(expected)}`
     })
   }
 }
@@ -342,7 +470,7 @@ const makeComparison = (
         label: Predicate.isString(options) ? options : options?.message,
         actual,
         expected: bound,
-        expectation: `a value ${phrase} ${Internal.format(bound)}`
+        expectation: `a value ${phrase} ${format(bound)}`
       })
     }
   }
@@ -409,7 +537,7 @@ export function between(
   actual: number,
   minimum: number,
   maximum: number,
-  options?: Partial<OrderOptions<number>>
+  options?: string | Partial<OrderOptions<number>>
 ): void
 export function between<A>(
   actual: NoInfer<A>,
@@ -421,9 +549,9 @@ export function between(
   actual: unknown,
   minimum: unknown,
   maximum: unknown,
-  options?: Partial<OrderOptions<any>>
+  options?: string | Partial<OrderOptions<any>>
 ): void {
-  const order = options?.order
+  const order = Predicate.isString(options) ? undefined : options?.order
   const inRange = order === undefined
     ? isOrderedNumber(actual) && isOrderedNumber(minimum) && isOrderedNumber(maximum) &&
       Order.isBetween(Order.Number)(actual, { minimum, maximum })
@@ -431,9 +559,9 @@ export function between(
   if (!inRange) {
     fatal(between, {
       assertion: "between",
-      label: options?.message,
+      label: Predicate.isString(options) ? options : options?.message,
       actual,
-      expectation: `a value in [${Internal.format(minimum)}, ${Internal.format(maximum)}]`
+      expectation: `a value in [${format(minimum)}, ${format(maximum)}]`
     })
   }
 }
@@ -453,17 +581,21 @@ type SortedOptions = { readonly strict?: boolean | undefined }
  * @category ordering
  * @since 4.2.2
  */
-export function sorted(values: Iterable<number>, options?: SortedOptions & Partial<OrderOptions<number>>): void
+export function sorted(
+  values: Iterable<number>,
+  options?: string | (SortedOptions & Partial<OrderOptions<number>>)
+): void
 export function sorted<A>(values: Iterable<NoInfer<A>>, options: SortedOptions & OrderOptions<A>): void
 export function sorted(
   values: Iterable<unknown>,
-  options?: SortedOptions & Partial<OrderOptions<any>>
+  options?: string | (SortedOptions & Partial<OrderOptions<any>>)
 ): void {
-  const label = options?.message
+  const label = Predicate.isString(options) ? options : options?.message
   requireIterable(sorted, "sorted", values, label)
-  const explicit = options?.order
+  const explicit = Predicate.isString(options) ? undefined : options?.order
+  const strict = Predicate.isString(options) ? false : options?.strict === true
   const order: Order.Order<any> = explicit ?? Order.Number
-  const inOrder = options?.strict ? Order.isLessThan(order) : Order.isLessThanOrEqualTo(order)
+  const inOrder = strict ? Order.isLessThan(order) : Order.isLessThanOrEqualTo(order)
   let previous: unknown
   let index = 0
   for (const value of values) {
@@ -480,9 +612,7 @@ export function sorted(
         assertion: "sorted",
         label,
         actual: [previous, value],
-        expectation: `values in ${options?.strict ? "strictly " : ""}ascending order at indices ${
-          index - 1
-        } and ${index}`
+        expectation: `values in ${strict ? "strictly " : ""}ascending order at indices ${index - 1} and ${index}`
       })
     }
     previous = value
@@ -523,7 +653,7 @@ export function closeTo(
       label: message,
       actual,
       expected,
-      expectation: `a number within ${delta} of ${Internal.format(expected)}`
+      expectation: `a number within ${delta} of ${format(expected)}`
     })
   }
 }
@@ -531,11 +661,6 @@ export function closeTo(
 // -----------------------------------------------------------------------------
 // Option
 // -----------------------------------------------------------------------------
-
-// The assertions on a container (`Option`, `Result`, `Exit`) also
-// take `null` and `undefined`, as a lookup returns them, and fail on them. Any
-// other value that got past the types (out of `any`, say) fails as well: it
-// never passes and never crashes.
 
 /**
  * Asserts that an `Option` is `Some`, narrowing it to `Option.Some<A>`.
@@ -661,23 +786,25 @@ export function failure<A, E>(
 }
 
 // -----------------------------------------------------------------------------
-// Cause and Exit
+// Cause & Exit
 // -----------------------------------------------------------------------------
 
-const traceAnnotations: ReadonlySet<string> = new Set([Cause.StackTrace.key, Cause.InterruptorStackTrace.key])
+const isTraceAnnotation = (key: string): boolean =>
+  key === Cause.StackTrace.key || key === Cause.InterruptorStackTrace.key
 
 const sameAnnotations = (actual: Cause.Reason<unknown>, expected: Cause.Reason<unknown>): boolean => {
   const actualMap = Cause.reasonAnnotations(actual).mapUnsafe
   const expectedMap = Cause.reasonAnnotations(expected).mapUnsafe
+  if (actualMap === expectedMap) return true
   let checked = 0
   for (const [key, value] of actualMap) {
-    if (traceAnnotations.has(key)) continue
+    if (isTraceAnnotation(key)) continue
     if (!expectedMap.has(key) || !Equal.equals(value, expectedMap.get(key))) return false
     checked++
   }
   let expectedSize = 0
   for (const key of expectedMap.keys()) {
-    if (!traceAnnotations.has(key)) expectedSize++
+    if (!isTraceAnnotation(key)) expectedSize++
   }
   return checked === expectedSize
 }
@@ -693,13 +820,11 @@ const sameReason = (actual: Cause.Reason<unknown>, expected: Cause.Reason<unknow
   return sameAnnotations(actual, expected)
 }
 
-/**
- * `Cause` equality without the stack traces the runtime attaches to reasons,
- * which no test can reproduce in an expected value.
- */
 const sameCause = (actual: Cause.Cause<unknown>, expected: Cause.Cause<unknown>): boolean =>
-  actual.reasons.length === expected.reasons.length &&
-  actual.reasons.every((reason, i) => sameReason(reason, expected.reasons[i]))
+  actual === expected || (
+    actual.reasons.length === expected.reasons.length &&
+    actual.reasons.every((reason, i) => sameReason(reason, expected.reasons[i]))
+  )
 
 type CauseOrExit = Cause.Cause<unknown> | Exit.Exit<unknown, unknown>
 
@@ -883,6 +1008,25 @@ export function exitSuccess<A, E>(
   }
 }
 
+const checkExitFailure = (
+  boundary: Function,
+  assertion: string,
+  actual: Exit.Exit<unknown, unknown> | null | undefined,
+  expected: Cause.Cause<unknown>,
+  label: string | undefined
+): void => {
+  if (
+    !Exit.isExit(actual) || Exit.isSuccess(actual) || !Cause.isCause(expected) || !sameCause(actual.cause, expected)
+  ) {
+    fatal(boundary, {
+      assertion,
+      label,
+      actual,
+      expected: Cause.isCause(expected) ? Exit.failCause(expected) : expected
+    })
+  }
+}
+
 /**
  * Asserts that an `Exit` is a `Failure` whose cause equals `expected`,
  * narrowing it to `Exit.Failure<A, E>`.
@@ -939,20 +1083,8 @@ export function exitDie<A, E>(
   checkExitFailure(exitDie, "exitDie", self, Cause.die(defect), message)
 }
 
-const checkExitFailure = (
-  boundary: Function,
-  assertion: string,
-  actual: Exit.Exit<unknown, unknown> | null | undefined,
-  expected: Cause.Cause<unknown>,
-  label: string | undefined
-): void => {
-  if (!Exit.isExit(actual) || Exit.isSuccess(actual) || !sameCause(actual.cause, expected)) {
-    fatal(boundary, { assertion, label, actual, expected: Exit.failCause(expected) })
-  }
-}
-
 // -----------------------------------------------------------------------------
-// General JS / TS Assertions
+// Booleans & Nullability
 // -----------------------------------------------------------------------------
 
 /**
@@ -1144,6 +1276,10 @@ export function nullish(self: unknown, message?: string): asserts self is null |
   }
 }
 
+// -----------------------------------------------------------------------------
+// Guards & Types
+// -----------------------------------------------------------------------------
+
 /**
  * Asserts that `self` satisfies `predicate`. A refinement also narrows the
  * type of `self`.
@@ -1268,13 +1404,13 @@ export function isObject(self: unknown, message?: string): asserts self is Recor
 }
 
 /**
- * Asserts that `self` is `NaN` (`Number.isNaN`).
+ * Asserts that `self` is `NaN` (`Number.isNaN`), narrowing it to `number`.
  *
  * @stability unstable
  * @category types
  * @since 4.2.2
  */
-export function isNaN(self: unknown, message?: string): void {
+export function isNaN(self: unknown, message?: string): asserts self is number {
   if (!Number.isNaN(self)) {
     fatal(isNaN, { assertion: "isNaN", label: message, actual: self, expected: Number.NaN })
   }
@@ -1336,6 +1472,10 @@ export function notInstanceOf(
     })
   }
 }
+
+// -----------------------------------------------------------------------------
+// Objects & Tags
+// -----------------------------------------------------------------------------
 
 // A union of keys establishes the presence of just one of them.
 type PresentProperty<K extends PropertyKey> = K extends unknown ? { readonly [P in K]: unknown } : never
@@ -1405,10 +1545,9 @@ export function propertyEquals(
     fatal(propertyEquals, {
       assertion: "propertyEquals",
       label: message,
-      // A redactable object is reported whole, so its formatter decides what shows.
-      actual: Internal.isRedactable(self) ? self : value,
+      actual: isRedactable(self) ? self : value,
       expected,
-      expectation: `property ${Formatter.formatPropertyKey(key)} to equal ${Internal.format(expected)}`
+      expectation: `property ${Formatter.formatPropertyKey(key)} to equal ${format(expected)}`
     })
   }
 }
@@ -1463,7 +1602,7 @@ export function hasTag<A extends { readonly _tag: string }, const T extends A["_
     fatal(hasTag, {
       assertion: "hasTag",
       label: message,
-      actual: Internal.isRedactable(self) || tag === undefined ? self : tag,
+      actual: isRedactable(self) || tag === undefined ? self : tag,
       expected: expectedTag
     })
   }
@@ -1495,21 +1634,30 @@ export function notHasTag<A extends { readonly _tag: string }>(
     })
   }
   if (Predicate.isTagged(self, excludedTag)) {
-    const redacted = Internal.isRedactable(self)
+    const redacted = isRedactable(self)
     fatal(notHasTag, {
       assertion: "notHasTag",
       label: message,
       actual: redacted ? self : excludedTag,
-      expectation: redacted ? "a different tag" : `a tag other than ${Internal.format(excludedTag)}`
+      expectation: redacted ? "a different tag" : `a tag other than ${format(excludedTag)}`
     })
   }
 }
 
+// -----------------------------------------------------------------------------
+// Strings
+// -----------------------------------------------------------------------------
+
 const statelessRegExp = (pattern: RegExp): RegExp => new RegExp(pattern.source, pattern.flags)
 
-/** Fails a string assertion given something else. */
 const requireString = (boundary: Function, assertion: string, actual: unknown, message: string | undefined): void => {
   if (!Predicate.isString(actual)) fatal(boundary, { assertion, label: message, actual, expectation: "a string" })
+}
+
+const requireRegExp = (boundary: Function, assertion: string, pattern: unknown, message: string | undefined): void => {
+  if (!(pattern instanceof RegExp)) {
+    fatal(boundary, { assertion, label: message, actual: pattern, expectation: "a RegExp" })
+  }
 }
 
 /**
@@ -1521,6 +1669,7 @@ const requireString = (boundary: Function, assertion: string, actual: unknown, m
  * @since 4.2.2
  */
 export function match(actual: string, pattern: RegExp, message?: string): RegExpExecArray {
+  requireRegExp(match, "match", pattern, message)
   const found = Predicate.isString(actual) ? statelessRegExp(pattern).exec(actual) : null
   if (found === null) {
     fatal(match, {
@@ -1543,6 +1692,7 @@ export function match(actual: string, pattern: RegExp, message?: string): RegExp
  */
 export function notMatch(actual: string, pattern: RegExp, message?: string): void {
   requireString(notMatch, "notMatch", actual, message)
+  requireRegExp(notMatch, "notMatch", pattern, message)
   const found = statelessRegExp(pattern).exec(actual)
   if (found !== null) {
     fatal(notMatch, {
@@ -1550,7 +1700,7 @@ export function notMatch(actual: string, pattern: RegExp, message?: string): voi
       label: message,
       actual,
       expectation: `a string not matching ${String(pattern)}`,
-      note: `matched ${Internal.format(found[0])}`
+      note: `matched ${format(found[0])}`
     })
   }
 }
@@ -1571,7 +1721,7 @@ export function includes(actual: string, substring: string, message?: string): v
       label: message,
       actual,
       expected: substring,
-      expectation: `a string including ${Internal.format(substring)}`
+      expectation: `a string including ${format(substring)}`
     })
   }
 }
@@ -1591,7 +1741,7 @@ export function notIncludes(actual: string, substring: string, message?: string)
       assertion: "notIncludes",
       label: message,
       actual,
-      expectation: `a string not including ${Internal.format(substring)}`
+      expectation: `a string not including ${format(substring)}`
     })
   }
 }
@@ -1612,7 +1762,7 @@ export function startsWith(actual: string, prefix: string, message?: string): vo
       label: message,
       actual,
       expected: prefix,
-      expectation: `a string starting with ${Internal.format(prefix)}`
+      expectation: `a string starting with ${format(prefix)}`
     })
   }
 }
@@ -1633,7 +1783,7 @@ export function endsWith(actual: string, suffix: string, message?: string): void
       label: message,
       actual,
       expected: suffix,
-      expectation: `a string ending with ${Internal.format(suffix)}`
+      expectation: `a string ending with ${format(suffix)}`
     })
   }
 }
@@ -1642,7 +1792,6 @@ export function endsWith(actual: string, suffix: string, message?: string): void
 // Collections
 // -----------------------------------------------------------------------------
 
-/** Fails a collection assertion given something that is not iterable. */
 const requireIterable = (boundary: Function, assertion: string, actual: unknown, message: string | undefined): void => {
   if (!Predicate.isIterable(actual)) fatal(boundary, { assertion, label: message, actual, expectation: "an iterable" })
 }
@@ -1665,6 +1814,33 @@ const requireCollection = (
   requireIterable(boundary, assertion, value, message)
 }
 
+const iterableHas = <A>(self: Iterable<A>, element: A): boolean => {
+  for (const item of self) {
+    if (Equal.equals(item, element)) return true
+  }
+  return false
+}
+
+const bucketByHash = <A>(items: ReadonlyArray<A>): Map<number, Array<number>> => {
+  const buckets = new Map<number, Array<number>>()
+  for (let i = 0; i < items.length; i++) {
+    const h = Hash.hash(items[i])
+    const bucket = buckets.get(h)
+    if (bucket !== undefined) bucket.push(i)
+    else buckets.set(h, [i])
+  }
+  return buckets
+}
+
+const collectRemaining = <A>(items: ReadonlyArray<A>, buckets: Map<number, Array<number>>): Array<A> => {
+  const indices: Array<number> = []
+  for (const bucket of buckets.values()) {
+    for (const index of bucket) indices.push(index)
+  }
+  indices.sort((a, b) => a - b)
+  return indices.map((index) => items[index])
+}
+
 /**
  * Asserts that a collection contains an element equal to `element` by
  * `Equal.equals`. Use {@link includes} for strings.
@@ -1675,13 +1851,13 @@ const requireCollection = (
  */
 export function contains<A>(self: Iterable<A> & object, element: A, message?: string): void {
   requireCollection(contains, "contains", self, message)
-  if (!Iterable.contains(self, element)) {
+  if (!iterableHas(self, element)) {
     fatal(contains, {
       assertion: "contains",
       label: message,
       actual: self,
       expected: element,
-      expectation: `an iterable containing ${Internal.format(element)}`
+      expectation: `an iterable containing ${format(element)}`
     })
   }
 }
@@ -1700,19 +1876,30 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
   requireCollection(containsAll, "containsAll", actual, message)
   requireCollection(containsAll, "containsAll", expected, message)
   if (actual === expected) return
-  let missing = Array.from(expected)
-  if (Predicate.isIterator(expected)) expected = missing
-  if (missing.length === 0) return
+  const required = Array.from(expected)
+  if (Predicate.isIterator(expected)) expected = required
+  if (required.length === 0) return
+  const buckets = bucketByHash(required)
+  let remaining = required.length
   for (const element of actual) {
-    missing = missing.filter((value) => !Equal.equals(element, value))
-    if (missing.length === 0) return
+    const h = Hash.hash(element)
+    const bucket = buckets.get(h)
+    if (bucket === undefined) continue
+    for (let i = bucket.length - 1; i >= 0; i--) {
+      if (Equal.equals(element, required[bucket[i]])) {
+        bucket.splice(i, 1)
+        remaining--
+      }
+    }
+    if (bucket.length === 0) buckets.delete(h)
+    if (remaining === 0) return
   }
   fatal(containsAll, {
     assertion: "containsAll",
     label: message,
     actual,
     expected,
-    reason: `missing ${Internal.format(missing)}`
+    reason: `missing ${format(collectRemaining(required, buckets))}`
   })
 }
 
@@ -1726,12 +1913,12 @@ export function containsAll<A>(actual: Iterable<A> & object, expected: Iterable<
  */
 export function notContains<A>(self: Iterable<A> & object, element: A, message?: string): void {
   requireCollection(notContains, "notContains", self, message)
-  if (Iterable.contains(self, element)) {
+  if (iterableHas(self, element)) {
     fatal(notContains, {
       assertion: "notContains",
       label: message,
       actual: self,
-      expectation: `an iterable not containing ${Internal.format(element)}`
+      expectation: `an iterable not containing ${format(element)}`
     })
   }
 }
@@ -1748,13 +1935,15 @@ export function notContains<A>(self: Iterable<A> & object, element: A, message?:
  */
 export function allSatisfy<A>(self: Iterable<A>, predicate: Predicate.Predicate<A>, message?: string): void {
   requireIterable(allSatisfy, "allSatisfy", self, message)
-  if (Iterable.some(self, Predicate.not(predicate))) {
-    fatal(allSatisfy, {
-      assertion: "allSatisfy",
-      label: message,
-      actual: self,
-      reason: "expected every element to satisfy the predicate"
-    })
+  for (const element of self) {
+    if (!predicate(element)) {
+      fatal(allSatisfy, {
+        assertion: "allSatisfy",
+        label: message,
+        actual: self,
+        reason: "expected every element to satisfy the predicate"
+      })
+    }
   }
 }
 
@@ -1770,14 +1959,15 @@ export function allSatisfy<A>(self: Iterable<A>, predicate: Predicate.Predicate<
  */
 export function someSatisfy<A>(self: Iterable<A>, predicate: Predicate.Predicate<A>, message?: string): void {
   requireIterable(someSatisfy, "someSatisfy", self, message)
-  if (!Iterable.some(self, predicate)) {
-    fatal(someSatisfy, {
-      assertion: "someSatisfy",
-      label: message,
-      actual: self,
-      reason: "expected at least one element to satisfy the predicate"
-    })
+  for (const element of self) {
+    if (predicate(element)) return
   }
+  fatal(someSatisfy, {
+    assertion: "someSatisfy",
+    label: message,
+    actual: self,
+    reason: "expected at least one element to satisfy the predicate"
+  })
 }
 
 /**
@@ -1792,13 +1982,15 @@ export function someSatisfy<A>(self: Iterable<A>, predicate: Predicate.Predicate
  */
 export function noneSatisfy<A>(self: Iterable<A>, predicate: Predicate.Predicate<A>, message?: string): void {
   requireIterable(noneSatisfy, "noneSatisfy", self, message)
-  if (Iterable.some(self, predicate)) {
-    fatal(noneSatisfy, {
-      assertion: "noneSatisfy",
-      label: message,
-      actual: self,
-      reason: "expected no element to satisfy the predicate"
-    })
+  for (const element of self) {
+    if (predicate(element)) {
+      fatal(noneSatisfy, {
+        assertion: "noneSatisfy",
+        label: message,
+        actual: self,
+        reason: "expected no element to satisfy the predicate"
+      })
+    }
   }
 }
 
@@ -1828,15 +2020,28 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
   requireIterable(sameMembers, "sameMembers", actual, message)
   requireIterable(sameMembers, "sameMembers", expected, message)
   if (actual === expected) return
-  if (Predicate.isIterator(actual)) actual = Array.from(actual)
+  const actualItems = Array.from(actual)
+  if (Predicate.isIterator(actual)) actual = actualItems
   if (Predicate.isIterator(expected)) expected = Array.from(expected)
-  const excess = Array.from(actual)
+  const buckets = bucketByHash(actualItems)
   const missing: Array<unknown> = []
   for (const element of expected) {
-    const index = excess.findIndex((candidate) => Equal.equals(candidate, element))
-    if (index === -1) missing.push(element)
-    else excess.splice(index, 1)
+    const h = Hash.hash(element)
+    const bucket = buckets.get(h)
+    let matched = false
+    if (bucket !== undefined) {
+      for (let i = 0; i < bucket.length; i++) {
+        if (Equal.equals(actualItems[bucket[i]], element)) {
+          bucket.splice(i, 1)
+          if (bucket.length === 0) buckets.delete(h)
+          matched = true
+          break
+        }
+      }
+    }
+    if (!matched) missing.push(element)
   }
+  const excess = collectRemaining(actualItems, buckets)
   if (missing.length > 0 || excess.length > 0) {
     fatal(sameMembers, {
       assertion: "sameMembers",
@@ -1844,15 +2049,15 @@ export function sameMembers<A>(actual: Iterable<A>, expected: Iterable<A>, messa
       actual,
       expected,
       note: [
-        ...(missing.length > 0 ? [`missing ${Internal.format(missing)}`] : []),
-        ...(excess.length > 0 ? [`not expected ${Internal.format(excess)}`] : [])
+        ...(missing.length > 0 ? [`missing ${format(missing)}`] : []),
+        ...(excess.length > 0 ? [`not expected ${format(excess)}`] : [])
       ].join(", ")
     })
   }
 }
 
 // -----------------------------------------------------------------------------
-// Synchronous exceptions
+// Synchronous Exceptions
 // -----------------------------------------------------------------------------
 
 const checkSynchronous = (
@@ -1898,6 +2103,12 @@ export function throws(
   errorClass?: abstract new(...args: Array<any>) => Error,
   message?: string
 ): unknown {
+  if (!Predicate.isFunction(thunk)) {
+    fatal(throws, { assertion: "throws", label: message, actual: thunk, expectation: "a function" })
+  }
+  if (errorClass !== undefined && !Predicate.isFunction(errorClass)) {
+    fatal(throws, { assertion: "throws", label: message, actual: errorClass, expectation: "a constructor" })
+  }
   let returned: unknown
   try {
     returned = thunk()
@@ -1907,7 +2118,7 @@ export function throws(
       assertion: "throws",
       label: message,
       actual: error,
-      expectation: `an instance of ${errorClass.name}`,
+      expectation: `an instance of ${errorClass.name || "the constructor"}`,
       cause: error
     })
   }
@@ -1924,6 +2135,9 @@ export function throws(
  * @since 4.2.2
  */
 export function doesNotThrow<A>(thunk: () => A, message?: string): A {
+  if (!Predicate.isFunction(thunk)) {
+    fatal(doesNotThrow, { assertion: "doesNotThrow", label: message, actual: thunk, expectation: "a function" })
+  }
   let returned: A
   try {
     returned = thunk()
