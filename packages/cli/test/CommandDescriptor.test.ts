@@ -276,6 +276,7 @@ describe("Command", () => {
     it("should correctly display help documentation for a command", () => {
       const config = CliConfig.make({ showBuiltIns: false })
       const child2 = Descriptor.make("child2").pipe(
+        Descriptor.withSubcommands([["child3", Descriptor.make("child3").pipe(Descriptor.withDescription("help 3"))]]),
         Descriptor.withDescription("help 2")
       )
       const child1 = Descriptor.make("child1").pipe(
@@ -292,9 +293,11 @@ describe("Command", () => {
       expect(result).toBe(String.stripMargin(
         `|COMMANDS
          |
-         |  - child1         help 1
+         |  - child1                help 1
          |
-         |  - child1 child2  help 2
+         |  - child1 child2         help 2
+         |
+         |  - child1 child2 child3  help 3
          |`
       ))
     })

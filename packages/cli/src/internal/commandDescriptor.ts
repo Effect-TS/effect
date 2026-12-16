@@ -389,7 +389,7 @@ const getHelpInternal = (self: Instruction, config: CliConfig.CliConfig): HelpDo
               onSome: ([usage]) => {
                 const childrenUsage = Arr.flatMap(
                   command.children,
-                  (child) => getUsage(child, Arr.append(preceding, usage))
+                  (child) => getUsage(child, Arr.of(usage))
                 )
                 return Arr.appendAll(parentUsage, childrenUsage)
               }
