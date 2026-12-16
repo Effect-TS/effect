@@ -1425,11 +1425,13 @@ describe("Dialog in a document", { concurrent: false }, () => {
             document.removeEventListener("focusin", drop, true)
           })
       )
-      // The browser focuses the `autofocus` field as the portal shows.
       yield* mountPage(
-        { marked: true },
+        { a: false, marked: true },
         shadow.appendChild(document.createElement("div"))
       )
+      // The browser focuses the `autofocus` field as the portal shows.
+      shadow.getElementById("trigger")!.click()
+      yield* tick
       const popup = shadow.querySelector(".popup-a")!
       assert.strictEqual(popup.getAttribute("data-starting-style"), "")
       assert.strictEqual(document.activeElement, projected)
