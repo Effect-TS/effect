@@ -4,9 +4,10 @@ import { RefreshControl } from "@effect/ui-native/kit/RefreshControl"
 import * as Native from "@effect/ui-native/Native"
 import { identity, pipe } from "effect/Function"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeAnimated from "./utils/FakeAnimated.ts"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
@@ -342,10 +343,10 @@ describe("Animation", { concurrent: false }, () => {
   it("shows the targets without a native driver, and clears them when the element stops animating", async () => {
     const { find, root, settle } = await FakeFabric.mount((root) => Renderer.mount(Panel, {}, root))
     const panel = () => find((n) => n.props.height === 10)
-    assert.strictEqual(panel().props.opacity, 0)
+    Assert.strictEquals(panel().props.opacity, 0)
     root.send({ _tag: "Toggled" })
     await settle()
-    assert.isUndefined(panel().props.opacity)
+    Assert.isUndefined(panel().props.opacity)
   })
 
   const both = { opacity: 0.5, transform: [{ translateX: 40 }, { scale: 2 }] }
@@ -369,7 +370,7 @@ describe("Animation", { concurrent: false }, () => {
       const box = () => find((n) => n.props.height === 10)
       Animation.set(name(), set)
       await settle()
-      assert.deepStrictEqual(
+      Assert.equals(
         { opacity: box().props.opacity, transform: box().props.transform },
         { opacity: undefined, transform: undefined, ...shown }
       )
@@ -385,21 +386,21 @@ describe("Animation", { concurrent: false }, () => {
     Animation.set(boxName, { opacity: 0.25 })
     root.send({ _tag: "Ended" })
     await settle()
-    assert.include(printed(), "ended 1")
-    assert.strictEqual(opacity(), 0.25)
+    Assert.includes(printed(), "ended 1")
+    Assert.strictEquals(opacity(), 0.25)
 
     // The transition sets the target to 0.5. Its end event triggers a render
     // targeting 1, which fires a second end event.
     Animation.set(boxName, { opacity: 0.5 }, Animation.immediate)
     await settle()
-    assert.include(printed(), "ended 3")
-    assert.strictEqual(opacity(), 1)
+    Assert.includes(printed(), "ended 3")
+    Assert.strictEquals(opacity(), 1)
 
     // The expression replaces the numeric target but still resolves to 1.
     Animation.set(boxName, { opacity: 0.25 })
     root.send({ _tag: "Follow" })
     await settle()
-    assert.strictEqual(opacity(), 1)
+    Assert.strictEquals(opacity(), 1)
     await close()
   })
 
@@ -413,7 +414,7 @@ describe("Animation", { concurrent: false }, () => {
     })
     const { close, find } = await FakeFabric.mount((root) => Renderer.mount(Box, {}, root))
     const box = find((n) => n.props.height === 10)
-    assert.deepStrictEqual(
+    Assert.equals(
       { opacity: box.props.opacity, transform: box.props.transform },
       { opacity: 0, transform: [{ translateX: 20 }] }
     )
@@ -427,42 +428,42 @@ describe("Animation", { concurrent: false }, () => {
     const hero = () => find((n) => n.props.height === 400)
     const scroller = () => find((n) => n.viewName.endsWith("ScrollView"))
     // The first frame shows each expression at offset 0.
-    assert.deepStrictEqual(header().props.transform, [{ translateY: 0 }])
-    assert.strictEqual(header().props.collapsable, false)
-    assert.strictEqual(hero().props.opacity, 1)
+    Assert.equals(header().props.transform, [{ translateY: 0 }])
+    Assert.strictEquals(header().props.collapsable, false)
+    Assert.strictEquals(hero().props.opacity, 1)
 
     animated.scroll(scroller().tag, { y: 40 })
-    assert.deepStrictEqual(animated.view(header().tag), {
+    Assert.equals(animated.view(header().tag), {
       transform: [{ translateY: -40 }]
     })
-    assert.deepStrictEqual(animated.view(hero().tag), { opacity: 0.8 })
+    Assert.equals(animated.view(hero().tag), { opacity: 0.8 })
 
     // A horizontal scroll view on Android is another native view, so it
     // and the hero inside it get new tags.
     const old = { scroller: scroller().tag, hero: hero().tag }
     root.send({ _tag: "Flip" })
     await settle()
-    assert.notStrictEqual(scroller().tag, old.scroller)
-    assert.notStrictEqual(hero().tag, old.hero)
+    Assert.notStrictEquals(scroller().tag, old.scroller)
+    Assert.notStrictEquals(hero().tag, old.hero)
     animated.scroll(old.scroller, { y: 200 })
-    assert.deepStrictEqual(animated.view(hero().tag), { opacity: 0.8 })
+    Assert.equals(animated.view(hero().tag), { opacity: 0.8 })
     animated.scroll(scroller().tag, { y: 200 })
-    assert.deepStrictEqual(animated.view(header().tag), {
+    Assert.equals(animated.view(header().tag), {
       transform: [{ translateY: -80 }]
     })
-    assert.deepStrictEqual(animated.view(hero().tag), { opacity: 0 })
+    Assert.equals(animated.view(hero().tag), { opacity: 0 })
 
     root.send({ _tag: "Hide" })
     await settle()
-    assert.deepStrictEqual(
+    Assert.equals(
       { nodes: animated.nodes(), events: animated.events() },
       before
     )
     // The renderer reused the header's node. Native keeps the driver's last
     // values on a view, so the node gets a new one.
     const reused = find((n) => n.props.width === 1)
-    assert.isUndefined(reused.props.transform)
-    assert.isUndefined(animated.view(reused.tag))
+    Assert.isUndefined(reused.props.transform)
+    Assert.isUndefined(animated.view(reused.tag))
     await close()
   })
 
@@ -476,7 +477,7 @@ describe("Animation", { concurrent: false }, () => {
       const header = () => find((n) => n.props.height === 80)
       const scroller = () => find((n) => n.viewName.endsWith("ScrollView"))
       fabric.emit(scroller(), "topScroll", { contentOffset: { x: 0, y: 40 } })
-      assert.deepStrictEqual(animated.view(header().tag), {
+      Assert.equals(animated.view(header().tag), {
         transform: [{ translateY: -40 }]
       })
       await close()
@@ -492,39 +493,39 @@ describe("Animation", { concurrent: false }, () => {
       try {
         const t = await headers(os)
         const rows = t.find((n) => n.props.height === 300)
-        assert.strictEqual(t.a().props.zIndex, 10)
-        assert.isUndefined(rows.props.zIndex)
+        Assert.strictEquals(t.a().props.zIndex, 10)
+        Assert.isUndefined(rows.props.zIndex)
         // Not laid out yet: the headers scroll with the rows.
         t.scroll(100)
-        assert.strictEqual(t.shown(t.a()), 0)
+        Assert.strictEquals(t.shown(t.a()), 0)
 
         t.place(0, 350)
         t.root.send({ _tag: "Pressed" })
         await t.settle()
-        assert.strictEqual(t.shown(t.a()), 100)
-        assert.strictEqual(t.shown(t.b()), 0)
+        Assert.strictEquals(t.shown(t.a()), 100)
+        Assert.strictEquals(t.shown(t.b()), 0)
         // B pushes A up as it reaches it.
         t.scroll(320)
-        assert.strictEqual(t.shown(t.a()), 300)
+        Assert.strictEquals(t.shown(t.a()), 300)
         // Native moves B up without a commit, and reports its layout: B
         // docks, pushing A further.
-        assert.strictEqual(t.b().props.onLayout, true)
+        Assert.strictEquals(t.b().props.onLayout, true)
         t.place(0, 200)
         t.fabric.emit(t.b(), "topLayout", {})
-        assert.strictEqual(t.shown(t.a()), 150)
-        assert.strictEqual(t.shown(t.b()), 120)
+        Assert.strictEquals(t.shown(t.a()), 150)
+        Assert.strictEquals(t.shown(t.b()), 120)
 
         // Once the scroll pauses, Fabric gets where they are shown, which
         // JS may not have seen.
         t.scroll(100)
         animated.scroll(t.scroller().tag, { y: 120 })
         await sleep(100)
-        assert.deepStrictEqual(t.a().props.transform, [{ translateY: 120 }])
+        Assert.equals(t.a().props.transform, [{ translateY: 120 }])
         // Its own style changes, but the header keeps its own.
         t.root.send({ _tag: "Pressed" })
         await t.settle()
-        assert.strictEqual(t.a().props.zIndex, 10)
-        assert.deepStrictEqual(t.a().props.transform, [{ translateY: 120 }])
+        Assert.strictEquals(t.a().props.zIndex, 10)
+        Assert.equals(t.a().props.transform, [{ translateY: 120 }])
 
         const sticky = async (sticky: boolean) => {
           t.root.send({
@@ -538,27 +539,27 @@ describe("Animation", { concurrent: false }, () => {
         await sticky(false)
         // Its own style shows again, as it changed while it was a header,
         // and the driver no longer moves it.
-        assert.strictEqual(t.a().props.zIndex, 3)
-        assert.deepStrictEqual(t.a().props.transform, [{ scale: 3 }])
-        assert.isUndefined(t.a().props.onLayout)
-        assert.isUndefined(animated.view(t.a().tag))
+        Assert.strictEquals(t.a().props.zIndex, 3)
+        Assert.equals(t.a().props.transform, [{ scale: 3 }])
+        Assert.isUndefined(t.a().props.onLayout)
+        Assert.isUndefined(animated.view(t.a().tag))
         // Only the list's scroll value is left, still following native.
-        assert.strictEqual(animated.nodes(), before.nodes + 1)
+        Assert.strictEquals(animated.nodes(), before.nodes + 1)
         // The new view is laid out where the old one was.
         t.place(0, 350)
         await sticky(true)
         // From where the list rests, which JS never saw.
-        assert.strictEqual(t.shown(t.a()), 120)
+        Assert.strictEquals(t.shown(t.a()), 120)
         // Or from where native scrolled it while it had no headers.
         await sticky(false)
         animated.scroll(t.scroller().tag, { y: 140 })
         t.place(0, 350)
         await sticky(true)
-        assert.strictEqual(t.shown(t.a()), 140)
+        Assert.strictEquals(t.shown(t.a()), 140)
         t.scroll(60)
-        assert.strictEqual(t.shown(t.a()), 60)
+        Assert.strictEquals(t.shown(t.a()), 60)
         await t.close()
-        assert.deepStrictEqual(
+        Assert.equals(
           { nodes: animated.nodes(), events: animated.events() },
           before
         )
@@ -586,10 +587,10 @@ describe("Animation", { concurrent: false }, () => {
       }
       // Docked, it moves up by as much as the list scrolls down, up to its
       // height, and scrolling up brings it back as far.
-      assert.strictEqual(top(30), -30)
-      assert.strictEqual(top(100), -50)
-      assert.strictEqual(top(80), -30)
-      assert.strictEqual(top(20), 0)
+      Assert.strictEquals(top(30), -30)
+      Assert.strictEquals(top(100), -50)
+      Assert.strictEquals(top(80), -30)
+      Assert.strictEquals(top(20), 0)
 
       // Inverted, a header docks at the bottom of the 500 tall scroll view
       // once it's below it, from 150.
@@ -597,10 +598,10 @@ describe("Animation", { concurrent: false }, () => {
       t.place(600, 900)
       await set(false, true)
       t.scroll(200)
-      assert.strictEqual(t.shown(t.a()), 50)
+      Assert.strictEquals(t.shown(t.a()), 50)
       // B, 300 below, pushes it at 350.
       t.scroll(400)
-      assert.strictEqual(t.shown(t.a()), 200)
+      Assert.strictEquals(t.shown(t.a()), 200)
 
       // Below a top inset, which iOS reports as a negative offset at rest.
       t.place(0, 350)
@@ -608,9 +609,9 @@ describe("Animation", { concurrent: false }, () => {
       t.root.send({ _tag: "Inset", top: 20 })
       await t.settle()
       t.scroll(100)
-      assert.strictEqual(t.shown(t.a()), 120)
+      Assert.strictEquals(t.shown(t.a()), 120)
       await t.close()
-      assert.deepStrictEqual(
+      Assert.equals(
         { nodes: animated.nodes(), events: animated.events() },
         before
       )
@@ -626,15 +627,15 @@ describe("Animation", { concurrent: false }, () => {
     const content = find(FakeFabric.byName("RCTScrollContentView"))
     root.send({ _tag: "Flip" })
     await settle()
-    assert.strictEqual(inner().props.zIndex, 10)
-    assert.strictEqual(inner().props.onLayout, true)
+    Assert.strictEquals(inner().props.zIndex, 10)
+    Assert.strictEquals(inner().props.onLayout, true)
     // It still follows layouts native makes.
     fabric.place(outer, [0, 0, 390, 500])
     fabric.place(content, [0, 0, 390, 1000])
     fabric.place(inner(), [0, 100, 390, 50])
     fabric.emit(inner(), "topLayout", {})
     animated.scroll(outer.tag, { y: 150 })
-    assert.deepStrictEqual(animated.view(inner().tag)?.transform, [{
+    Assert.equals(animated.view(inner().tag)?.transform, [{
       translateY: 50
     }])
     await close()
@@ -646,33 +647,33 @@ describe("Animation", { concurrent: false }, () => {
       root
     ) => Renderer.mount(Fade, {}, root))
     const panel = () => find((n) => n.props.height === 10)
-    assert.strictEqual(panel().props.opacity, 0)
-    assert.strictEqual(animated.running(), 1)
-    assert.isUndefined(find((n) => n.viewName === "RCTText").props.collapsable)
+    Assert.strictEquals(panel().props.opacity, 0)
+    Assert.strictEquals(animated.running(), 1)
+    Assert.isUndefined(find((n) => n.viewName === "RCTText").props.collapsable)
 
     // An immediate target interrupts the fade, and ends at once.
     root.send({ _tag: "Toggled" })
     await settle()
     await settle()
-    assert.strictEqual(animated.running(), 0)
-    assert.deepStrictEqual(animated.view(panel().tag), {
+    Assert.strictEquals(animated.running(), 0)
+    Assert.equals(animated.view(panel().tag), {
       opacity: 0,
       transform: [{ scale: 0.5 }]
     })
-    assert.include(printed(), "ended 1")
+    Assert.includes(printed(), "ended 1")
 
     root.send({ _tag: "Toggled" })
     await settle()
-    assert.strictEqual(animated.running(), 1)
+    Assert.strictEquals(animated.running(), 1)
     animated.finish()
     await settle()
-    assert.deepStrictEqual(animated.view(panel().tag), { opacity: 1 })
-    assert.include(printed(), "ended 2")
+    Assert.equals(animated.view(panel().tag), { opacity: 1 })
+    Assert.includes(printed(), "ended 2")
     // The end value is committed, so Fabric's shadow tree agrees.
-    assert.strictEqual(panel().props.opacity, 1)
+    Assert.strictEquals(panel().props.opacity, 1)
 
     await close()
-    assert.strictEqual(animated.nodes(), before)
+    Assert.strictEquals(animated.nodes(), before)
   })
 
   it("commits what set shows when it reports the end", async () => {
@@ -686,8 +687,8 @@ describe("Animation", { concurrent: false }, () => {
 
     Animation.set(boxName, { opacity: 0.25 }, Animation.immediate)
     await settle()
-    assert.deepStrictEqual(shown(), [0.25, 0.25])
-    assert.include(printed(), `ended ${Number(ended) + 1}`)
+    Assert.equals(shown(), [0.25, 0.25])
+    Assert.includes(printed(), `ended ${Number(ended) + 1}`)
 
     Animation.set(
       boxName,
@@ -696,8 +697,8 @@ describe("Animation", { concurrent: false }, () => {
     )
     animated.finish()
     await settle()
-    assert.deepStrictEqual(shown(), [0.5, 0.5])
-    assert.include(printed(), `ended ${Number(ended) + 2}`)
+    Assert.equals(shown(), [0.5, 0.5])
+    Assert.includes(printed(), `ended ${Number(ended) + 2}`)
     await close()
   })
 
@@ -716,15 +717,15 @@ describe("Animation", { concurrent: false }, () => {
       const commits = fabric.calls.completeRoot
       root.send({ _tag: "Switched" })
       await settle()
-      assert.strictEqual(fabric.calls.completeRoot, commits)
+      Assert.strictEquals(fabric.calls.completeRoot, commits)
       animated.scroll(scroller().tag, { x: 30, y: 60 })
-      assert.deepStrictEqual(animated.view(header().tag), {
+      Assert.equals(animated.view(header().tag), {
         opacity: 0.5,
         transform: [{ translateY: -30 }]
       })
-      assert.strictEqual(animated.running(), 1)
+      Assert.strictEquals(animated.running(), 1)
       await close()
-      assert.deepStrictEqual(
+      Assert.equals(
         { nodes: animated.nodes(), events: animated.events() },
         before
       )
@@ -742,18 +743,18 @@ describe("Animation", { concurrent: false }, () => {
     animated.finish()
     animated.scroll(scroller(a), { y: 40 })
     animated.scroll(scroller(b), { y: 10 })
-    assert.deepStrictEqual(animated.view(header(a)), {
+    Assert.equals(animated.view(header(a)), {
       opacity: 1,
       transform: [{ translateY: -40 }]
     })
     await a.close()
     animated.scroll(scroller(b), { y: 20 })
-    assert.deepStrictEqual(animated.view(header(b)), {
+    Assert.equals(animated.view(header(b)), {
       opacity: 1,
       transform: [{ translateY: -20 }]
     })
     await b.close()
-    assert.strictEqual(animated.nodes(), before)
+    Assert.strictEquals(animated.nodes(), before)
   })
 
   it("splits a wrapped scroll view's style between it and its refresh control, as Fabric does", async () => {
@@ -768,11 +769,11 @@ describe("Animation", { concurrent: false }, () => {
       views().map((n) => (animated.view(n.tag)?.[key] ?? n.props[key]) as any)
         .filter((v) => v !== undefined)
     const check = () => {
-      assert.deepStrictEqual(shown("transform"), [[{ translateY: 20 }]])
-      assert.deepStrictEqual(shown("opacity"), [0.5])
+      Assert.equals(shown("transform"), [[{ translateY: 20 }]])
+      Assert.equals(shown("opacity"), [0.5])
       // Scroll events still come from the scroll view.
       animated.scroll(scroller().tag, { y: 50 })
-      assert.deepStrictEqual(
+      Assert.equals(
         animated.view(find((n) => n.props.height === 80).tag),
         { opacity: 0.5 }
       )
@@ -781,14 +782,14 @@ describe("Animation", { concurrent: false }, () => {
     check()
     root.send({ _tag: "Toggled" })
     await settle()
-    assert.strictEqual(views().length, 1)
+    Assert.strictEquals(views().length, 1)
     check()
     root.send({ _tag: "Toggled" })
     await settle()
-    assert.strictEqual(views().length, 2)
+    Assert.strictEquals(views().length, 2)
     check()
     await close()
-    assert.deepStrictEqual(
+    Assert.equals(
       { nodes: animated.nodes(), events: animated.events() },
       before
     )
@@ -800,7 +801,7 @@ describe("LayoutAnimation", () => {
     const { fabric, root, settle } = await mount((root) => Renderer.mount(List, {}, root))
     root.send({ _tag: "Added" })
     await settle()
-    assert.deepStrictEqual(fabric.layouts, [undefined, {
+    Assert.equals(fabric.layouts, [undefined, {
       duration: 700,
       create: { type: "linear", property: "opacity" },
       update: { type: "spring", springDamping: 0.4 },
@@ -808,6 +809,6 @@ describe("LayoutAnimation", () => {
     }])
     root.send({ _tag: "Ticked" })
     await settle()
-    assert.strictEqual(fabric.calls.configureNextLayoutAnimation, 1)
+    Assert.strictEquals(fabric.calls.configureNextLayoutAnimation, 1)
   })
 })

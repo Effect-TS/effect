@@ -8,7 +8,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import { assert, describe, it } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, it } from "vitest"
 
 const NodeFormData = FormData
 
@@ -53,10 +54,10 @@ describe("NativeHttpClient", () => {
               Effect.forkChild
             )
             body.enqueue(new TextEncoder().encode("{\"id\":1}\n"))
-            assert.deepStrictEqual(yield* Fiber.join(first), ["{\"id\":1}\n"])
+            Assert.equals(yield* Fiber.join(first), ["{\"id\":1}\n"])
             yield* Effect.sleep(1)
-            assert.isTrue(cancelled)
-            assert.isFalse(stream.locked)
+            Assert.isTrue(cancelled)
+            Assert.isFalse(stream.locked)
           })
       )
     }
@@ -92,11 +93,11 @@ describe("NativeHttpClient", () => {
           )
         ).pipe(Scope.provide(own))
 
-        assert.strictEqual(before.reason._tag, "TransportError")
-        assert.strictEqual(closing.reason._tag, "TransportError")
+        Assert.strictEquals(before.reason._tag, "TransportError")
+        Assert.strictEquals(closing.reason._tag, "TransportError")
         yield* Effect.sleep(1)
-        assert.strictEqual(pulled, 0)
-        assert.strictEqual(sent, 0)
+        Assert.strictEquals(pulled, 0)
+        Assert.strictEquals(sent, 0)
       }))
   })
 
@@ -122,7 +123,7 @@ describe("NativeHttpClient", () => {
         Effect.gen(function*() {
           const echo = (request: HttpClientRequest.HttpClientRequest) =>
             Effect.flatMap(client.execute(request), (response) => response.json)
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* echo(
               HttpClientRequest.post("https://api.test/echo").pipe(
                 HttpClientRequest.bodyJsonUnsafe({ a: 1 })
@@ -130,7 +131,7 @@ describe("NativeHttpClient", () => {
             ),
             { a: 1 }
           )
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* echo(
               HttpClientRequest.post("https://api.test/echo").pipe(
                 HttpClientRequest.bodyStream(
@@ -140,7 +141,7 @@ describe("NativeHttpClient", () => {
             ),
             [2]
           )
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* echo(
               HttpClientRequest.post("https://api.test/form").pipe(
                 HttpClientRequest.bodyFormDataRecord({ name: "Ada" })
@@ -161,15 +162,15 @@ describe("NativeHttpClient", () => {
               HttpClientRequest.bodyFormData(photo)
             )
           ))
-          assert.strictEqual(failed.reason._tag, "TransportError")
-          assert.include(String(failed.reason.cause), "file:///photo.jpg")
+          Assert.strictEquals(failed.reason._tag, "TransportError")
+          Assert.includes(String(failed.reason.cause), "file:///photo.jpg")
 
           const get = (path: string) =>
             Effect.flatMap(
               client.get(`https://api.test${path}`),
               (response) => response.arrayBuffer
             )
-          assert.deepStrictEqual(
+          Assert.equals(
             new Uint8Array(
               yield* get("/bytes").pipe(
                 Effect.provideService(NativeHttpClient.ResponseType, "binary")
@@ -177,11 +178,11 @@ describe("NativeHttpClient", () => {
             ),
             bytes
           )
-          assert.strictEqual(
+          Assert.strictEquals(
             (yield* Effect.flip(get("/bytes"))).reason._tag,
             "DecodeError"
           )
-          assert.strictEqual(
+          Assert.strictEquals(
             (yield* Effect.flip(get("/offline"))).reason._tag,
             "TransportError"
           )
@@ -197,7 +198,7 @@ describe("NativeHttpClient", () => {
     const saved = names.map((name) => (globalThis as any)[name])
     // TestDevice's FormData is React Native's only while it's up.
     await Effect.runPromise(Effect.scoped(Layer.build(TestDevice.layer("ios"))))
-    assert.strictEqual(globalThis.FormData, NodeFormData)
+    Assert.strictEquals(globalThis.FormData, NodeFormData)
     try {
       for (const name of names) delete (globalThis as any)[name]
       await Effect.runPromise(
@@ -206,11 +207,11 @@ describe("NativeHttpClient", () => {
       const request = HttpClientRequest.post("https://api.test/form").pipe(
         HttpClientRequest.bodyFormDataRecord({ name: "Ada" })
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         (request.body as any).formData.getParts().map((part: any) => part.string),
         ["Ada"]
       )
-      for (const name of names) assert.isFunction((globalThis as any)[name])
+      for (const name of names) Assert.strictEquals(typeof (globalThis as any)[name], "function")
     } finally {
       names.forEach((name, i) => ((globalThis as any)[name] = saved[i]))
     }

@@ -1,7 +1,8 @@
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Command, Route, Router, RouterStack, UiSchema } from "effect/ui"
 
 const AppRoute = Route.union({
@@ -159,34 +160,34 @@ describe("RouterStack on OpenTUI", () => {
         height: 10
       })
       yield* app.pressKey("j")
-      expect(app.captureFrame()).not.toContain("line 1")
+      Assert.notIncludes(app.captureFrame(), "line 1")
       yield* app.pressArrow("down")
       yield* app.pressEnter
-      expect(app.captureFrame()).toContain("issue 2")
-      expect(app.captureFrame()).not.toContain("line")
+      Assert.includes(app.captureFrame(), "issue 2")
+      Assert.notIncludes(app.captureFrame(), "line")
 
       yield* app.pressKey("x")
       yield* Effect.promise(() => app.setup.mockInput.pasteBracketedText("hi"))
       yield* app.resize(32, 10)
-      expect(log).toEqual(["issue 2 key x", "list resize"])
+      Assert.equals(log, ["issue 2 key x", "list resize"])
       // Nor does the covered list's focused select.
       yield* app.pressArrow("down")
       yield* app.pressEnter
-      expect(app.root.model()).toHaveLength(2)
+      Assert.strictEquals(app.root.model()!.length, 2)
 
       yield* app.pressKey("b")
-      expect(app.root.model()).toEqual([{ id: 0, index: 0, route: AppRoute.Issues() }])
-      expect(app.captureFrame()).toContain("line 3")
-      expect(app.captureFrame()).not.toContain("line 1")
+      Assert.equals(app.root.model(), [{ id: 0, index: 0, route: AppRoute.Issues() }])
+      Assert.includes(app.captureFrame(), "line 3")
+      Assert.notIncludes(app.captureFrame(), "line 1")
       // The select kept its focus and its row.
       yield* app.pressEnter
-      expect(app.captureFrame()).toContain("issue 2")
+      Assert.includes(app.captureFrame(), "issue 2")
 
       // Back doesn't refocus a select the covered list unfocused.
       yield* app.resize(20, 10)
       yield* app.pressKey("b")
       yield* app.pressEnter
-      expect(app.root.model()).toHaveLength(1)
+      Assert.strictEquals(app.root.model()!.length, 1)
     }).pipe(
       // A URL the routes don't parse starts at the root.
       Effect.provide(RouterStack.layer({ routes: AppRoute, url: "/nope" }))

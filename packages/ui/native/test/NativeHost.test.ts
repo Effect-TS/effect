@@ -1,9 +1,10 @@
 import * as Native from "@effect/ui-native/Native"
 import * as NativeHost from "@effect/ui-native/NativeHost"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -79,15 +80,15 @@ describe("NativeHost", () => {
     const { fabric, find, printed, settle } = await setup()
     const label = find(FakeFabric.byText("Count 0"))
     const button = find((n) => n.props.padding === 8)
-    assert.strictEqual(button.props.collapsable, false)
+    Assert.strictEquals(button.props.collapsable, false)
     fabric.place(button, [0, 0, 100, 40])
     touch(fabric, label, "topTouchCancel")
     touch(fabric, label, "topTouchEnd", { pageX: 50, pageY: 61 })
     await settle()
-    assert.include(printed(), "<RCTText>Count 0</>")
+    Assert.includes(printed(), "<RCTText>Count 0</>")
     touch(fabric, label, "topTouchEnd", { pageX: 50, pageY: 59 })
     await settle()
-    assert.include(printed(), "<RCTText>Count 1</>")
+    Assert.includes(printed(), "<RCTText>Count 1</>")
   })
 
   it("leaves a press to a scroll view that drags under it or is coasting", async () => {
@@ -102,11 +103,11 @@ describe("NativeHost", () => {
     fabric.emit(scroll, "topMomentumScrollEnd", {})
     touch(fabric, row)
     await settle()
-    assert.include(printed(), "<RCTText>Count 0</>")
+    Assert.includes(printed(), "<RCTText>Count 0</>")
     await new Promise((resolve) => setTimeout(resolve, 20))
     touch(fabric, row)
     await settle()
-    assert.include(printed(), "<RCTText>Count 1</>")
+    Assert.includes(printed(), "<RCTText>Count 1</>")
   })
 
   it("sends an input's value back when it differs from the edit or the edit is rejected", async () => {
@@ -114,21 +115,21 @@ describe("NativeHost", () => {
     const input = () => find(FakeFabric.byName("AndroidTextInput"))
     fabric.emit(input(), "topChange", { text: "tim", eventCount: 1 })
     await settle()
-    assert.strictEqual(input().props.text, "TIM")
-    assert.strictEqual(input().props.mostRecentEventCount, 1)
-    assert.include(printed(), "<RCTText>Hello, <RCTVirtualText>TIM</></>")
+    Assert.strictEquals(input().props.text, "TIM")
+    Assert.strictEquals(input().props.mostRecentEventCount, 1)
+    Assert.includes(printed(), "<RCTText>Hello, <RCTVirtualText>TIM</></>")
 
     const before = input()
     fabric.emit(before, "topChange", { text: "TIMO", eventCount: 2 })
     await settle()
-    assert.include(printed(), "<RCTVirtualText>TIMO</>")
+    Assert.includes(printed(), "<RCTVirtualText>TIMO</>")
     // Native shows "TIMO" already, so the field isn't cloned.
-    assert.strictEqual(input(), before)
+    Assert.strictEquals(input(), before)
 
     // Nothing renders for a rejected edit, so the host puts "TIMO" back and commits it.
     fabric.emit(before, "topChange", { text: "TIMOS", eventCount: 3 })
     await settle()
-    assert.strictEqual(input().props.text, "TIMO")
+    Assert.strictEquals(input().props.text, "TIMO")
     touch(fabric, find(FakeFabric.byText("Count 0")))
     await settle()
     const tag = input().tag
@@ -136,7 +137,7 @@ describe("NativeHost", () => {
     fabric.emit(input(), "topChange", { text: "TIMOS", eventCount: 4 })
     await close()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.deepStrictEqual(fabric.commands, [
+    Assert.equals(fabric.commands, [
       [tag, "setTextAndSelection", [1, "TIM", -1, -1]],
       [tag, "setTextAndSelection", [3, "TIMO", -1, -1]],
       [tag, "setTextAndSelection", [3, "", -1, -1]]
@@ -148,29 +149,29 @@ describe("NativeHost", () => {
     fabric.reset()
     root.send(Message.Pressed())
     await settle()
-    assert.include(FakeFabric.print(fabric.committed()), "Count 1")
-    assert.strictEqual(fabric.calls.createNode, undefined)
+    Assert.includes(FakeFabric.print(fabric.committed()), "Count 1")
+    Assert.strictEquals(fabric.calls.createNode, undefined)
     // The raw text, then its text, button and the outer view.
-    assert.strictEqual(fabric.calls.cloneNodeWithNewProps, 1)
-    assert.strictEqual(fabric.calls.cloneNodeWithNewChildren, 3)
-    assert.strictEqual(fabric.calls.completeRoot, 1)
-    assert.isDefined(find(FakeFabric.byText("Count 1")))
+    Assert.strictEquals(fabric.calls.cloneNodeWithNewProps, 1)
+    Assert.strictEquals(fabric.calls.cloneNodeWithNewChildren, 3)
+    Assert.strictEquals(fabric.calls.completeRoot, 1)
+    Assert.defined(find(FakeFabric.byText("Count 1")))
   })
 
   it("processes colours and removes a style property", async () => {
     const { colors, find, root, settle } = await setup()
     root.send(Message.Toggled())
     await settle()
-    assert.deepStrictEqual(colors, ["red"])
+    Assert.equals(colors, ["red"])
     const red = () =>
       FakeFabric.find(
         find(FakeFabric.byName("RCTView")).children,
         (n) => n.props.backgroundColor !== undefined
       )
-    assert.strictEqual(red()?.props.backgroundColor, "processed red")
+    Assert.strictEquals(red()?.props.backgroundColor, "processed red")
     root.send(Message.Toggled())
     await settle()
-    assert.strictEqual(red(), undefined)
+    Assert.isUndefined(red())
   })
 
   it("processes a colour string once, even when it has no native value", () => {
@@ -187,19 +188,19 @@ describe("NativeHost", () => {
       host.insertBefore(root, view, undefined)
     }
     host.commit!()
-    assert.deepStrictEqual(colors, ["oklch(0.6 0.2 250)"])
+    Assert.equals(colors, ["oklch(0.6 0.2 250)"])
   })
 
   it("holds a scroll view's children in its styled content view and maps scroll events", async () => {
     const { fabric, find, printed, root, settle } = await setup()
-    assert.include(
+    Assert.includes(
       printed(),
       "<RCTScrollView><RCTScrollContentView><RCTText>Row</></></>"
     )
     const scroll = find(FakeFabric.byName("RCTScrollView"))
     // Android sends momentum events only when asked.
-    assert.strictEqual(scroll.props.sendMomentumEvents, true)
-    assert.deepStrictEqual(scroll.children[0]!.props, {
+    Assert.strictEquals(scroll.props.sendMomentumEvents, true)
+    Assert.equals(scroll.children[0]!.props, {
       collapsable: false,
       padding: 8,
       flexDirection: "column",
@@ -219,7 +220,7 @@ describe("NativeHost", () => {
       layout: { x: 0, y: 0, width: 100, height: 900 }
     })
     await settle()
-    assert.include(
+    Assert.includes(
       printed(),
       "y 900 scroll,momentumScrollEnd,contentSizeChange"
     )
@@ -227,17 +228,17 @@ describe("NativeHost", () => {
     root.send(Message.Toggled())
     await settle()
     const horizontal = find(FakeFabric.byName("AndroidHorizontalScrollView"))
-    assert.include(
+    Assert.includes(
       printed(),
       "<AndroidHorizontalScrollView><AndroidHorizontalScrollContentView><RCTText>Row</></></>"
     )
     // Native can't change a view's type, so the views are new ones.
-    assert.notStrictEqual(horizontal.tag, scroll.tag)
-    assert.notStrictEqual(horizontal.children[0]!.tag, scroll.children[0]!.tag)
-    assert.strictEqual(horizontal.props.flexDirection, "row")
-    assert.strictEqual(horizontal.props.overflow, "scroll")
+    Assert.notStrictEquals(horizontal.tag, scroll.tag)
+    Assert.notStrictEquals(horizontal.children[0]!.tag, scroll.children[0]!.tag)
+    Assert.strictEquals(horizontal.props.flexDirection, "row")
+    Assert.strictEquals(horizontal.props.overflow, "scroll")
     // Without a direction in the content style, horizontal content is a row.
-    assert.deepStrictEqual(horizontal.children[0]!.props, {
+    Assert.equals(horizontal.children[0]!.props, {
       collapsable: false,
       padding: 4,
       flexDirection: "row",
@@ -246,7 +247,7 @@ describe("NativeHost", () => {
 
     root.send(Message.Toggled())
     await settle()
-    assert.strictEqual(
+    Assert.strictEquals(
       find(FakeFabric.byName("RCTScrollContentView")).props.flexDirection,
       "column"
     )
@@ -268,14 +269,14 @@ describe("NativeHost", () => {
     host.insertBefore(root, box, undefined)
     host.insertBefore(outer, inner, undefined)
     host.commit!()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText><RCTVirtualText>moving</></><RCTView></>"
     )
 
     host.insertBefore(box, inner, undefined)
     host.commit!()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText></><RCTView><RCTText>moving</></>"
     )
@@ -289,14 +290,14 @@ describe("NativeHost", () => {
     )!
     host.insertBefore(box, inner, undefined)
     host.commit!()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.find(fabric.committed(), FakeFabric.byText("moving"))!.tag,
       moved.tag
     )
 
     host.insertBefore(outer, inner, undefined)
     host.commit!()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText><RCTVirtualText>moving</></><RCTView><RCTView></></>"
     )
@@ -311,11 +312,11 @@ describe("NativeHost", () => {
     host.insertBefore(other, box, undefined)
     host.insertBefore(root, box, other)
     host.commit!()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText><RCTVirtualText>moving</></><RCTView><RCTView></></><RCTView></>"
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTView"))!.tag,
       boxTag
     )
@@ -349,11 +350,11 @@ describe("NativeHost", () => {
     // Into another parent while still attached to the root.
     host.insertBefore(other, form, undefined)
     host.commit!()
-    assert.strictEqual(blurs(), 0)
+    Assert.strictEquals(blurs(), 0)
 
     host.remove(form)
     host.commit!()
-    assert.strictEqual(blurs(), 1)
+    Assert.strictEquals(blurs(), 1)
   })
 
   it("sets React Native's text and input defaults for the platform", () => {
@@ -382,11 +383,11 @@ describe("NativeHost", () => {
       autoCapitalize: "sentences",
       underlineColorAndroid: 0
     }
-    assert.deepStrictEqual(props("android"), [
+    Assert.equals(props("android"), [
       { ellipsizeMode: "tail" },
       inputDefaults
     ])
-    assert.deepStrictEqual(props("ios"), [
+    Assert.equals(props("ios"), [
       { ellipsizeMode: "tail", accessible: true },
       inputDefaults
     ])
@@ -407,12 +408,12 @@ describe("NativeHost", () => {
     }
     host.insertBefore(root, view, undefined)
     const transform = set("transform", [{ rotate: "45deg" }])
-    assert.strictEqual(set("transform", [{ rotate: "45deg" }]), transform)
-    assert.deepStrictEqual(set("transform", [{ rotate: "90deg" }]), [
+    Assert.strictEquals(set("transform", [{ rotate: "45deg" }]), transform)
+    Assert.equals(set("transform", [{ rotate: "90deg" }]), [
       { rotate: "90deg" }
     ])
     set("accessibilityState", { disabled: undefined })
-    assert.deepStrictEqual(set("accessibilityState", { selected: true }), {
+    Assert.equals(set("accessibilityState", { selected: true }), {
       selected: true
     })
   })
@@ -435,8 +436,8 @@ describe("NativeHost", () => {
       })
     }
     // As React Native's `processDecelerationRate` maps them.
-    assert.deepStrictEqual(rates("ios"), [0.99, 0.998, 0.5])
-    assert.deepStrictEqual(rates("android"), [0.9, 0.985, 0.5])
+    Assert.equals(rates("ios"), [0.99, 0.998, 0.5])
+    Assert.equals(rates("android"), [0.9, 0.985, 0.5])
   })
 
   it("runs the Host operations on committed nodes", async () => {
@@ -448,13 +449,13 @@ describe("NativeHost", () => {
     made.operations.scrollToEnd(node)
     made.operations.command(node, "clear")
     fabric.ui.getBoundingClientRect = (_, onScreen) => onScreen ? [1, 2, 3, 4] : [5, 6, 7, 8]
-    assert.deepStrictEqual(made.operations.measure(node), {
+    Assert.equals(made.operations.measure(node), {
       x: 1,
       y: 2,
       width: 3,
       height: 4
     })
-    assert.deepStrictEqual(fabric.commands, [
+    Assert.equals(fabric.commands, [
       [input.tag, "focus", []],
       [input.tag, "scrollTo", [0, 40, true]],
       [input.tag, "scrollToEnd", [true]],
@@ -491,7 +492,7 @@ describe("NativeHost", () => {
     host.insertBefore(box, toggle, undefined)
     host.commit!()
     const shadow = () => FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTSwitch"))!
-    assert.deepStrictEqual(shadow().props, {
+    Assert.equals(shadow().props, {
       enabled: true,
       thumbTintColor: 0x7fff0000,
       value: true,
@@ -502,7 +503,7 @@ describe("NativeHost", () => {
       host.setProp(toggle, "thumbTintColor", color)
       host.commit!()
     }
-    assert.strictEqual(shadow().props.thumbTintColor, 0x7fff0000)
+    Assert.strictEquals(shadow().props.thumbTintColor, 0x7fff0000)
 
     fabric.emit(shadow(), "topValueChange", { value: false })
     // The touch recognizer doesn't hide touches from a kind's hooks.
@@ -510,7 +511,7 @@ describe("NativeHost", () => {
     // The toggle has been cloned since its first commit.
     fabric.emit(shadow(), "topPointerDown", { pointerId: 1 })
     fabric.emit(shadow(), "topPointerEnter", { pointerId: 1 })
-    assert.deepStrictEqual(fired, [
+    Assert.equals(fired, [
       ["valueChange", "toggle", { value: false }],
       ["hook", { touches: [] }],
       ["pointerDown", "box", { pointerId: 1 }]
@@ -519,16 +520,16 @@ describe("NativeHost", () => {
     host.setEvents(toggle, {}, dispatch, {})
     host.setProp(toggle, "enabled", false)
     host.commit!()
-    assert.strictEqual(shadow().props.enabled, false)
+    Assert.strictEquals(shadow().props.enabled, false)
     host.setProp(toggle, "enabled", undefined)
     host.commit!()
-    assert.deepStrictEqual(shadow().props, {
+    Assert.equals(shadow().props, {
       enabled: true,
       thumbTintColor: 0x7fff0000,
       value: true
     })
     fabric.emit(shadow(), "topValueChange", { value: true })
-    assert.strictEqual(fired.length, 3)
+    Assert.strictEquals(fired.length, 3)
   })
 
   it("hands a wrapped node's layout from one wrapper kind to another", () => {
@@ -557,9 +558,9 @@ describe("NativeHost", () => {
     host.remove(a)
     host.commit!()
     const [b] = fabric.committed()
-    assert.strictEqual(FakeFabric.print([b!]), "<widthWrap><RCTView></></>")
-    assert.deepStrictEqual(b!.props, { width: 100 })
-    assert.deepStrictEqual(b!.children[0]!.props, { margin: 4 })
+    Assert.strictEquals(FakeFabric.print([b!]), "<widthWrap><RCTView></></>")
+    Assert.equals(b!.props, { width: 100 })
+    Assert.equals(b!.children[0]!.props, { margin: 4 })
   })
 
   it("renders each surface of a UIManager with its own options", () => {
@@ -581,11 +582,11 @@ describe("NativeHost", () => {
         fabric.committed()[0]!.props.backgroundColor
       ]
     }
-    assert.deepStrictEqual(surface(1, "android", 111), [
+    Assert.equals(surface(1, "android", 111), [
       "<AndroidHorizontalScrollView><AndroidHorizontalScrollContentView></></><AndroidTextInput></>",
       111
     ])
-    assert.deepStrictEqual(surface(11, "ios", 222), [
+    Assert.equals(surface(11, "ios", 222), [
       "<RCTScrollView><RCTScrollContentView></></><RCTSinglelineTextInputView></>",
       222
     ])
@@ -610,26 +611,26 @@ describe("NativeHost", () => {
         FakeFabric.byName("RCTSinglelineTextInputView")
       )!
     const first = committed()
-    assert.strictEqual(first.props.autoCapitalize, "sentences")
-    assert.strictEqual(first.props.underlineColorAndroid, 0)
+    Assert.strictEquals(first.props.autoCapitalize, "sentences")
+    Assert.strictEquals(first.props.underlineColorAndroid, 0)
 
     host.setProp(input, "multiline", true)
     host.setProp(input, "autoCapitalize", "none")
     host.setProp(input, "underlineColorAndroid", "#3b82f6")
     host.commit!()
     const multi = committed()
-    assert.strictEqual(multi.tag, first.tag)
-    assert.strictEqual(multi.props.multiline, true)
-    assert.strictEqual(multi.props.autoCapitalize, "none")
-    assert.strictEqual(multi.props.underlineColorAndroid, "color:#3b82f6")
+    Assert.strictEquals(multi.tag, first.tag)
+    Assert.strictEquals(multi.props.multiline, true)
+    Assert.strictEquals(multi.props.autoCapitalize, "none")
+    Assert.strictEquals(multi.props.underlineColorAndroid, "color:#3b82f6")
 
     host.setProp(input, "multiline", false)
     host.setProp(input, "underlineColorAndroid", undefined)
     host.commit!()
     const single = committed()
-    assert.strictEqual(single.tag, first.tag)
-    assert.strictEqual(single.props.multiline, false)
-    assert.strictEqual(single.props.underlineColorAndroid, 0)
+    Assert.strictEquals(single.tag, first.tag)
+    Assert.strictEquals(single.props.multiline, false)
+    Assert.strictEquals(single.props.underlineColorAndroid, 0)
   })
 
   it("handles defaultValue, clear, and setSelection", async () => {
@@ -676,37 +677,37 @@ describe("NativeHost", () => {
     const inputs = () => find(FakeFabric.byName("RCTView")).children
     const input = () => inputs()[0]!
     const node = input().handle as NativeHost.NativeNode
-    assert.strictEqual(input().props.text, "hello")
-    assert.strictEqual(input().props.mostRecentEventCount, 0)
+    Assert.strictEquals(input().props.text, "hello")
+    Assert.strictEquals(input().props.mostRecentEventCount, 0)
     // Controlled `value` wins over `defaultValue` in either prop order.
-    assert.strictEqual(inputs()[1]!.props.text, "live")
-    assert.strictEqual(inputs()[2]!.props.text, "live")
+    Assert.strictEquals(inputs()[1]!.props.text, "live")
+    Assert.strictEquals(inputs()[2]!.props.text, "live")
 
     // Native edits on an uncontrolled input are not restored.
     fabric.emit(input(), "topChange", { text: "hello!", eventCount: 2 })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.deepStrictEqual(fabric.commands, [])
+    Assert.equals(fabric.commands, [])
 
     Native.setSelection(made.operations, node, 3)
     Native.setSelection(made.operations, node, 1, 4)
     Native.clear(made.operations, node)
-    assert.strictEqual(node.props.text, "")
+    Assert.strictEquals(node.props.text, "")
 
     // Updating defaultValue replaces text; removing it preserves the latest edit.
     root.send(Msg.SetDefault({ value: "next" }))
     await settle()
-    assert.strictEqual(input().props.text, "next")
+    Assert.strictEquals(input().props.text, "next")
     fabric.emit(input(), "topChange", { text: "edited", eventCount: 3 })
     root.send(Msg.SetDefault({ value: undefined }))
     await settle()
-    assert.strictEqual(node.props.text, "edited")
-    assert.strictEqual(input().props.text, "next")
+    Assert.strictEquals(node.props.text, "edited")
+    Assert.strictEquals(input().props.text, "next")
 
     // Clearing `value` while changing `defaultValue` shows the new default in either order.
     root.send(Msg.SetBoth({ value: undefined, seed: "next" }))
     await settle()
-    assert.strictEqual(inputs()[1]!.props.text, "next")
-    assert.strictEqual(inputs()[2]!.props.text, "next")
+    Assert.strictEquals(inputs()[1]!.props.text, "next")
+    Assert.strictEquals(inputs()[2]!.props.text, "next")
 
     // An unrelated render leaves uncontrolled edits alone.
     const second = inputs()[2]!
@@ -714,10 +715,10 @@ describe("NativeHost", () => {
     fabric.emit(second, "topChange", { text: "typed", eventCount: 1 })
     root.send(Msg.Tick())
     await settle()
-    assert.strictEqual(secondNode.props.text, "typed")
+    Assert.strictEquals(secondNode.props.text, "typed")
 
     const tag = input().tag
-    assert.deepStrictEqual(fabric.commands, [
+    Assert.equals(fabric.commands, [
       [tag, "setTextAndSelection", [2, null, 3, 3]],
       [tag, "setTextAndSelection", [2, null, 1, 4]],
       [tag, "setTextAndSelection", [2, "", 0, 0]],
@@ -763,11 +764,11 @@ describe("NativeHost", () => {
     )
     const text = find(FakeFabric.byName("RCTText"))
     const input = find(FakeFabric.byName("AndroidTextInput"))
-    assert.strictEqual(text.props.onTextLayout, true)
-    assert.strictEqual(input.props.onSelectionChange, true)
-    assert.strictEqual(input.props.onKeyPress, true)
-    assert.strictEqual(input.props.onContentSizeChange, true)
-    assert.strictEqual(input.props.onEndEditing, true)
+    Assert.strictEquals(text.props.onTextLayout, true)
+    Assert.strictEquals(input.props.onSelectionChange, true)
+    Assert.strictEquals(input.props.onKeyPress, true)
+    Assert.strictEquals(input.props.onContentSizeChange, true)
+    Assert.strictEquals(input.props.onEndEditing, true)
 
     fabric.emit(text, "topTextLayout", {
       lines: [{
@@ -800,7 +801,7 @@ describe("NativeHost", () => {
     })
     await settle()
 
-    assert.deepStrictEqual(received, [
+    Assert.equals(received, [
       ["textLayout", 1, "Hi"],
       ["selection", 1, 3],
       ["key", "Backspace"],
@@ -829,7 +830,7 @@ describe("NativeHost", () => {
     host.insertBefore(root, view, undefined)
     host.commit!()
 
-    assert.deepStrictEqual(fabric.committed()[0]!.props, {
+    Assert.equals(fabric.committed()[0]!.props, {
       experimental_backgroundImage: image,
       experimental_backgroundSize: size,
       experimental_backgroundPosition: position,
@@ -840,20 +841,20 @@ describe("NativeHost", () => {
       host.setProp(view, key, undefined)
     }
     host.commit!()
-    assert.deepStrictEqual(fabric.committed()[0]!.props, {})
+    Assert.equals(fabric.committed()[0]!.props, {})
 
     const scroll = host.createElement("scroll", {})
     host.setProp(scroll, "contentContainerStyle", { backgroundImage: image })
     host.insertBefore(root, scroll, undefined)
     host.commit!()
     const inner = () => FakeFabric.find(fabric.committed(), FakeFabric.byName("RCTScrollContentView"))!
-    assert.deepStrictEqual(inner().props, {
+    Assert.equals(inner().props, {
       collapsable: false,
       experimental_backgroundImage: image
     })
 
     host.setProp(scroll, "contentContainerStyle", {})
     host.commit!()
-    assert.deepStrictEqual(inner().props, { collapsable: false })
+    Assert.equals(inner().props, { collapsable: false })
   })
 })

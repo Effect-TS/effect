@@ -9,12 +9,13 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as Route from "effect/ui/Route"
 import * as Router from "effect/ui/Router"
 import * as RouterStack from "effect/ui/RouterStack"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeAnimated from "../utils/FakeAnimated.ts"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
@@ -177,18 +178,18 @@ const start = async (
 describe("StackTransition.slide", { concurrent: false }, () => {
   it("slides a pushed screen in and a popped one out, keeping it until it is off", async () => {
     const app = await start()
-    assert.deepStrictEqual(app.screens(), [[0, 1]])
+    Assert.equals(app.screens(), [[0, 1]])
     await app.run(app.router.navigate("/people/1"))
     // The new screen starts off the trailing edge.
-    assert.deepStrictEqual(app.screens(), [[0, 1], [300, 1]])
-    assert.strictEqual(animated.running(), 2)
+    Assert.equals(app.screens(), [[0, 1], [300, 1]])
+    Assert.strictEquals(animated.running(), 2)
     await app.finish()
-    assert.deepStrictEqual(app.screens(), [[-90, 0], [0, 1]])
+    Assert.equals(app.screens(), [[-90, 0], [0, 1]])
 
     await app.run(app.router.back)
-    assert.deepStrictEqual(app.screens(), [[-90, 1], [0, 1]])
+    Assert.equals(app.screens(), [[-90, 1], [0, 1]])
     await app.finish()
-    assert.deepStrictEqual(app.screens(), [[0, 1]])
+    Assert.equals(app.screens(), [[0, 1]])
     await app.close()
   })
 
@@ -197,12 +198,12 @@ describe("StackTransition.slide", { concurrent: false }, () => {
     await app.run(app.router.navigate("/people/1"))
     await app.finish()
     // A swipe that starts away from the edge isn't taken.
-    assert.deepStrictEqual(await app.swipe(100, [200]), [[-90, 0], [0, 1]])
+    Assert.equals(await app.swipe(100, [200]), [[-90, 0], [0, 1]])
 
-    assert.deepStrictEqual(await app.swipe(10, [60, 210]), [[-30, 1], [200, 1]])
-    assert.strictEqual(app.router.location().index, 0)
+    Assert.equals(await app.swipe(10, [60, 210]), [[-30, 1], [200, 1]])
+    Assert.strictEquals(app.router.location().index, 0)
     await app.finish()
-    assert.deepStrictEqual(app.screens(), [[0, 1]])
+    Assert.equals(app.screens(), [[0, 1]])
     await app.close()
   })
 
@@ -220,13 +221,13 @@ describe("StackTransition.slide", { concurrent: false }, () => {
       FakeFabric.find(top(), FakeFabric.byText("taps 0"))!
     )
     await idle()
-    assert.isDefined(FakeFabric.find(top(), FakeFabric.byText("taps 1")))
+    Assert.defined(FakeFabric.find(top(), FakeFabric.byText("taps 1")))
 
     await app.run(app.router.back)
     await app.run(app.router.navigate("/people/1#b"))
     await app.finish()
-    assert.strictEqual(app.stack().children.length, 3)
-    assert.isDefined(FakeFabric.find(top(), FakeFabric.byText("taps 0")))
+    Assert.strictEquals(app.stack().children.length, 3)
+    Assert.defined(FakeFabric.find(top(), FakeFabric.byText("taps 0")))
     await app.close()
   })
 
@@ -238,7 +239,7 @@ describe("StackTransition.slide", { concurrent: false }, () => {
     await b.run(b.router.navigate("/people/1"))
     await b.finish()
     await a.swipe(10, [60, 210])
-    assert.deepStrictEqual(
+    Assert.equals(
       [a.router.location().index, b.router.location().index],
       [0, 1]
     )
@@ -255,9 +256,9 @@ describe("StackTransition.slide", { concurrent: false }, () => {
     })
     await app.run(app.router.navigate("/people/1"))
     await app.swipe(10, [60, 110])
-    assert.strictEqual(app.router.location().index, 1)
+    Assert.strictEquals(app.router.location().index, 1)
     await app.swipe(10, [60, 210])
-    assert.strictEqual(app.router.location().index, 0)
+    Assert.strictEquals(app.router.location().index, 0)
     await app.close()
   })
 
@@ -268,7 +269,7 @@ describe("StackTransition.slide", { concurrent: false }, () => {
     await app.run(app.router.back)
     await app.measure()
     await app.finish()
-    assert.deepStrictEqual(app.screens(), [[-90, 0], [0, 1]])
+    Assert.equals(app.screens(), [[-90, 0], [0, 1]])
     await app.close()
   })
 
@@ -276,8 +277,8 @@ describe("StackTransition.slide", { concurrent: false }, () => {
     const app = await start("android")
     await app.run(app.router.navigate("/people/1"))
     await app.finish()
-    assert.deepStrictEqual(await app.swipe(10, [60, 210]), [[-90, 0], [0, 1]])
-    assert.strictEqual(app.router.location().index, 1)
+    Assert.equals(await app.swipe(10, [60, 210]), [[-90, 0], [0, 1]])
+    Assert.strictEquals(app.router.location().index, 1)
     await app.close()
   })
 
@@ -289,15 +290,15 @@ describe("StackTransition.slide", { concurrent: false }, () => {
       await app.finish()
       const back = async (to: number) => {
         await app.swipe(10, [60, to], end)
-        assert.strictEqual(app.router.location().index, 1)
+        Assert.strictEquals(app.router.location().index, 1)
         await app.finish()
-        assert.deepStrictEqual(app.screens(), [[-90, 0], [0, 1]])
+        Assert.equals(app.screens(), [[-90, 0], [0, 1]])
       }
       if (end === "topTouchEnd") {
         await back(110)
         FakeFabric.touch(app.fabric, app.find(FakeFabric.byText("dirty")))
         await idle()
-        assert.isTrue(app.router.blocked())
+        Assert.isTrue(app.router.blocked())
       }
       await back(210)
       await app.close()

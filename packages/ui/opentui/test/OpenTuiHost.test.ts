@@ -1,9 +1,10 @@
 import { OpenTui, OpenTuiCommand, OpenTuiHost, OpenTuiSubscription } from "@effect/ui-opentui"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as OT from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { Effect, Option, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Head, UiSchema } from "effect/ui"
 
 const ClipboardMessage = UiSchema.TaggedEnum({
@@ -93,17 +94,17 @@ describe("OpenTuiHost", () => {
         width: 40,
         height: 12
       })
-      expect(app.titles).toEqual(["Count 0"])
-      expect(app.captureFrame()).toContain("Count: 0")
+      Assert.equals(app.titles, ["Count 0"])
+      Assert.includes(app.captureFrame(), "Count: 0")
 
       yield* app.click(3, 4)
-      expect(app.root.model()?.count).toBe(1)
-      expect(app.titles).toEqual(["Count 0", "Count 1"])
-      expect(app.captureFrame()).toContain("positive!")
+      Assert.strictEquals(app.root.model()?.count, 1)
+      Assert.equals(app.titles, ["Count 0", "Count 1"])
+      Assert.includes(app.captureFrame(), "positive!")
 
       yield* app.typeText("tim")
-      expect(app.root.model()?.name).toBe("TIM")
-      expect(app.captureFrame()).toContain("TIM")
+      Assert.strictEquals(app.root.model()?.name, "TIM")
+      Assert.includes(app.captureFrame(), "TIM")
     }))
 
   it.effect("synchronously prevents default on global shortcuts before focused input consumes the key", () =>
@@ -155,12 +156,12 @@ describe("OpenTuiHost", () => {
 
       const app = yield* OpenTuiTest.mount(App, {}, { width: 34, height: 8 })
       yield* app.typeText("axb")
-      expect(app.root.model()?.value).toBe("ab")
-      expect(app.root.model()?.shortcuts).toEqual(["x"])
+      Assert.strictEquals(app.root.model()?.value, "ab")
+      Assert.equals(app.root.model()?.shortcuts, ["x"])
 
       yield* app.pressEscape
       yield* app.typeText("x")
-      expect(app.root.model()?.value).toBe("abx")
+      Assert.strictEquals(app.root.model()?.value, "abx")
     }))
 
   it.effect("reverts rejected controlled edits on input, textarea, and select, and preserves select options across inline arrays", () =>
@@ -234,28 +235,28 @@ describe("OpenTuiHost", () => {
 
       const app = yield* OpenTuiTest.mount(Form, {}, { width: 34, height: 14 })
       yield* app.typeText("a3")
-      expect(app.root.model()?.digits).toBe("123")
-      expect(app.captureFrame()).toContain("123")
-      expect(app.captureFrame()).not.toContain("12a")
+      Assert.strictEquals(app.root.model()?.digits, "123")
+      Assert.includes(app.captureFrame(), "123")
+      Assert.notIncludes(app.captureFrame(), "12a")
 
       app.root.send(Message.Focused({ target: "textarea" }))
       yield* app.settle
       yield* app.typeText("!z")
-      expect(app.root.model()?.notes).toBe("okz")
-      expect(app.captureFrame()).toContain("okz")
-      expect(app.captureFrame()).not.toContain("!")
+      Assert.strictEquals(app.root.model()?.notes, "okz")
+      Assert.includes(app.captureFrame(), "okz")
+      Assert.notIncludes(app.captureFrame(), "!")
 
       app.root.send(Message.Focused({ target: "select" }))
       yield* app.settle
       yield* app.pressArrow("down")
       yield* app.pressEnter
-      expect(app.root.model()?.index).toBe(1)
-      expect(app.root.model()?.picked).toEqual([1])
+      Assert.strictEquals(app.root.model()?.index, 1)
+      Assert.equals(app.root.model()?.picked, [1])
 
       app.root.send(Message.BumpedTick())
       yield* app.settle
       yield* app.pressEnter
-      expect(app.root.model()?.picked).toEqual([1, 1])
+      Assert.equals(app.root.model()?.picked, [1, 1])
     }))
 
   it.effect("applies focus transitions in commit order and supports OpenTuiCommand ref actions and quit", () =>
@@ -335,26 +336,26 @@ describe("OpenTuiHost", () => {
 
       const app = yield* OpenTuiTest.mount(App, {}, { width: 30, height: 12 })
       yield* app.typeText("a")
-      expect(app.root.model()?.firstText).toBe("a")
-      expect(app.root.model()?.secondText).toBe("")
+      Assert.strictEquals(app.root.model()?.firstText, "a")
+      Assert.strictEquals(app.root.model()?.secondText, "")
 
       app.root.send(Message.SwitchedFocus())
       yield* app.settle
       yield* app.typeText("b")
-      expect(app.root.model()?.firstText).toBe("a")
-      expect(app.root.model()?.secondText).toBe("b")
+      Assert.strictEquals(app.root.model()?.firstText, "a")
+      Assert.strictEquals(app.root.model()?.secondText, "b")
 
       app.root.send(Message.RequestedMeasure())
       yield* app.settle
-      expect(app.root.model()?.measuredWidth).toBe(16)
+      Assert.strictEquals(app.root.model()?.measuredWidth, 16)
 
       app.root.send(Message.RequestedScroll())
       yield* app.settle
-      expect(app.root.model()?.scrolled).toBe(true)
+      Assert.strictEquals(app.root.model()?.scrolled, true)
 
       app.root.send(Message.RequestedQuit())
       yield* app.settle
-      expect(app.setup.renderer.isDestroyed).toBe(true)
+      Assert.strictEquals(app.setup.renderer.isDestroyed, true)
     }))
 
   it.effect("runs clipboard Commands against the in-memory test clipboard", () =>
@@ -372,13 +373,13 @@ describe("OpenTuiHost", () => {
         app.root.send(message)
         yield* app.settle
       }
-      expect(app.root.model()?.results).toEqual([
+      Assert.equals(app.root.model()?.results, [
         "written",
         "read:hello",
         "read:seeded",
         "cleared"
       ])
-      expect(app.clipboard.get("clipboard")).toBeUndefined()
+      Assert.isUndefined(app.clipboard.get("clipboard"))
     }))
 
   it.effect("maps clipboard outcomes to statuses and disposes the clipboard on destroy", () =>
@@ -419,7 +420,7 @@ describe("OpenTuiHost", () => {
           }
         }
       })
-      expect(created).toBe(0)
+      Assert.strictEquals(created, 0)
       for (
         const message of [
           ClipboardMessage.RequestedClear(),
@@ -432,20 +433,20 @@ describe("OpenTuiHost", () => {
         app.root.send(message)
         yield* app.settle
       }
-      expect(app.root.model()?.results).toEqual([
+      Assert.equals(app.root.model()?.results, [
         "sent",
         "failed",
         "unsupported",
         "failed",
         "failed"
       ])
-      expect(created).toBe(1)
+      Assert.strictEquals(created, 1)
       app.setup.renderer.destroy()
-      expect(disposed).toBe(1)
+      Assert.strictEquals(disposed, 1)
       app.root.send(ClipboardMessage.RequestedWrite({ text: "late" }))
       yield* app.settle
-      expect(app.root.model()?.results.at(-1)).toBe("failed")
-      expect(calls).toBe(5)
+      Assert.strictEquals(app.root.model()?.results.at(-1), "failed")
+      Assert.strictEquals(calls, 5)
     }))
 
   it.effect("moves a node still attached elsewhere to another parent within one flush, keeping its focus", () =>
@@ -470,33 +471,33 @@ describe("OpenTuiHost", () => {
       host.setProp(input, "focused", true)
       host.commit!()
       const renderable = input as OT.InputRenderable
-      expect(renderable.focused).toBe(true)
+      Assert.strictEquals(renderable.focused, true)
 
       // No remove first: the kernel inserts it into its new parent directly.
       host.insertBefore(b, input, undefined)
       // A text node moving from a text parent to a layout one.
       host.insertBefore(b, word, input)
       host.commit!()
-      expect(host.parentOf(input)).toBe(b)
-      expect(host.parentOf(word)).toBe(b)
-      expect(host.nextOf(word)).toBe(input)
-      expect((a as OT.BoxRenderable).getChildren()).toEqual([])
-      expect((label as OT.TextRenderable).getTextChildren()).toEqual([])
-      expect(renderable.isDestroyed).toBe(false)
-      expect(renderable.focused).toBe(true)
+      Assert.strictEquals(host.parentOf(input), b)
+      Assert.strictEquals(host.parentOf(word), b)
+      Assert.strictEquals(host.nextOf(word), input)
+      Assert.equals((a as OT.BoxRenderable).getChildren(), [])
+      Assert.equals((label as OT.TextRenderable).getTextChildren(), [])
+      Assert.strictEquals(renderable.isDestroyed, false)
+      Assert.strictEquals(renderable.focused, true)
 
       // Removed, then placed elsewhere before the flush commits.
       host.remove(input)
       host.insertBefore(a, input, undefined)
       host.commit!()
-      expect(host.parentOf(input)).toBe(a)
-      expect(renderable.isDestroyed).toBe(false)
-      expect(renderable.focused).toBe(true)
+      Assert.strictEquals(host.parentOf(input), a)
+      Assert.strictEquals(renderable.isDestroyed, false)
+      Assert.strictEquals(renderable.focused, true)
 
       // Removed and not placed again: destroyed on commit.
       host.remove(input)
       host.commit!()
-      expect(renderable.isDestroyed).toBe(true)
+      Assert.strictEquals(renderable.isDestroyed, true)
     }))
 
   it.effect("stops mouse propagation on innermost handler even when returning undefined, and resets removed style props", () =>
@@ -534,14 +535,14 @@ describe("OpenTuiHost", () => {
       })
 
       const app = yield* OpenTuiTest.mount(App, {}, { width: 28, height: 8 })
-      expect(app.captureFrame()).toContain("┌")
+      Assert.includes(app.captureFrame(), "┌")
 
       yield* app.click(3, 2)
-      expect(app.root.model()?.outerClicks).toBe(0)
+      Assert.strictEquals(app.root.model()?.outerClicks, 0)
 
       app.root.send(Message.ToggledBorder())
       yield* app.settle
-      expect(app.captureFrame()).not.toContain("┌")
+      Assert.notIncludes(app.captureFrame(), "┌")
     }))
 
   it.effect("constructs custom renderables from the element's props via renderables and h.el", () =>
@@ -588,14 +589,14 @@ describe("OpenTuiHost", () => {
         renderables: { "custom-box": CustomBox, altSlider: OT.SliderRenderable }
       })
       const frame = app.captureFrame()
-      expect(frame).toContain("CustomTag")
-      expect(frame).toContain("custom!")
+      Assert.includes(frame, "CustomTag")
+      Assert.includes(frame, "custom!")
       const [box] = boxes
-      expect(box?.segments).toBe(3)
+      Assert.strictEquals(box?.segments, 3)
 
       app.root.send(Message.ToggledBorder())
       yield* app.settle
-      expect(box?.border).toBe(false)
+      Assert.strictEquals(box?.border, false)
     }))
 
   it.effect("supports controlled and uncontrolled tabSelect and slider", () =>
@@ -702,14 +703,14 @@ describe("OpenTuiHost", () => {
 
       const app = yield* OpenTuiTest.mount(App, {}, { width: 48, height: 16 })
       const frame = app.captureFrame()
-      expect(frame).toContain("Home")
-      expect(frame).toContain("logs tab")
+      Assert.includes(frame, "Home")
+      Assert.includes(frame, "logs tab")
 
       yield* app.pressArrow("right")
       yield* app.pressEnter
       yield* app.pressArrow("left")
       yield* app.pressEnter
-      expect(app.root.model()?.tab).toBe(0)
+      Assert.strictEquals(app.root.model()?.tab, 0)
 
       app.root.send(Message.Updated({ focus: "uncontrolled" }))
       yield* app.settle
@@ -722,21 +723,21 @@ describe("OpenTuiHost", () => {
       const controlledSlider = children[2] as OT.SliderRenderable
       const uncontrolledSlider = children[3] as OT.SliderRenderable
 
-      expect(controlledSlider.value).toBe(20)
+      Assert.strictEquals(controlledSlider.value, 20)
       yield* app.click(controlledSlider.x + 16, controlledSlider.y)
-      expect(controlledSlider.value).toBe(20)
+      Assert.strictEquals(controlledSlider.value, 20)
       yield* app.click(controlledSlider.x + 8, controlledSlider.y)
-      expect(controlledSlider.value).toBe(40)
+      Assert.strictEquals(controlledSlider.value, 40)
       app.root.send(Message.Updated({ vertical: true }))
       yield* app.settle
-      expect(controlledSlider.orientation).toBe("vertical")
+      Assert.strictEquals(controlledSlider.orientation, "vertical")
 
       yield* app.click(uncontrolledSlider.x + 12, uncontrolledSlider.y)
       app.root.send(Message.Updated({ tick: 2 }))
       yield* app.settle
-      expect(uncontrolledSlider.value).toBe(60)
+      Assert.strictEquals(uncontrolledSlider.value, 60)
 
-      expect(app.root.model()?.log).toEqual([
+      Assert.equals(app.root.model()?.log, [
         "tab:1",
         "tab:0",
         "utab-change:1",
@@ -815,28 +816,28 @@ describe("OpenTuiHost", () => {
 
       const app = yield* OpenTuiTest.mount(App, {}, { width: 54, height: 24 })
       const frame = app.captureFrame()
-      expect(frame.split("\n")[0]!.trimEnd()).toBe(" 1 const a = 1")
-      expect(frame).toContain("const b = 2")
-      expect(frame).toContain("oldVal")
-      expect(frame).toContain("newVal")
-      expect(frame).toContain("Title")
-      expect(frame).toContain("bullet item")
-      expect(frame).toContain("█▀█ █")
+      Assert.strictEquals(frame.split("\n")[0]!.trimEnd(), " 1 const a = 1")
+      Assert.includes(frame, "const b = 2")
+      Assert.includes(frame, "oldVal")
+      Assert.includes(frame, "newVal")
+      Assert.includes(frame, "Title")
+      Assert.includes(frame, "bullet item")
+      Assert.includes(frame, "█▀█ █")
 
       app.root.send(Message.HidLineNumbers())
       yield* app.settle
-      expect(app.captureFrame().split("\n")[0]!.trimEnd()).toBe("const a = 1")
+      Assert.strictEquals(app.captureFrame().split("\n")[0]!.trimEnd(), "const a = 1")
 
       app.root.send(Message.ToggledCode())
       yield* app.settle
-      expect(app.captureFrame()).not.toContain("const a = 1")
+      Assert.notIncludes(app.captureFrame(), "const a = 1")
 
       app.root.send(Message.ToggledCode())
       yield* app.settle
-      expect(app.captureFrame().split("\n")[0]!.trimEnd()).toBe("const a = 1")
+      Assert.strictEquals(app.captureFrame().split("\n")[0]!.trimEnd(), "const a = 1")
 
       app.root.send(Message.ClearedContent())
       yield* app.settle
-      expect(app.captureFrame()).not.toContain("const a = 1")
+      Assert.notIncludes(app.captureFrame(), "const a = 1")
     }))
 })

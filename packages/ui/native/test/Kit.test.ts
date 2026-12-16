@@ -2,9 +2,10 @@ import { ActivityIndicator } from "@effect/ui-native/kit/ActivityIndicator"
 import { Switch } from "@effect/ui-native/kit/Switch"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const processColor = (color: unknown) => `processed ${String(color)}`
@@ -152,7 +153,7 @@ describe("@effect/ui-native/kit", () => {
       const node = () => find(FakeFabric.byName(viewName))
       const toggle = (value: boolean) => fabric.emit(node(), "topChange", { target: node().tag, value })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         node().props,
         os === "ios"
           ? {
@@ -183,22 +184,22 @@ describe("@effect/ui-native/kit", () => {
       toggle(true)
       await settle()
       await tick()
-      assert.strictEqual(node().props[valueProp], true)
-      assert.deepStrictEqual(fabric.commands, [])
+      Assert.strictEquals(node().props[valueProp], true)
+      Assert.equals(fabric.commands, [])
 
       const tag = node().tag
       root.send(SwitchMessage.Configured({ mode: "silent" }))
       await settle()
       toggle(false)
       await tick()
-      assert.strictEqual(node().props[valueProp], true)
+      Assert.strictEquals(node().props[valueProp], true)
 
       root.send(SwitchMessage.Configured({ mode: "rerender" }))
       await settle()
       toggle(false)
       await settle()
       await tick()
-      assert.include(printed(), "true:1")
+      Assert.includes(printed(), "true:1")
 
       if (os === "ios") {
         root.send(
@@ -207,21 +208,21 @@ describe("@effect/ui-native/kit", () => {
         await settle()
         root.send(SwitchMessage.Configured({ styled: false }))
         await settle()
-        assert.isUndefined(node().props.backgroundColor)
-        assert.strictEqual(node().props.borderRadius, 8)
-        assert.strictEqual(node().props.alignSelf, "center")
+        Assert.isUndefined(node().props.backgroundColor)
+        Assert.strictEquals(node().props.borderRadius, 8)
+        Assert.strictEquals(node().props.alignSelf, "center")
 
         root.send(SwitchMessage.Configured({ styled: true }))
         await settle()
-        assert.strictEqual(node().props.backgroundColor, "processed #3e3e3e")
-        assert.strictEqual(node().props.borderRadius, 8)
+        Assert.strictEquals(node().props.backgroundColor, "processed #3e3e3e")
+        Assert.strictEquals(node().props.borderRadius, 8)
 
         root.send(
           SwitchMessage.Configured({ borderRadius: null, alignSelf: null })
         )
         await settle()
-        assert.strictEqual(node().props.borderRadius, 16)
-        assert.strictEqual(node().props.alignSelf, "flex-start")
+        Assert.strictEquals(node().props.borderRadius, 16)
+        Assert.strictEquals(node().props.alignSelf, "flex-start")
       }
 
       root.send(
@@ -232,23 +233,23 @@ describe("@effect/ui-native/kit", () => {
         })
       )
       await settle()
-      assert.isUndefined(node().props.onChange)
-      assert.isUndefined(node().props.thumbTintColor)
+      Assert.isUndefined(node().props.onChange)
+      Assert.isUndefined(node().props.thumbTintColor)
       if (os === "ios") {
-        assert.strictEqual(node().props.disabled, true)
-        assert.isUndefined(node().props.tintColor)
-        assert.isUndefined(node().props.onTintColor)
-        assert.isUndefined(node().props.backgroundColor)
-        assert.isUndefined(node().props.borderRadius)
+        Assert.strictEquals(node().props.disabled, true)
+        Assert.isUndefined(node().props.tintColor)
+        Assert.isUndefined(node().props.onTintColor)
+        Assert.isUndefined(node().props.backgroundColor)
+        Assert.isUndefined(node().props.borderRadius)
       } else {
-        assert.strictEqual(node().props.enabled, false)
-        assert.isUndefined(node().props.trackColorForFalse)
-        assert.isUndefined(node().props.trackColorForTrue)
+        Assert.strictEquals(node().props.enabled, false)
+        Assert.isUndefined(node().props.trackColorForFalse)
+        Assert.isUndefined(node().props.trackColorForTrue)
       }
       toggle(false)
       await tick()
-      assert.strictEqual(node().props[valueProp], true)
-      assert.deepStrictEqual(fabric.commands, [
+      Assert.strictEquals(node().props[valueProp], true)
+      Assert.equals(fabric.commands, [
         [tag, commandName, [true]],
         [tag, commandName, [true]],
         [tag, commandName, [true]]
@@ -267,8 +268,8 @@ describe("@effect/ui-native/kit", () => {
         { color: processColor, os }
       )
       const children = () => fabric.committed()[0]!.children
-      assert.strictEqual(children()[0]!.viewName, viewName)
-      assert.deepStrictEqual(
+      Assert.strictEquals(children()[0]!.viewName, viewName)
+      Assert.equals(
         children()[0]!.props,
         os === "ios"
           ? { animating: true, width: 20, height: 20, size: "small" }
@@ -280,8 +281,8 @@ describe("@effect/ui-native/kit", () => {
             height: 20
           }
       )
-      assert.strictEqual(children()[2]!.props.width, 44)
-      assert.strictEqual(children()[2]!.props.height, 44)
+      Assert.strictEquals(children()[2]!.props.width, 44)
+      Assert.strictEquals(children()[2]!.props.height, 44)
 
       root.send(IndicatorMessage.Updated({
         animating: false,
@@ -290,7 +291,7 @@ describe("@effect/ui-native/kit", () => {
         hidesWhenStopped: false
       }))
       await settle()
-      assert.deepStrictEqual(
+      Assert.equals(
         children()[1]!.props,
         os === "ios"
           ? {
@@ -320,10 +321,10 @@ describe("@effect/ui-native/kit", () => {
         hidesWhenStopped: true
       }))
       await settle()
-      assert.strictEqual(children()[1]!.props.width, 52)
-      assert.strictEqual(children()[1]!.props.height, 52)
-      assert.isUndefined(children()[1]!.props.size)
-      assert.isUndefined(children()[1]!.props.color)
+      Assert.strictEquals(children()[1]!.props.width, 52)
+      Assert.strictEquals(children()[1]!.props.height, 52)
+      Assert.isUndefined(children()[1]!.props.size)
+      Assert.isUndefined(children()[1]!.props.color)
       await close()
     }
   })

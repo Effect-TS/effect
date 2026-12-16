@@ -1,7 +1,8 @@
 import * as PermissionsAndroid from "@effect/ui-native/kit/PermissionsAndroid"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
-import { assert, describe, it } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
 const camera = "android.permission.CAMERA"
@@ -35,17 +36,17 @@ const rationale = {
 describe("PermissionsAndroid", () => {
   it("checks, requests single and multiple permissions, and shows rationale only when suggested", async () => {
     const noRationale = setup(false)
-    assert.isTrue(
+    Assert.isTrue(
       await FakeDevice.run(noRationale.device, PermissionsAndroid.check(camera))
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         noRationale.device,
         PermissionsAndroid.request(camera, rationale)
       ),
       "granted"
     )
-    assert.deepStrictEqual(noRationale.dialogs, [])
+    Assert.equals(noRationale.dialogs, [])
     const statuses = await FakeDevice.run(
       noRationale.device,
       PermissionsAndroid.requestMultiple([
@@ -54,19 +55,19 @@ describe("PermissionsAndroid", () => {
       ])
     )
     const audio: PermissionsAndroid.Status = statuses["android.permission.RECORD_AUDIO"]
-    assert.strictEqual(audio, "never_ask_again")
-    assert.strictEqual(statuses[camera], "never_ask_again")
+    Assert.strictEquals(audio, "never_ask_again")
+    Assert.strictEquals(statuses[camera], "never_ask_again")
 
     const withRationale = setup(true)
     await FakeDevice.run(
       withRationale.device,
       PermissionsAndroid.request(camera, rationale)
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       withRationale.permissions.map(([method]) => method),
       ["shouldShowRequestPermissionRationale", "requestPermission"]
     )
-    assert.deepStrictEqual(withRationale.dialogs[0].slice(0, 2), [
+    Assert.equals(withRationale.dialogs[0].slice(0, 2), [
       "showAlert",
       rationale
     ])
@@ -77,21 +78,21 @@ describe("PermissionsAndroid", () => {
     const ios = FakeDevice.make("ios", {
       PermissionsAndroid: permissions.module
     })
-    assert.isFalse(
+    Assert.isFalse(
       await FakeDevice.run(ios.device, PermissionsAndroid.check(camera))
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(ios.device, PermissionsAndroid.request(camera)),
       "denied"
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       await FakeDevice.run(
         ios.device,
         PermissionsAndroid.requestMultiple([camera])
       ),
       { [camera]: "denied" }
     )
-    assert.deepStrictEqual(permissions.calls, [])
+    Assert.equals(permissions.calls, [])
   })
 
   it("fails on native rejection and answers Commands with a Result", async () => {
@@ -100,14 +101,14 @@ describe("PermissionsAndroid", () => {
         checkPermission: () => Promise.reject(new Error("No"))
       }).module
     })
-    assert.strictEqual(
+    Assert.strictEquals(
       (await FakeDevice.run(
         fake.device,
         Effect.flip(PermissionsAndroid.check(camera))
       )).method,
       "checkPermission"
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       await FakeDevice.run(
         setup(false).device,
         PermissionsAndroid.Request.make({ permission: camera }).effect

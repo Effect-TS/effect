@@ -1,7 +1,8 @@
 import { OpenTui, OpenTuiCommand, OpenTuiSubscription } from "@effect/ui-opentui"
 import { TestOpenTuiEvents } from "@effect/ui-opentui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Option, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { UiSchema, View } from "effect/ui"
 import { TestHost } from "effect/ui/testing"
 
@@ -77,38 +78,38 @@ describe("OpenTui FFI-free testing", () => {
       const ignoredWhileTyping = yield* TestOpenTuiEvents.pressKey("up", {
         editable: true
       })
-      expect(ignoredWhileTyping).toBe(false)
+      Assert.strictEquals(ignoredWhileTyping, false)
 
       const handled = yield* TestOpenTuiEvents.pressKey("up")
-      expect(handled).toBe(true)
+      Assert.strictEquals(handled, true)
 
       const pasted = yield* TestOpenTuiEvents.paste("hello")
-      expect(pasted).toBe(true)
+      Assert.strictEquals(pasted, true)
 
       yield* TestOpenTuiEvents.resize(120, 40)
       yield* TestHost.settle
 
-      expect(root.text()).toBe("ups=1 pasted=hello size=120x40")
+      Assert.strictEquals(root.text(), "ups=1 pasted=hello size=120x40")
 
       const recorder = yield* TestOpenTuiEvents.TestOpenTuiHost
       recorder.rect({ x: 0, y: 0, width: 42, height: 10 })
       root.send(Message.RunCommands())
       yield* TestHost.settle
 
-      expect(root.model()?.measured).toBe(42)
-      expect(recorder.actions.map((a) => a._tag).sort()).toEqual([
+      Assert.strictEquals(root.model()?.measured, 42)
+      Assert.equals(recorder.actions.map((a) => a._tag).sort(), [
         "Focus",
         "Measure",
         "Quit",
         "ScrollTo"
       ])
-      expect(recorder.clipboard.get("clipboard")).toBe("copied")
+      Assert.strictEquals(recorder.clipboard.get("clipboard"), "copied")
     }).pipe(Effect.provide(testLayer)))
 
   it.effect("rejects stray text in h.el and in box slots via Outlet", () =>
     Effect.gen(function*() {
       const h = View.makeHelper<never, {}, OpenTui.Elements>({}, OpenTui)
-      expect(() => h.el("box", "stray")).toThrow(/can't hold text/)
+      Assert.match(Assert.throws(() => h.el("box", "stray"), Error).message, /can't hold text/)
 
       const Frame = OpenTui.component({
         name: "Frame",
@@ -146,6 +147,6 @@ describe("OpenTui FFI-free testing", () => {
 
       const root = yield* TestHost.mount(Root, {})
       yield* TestHost.settle
-      expect(root.text()).toBe("caught")
+      Assert.strictEquals(root.text(), "caught")
     }).pipe(Effect.provide(testLayer)))
 })

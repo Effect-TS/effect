@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import type * as MessageLog from "effect/ui/MessageLog"
 import * as fs from "node:fs"
 import * as path from "node:path"
@@ -45,7 +46,7 @@ describe("TwoEditors", { concurrent: false }, () => {
       }
       const traces = JSON.parse(fs.readFileSync(file, "utf8"))
       for (const capture of captures) {
-        assert.deepStrictEqual(shape(recorded[capture]), shape(traces[capture]))
+        Assert.equals(shape(recorded[capture]), shape(traces[capture]))
       }
     }))
 })

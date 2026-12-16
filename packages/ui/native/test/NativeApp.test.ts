@@ -4,9 +4,10 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Subscription from "effect/ui/Subscription"
 import * as UiSchema from "effect/ui/UiSchema"
-import { afterAll, assert, describe, it, vi } from "vitest"
+import { afterAll, describe, it, vi } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 // React Native ships Flow sources, so the modules NativeApp reaches into
@@ -106,28 +107,28 @@ describe("NativeApp", { concurrent: false }, () => {
         }))
       )
     )
-    assert.includeMembers([...modules.keys()], [
+    Assert.containsAll([...modules.keys()], [
       "RCTDeviceEventEmitter",
       "RCTNativeAppEventEmitter",
       "RCTLog",
       "HMRClient"
     ])
-    assert.isFunction(global.performance.now)
-    assert.strictEqual(global.queueMicrotask, queueMicrotask)
+    Assert.strictEquals(typeof global.performance.now, "function")
+    Assert.strictEquals(global.queueMicrotask, queueMicrotask)
 
     global.RN$AppRegistry.runApplication("main", {
       rootTag: 11,
       initialProps: { name: "Tim" }
     })
     await settle()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText>Hello, Tim</>"
     )
 
     global.RN$stopSurface(11)
     await settle()
-    assert.strictEqual(FakeFabric.print(fabric.committed()), "")
+    Assert.strictEquals(FakeFabric.print(fabric.committed()), "")
   })
 
   it("passes replaced props to the root with Native.Host, skipping equal ones", async () => {
@@ -148,7 +149,7 @@ describe("NativeApp", { concurrent: false }, () => {
       initialProps: { name: "Tim", nested: { a: 1, b: [2] } }
     })
     await settle()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText>Hello, Tim</>"
     )
@@ -159,15 +160,15 @@ describe("NativeApp", { concurrent: false }, () => {
       initialProps: { nested: { b: [2], a: 1 }, name: "Tim" }
     }, 1)
     await settle()
-    assert.strictEqual(runs.length, 1)
+    Assert.strictEquals(runs.length, 1)
 
     global.RN$AppRegistry.setSurfaceProps("main", {
       rootTag: 21,
       initialProps: { name: "Ann" }
     })
     await settle()
-    assert.strictEqual(runs.length, 2)
-    assert.strictEqual(
+    Assert.strictEquals(runs.length, 2)
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText>Hello, Ann</>"
     )
@@ -201,13 +202,13 @@ describe("NativeApp", { concurrent: false }, () => {
       initialProps: { name: "Ann" }
     })
     await settle()
-    assert.strictEqual(
+    Assert.strictEquals(
       FakeFabric.print(fabric.committed()),
       "<RCTText>Hello, Ann</>"
     )
     release()
     await settle()
-    assert.strictEqual(runs, 2)
+    Assert.strictEquals(runs, 2)
     global.RN$stopSurface(41)
     await settle()
   })
@@ -239,19 +240,19 @@ describe("NativeApp", { concurrent: false }, () => {
     global.RN$AppRegistry.runApplication("main", { rootTag: 31 })
     await settle()
     native.emitter.emit("probe", "event")
-    assert.deepStrictEqual(seen, ["ios", "event"])
+    Assert.equals(seen, ["ios", "event"])
     global.RN$stopSurface(31)
     await settle()
     native.emitter.emit("probe", "after")
-    assert.deepStrictEqual(seen, ["ios", "event"])
+    Assert.equals(seen, ["ios", "event"])
   })
 
   it("runs Android's default Back action unless another listener handles it", () => {
     native.emitter.emit("hardwareBackPress")
-    assert.strictEqual(native.backPresses, 1)
+    Assert.strictEquals(native.backPresses, 1)
     native.emitter.addListener("hardwareBackPress", () => {})
     native.emitter.emit("hardwareBackPress")
-    assert.strictEqual(native.backPresses, 1)
+    Assert.strictEquals(native.backPresses, 1)
   })
 
   it("falls back to Promise when NativeMicrotasksCxx is absent", async () => {
@@ -267,9 +268,9 @@ describe("NativeApp", { concurrent: false }, () => {
       global.queueMicrotask(() => {
         ran = true
       })
-      assert.isFalse(ran)
+      Assert.isFalse(ran)
       await Promise.resolve()
-      assert.isTrue(ran)
+      Assert.isTrue(ran)
     } finally {
       global.queueMicrotask = queueMicrotask
       native.modules.NativeMicrotasksCxx = microtasks

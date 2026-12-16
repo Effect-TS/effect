@@ -2,9 +2,10 @@ import { Pan } from "@effect/ui-native/kit/Pan"
 import { Pressable } from "@effect/ui-native/kit/Pressable"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
 const Message = UiSchema.TaggedEnum({ Got: { event: Schema.String } })
@@ -80,7 +81,7 @@ describe("Pan", { concurrent: false }, () => {
     fabric.emit(text, "topTouchMove", at(70, 50))
     fabric.emit(text, "topTouchEnd", at(70, 60, false))
     await settle()
-    assert.deepStrictEqual(log(), [
+    Assert.equals(log(), [
       "in",
       "out",
       "start 50",
@@ -88,7 +89,7 @@ describe("Pan", { concurrent: false }, () => {
       "move 60",
       "end 1"
     ])
-    assert.deepStrictEqual(fabric.responders, [
+    Assert.equals(fabric.responders, [
       [pan.tag, true, true],
       [pan.tag, false, true]
     ])
@@ -110,7 +111,7 @@ describe("Pan", { concurrent: false }, () => {
     fabric.emit(text, "topTouchMove", at(130, 10))
     fabric.emit(text, "topTouchEnd", at(130, 20, false))
     await settle()
-    assert.deepStrictEqual(log(), ["in", "out", "start 20", "move 20", "end 2"])
+    Assert.equals(log(), ["in", "out", "start 20", "move 20", "end 2"])
   })
 
   it("reports no speed when the touch rests before it ends, even if fingers change", async () => {
@@ -127,7 +128,7 @@ describe("Pan", { concurrent: false }, () => {
     fabric.emit(text, "topTouchEnd", { touches: [two], changedTouches: [one] })
     fabric.emit(text, "topTouchEnd", at(130, 526, false))
     await settle()
-    assert.deepStrictEqual(log().slice(2), [
+    Assert.equals(log().slice(2), [
       "start 20",
       "move 20",
       "move 20",
@@ -148,11 +149,11 @@ describe("Pan", { concurrent: false }, () => {
     a.fabric.emit(a.text, "topTouchCancel", {})
     b.fabric.emit(b.text, "topTouchEnd", at(10, 10, false))
     await b.settle()
-    assert.deepStrictEqual(a.fabric.responders, [
+    Assert.equals(a.fabric.responders, [
       [a.pan.tag, true, true],
       [a.pan.tag, false, true]
     ])
-    assert.deepStrictEqual(b.log(), ["in", "press"])
+    Assert.equals(b.log(), ["in", "press"])
   })
 
   it("gives the touch to a scroll view only while cancelable", async () => {
@@ -164,7 +165,7 @@ describe("Pan", { concurrent: false }, () => {
       fabric.emit(text, "topTouchMove", at(40, 20))
       fabric.emit(text, "topTouchEnd", at(40, 30, false))
       await settle()
-      assert.deepStrictEqual(
+      Assert.equals(
         log().slice(2),
         cancelable
           ? ["start 20", "move 20", "cancel"]
@@ -188,6 +189,6 @@ describe("Pan", { concurrent: false }, () => {
     fabric.emit(thumb, "topTouchMove", at(124, 16))
     fabric.emit(thumb, "topTouchEnd", at(124, 32, false))
     await settle()
-    assert.deepStrictEqual(root.model()!.log, ["move 24", "end 24"])
+    Assert.equals(root.model()!.log, ["move 24", "end 24"])
   })
 })

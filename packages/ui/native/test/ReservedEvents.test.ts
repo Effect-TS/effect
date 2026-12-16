@@ -1,6 +1,7 @@
 import * as Native from "@effect/ui-native/Native"
 import * as NativeHost from "@effect/ui-native/NativeHost"
-import { assert, describe, it, vi } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, it, vi } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 vi.mock("react-native/Libraries/Core/Devtools/getDevServer", () => ({
@@ -65,12 +66,12 @@ describe("NativeHost dev warnings", () => {
       fabric.emit(viewShadow, "topPointerDown", { pointerId: 1 })
       fabric.emit(customShadow, "topPointerEnter", { pointerId: 1 })
 
-      assert.strictEqual(warnings.length, 2)
-      assert.include(warnings[0], "CustomButton")
-      assert.include(warnings[0], "topPress")
-      assert.include(warnings[0], "\"press\"")
-      assert.include(warnings[1], "topPan")
-      assert.deepStrictEqual(hooked, [{ ok: true }])
+      Assert.strictEquals(warnings.length, 2)
+      Assert.includes(warnings[0], "CustomButton")
+      Assert.includes(warnings[0], "topPress")
+      Assert.includes(warnings[0], "\"press\"")
+      Assert.includes(warnings[1], "topPan")
+      Assert.equals(hooked, [{ ok: true }])
     } finally {
       warn.mockRestore()
     }

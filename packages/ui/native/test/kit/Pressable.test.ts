@@ -1,9 +1,10 @@
 import { Pressable } from "@effect/ui-native/kit/Pressable"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
 const sounds = { played: 0 }
@@ -77,27 +78,27 @@ describe("Pressable", { concurrent: false }, () => {
 
     fabric.emit(text, "topTouchStart", at(10, true))
     await settle()
-    assert.strictEqual(row().props.opacity, 0.5)
+    Assert.strictEquals(row().props.opacity, 0.5)
     fabric.emit(text, "topTouchEnd", at(10, false))
     await settle()
-    assert.deepStrictEqual(log(), ["in", "press"])
-    assert.strictEqual(row().props.opacity, 0.5)
+    Assert.equals(log(), ["in", "press"])
+    Assert.strictEquals(row().props.opacity, 0.5)
     await sleep(150)
-    assert.deepStrictEqual(log(), ["in", "press", "out"])
-    assert.isUndefined(row().props.opacity)
-    assert.strictEqual(sounds.played, 1)
-    assert.deepStrictEqual(row().props.nativeBackgroundAndroid, {
+    Assert.equals(log(), ["in", "press", "out"])
+    Assert.isUndefined(row().props.opacity)
+    Assert.strictEquals(sounds.played, 1)
+    Assert.equals(row().props.nativeBackgroundAndroid, {
       type: "RippleAndroid",
       color: "processed red",
       borderless: false,
       rippleRadius: undefined,
       alpha: null
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       find((n) => n.props.testID === "raw").props.nativeBackgroundAndroid,
       raw
     )
-    assert.deepStrictEqual(fabric.commands, [
+    Assert.equals(fabric.commands, [
       [row().tag, "hotspotUpdate", [10, 10]],
       [row().tag, "setPressed", [true]],
       [row().tag, "setPressed", [false]]
@@ -110,7 +111,7 @@ describe("Pressable", { concurrent: false }, () => {
     fabric.emit(text, "topTouchStart", at(10, true))
     fabric.emit(text, "topTouchEnd", at(150, false))
     await sleep(150)
-    assert.deepStrictEqual(log().slice(3), ["in", "long", "out", "in", "out"])
+    Assert.equals(log().slice(3), ["in", "long", "out", "in", "out"])
   })
 
   it("passes a touch on a disabled Pressable to the one around it", async () => {
@@ -119,10 +120,10 @@ describe("Pressable", { concurrent: false }, () => {
     fabric.emit(text, "topTouchStart", at(10, true))
     fabric.emit(text, "topTouchEnd", at(10, false))
     await settle()
-    assert.deepStrictEqual(root.model()!.log, ["outer"])
+    Assert.equals(root.model()!.log, ["outer"])
     const off = find((n) => n.props.accessibilityState !== undefined)
-    assert.deepStrictEqual(off.props.accessibilityState, { disabled: true })
-    assert.include(FakeFabric.print([off]), "Off")
+    Assert.equals(off.props.accessibilityState, { disabled: true })
+    Assert.includes(FakeFabric.print([off]), "Off")
   })
 
   it("hovers in and out as a pointer enters and leaves", async () => {
@@ -131,7 +132,7 @@ describe("Pressable", { concurrent: false }, () => {
     fabric.emit(row, "topPointerEnter", {})
     fabric.emit(row, "topPointerLeave", {})
     await settle()
-    assert.deepStrictEqual(root.model()!.log, ["hover in", "hover out"])
+    Assert.equals(root.model()!.log, ["hover in", "hover out"])
   })
 
   it("applies and restores experimental_ background gradient keys in pressedStyle", async () => {
@@ -156,18 +157,18 @@ describe("Pressable", { concurrent: false }, () => {
     })
     const { close, fabric, find, settle } = await FakeFabric.mount((container) => Renderer.mount(Card, {}, container))
     const card = () => find(FakeFabric.byName("RCTView"))
-    assert.deepStrictEqual(card().props.experimental_backgroundImage, base)
+    Assert.equals(card().props.experimental_backgroundImage, base)
 
     fabric.emit(card(), "topTouchStart", at(10, true))
     await settle()
-    assert.deepStrictEqual(card().props.experimental_backgroundImage, pressed)
-    assert.deepStrictEqual(card().props.experimental_backgroundSize, pressedSize)
-    assert.isUndefined(card().props.backgroundImage)
+    Assert.equals(card().props.experimental_backgroundImage, pressed)
+    Assert.equals(card().props.experimental_backgroundSize, pressedSize)
+    Assert.isUndefined(card().props.backgroundImage)
 
     fabric.emit(card(), "topTouchCancel", at(10, false))
     await settle()
-    assert.deepStrictEqual(card().props.experimental_backgroundImage, base)
-    assert.isUndefined(card().props.experimental_backgroundSize)
+    Assert.equals(card().props.experimental_backgroundImage, base)
+    Assert.isUndefined(card().props.experimental_backgroundSize)
     await close()
   })
 })

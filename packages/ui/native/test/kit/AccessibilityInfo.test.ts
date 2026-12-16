@@ -2,10 +2,11 @@ import * as AccessibilityInfo from "@effect/ui-native/kit/AccessibilityInfo"
 import * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Command from "effect/ui/Command"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 import * as FakeFabric from "../utils/FakeFabric.ts"
 
@@ -22,28 +23,28 @@ describe("AccessibilityInfo", () => {
       AccessibilityInfo: info.module
     })
     const ios = FakeDevice.make("ios", { AccessibilityManager: manager.module })
-    assert.isTrue(
+    Assert.isTrue(
       await FakeDevice.run(
         android.device,
         AccessibilityInfo.isEnabled("screenReader")
       )
     )
-    assert.isFalse(
+    Assert.isFalse(
       await FakeDevice.run(
         android.device,
         AccessibilityInfo.isEnabled("boldText")
       )
     )
-    assert.isTrue(
+    Assert.isTrue(
       await FakeDevice.run(
         ios.device,
         AccessibilityInfo.isEnabled("reduceMotion")
       )
     )
-    assert.isFalse(
+    Assert.isFalse(
       await FakeDevice.run(ios.device, AccessibilityInfo.isEnabled("grayscale"))
     )
-    assert.isFalse(
+    Assert.isFalse(
       await FakeDevice.run(
         FakeDevice.make("unknown").device,
         AccessibilityInfo.isEnabled("grayscale")
@@ -65,9 +66,9 @@ describe("AccessibilityInfo", () => {
     iosAnswer(true)
     ios.emit("screenReaderChanged", false)
     await iosListener.settle()
-    assert.deepStrictEqual(iosListener.values(), [true, false])
+    Assert.equals(iosListener.values(), [true, false])
     await iosListener.close()
-    assert.strictEqual(ios.listening("screenReaderChanged"), 0)
+    Assert.strictEquals(ios.listening("screenReaderChanged"), 0)
 
     let androidAnswer: (enabled: boolean) => void = () => {}
     const android = FakeDevice.make("android", {
@@ -82,7 +83,7 @@ describe("AccessibilityInfo", () => {
     android.emit("reduceMotionDidChange", true)
     androidAnswer(false)
     await androidListener.settle()
-    assert.deepStrictEqual(androidListener.values(), [true])
+    Assert.equals(androidListener.values(), [true])
     await androidListener.close()
   })
 
@@ -113,8 +114,8 @@ describe("AccessibilityInfo", () => {
       )
     )
     await mounted.settle()
-    assert.strictEqual(ios.listening("reduceMotionChanged"), 0)
-    assert.deepStrictEqual(
+    Assert.strictEquals(ios.listening("reduceMotionChanged"), 0)
+    Assert.equals(
       manager.calls.filter(([method]) => method !== "getCurrentReduceMotionState"),
       [["addListener", "reduceMotionChanged"], ["removeListeners", 1]]
     )
@@ -132,7 +133,7 @@ describe("AccessibilityInfo", () => {
         options: { queue: true }
       }).effect
     )
-    assert.deepStrictEqual(manager.calls, [
+    Assert.equals(manager.calls, [
       ["announceForAccessibility", "Saved"],
       ["announceForAccessibilityWithOptions", "Sent", { queue: true }]
     ])
@@ -143,7 +144,7 @@ describe("AccessibilityInfo", () => {
     )
     ios.emit("announcementFinished", { announcement: "Saved", success: true })
     await finished.settle()
-    assert.deepStrictEqual(finished.values(), [{
+    Assert.equals(finished.values(), [{
       announcement: "Saved",
       success: true
     }])
@@ -154,14 +155,14 @@ describe("AccessibilityInfo", () => {
         getRecommendedTimeoutMillis: (ms, ok) => ok(ms * 2)
       }).module
     })
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         android.device,
         AccessibilityInfo.recommendedTimeout(3000)
       ),
       6000
     )
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         ios.device,
         AccessibilityInfo.recommendedTimeout(3000)
@@ -197,11 +198,11 @@ describe("AccessibilityInfo", () => {
     mounted.root.send(Message.Opened())
     for (let i = 0; i < 3; i++) await mounted.settle()
     const title = mounted.find(FakeFabric.byName("RCTText"))
-    assert.deepStrictEqual(mounted.fabric.accessibilityEvents, [[
+    Assert.equals(mounted.fabric.accessibilityEvents, [[
       title.tag,
       "focus"
     ]])
-    assert.isTrue(mounted.root.model()?.found)
+    Assert.isTrue(mounted.root.model()?.found)
     await mounted.close()
   })
 })

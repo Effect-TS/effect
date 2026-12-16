@@ -2,6 +2,7 @@ import * as Alert from "@effect/ui-native/kit/Alert"
 import type * as Native from "@effect/ui-native/Native"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import { assert, describe, expectTypeOf, it } from "vitest"
 import * as FakeDevice from "../utils/FakeDevice.ts"
 
@@ -41,7 +42,7 @@ const buttons = [
 describe("Alert", () => {
   it("maps Android buttons, defaults to OK, and handles dismissal and errors", async () => {
     const fake = android((_, onAction) => onAction("buttonClicked", -2))
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         fake.device,
         Alert.alert({
@@ -51,7 +52,7 @@ describe("Alert", () => {
       ),
       "cancel"
     )
-    assert.deepStrictEqual(fake.calls[1].slice(0, 2), ["showAlert", {
+    Assert.equals(fake.calls[1].slice(0, 2), ["showAlert", {
       title: "Delete?",
       message: "",
       cancelable: false,
@@ -60,14 +61,14 @@ describe("Alert", () => {
       buttonNeutral: "Later"
     }])
 
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         android((_, onAction) => onAction("buttonClicked", -1)).device,
         Alert.alert({ title: "Hi" })
       ),
       "ok"
     )
-    assert.isUndefined(
+    Assert.isUndefined(
       await FakeDevice.run(
         android((_, onAction) => onAction("dismissed")).device,
         Alert.alert({ title: "Hi", cancelable: true })
@@ -77,12 +78,12 @@ describe("Alert", () => {
       android((onError) => onError("No activity")).device,
       Effect.flip(Alert.alert({ title: "Hi" }))
     )
-    assert.strictEqual(error.module, "DialogManagerAndroid")
+    Assert.strictEquals(error.module, "DialogManagerAndroid")
   })
 
   it("presents iOS alerts and prompts, defaulting empty buttons and answering Commands", async () => {
     const styled = ios("2")
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         styled.device,
         Alert.alert({ title: "Delete?", message: "For good", buttons })
@@ -99,25 +100,25 @@ describe("Alert", () => {
     })
 
     const empty = ios("0", "hello")
-    assert.strictEqual(
+    Assert.strictEquals(
       await FakeDevice.run(
         empty.device,
         Alert.alert({ title: "Hi", buttons: [] })
       ),
       "ok"
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       await FakeDevice.run(
         empty.device,
         Alert.prompt({ title: "Name", buttons: [] })
       ),
       { id: "ok", text: "hello" }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       empty.calls.map(([, args]) => (args as any).buttons),
       [[{ 0: "OK" }], [{ 0: "OK" }]]
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       await FakeDevice.run(
         ios("0", { login: "me", password: "pw" }).device,
         Alert.prompt({ title: "Sign in", type: "login-password" })
@@ -125,19 +126,17 @@ describe("Alert", () => {
       { id: "ok", text: "pw", login: "me" }
     )
 
-    assert.deepStrictEqual(
+    Assert.equals(
       await FakeDevice.run(
         ios("0").device,
         Alert.Alert.make({ title: "Hi" }).effect
       ),
       Result.succeed("ok")
     )
-    assert.isTrue(
-      Result.isFailure(
-        await FakeDevice.run(
-          android(() => {}).device,
-          Alert.Prompt.make({ title: "Name" }).effect
-        )
+    Assert.isFailure(
+      await FakeDevice.run(
+        android(() => {}).device,
+        Alert.Prompt.make({ title: "Name" }).effect
       )
     )
   })
@@ -171,6 +170,6 @@ describe("Alert", () => {
         Alert.Prompted<"delete" | "ok">
       >()
     }
-    assert.isFunction(types)
+    Assert.strictEquals(typeof types, "function")
   })
 })

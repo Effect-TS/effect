@@ -1,7 +1,8 @@
 import { OpenTui } from "@effect/ui-opentui"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
-import { describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Component, UiSchema } from "effect/ui"
 
 const AppMessage = UiSchema.TaggedEnum({ Switched: {} })
@@ -37,9 +38,9 @@ describe("Component.provide with providers", () => {
         props: (props, model) => ({ user: props.user, tenant: model })
       }])
       const app = yield* OpenTuiTest.mount(App, { user: "u1" }, { width: 30, height: 4 })
-      expect(app.captureFrame()).toContain("session:acme/u1")
+      Assert.includes(app.captureFrame(), "session:acme/u1")
       app.root.send(AppMessage.Switched())
       yield* app.settle
-      expect(app.captureFrame()).toContain("session:globex/u1")
+      Assert.includes(app.captureFrame(), "session:globex/u1")
     }))
 })

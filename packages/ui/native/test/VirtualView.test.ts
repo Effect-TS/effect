@@ -1,9 +1,10 @@
 import { VirtualView } from "@effect/ui-native/kit/VirtualView"
 import * as Native from "@effect/ui-native/Native"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as Renderer from "effect/ui/Renderer"
 import * as UiSchema from "effect/ui/UiSchema"
-import { assert, describe, it } from "vitest"
+import { describe, it } from "vitest"
 import * as FakeFabric from "./utils/FakeFabric.ts"
 
 const Rect = Schema.Struct({
@@ -71,22 +72,22 @@ describe("VirtualView", () => {
       (root) => Renderer.mount(List, {}, root)
     )
     const vv = () => find(FakeFabric.byName("VirtualView"))
-    assert.strictEqual(childRenders, 1)
-    assert.deepStrictEqual(vv().props, {
+    Assert.strictEquals(childRenders, 1)
+    Assert.equals(vv().props, {
       initialHidden: false,
       renderState: 1,
       minHeight: 20,
       padding: 8,
       onModeChange: true
     })
-    assert.include(printed(), "<VirtualView><RCTText>Mode: none</></>")
+    Assert.includes(printed(), "<VirtualView><RCTText>Mode: none</></>")
 
     const targetRect = { x: 0, y: 400, width: 320, height: 96 }
     const thresholdRect = { x: 0, y: 0, width: 320, height: 800 }
     fabric.emit(vv(), "topModeChange", { mode: 2, targetRect, thresholdRect })
     await settle()
-    assert.strictEqual(childRenders, 1)
-    assert.deepStrictEqual(vv().props, {
+    Assert.strictEquals(childRenders, 1)
+    Assert.equals(vv().props, {
       initialHidden: true,
       renderState: 2,
       minWidth: 320,
@@ -94,27 +95,27 @@ describe("VirtualView", () => {
       padding: 8,
       onModeChange: true
     })
-    assert.include(printed(), "<VirtualView></>")
+    Assert.includes(printed(), "<VirtualView></>")
 
     fabric.emit(vv(), "topModeChange", { mode: 99, targetRect, thresholdRect })
     await new Promise((r) => setTimeout(r, 10))
-    assert.strictEqual(vv().props.renderState, 2)
+    Assert.strictEquals(vv().props.renderState, 2)
 
     fabric.emit(vv(), "topModeChange", { mode: 1, targetRect, thresholdRect })
     await settle()
-    assert.strictEqual(childRenders, 2)
-    assert.deepStrictEqual(vv().props, {
+    Assert.strictEquals(childRenders, 2)
+    Assert.equals(vv().props, {
       initialHidden: false,
       renderState: 1,
       minHeight: 20,
       padding: 8,
       onModeChange: true
     })
-    assert.include(printed(), "<VirtualView><RCTText>Mode: prerender</></>")
+    Assert.includes(printed(), "<VirtualView><RCTText>Mode: prerender</></>")
 
     fabric.emit(vv(), "topModeChange", { mode: 0, targetRect, thresholdRect })
     await settle()
-    assert.include(printed(), "<VirtualView><RCTText>Mode: visible</></>")
+    Assert.includes(printed(), "<VirtualView><RCTText>Mode: visible</></>")
     await close()
   })
 
@@ -125,8 +126,8 @@ describe("VirtualView", () => {
       (root) => Renderer.mount(List, {}, root)
     )
     const vv = () => find(FakeFabric.byName("VirtualView"))
-    assert.strictEqual(childRenders, 0)
-    assert.deepStrictEqual(vv().props, {
+    Assert.strictEquals(childRenders, 0)
+    Assert.equals(vv().props, {
       initialHidden: true,
       renderState: 2,
       minWidth: 320,
@@ -134,7 +135,7 @@ describe("VirtualView", () => {
       padding: 8,
       onModeChange: true
     })
-    assert.include(printed(), "<VirtualView></>")
+    Assert.includes(printed(), "<VirtualView></>")
 
     fabric.emit(vv(), "topModeChange", {
       mode: 0,
@@ -142,9 +143,9 @@ describe("VirtualView", () => {
       thresholdRect: { x: 0, y: 0, width: 320, height: 800 }
     })
     await settle()
-    assert.strictEqual(childRenders, 1)
-    assert.strictEqual(vv().props.renderState, 1)
-    assert.include(printed(), "<VirtualView><RCTText>Mode: visible</></>")
+    Assert.strictEquals(childRenders, 1)
+    Assert.strictEquals(vv().props.renderState, 1)
+    Assert.includes(printed(), "<VirtualView><RCTText>Mode: visible</></>")
     await close()
   })
 })

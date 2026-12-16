@@ -2,6 +2,7 @@
 import { DevTools } from "@effect/ui-devtools"
 import { afterEach, assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, Scope } from "effect"
+import { Assert } from "effect/testing"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { play } from "./fixtures/TwoEditors.ts"
 
@@ -85,7 +86,7 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
         const sessions: ReadonlyArray<any> = yield* mc.call(
           "effect_ui_list_sessions"
         )
-        assert.lengthOf(sessions, 2)
+        Assert.strictEquals(sessions.length, 2)
         for (const { session } of sessions) {
           assert.deepInclude(
             yield* mc.call("effect_ui_get_picked", { session }),
@@ -111,9 +112,9 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
         )
         yield* wait(20)
 
-        assert.strictEqual(mc.waited.length, 1)
+        Assert.strictEquals(mc.waited.length, 1)
         yield* Effect.promise(() => mc.waited[0]!)
-        assert.deepStrictEqual(Array.from(mc.tools.keys()), [
+        Assert.equals(Array.from(mc.tools.keys()), [
           "effect_ui_list_sessions",
           "effect_ui_list_instances",
           "effect_ui_list_entries",
@@ -131,14 +132,14 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
           "effect_ui_wait"
         ])
         for (const tool of mc.tools.values()) {
-          assert.isTrue(tool.annotations?.debugging, tool.name)
-          assert.isFalse(tool.annotations?.consequentialHint, tool.name)
-          assert.isDefined(tool.inputSchema, tool.name)
+          Assert.isTrue(tool.annotations?.debugging, tool.name)
+          Assert.isFalse(tool.annotations?.consequentialHint, tool.name)
+          Assert.defined(tool.inputSchema, tool.name)
         }
-        assert.isTrue(
+        Assert.isTrue(
           mc.tools.get("effect_ui_get_state")?.annotations?.readOnlyHint
         )
-        assert.isFalse(
+        Assert.isFalse(
           mc.tools.get("effect_ui_show_entry")?.annotations?.readOnlyHint
         )
 
@@ -156,21 +157,21 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
           instance: n2.instance,
           at: save.seq
         })
-        assert.strictEqual(historical.model.status, "Saving")
-        assert.deepStrictEqual(historical.props.token, { "~redacted": true })
-        assert.notInclude(JSON.stringify(historical), token)
+        Assert.strictEquals(historical.model.status, "Saving")
+        Assert.equals(historical.props.token, { "~redacted": true })
+        Assert.notIncludes(JSON.stringify(historical), token)
 
         yield* mc.call("effect_ui_show_entry", { seq: save.seq })
-        assert.strictEqual(app.style.display, "none")
+        Assert.strictEquals(app.style.display, "none")
         yield* mc.call("effect_ui_resume")
-        assert.notStrictEqual(app.style.display, "none")
+        Assert.notStrictEquals(app.style.display, "none")
 
         const bad = yield* mc.call("effect_ui_get_entry", { seq: "bad" })
-        assert.isTrue(bad.isError)
-        assert.isString(bad.error)
+        Assert.isTrue(bad.isError)
+        Assert.isString(bad.error)
 
         yield* Scope.close(scope, Exit.void)
-        assert.strictEqual(mc.tools.size, 0)
+        Assert.strictEquals(mc.tools.size, 0)
       })
   )
 
@@ -182,7 +183,7 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
         yield* Effect.scoped(
           Effect.andThen(
             Layer.build(DevTools.layer({ webMcp: false })),
-            Effect.sync(() => assert.strictEqual(mc.tools.size, 0))
+            Effect.sync(() => Assert.strictEquals(mc.tools.size, 0))
           )
         )
 
@@ -196,8 +197,8 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
           yield* play("open").pipe(Effect.provide(services))
           yield* wait(20)
 
-          assert.strictEqual(mc.tools.size, 16)
-          assert.isTrue(
+          Assert.strictEquals(mc.tools.size, 16)
+          Assert.isTrue(
             mc.tools.get("effect_ui_dispatch")?.annotations?.consequentialHint
           )
           const instances: ReadonlyArray<any> = yield* mc.call(
@@ -213,8 +214,8 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
               { _tag: "UpdatedDraft", text: "b" }
             ]
           })
-          assert.isBelow(Date.now() - startedAt, 1_000)
-          assert.deepStrictEqual(excluded.unavailable, [{
+          Assert.lessThan(Date.now() - startedAt, 1_000)
+          Assert.equals(excluded.unavailable, [{
             seq: excluded.outcomes[0].seq,
             reason: "excluded"
           }])
@@ -222,8 +223,8 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
             instance: n1.instance,
             at: excluded.outcomes[1].seq
           })
-          assert.strictEqual(state.model.draft, "b")
-          assert.deepStrictEqual(state.props.token, { "~redacted": true })
+          Assert.strictEquals(state.model.draft, "b")
+          Assert.equals(state.props.token, { "~redacted": true })
 
           const abort = new AbortController()
           const pending = mc.tools.get("effect_ui_wait")!.execute(
@@ -234,13 +235,13 @@ describe("DevTools WebMCP", { concurrent: false }, () => {
           const cancelAt = Date.now()
           abort.abort()
           const error = yield* Effect.promise(() => pending.then(() => undefined, (err) => err))
-          assert.strictEqual(
+          Assert.strictEquals(
             (error as DOMException | undefined)?.name,
             "AbortError"
           )
-          assert.isBelow(Date.now() - cancelAt, 1_000)
+          Assert.lessThan(Date.now() - cancelAt, 1_000)
         }))
-        assert.strictEqual(mc.tools.size, 0)
+        Assert.strictEquals(mc.tools.size, 0)
       })
   )
 })

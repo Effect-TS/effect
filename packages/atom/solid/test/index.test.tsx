@@ -8,8 +8,9 @@ import {
   useAtomSubscribe,
   useAtomValue
 } from "@effect/atom-solid"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Atom, AtomRef, AtomRegistry } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { type Accessor, createRoot, createSignal, flush } from "solid-js"
 import { provideRegistry, watch } from "./utils/solid.ts"
 
@@ -21,7 +22,7 @@ describe("atom-solid", () => {
       const dispose = renderAtomValue(atom, (value) => {
         observed = value
       })
-      assert.strictEqual(observed, 42)
+      Assert.strictEquals(observed, 42)
       dispose()
     })
 
@@ -31,7 +32,7 @@ describe("atom-solid", () => {
       const dispose = renderAtomValue(atom, (value) => {
         observed = value
       }, { map: (value) => value * 2 })
-      assert.strictEqual(observed, 84)
+      Assert.strictEquals(observed, 84)
       dispose()
     })
 
@@ -45,10 +46,10 @@ describe("atom-solid", () => {
       const dispose = renderAtomValue(atom, (value) => {
         observed = value
       }, { registry })
-      assert.strictEqual(observed, first)
+      Assert.strictEquals(observed, first)
       registry.set(useSecond, true)
       flush()
-      assert.strictEqual(observed, second)
+      Assert.strictEquals(observed, second)
       dispose()
     })
 
@@ -59,7 +60,7 @@ describe("atom-solid", () => {
       const dispose = renderAtomValue(computedAtom, (value) => {
         observed = value
       })
-      assert.strictEqual(observed, 20)
+      Assert.strictEquals(observed, 20)
       dispose()
     })
   })
@@ -83,7 +84,7 @@ describe("atom-solid", () => {
         return dispose
       })
       flush()
-      assert.strictEqual(observed, 2)
+      Assert.strictEquals(observed, 2)
       dispose()
     })
   })
@@ -111,17 +112,17 @@ describe("atom-solid", () => {
         return dispose
       })
       flush()
-      assert.deepStrictEqual(observed, ["first"])
+      Assert.equals(observed, ["first"])
 
       select(second)
       flush()
       runRemovals()
-      assert.deepStrictEqual(observed, ["first", "second"])
-      assert.deepStrictEqual(released, ["first"])
+      Assert.equals(observed, ["first", "second"])
+      Assert.equals(released, ["first"])
 
       dispose()
       runRemovals()
-      assert.deepStrictEqual(released, ["first", "second"])
+      Assert.equals(released, ["first", "second"])
     })
 
     it("does not notify when the new atom holds an equal value", () => {
@@ -144,7 +145,7 @@ describe("atom-solid", () => {
       flush()
       registry.set(second, 2)
       flush()
-      assert.deepStrictEqual(observed, [1, 2])
+      Assert.equals(observed, [1, 2])
       dispose()
     })
 
@@ -163,9 +164,9 @@ describe("atom-solid", () => {
       await promise
       await new Promise((resolve) => setTimeout(resolve, 0))
       flush()
-      assert.strictEqual(value(), promise)
-      assert.strictEqual(observed.length, 1)
-      assert.strictEqual(observed[0], promise)
+      Assert.strictEquals(value(), promise)
+      Assert.strictEquals(observed.length, 1)
+      Assert.strictEquals(observed[0], promise)
       dispose()
     })
 
@@ -191,14 +192,14 @@ describe("atom-solid", () => {
       flush()
       registry.set(counter, 1)
       runRemovals()
-      assert.isFalse(released)
-      assert.deepStrictEqual(notified, [1])
+      Assert.isFalse(released)
+      Assert.equals(notified, [1])
 
       dispose()
       registry.set(counter, 2)
       runRemovals()
-      assert.isTrue(released)
-      assert.deepStrictEqual(notified, [1])
+      Assert.isTrue(released)
+      Assert.equals(notified, [1])
     })
   })
 
@@ -210,7 +211,7 @@ describe("atom-solid", () => {
         provideRegistry(registry, () => {
           useAtomInitialValues([[atom, 1]])
           useAtomInitialValues([[atom, 2]])
-          assert.strictEqual(registry.get(atom), 1)
+          Assert.strictEquals(registry.get(atom), 1)
           return null
         })
         return dispose
@@ -227,10 +228,10 @@ describe("atom-solid", () => {
       const dispose = renderAtomRef(ref, (value) => {
         observed = value
       })
-      assert.strictEqual(observed, first)
+      Assert.strictEquals(observed, first)
       ref.set(second)
       flush()
-      assert.strictEqual(observed, second)
+      Assert.strictEquals(observed, second)
       dispose()
     })
 
@@ -241,10 +242,10 @@ describe("atom-solid", () => {
       const dispose = renderAtomRef(propRef(), (value) => {
         observed = value
       })
-      assert.strictEqual(observed, 0)
+      Assert.strictEquals(observed, 0)
       ref.set({ count: 1, label: "a" })
       flush()
-      assert.strictEqual(observed, 1)
+      Assert.strictEquals(observed, 1)
       dispose()
     })
 
@@ -254,10 +255,10 @@ describe("atom-solid", () => {
       const dispose = renderAccessor(() => useAtomRefPropValue(() => ref, "count"), (value) => {
         observed = value
       })
-      assert.strictEqual(observed, 0)
+      Assert.strictEquals(observed, 0)
       ref.set({ count: 2, label: "a" })
       flush()
-      assert.strictEqual(observed, 2)
+      Assert.strictEquals(observed, 2)
       dispose()
     })
   })
