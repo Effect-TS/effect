@@ -9091,8 +9091,8 @@ export function isBetweenProperties(minimum: number, maximum: number, annotation
  * @since 4.0.0
  */
 export function isPropertyNames(keySchema: Constraint, annotations?: Annotations.Filter) {
-  const propertyNames = toEncoded(keySchema)
-  const parser = SchemaParser._issue(propertyNames.ast)
+  const propertyNames = SchemaAST.toEncoded(keySchema.ast)
+  const parser = SchemaParser._issue(propertyNames)
   return new SchemaAST.Filter<object>(
     (input, ast, options) => {
       const keys = InternalRecord.ownEnumerableKeys(input)
@@ -9111,7 +9111,7 @@ export function isPropertyNames(keySchema: Constraint, annotations?: Annotations
       representation: {
         id: "effect/schema/isPropertyNames",
         payload: null,
-        schemas: [propertyNames.ast]
+        schemas: [propertyNames]
       },
       toJsonSchema: ({ schemas, type }) =>
         type === "object" ? { propertyNames: schemas[0] } : [{ propertyNames: schemas[0] }, true],
