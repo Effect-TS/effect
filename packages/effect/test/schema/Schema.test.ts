@@ -39,6 +39,7 @@ import { TestSchema } from "effect/testing"
 import { produce } from "immer"
 import { deepStrictEqual, fail, strictEqual } from "node:assert"
 import { inspect } from "node:util"
+import { vi } from "vitest"
 import {
   assertExitSuccess,
   assertFalse,
@@ -6822,6 +6823,16 @@ Expected a value between -2147483648 and 2147483647`
   at ["a"]["b"]`
       )
     })
+  })
+
+  it("File guard accepts files when File is installed after import", async () => {
+    vi.resetModules()
+    vi.stubGlobal("File", undefined)
+    const schema = await import("effect/Schema").finally(() => {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+    assertTrue(schema.is(schema.File)(new File([], "a.txt")))
   })
 
   it("FormData guard", () => {
