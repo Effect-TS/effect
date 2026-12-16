@@ -32,10 +32,12 @@ export const addSpanStackTrace = <A extends Tracer.TraceOptions>(
   } as A
 }
 
+const errorHeader = /^Error(?:: )?(?:\r?\n|$)/
+
 /** Select a one-based frame from a message-free Error, preserving indentation for Atom labels. @internal */
 export const stackLine = (stack: string, line: number): string | undefined => {
   const lines = stack.split(/\r?\n/, line + 1)
-  return lines[lines[0] === "Error" || lines[0] === "Error: " ? line : line - 1]
+  return lines[errorHeader.test(stack) ? line : line - 1]
 }
 
 /** @internal */
@@ -51,3 +53,53 @@ export const makeStackCleaner = (line: number) => (stack: () => string | undefin
 }
 
 const spanCleaner = makeStackCleaner(3)
+
+/** @internal */
+export type CallSite = Pick<Error, "stack">
+
+// Capture without a message and skip through the boundary by function identity.
+/** @internal */
+export const captureSite = (boundary: Function): CallSite => {
+  if (getStackTraceLimit() === 0) return {}
+  try {
+    const { captureStackTrace } = Error as ErrorConstructor & {
+      captureStackTrace?: (target: object, boundary: Function) => void
+    }
+    if (captureStackTrace !== undefined) {
+      const site: CallSite = Object.create(Error.prototype)
+      captureStackTrace(site, boundary)
+      return site
+    }
+  } catch {
+    // Native capture is optional.
+  }
+  return new Error()
+}
+
+// Custom formatters can throw or return values other than strings.
+const read = (site: CallSite): string | undefined => {
+  try {
+    const stack = site.stack
+    return typeof stack === "string" ? stack : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Captured sites have no message. Headerless stacks start with a real frame.
+/** @internal */
+export const frames = (site: CallSite): string => {
+  const stack = read(site)
+  if (!stack) return ""
+  const trace = stack.replace(errorHeader, "")
+  return trace ? "\n" + trace : ""
+}
+
+/** @internal */
+export const setStack = (error: Error, stack: string): void => {
+  try {
+    error.stack = stack
+  } catch {
+    // A frozen error or a formatter invoked by the setter must not mask the failure.
+  }
+}

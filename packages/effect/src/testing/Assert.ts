@@ -29,7 +29,7 @@ import type * as Equivalence from "../Equivalence.ts"
 import * as Exit from "../Exit.ts"
 import * as Formatter from "../Formatter.ts"
 import * as Hash from "../Hash.ts"
-import { type CallSite as Site, capture as captureSite, frames, setStack, stackHeader } from "../internal/stackTrace.ts"
+import { type CallSite, captureSite, frames, setStack } from "../internal/tracer.ts"
 import * as Iterable from "../Iterable.ts"
 import * as Option from "../Option.ts"
 import * as Order from "../Order.ts"
@@ -76,6 +76,8 @@ export class AssertionError extends Data.TaggedError("AssertionError")<{
 // Failing
 // -----------------------------------------------------------------------------
 
+const stackHeader = (name: string, message: string): string => `${name}: ${message.replace(/[\r\n]+/g, " ")}`
+
 // Keep the assertion on the stack when calling fatal. A tail call can discard
 // the boundary before captureStackTrace sees it on JavaScriptCore.
 function fatal(boundary: Function, options: Internal.FailureOptions): never {
@@ -91,7 +93,7 @@ function fatal(boundary: Function, options: Internal.FailureOptions): never {
   throw error
 }
 
-const atSite = (error: AssertionError, site: Site): AssertionError => {
+const atSite = (error: AssertionError, site: CallSite): AssertionError => {
   const trace = frames(site)
   if (trace) setStack(error, stackHeader(error.name, error.message) + trace)
   return error
