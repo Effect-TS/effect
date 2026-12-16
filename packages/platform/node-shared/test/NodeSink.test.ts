@@ -1,12 +1,12 @@
 import * as NodeSink from "@effect/platform-node-shared/NodeSink"
 import * as NodeStream from "@effect/platform-node-shared/NodeStream"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Option } from "effect"
 import * as Data from "effect/Data"
 import * as Latch from "effect/Latch"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { createReadStream } from "fs"
 import { join } from "path"
 import { Writable } from "stream"
@@ -52,13 +52,13 @@ describe("Sink", () => {
       }
       const exit = yield* Fiber.await(fiber)
       if (mode === "failure") {
-        assert.deepEqual(exit, Exit.fail(failure))
+        Assert.equals(exit, Exit.fail(failure))
       } else {
-        assert.isTrue(Exit.hasInterrupts(exit))
+        Assert.isTrue(Exit.hasInterrupts(exit))
       }
-      assert.deepEqual(items, ["a"])
+      Assert.equals(items, ["a"])
       // Assert before test-scope cleanup can release the writable for the sink.
-      assert.strictEqual(writable.writableEnded || writable.destroyed, endOnDone !== false)
+      Assert.strictEquals(writable.writableEnded || writable.destroyed, endOnDone !== false)
     }))
 
   it.effect.each(["already_finished", "finished_while_pulling", "finished_while_draining", "empty"] as const)(
@@ -122,8 +122,8 @@ describe("Sink", () => {
         }
         // Node has finished and auto-destroyed; advance only the non-completion guard.
         yield* TestClock.adjust("1 second")
-        assert.deepEqual(yield* Fiber.join(fiber), Option.some(phase === "empty" ? Exit.void : Exit.fail(mapped)))
-        assert.strictEqual(errors.length, phase === "empty" ? 0 : 1)
+        Assert.equals(yield* Fiber.join(fiber), Option.some(phase === "empty" ? Exit.void : Exit.fail(mapped)))
+        Assert.strictEquals(errors.length, phase === "empty" ? 0 : 1)
       })
   )
 
@@ -157,10 +157,10 @@ describe("Sink", () => {
         Effect.forkScoped
       )
       const error = yield* Deferred.await(errored)
-      assert.strictEqual((error as NodeJS.ErrnoException).code, "ERR_STREAM_WRITE_AFTER_END")
+      Assert.strictEquals((error as NodeJS.ErrnoException).code, "ERR_STREAM_WRITE_AFTER_END")
       // Node has emitted the write error; advance only the non-completion guard.
       yield* TestClock.adjust("1 second")
-      assert.deepEqual({ result: yield* Fiber.join(fiber), errors }, {
+      Assert.equals({ result: yield* Fiber.join(fiber), errors }, {
         result: Option.some(Exit.fail(mapped)),
         errors: [error]
       })
@@ -207,11 +207,11 @@ describe("Sink", () => {
       yield* Effect.sync(release)
       yield* Deferred.await(closed)
       yield* TestClock.adjust("1 second")
-      assert.deepEqual({ result: yield* Fiber.join(fiber), errors }, {
+      Assert.equals({ result: yield* Fiber.join(fiber), errors }, {
         result: Option.some(Exit.fail(mapped)),
         errors: [error]
       })
-      assert.isTrue(handled, "the sink must handle the delayed Node error event")
+      Assert.isTrue(handled, "the sink must handle the delayed Node error event")
     }))
 
   it.effect.each(["drain", "final", "already_closed"] as const)(
@@ -261,12 +261,12 @@ describe("Sink", () => {
         }
         // Node has closed; advance only the virtual non-completion guard.
         yield* TestClock.adjust("1 second")
-        assert.deepEqual(yield* Fiber.join(fiber), Option.some(phase === "final" ? Exit.void : Exit.fail(mapped)))
+        Assert.equals(yield* Fiber.join(fiber), Option.some(phase === "final" ? Exit.void : Exit.fail(mapped)))
         if (phase === "final") {
-          assert.deepEqual(errors, [])
+          Assert.equals(errors, [])
         } else {
-          assert.strictEqual(errors.length, 1)
-          assert.strictEqual((errors[0] as NodeJS.ErrnoException).code, "ERR_STREAM_PREMATURE_CLOSE")
+          Assert.strictEquals(errors.length, 1)
+          Assert.strictEquals((errors[0] as NodeJS.ErrnoException).code, "ERR_STREAM_PREMATURE_CLOSE")
         }
       })
   )
@@ -302,13 +302,13 @@ describe("Sink", () => {
         { signal: controller.signal, onExit: () => {} }
       )
       const release = yield* Deferred.await(entered)
-      assert.deepEqual(items, ["a"])
+      Assert.equals(items, ["a"])
       writable.once("drain", () => {
         queueMicrotask(() => Deferred.doneUnsafe(drained, Effect.void))
       })
       yield* Effect.sync(release)
       yield* Deferred.await(drained)
-      assert.deepEqual(items, ["a"])
+      Assert.equals(items, ["a"])
     }))
 
   it.effect.each(["normal_final", "write_error", "final_error"] as const)(
@@ -351,10 +351,10 @@ describe("Sink", () => {
         yield* Deferred.await(closed)
         // The writable has settled; advance only the virtual non-completion guard.
         yield* TestClock.adjust("1 second")
-        assert.deepEqual(observed, mode === "normal_final" ? [] : [error])
-        assert.strictEqual(finalized, mode !== "write_error")
-        assert.deepEqual(items, mode === "write_error" ? ["a"] : ["a", "b"])
-        assert.deepEqual({ result: yield* Fiber.join(fiber), mappedErrors }, {
+        Assert.equals(observed, mode === "normal_final" ? [] : [error])
+        Assert.strictEquals(finalized, mode !== "write_error")
+        Assert.equals(items, mode === "write_error" ? ["a"] : ["a", "b"])
+        Assert.equals({ result: yield* Fiber.join(fiber), mappedErrors }, {
           result: Option.some(mode === "normal_final" ? Exit.void : Exit.fail(mapped)),
           mappedErrors: mode === "normal_final" ? [] : [error]
         })
@@ -383,16 +383,16 @@ describe("Sink", () => {
           Effect.forkScoped
         )
         const release = yield* Deferred.await(finalizing)
-        assert.strictEqual(writable.listenerCount("finish"), 1)
+        Assert.strictEquals(writable.listenerCount("finish"), 1)
         if (mode === "error") {
           yield* Effect.sync(() => release(error))
-          assert.deepEqual(yield* Fiber.await(fiber), Exit.fail(error))
+          Assert.equals(yield* Fiber.await(fiber), Exit.fail(error))
         } else {
           yield* Fiber.interrupt(fiber)
         }
-        assert.strictEqual(writable.listenerCount("finish"), 0)
-        assert.strictEqual(writable.listenerCount("error"), 1)
-        assert.deepEqual(observed, mode === "error" ? [error] : [])
+        Assert.strictEquals(writable.listenerCount("finish"), 0)
+        Assert.strictEquals(writable.listenerCount("error"), 1)
+        Assert.equals(observed, mode === "error" ? [error] : [])
         if (mode === "interrupt") {
           yield* Effect.sync(() => release())
         }
@@ -422,7 +422,7 @@ describe("Sink", () => {
           onError: () => "error"
         }))
       )
-      assert.deepEqual(items, ["a", "b", "c"])
+      Assert.equals(items, ["a", "b", "c"])
       yield* destroyLatch.await
     }))
 
@@ -446,8 +446,8 @@ describe("Sink", () => {
         onError: () => "error"
       })
       const result = yield* Stream.fail("a").pipe(Stream.run(sink), Effect.flip)
-      assert.deepEqual(items, [])
-      assert.strictEqual(result, "a")
+      Assert.equals(items, [])
+      Assert.strictEquals(result, "a")
     }))
 
   it.live("endOnClose false", () =>
@@ -474,8 +474,8 @@ describe("Sink", () => {
       })
       yield* Stream.run(Stream.make("a", "b", "c"), sink)
       yield* Effect.sleep(10)
-      assert.deepEqual(items, ["a", "b", "c"])
-      assert.strictEqual(destroyed, false)
+      Assert.equals(items, ["a", "b", "c"])
+      Assert.strictEquals(destroyed, false)
     }))
 
   it.effect("should handle non-compliant node streams", () =>
@@ -498,7 +498,7 @@ describe("Sink", () => {
         ),
         Stream.runCollect
       )
-      assert.deepEqual(items, [
+      Assert.equals(items, [
         { path: "./tar/world.txt", content: "world\n" },
         { path: "./tar/hello.txt", content: "hello\n" }
       ])

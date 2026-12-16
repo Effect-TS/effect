@@ -1,7 +1,7 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import * as NodeClient from "@effect/platform-node/NodeHttpClient"
 import Undici from "@effect/platform-node/Undici"
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Struct } from "effect"
 import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
@@ -26,6 +26,7 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import type * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import { mkdtempSync, openAsBlob, rmSync, truncateSync, writeFileSync } from "node:fs"
 import * as Http from "node:http"
 import type * as Net from "node:net"
@@ -218,24 +219,24 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           hash: "fragment"
         })
         const url = new URL(response.url)
-        assert.strictEqual(url.pathname, "/text")
-        assert.strictEqual(url.search, "?existing=1&value=a%23b")
-        assert.strictEqual(url.hash, "")
-        assert.strictEqual(response.headers["x-url"], "/text?existing=1&value=a%23b")
-        expect(yield* response.text).toBe("test")
+        Assert.strictEquals(url.pathname, "/text")
+        Assert.strictEquals(url.search, "?existing=1&value=a%23b")
+        Assert.strictEquals(url.hash, "")
+        Assert.strictEquals(response.headers["x-url"], "/text?existing=1&value=a%23b")
+        Assert.strictEquals(yield* response.text, "test")
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("converts response headers once", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.get("/text")
-        assert.strictEqual(response.headers, response.headers)
+        Assert.strictEquals(response.headers, response.headers)
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("accessing text preserves response bytes", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.get("/bytes")
         void response.text
-        assert.deepStrictEqual(new Uint8Array(yield* response.arrayBuffer), responseBytes)
+        Assert.equals(new Uint8Array(yield* response.arrayBuffer), responseBytes)
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("request and response json ignore a leading UTF-8 BOM", () =>
@@ -243,7 +244,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         const response = yield* HttpClient.post("/bom-json", {
           body: HttpBody.text("\uFEFF{\"a\":1}", "application/json")
         })
-        assert.deepStrictEqual(yield* response.json, { a: 1 })
+        Assert.equals(yield* response.json, { a: 1 })
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("request and response urlParamsBody preserve a leading question mark", () =>
@@ -252,7 +253,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           body: HttpBody.text("?name=value", "application/x-www-form-urlencoded")
         })
         // the server echoes its parsed key behind another raw question mark
-        assert.deepStrictEqual([...yield* response.urlParamsBody], [["??name", "value"]])
+        Assert.equals([...yield* response.urlParamsBody], [["??name", "value"]])
       }).pipe(Effect.provide(localServerTestLayer)))
 
     if (name !== "fetch") {
@@ -281,7 +282,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
             Stream.decodeText(),
             Stream.mkString
           )
-          assert.strictEqual(text, "ready\nfirstsecond")
+          Assert.strictEquals(text, "ready\nfirstsecond")
         }).pipe(
           Effect.timeout("2 seconds"),
           Effect.ensuring(Effect.sync(() => server.closeAllConnections())),
@@ -303,7 +304,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           }).pipe(
             Effect.timeout("2 seconds")
           )
-          assert.deepStrictEqual(yield* response.json, [
+          Assert.equals(yield* response.json, [
             { key: "title", value: "effect" },
             { key: "file", name: "notes.txt", contentType: "text/plain", content: "file contents" }
           ])
@@ -326,8 +327,8 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
             Effect.timeout("2 seconds"),
             Effect.flip
           )
-          assert(error._tag === "HttpClientError", `Expected HttpClientError, got ${error._tag}`)
-          assert.strictEqual(error.reason._tag, "TransportError")
+          Assert.ok(error._tag === "HttpClientError", `Expected HttpClientError, got ${error._tag}`)
+          Assert.strictEquals(error.reason._tag, "TransportError")
         }).pipe(Effect.provide(localServerTestLayer)))
     }
 
@@ -336,7 +337,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
         Effect.gen(function*() {
           const response = yield* HttpClient.get(path)
           const form = yield* response.formData
-          assert.deepStrictEqual(form.getAll("tag"), ["one", "two"])
+          Assert.equals(form.getAll("tag"), ["one", "two"])
         }).pipe(Effect.provide(localServerTestLayer)))
     }
 
@@ -346,8 +347,8 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           HttpClient.followRedirects()
         )
         const response = yield* client.get("/redirect")
-        expect(new URL(response.url).pathname).toBe("/redirected")
-        expect(yield* response.text).toBe("redirected")
+        Assert.strictEquals(new URL(response.url).pathname, "/redirected")
+        Assert.strictEquals(yield* response.text, "redirected")
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("text stream", () =>
@@ -359,7 +360,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           Stream.decodeText(),
           Stream.mkString
         )
-        expect(response).toBe("test")
+        Assert.strictEquals(response, "test")
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.effect("local server", () =>
@@ -370,8 +371,8 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
             reviver: (key, value) => key === "title" ? "revived" : value
           }))
         )
-        expect(response.id).toBe(1)
-        expect(response.title).toBe("revived")
+        Assert.strictEquals(response.id, 1)
+        Assert.strictEquals(response.title, "revived")
       }).pipe(
         Effect.provide(localServerTestLayer)
       ))
@@ -384,7 +385,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           title: "test",
           completed: false
         })
-        expect(response.title).toBe("test")
+        Assert.strictEquals(response.title, "test")
       }).pipe(
         Effect.provide(localServerTestLayer)
       ))
@@ -396,8 +397,8 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           body: HttpBody.text(body, "application/json")
         })
 
-        assert.strictEqual(response.status, 200)
-        assert.deepStrictEqual(yield* response.json, {
+        Assert.strictEquals(response.status, 200)
+        Assert.equals(yield* response.json, {
           method: "QUERY",
           contentType: "application/json",
           body
@@ -412,7 +413,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
             HttpClientResponse.schemaJson(Schema.Struct({ status: Schema.Literal(200) }))
           )
         )
-        expect(response).toEqual({ status: 200 })
+        Assert.equals(response, { status: 200 })
       }).pipe(Effect.provide(localServerTestLayer)))
 
     it.live("interrupt", () =>
@@ -424,7 +425,7 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           Effect.asSome,
           Effect.catchTag("TimeoutError", () => Effect.succeedNone)
         )
-        expect(response._tag).toEqual("None")
+        Assert.equals(response._tag, "None")
       }).pipe(Effect.provide(localServerTestLayer)))
 
     if (name !== "fetch") {
@@ -433,17 +434,17 @@ const LocalServerRoutes = HttpRouter.serve(HttpRouter.addAll([
           const response = yield* HttpClient.execute(
             HttpClientRequest.post("/upgrade").pipe(HttpClientRequest.upgrade("tcp"))
           )
-          assert.strictEqual(response.status, 401)
+          Assert.strictEquals(response.status, 401)
           const error = yield* Effect.flip(response.upgrade)
-          assert.strictEqual(error.reason._tag, "StatusCodeError")
-          assert.deepStrictEqual(yield* response.json, { message: "unauthorized" })
+          Assert.strictEquals(error.reason._tag, "StatusCodeError")
+          Assert.equals(yield* response.json, { message: "unauthorized" })
         }).pipe(Effect.provide(localServerTestLayer)))
     }
 
     it.effect("close early", () =>
       Effect.gen(function*() {
         const response = yield* HttpClient.get("/large")
-        expect(response.status).toBe(200)
+        Assert.strictEquals(response.status, 200)
       }).pipe(Effect.provide(localServerTestLayer)))
   })
 })
@@ -452,7 +453,7 @@ it.live("followRedirects releases redirect response bodies with a single socket"
   Effect.gen(function*() {
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.followRedirects())
     const response = yield* client.get("/redirect")
-    expect(yield* response.text).toBe("redirected")
+    Assert.strictEquals(yield* response.text, "redirected")
   }).pipe(
     Effect.timeout("2 seconds"),
     Effect.provide(LocalServerRoutes.pipe(
@@ -466,7 +467,7 @@ it.live("followRedirects releases scoped redirect response bodies with a single 
   Effect.gen(function*() {
     const client = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope, HttpClient.followRedirects())
     const response = yield* client.get("/redirect")
-    expect(yield* response.text).toBe("redirected")
+    Assert.strictEquals(yield* response.text, "redirected")
   }).pipe(
     Effect.scoped,
     Effect.timeout("2 seconds"),
@@ -505,10 +506,10 @@ it.live("releases an immediately failing form data stream and connection before 
       Effect.timeout("2 seconds"),
       Effect.match({ onFailure: (error) => error, onSuccess: () => undefined })
     )
-    assert.strictEqual(streams.length, 1)
-    assert(error?._tag === "HttpClientError", `Expected HttpClientError, got ${error?._tag}`)
-    assert.strictEqual(error.reason._tag, "TransportError")
-    assert.strictEqual(streams[0].locked, false)
+    Assert.strictEquals(streams.length, 1)
+    Assert.ok(error?._tag === "HttpClientError", `Expected HttpClientError, got ${error?._tag}`)
+    Assert.strictEquals(error.reason._tag, "TransportError")
+    Assert.strictEquals(streams[0].locked, false)
     const connections = yield* Effect.sleep("10 millis").pipe(
       Effect.andThen(Effect.callback<number, Error>((resume) => {
         server.getConnections((error, count) => resume(error ? Effect.fail(error) : Effect.succeed(count)))
@@ -516,7 +517,7 @@ it.live("releases an immediately failing form data stream and connection before 
       Effect.repeat({ while: (count) => count !== 0, schedule: Schedule.spaced("10 millis") }),
       Effect.timeout("1 second")
     )
-    assert.strictEqual(connections, 0)
+    Assert.strictEquals(connections, 0)
   }).pipe(
     Effect.ensuring(Effect.sync(() => server.closeAllConnections())),
     Effect.provide(layer)
@@ -533,7 +534,7 @@ it.live("returns TransportError when a form data file stream cannot be created",
     const formData = new FormData()
     formData.append("file", new ThrowingFile([], "notes.txt"))
     const error = yield* HttpClient.post("/", { body: HttpBody.formData(formData) }).pipe(Effect.flip)
-    assert.strictEqual(error.reason._tag, "TransportError")
+    Assert.strictEquals(error.reason._tag, "TransportError")
   }).pipe(Effect.provide(HttpServer.layerTestClient.pipe(
     Layer.provide(NodeClient.layerNodeHttp),
     Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
@@ -559,7 +560,7 @@ it.live("reads backpressured form data files on demand and releases them on inte
     formData.append("file", new LargeFile([], "large.bin"))
     yield* HttpClient.post("/", { body: HttpBody.formData(formData) }).pipe(Effect.timeout("1 second"), Effect.ignore)
     // The server never reads the upload, so only socket buffers should fill.
-    assert.isBelow(read, 16 * 1024 * 1024)
+    Assert.lessThan(read, 16 * 1024 * 1024)
     yield* Effect.sync(() => stream?.locked).pipe(
       Effect.repeat({ while: (locked) => locked !== false, schedule: Schedule.spaced("10 millis") }),
       Effect.timeout("1 second")
@@ -612,7 +613,7 @@ it.live.each(["response completion", "response interruption", "upload failure"] 
         const response = yield* HttpClient.post("/", { body: HttpBody.stream(body) })
         yield* Deferred.await(uploadBlocked)
         if (mode === "response completion") {
-          assert.strictEqual(yield* response.text, "ready")
+          Assert.strictEquals(yield* response.text, "ready")
         } else if (mode === "response interruption") {
           const reading = yield* Deferred.make<void>()
           const reader = yield* response.stream.pipe(
@@ -629,7 +630,7 @@ it.live.each(["response completion", "response interruption", "upload failure"] 
             Effect.timeout("1 second"),
             Effect.flip
           )
-          assert.strictEqual(error._tag, "HttpClientError")
+          Assert.strictEquals(error._tag, "HttpClientError")
         }
         // Check while the agent is still alive: layer teardown must not mask a leak.
         yield* Deferred.await(uploadFinalized).pipe(Effect.timeout("1 second"))
@@ -654,9 +655,9 @@ it.live("returns a stream body encoding failure", () =>
     const error = yield* HttpClient.post("/", {
       body: HttpBody.stream(Stream.fail("encode failure"))
     }).pipe(Effect.timeout("1 second"), Effect.flip)
-    assert(error._tag === "HttpClientError")
-    assert.strictEqual(error.reason._tag, "EncodeError")
-    assert.strictEqual(error.reason.cause, "encode failure")
+    Assert.ok(error._tag === "HttpClientError")
+    Assert.strictEquals(error.reason._tag, "EncodeError")
+    Assert.strictEquals(error.reason.cause, "encode failure")
   }).pipe(Effect.provide(HttpServer.layerTestClient.pipe(
     Layer.provide(NodeClient.layerNodeHttp),
     Layer.provideMerge(NodeHttpServer.layer(Http.createServer, { port: 0 }))
@@ -666,13 +667,13 @@ it.live("redacts a transport error URL with the redacted names of the request", 
   Effect.gen(function*() {
     const error = yield* Effect.gen(function*() {
       const error = yield* HttpClient.get("http://test/path?token=token-secret").pipe(Effect.flip)
-      assert.strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED)")
+      Assert.strictEquals(error.message, "Transport error (GET http://test/path?token=REDACTED)")
       return error
     }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
 
-    assert.strictEqual(error.reason._tag, "TransportError")
-    assert.strictEqual(error.message, "Transport error (GET http://test/path?token=REDACTED)")
-    assert.notInclude(JSON.stringify(error), "token-secret")
+    Assert.strictEquals(error.reason._tag, "TransportError")
+    Assert.strictEquals(error.message, "Transport error (GET http://test/path?token=REDACTED)")
+    Assert.notIncludes(JSON.stringify(error), "token-secret")
   }).pipe(Effect.provide(NodeClient.layerNodeHttpOptions({
     socketPath: join(tmpdir(), `effect-missing-${process.pid}.sock`)
   }))))
@@ -709,13 +710,13 @@ it.live.each([
         const response = yield* HttpClient.get(`${url}token-secret`)
         for (const socket of sockets) socket.destroy()
         const error = yield* Effect.flip(response.text)
-        assert.strictEqual(error.message, message)
+        Assert.strictEquals(error.message, message)
         return error
       }).pipe(Effect.provideService(UrlParams.CurrentRedactedNames, ["token"]))
 
-      assert.strictEqual(error.reason._tag, "DecodeError")
-      assert.strictEqual(error.message, message)
-      assert.notInclude(JSON.stringify(error), "token-secret")
+      Assert.strictEquals(error.reason._tag, "DecodeError")
+      Assert.strictEquals(error.message, message)
+      Assert.notIncludes(JSON.stringify(error), "token-secret")
     }).pipe(Effect.provide(layer))
 )
 
@@ -782,16 +783,16 @@ describe("NodeHttpClient upgrade", () => {
           const response = yield* client.execute(
             HttpClientRequest.post("/attach").pipe(HttpClientRequest.upgrade("tcp"))
           )
-          assert.strictEqual(response.status, 101)
-          assert.strictEqual(response.headers["upgrade"], "tcp")
-          assert.strictEqual(response.headers["x-url"], "/base/attach")
-          assert.strictEqual(response.headers["x-authorization"], "Bearer token")
+          Assert.strictEquals(response.status, 101)
+          Assert.strictEquals(response.headers["upgrade"], "tcp")
+          Assert.strictEquals(response.headers["x-url"], "/base/attach")
+          Assert.strictEquals(response.headers["x-authorization"], "Bearer token")
 
           const socket = yield* response.upgrade
           const reader = yield* socket.reader
           // releasing the writer half-closes, so the server answers "bye"
           yield* Effect.scoped(Effect.flatMap(socket.writer, (writer) => writer.write("ping")))
-          assert.strictEqual(yield* readUntilClose(reader), "hello|echo:ping|bye")
+          Assert.strictEquals(yield* readUntilClose(reader), "hello|echo:ping|bye")
         }).pipe(Effect.provide(layer)))
       it.live("closes the upgraded connection when the request scope closes", () =>
         Effect.gen(function*() {
@@ -804,7 +805,7 @@ describe("NodeHttpClient upgrade", () => {
             const response = yield* client.execute(
               HttpClientRequest.post("/attach").pipe(HttpClientRequest.upgrade("tcp"))
             )
-            assert.strictEqual(response.status, 101)
+            Assert.strictEquals(response.status, 101)
           }))
           yield* Deferred.await(closed).pipe(Effect.timeout("1 second"))
         }).pipe(Effect.provide(layer)))
@@ -826,7 +827,7 @@ describe("NodeHttpClient upgrade", () => {
         ),
         Effect.flip
       )
-      assert.strictEqual(error.reason._tag, "TransportError")
-      assert.strictEqual(calls, 0)
+      Assert.strictEquals(error.reason._tag, "TransportError")
+      Assert.strictEquals(calls, 0)
     }).pipe(Effect.provide(NodeClient.layerFetch)))
 })

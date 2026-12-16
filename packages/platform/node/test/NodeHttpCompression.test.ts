@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpEffect from "effect/http/HttpEffect"
@@ -12,6 +12,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Latch from "effect/Latch"
 import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import * as Os from "node:os"
 import * as Path from "node:path"
@@ -57,15 +58,15 @@ describe("NodeHttpCompression", () => {
   ) {
     it(`preserves a Content-Type header override when compressing ${name} responses`, () => {
       const original = HttpServerResponse.setHeader(makeResponse(), "content-type", "application/json")
-      assert.strictEqual(original.headers["content-type"], "application/json")
+      Assert.strictEquals(original.headers["content-type"], "application/json")
       return withHandler(
         Effect.succeed(original),
         undefined,
         async (handler) => {
           const compressed = await get(handler, { "accept-encoding": "gzip" })
-          assert.strictEqual(compressed.headers.get("content-encoding"), "gzip")
-          assert.strictEqual(Zlib.gunzipSync(new Uint8Array(await compressed.arrayBuffer())).toString(), bigJson)
-          assert.strictEqual(compressed.headers.get("content-type"), original.headers["content-type"])
+          Assert.strictEquals(compressed.headers.get("content-encoding"), "gzip")
+          Assert.strictEquals(Zlib.gunzipSync(new Uint8Array(await compressed.arrayBuffer())).toString(), bigJson)
+          Assert.strictEquals(compressed.headers.get("content-type"), original.headers["content-type"])
         }
       )
     })
@@ -74,38 +75,38 @@ describe("NodeHttpCompression", () => {
   it.effect("advertises supported algorithms", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
-      assert.isTrue(platform.compression.algorithms.has("gzip"))
-      assert.isTrue(platform.compression.algorithms.has("deflate"))
-      assert.isTrue(platform.compression.algorithms.has("br"))
-      assert.strictEqual(platform.compression.algorithms.has("zstd"), zstdSupported)
+      Assert.isTrue(platform.compression.algorithms.has("gzip"))
+      Assert.isTrue(platform.compression.algorithms.has("deflate"))
+      Assert.isTrue(platform.compression.algorithms.has("br"))
+      Assert.strictEquals(platform.compression.algorithms.has("zstd"), zstdSupported)
     }).pipe(Effect.provide(NodeHttpPlatform.layer)))
 
   it("compresses one-shot bodies asynchronously with gzip and an exact Content-Length", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "gzip" })
-      assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-      assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
+      Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+      Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
       const compressed = new Uint8Array(await response.arrayBuffer())
-      assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-      assert.strictEqual(Zlib.gunzipSync(compressed).toString(), bigJson)
+      Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+      Assert.strictEquals(Zlib.gunzipSync(compressed).toString(), bigJson)
     }))
 
   it("prefers br over gzip in server order", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "gzip, br" })
-      assert.strictEqual(response.headers.get("content-encoding"), "br")
+      Assert.strictEquals(response.headers.get("content-encoding"), "br")
       const compressed = new Uint8Array(await response.arrayBuffer())
-      assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-      assert.strictEqual(Zlib.brotliDecompressSync(compressed).toString(), bigJson)
+      Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+      Assert.strictEquals(Zlib.brotliDecompressSync(compressed).toString(), bigJson)
     }))
 
   it("compresses with deflate", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "deflate" })
-      assert.strictEqual(response.headers.get("content-encoding"), "deflate")
+      Assert.strictEquals(response.headers.get("content-encoding"), "deflate")
       const compressed = new Uint8Array(await response.arrayBuffer())
-      assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-      assert.strictEqual(Zlib.inflateSync(compressed).toString(), bigJson)
+      Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+      Assert.strictEquals(Zlib.inflateSync(compressed).toString(), bigJson)
     }))
 
   it.skipIf(!zstdSupported)(
@@ -113,17 +114,17 @@ describe("NodeHttpCompression", () => {
     () =>
       withHandler(bigJsonApp, { algorithms: ["zstd", "gzip"] }, async (handler) => {
         const response = await get(handler, { "accept-encoding": "zstd" })
-        assert.strictEqual(response.headers.get("content-encoding"), "zstd")
+        Assert.strictEquals(response.headers.get("content-encoding"), "zstd")
         const compressed = new Uint8Array(await response.arrayBuffer())
-        assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-        assert.strictEqual(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
+        Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+        Assert.strictEquals(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
       })
   )
 
   it("excludes zstd unless opted in", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "zstd, gzip" })
-      assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+      Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
     }))
 
   it("compresses stream bodies without a Content-Length", () =>
@@ -135,9 +136,9 @@ describe("NodeHttpCompression", () => {
       undefined,
       async (handler) => {
         const response = await get(handler, { "accept-encoding": "gzip" })
-        assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-        assert.strictEqual(response.headers.get("content-length"), null)
-        assert.strictEqual(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
+        Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+        Assert.isNull(response.headers.get("content-length"))
+        Assert.strictEquals(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
       }
     ))
 
@@ -149,10 +150,10 @@ describe("NodeHttpCompression", () => {
       undefined,
       async (handler) => {
         const response = await get(handler, { "accept-encoding": "gzip" })
-        assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-        assert.strictEqual(response.headers.get("content-length"), null)
-        assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
-        assert.strictEqual(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), contents)
+        Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+        Assert.isNull(response.headers.get("content-length"))
+        Assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
+        Assert.strictEquals(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), contents)
       }
     )
   })
@@ -171,16 +172,16 @@ describe("NodeHttpCompression", () => {
       )
 
       const uncompressed = yield* HttpClient.get("/file", { headers: { "accept-encoding": "identity" } })
-      assert.strictEqual(uncompressed.status, 200)
-      assert.strictEqual(uncompressed.headers["content-encoding"], undefined)
-      assert.strictEqual(uncompressed.headers["content-type"], "text/html")
-      assert.strictEqual(yield* uncompressed.text, contents)
+      Assert.strictEquals(uncompressed.status, 200)
+      Assert.strictEquals(uncompressed.headers["content-encoding"], undefined)
+      Assert.strictEquals(uncompressed.headers["content-type"], "text/html")
+      Assert.strictEquals(yield* uncompressed.text, contents)
 
       const compressed = yield* HttpClient.get("/file", { headers: { "accept-encoding": "br" } })
-      assert.strictEqual(compressed.status, 200)
-      assert.strictEqual(compressed.headers["content-encoding"], "br")
-      assert.strictEqual(yield* compressed.text, contents)
-      assert.strictEqual(compressed.headers["content-type"], uncompressed.headers["content-type"])
+      Assert.strictEquals(compressed.status, 200)
+      Assert.strictEquals(compressed.headers["content-encoding"], "br")
+      Assert.strictEquals(yield* compressed.text, contents)
+      Assert.strictEquals(compressed.headers["content-type"], uncompressed.headers["content-type"])
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
   it("does not acquire file bodies for compressed HEAD requests", async () => {
@@ -199,9 +200,9 @@ describe("NodeHttpCompression", () => {
           headers: { "accept-encoding": "gzip" }
         })
       )
-      assert.strictEqual(head.status, 200)
-      assert.strictEqual(await head.text(), "")
-      assert.strictEqual(acquired, 0)
+      Assert.strictEquals(head.status, 200)
+      Assert.strictEquals(await head.text(), "")
+      Assert.strictEquals(acquired, 0)
     })
   })
 
@@ -228,7 +229,7 @@ describe("NodeHttpCompression", () => {
       )
       const client = yield* HttpClient.HttpClient
       const response = yield* client.get("/sse", { headers: { "accept-encoding": "gzip" } })
-      assert.strictEqual(response.headers["content-encoding"], "gzip")
+      Assert.strictEquals(response.headers["content-encoding"], "gzip")
       // the source stream only ends after the latch opens, and the latch only
       // opens once the first decoded event arrives, so this deadlocks unless
       // compressed chunks flush incrementally
@@ -241,6 +242,6 @@ describe("NodeHttpCompression", () => {
           })
         )
       )
-      assert.strictEqual(received.join(""), "data: first\n\ndata: second\n\n")
+      Assert.strictEquals(received.join(""), "data: first\n\ndata: second\n\n")
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 })

@@ -1,7 +1,8 @@
 import * as NodeStdio from "@effect/platform-node-shared/NodeStdio"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Stdio from "effect/Stdio"
+import { Assert } from "effect/testing"
 import { spawn } from "node:child_process"
 import { join } from "node:path"
 
@@ -39,18 +40,18 @@ describe("NodeStdio", () => {
         const stdio = yield* Stdio.Stdio
 
         yield* setIsTTY(false, false, true)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all([stdio.stdinIsTerminal, stdio.stdoutIsTerminal, stdio.stderrIsTerminal]),
           [false, false, true]
         )
 
         yield* setIsTTY(true, true, false)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all([stdio.stdinIsTerminal, stdio.stdoutIsTerminal, stdio.stderrIsTerminal]),
           [true, true, false]
         )
         yield* setIsTTY(false, true, undefined)
-        assert.isFalse(yield* stdio.stderrIsTerminal)
+        Assert.isFalse(yield* stdio.stderrIsTerminal)
       }).pipe(Effect.provide(NodeStdio.layer))
     ))
 
@@ -69,7 +70,7 @@ describe("NodeStdio", () => {
         })
         child.on("error", (error) => resume(Effect.die(error)))
         child.on("close", (code) => {
-          resume(Effect.sync(() => assert.deepStrictEqual({ code, stdout }, { code: 0, stdout: "ab" })))
+          resume(Effect.sync(() => Assert.equals({ code, stdout }, { code: 0, stdout: "ab" })))
         })
         child.stdin.write("a")
         return Effect.sync(() => child.kill())

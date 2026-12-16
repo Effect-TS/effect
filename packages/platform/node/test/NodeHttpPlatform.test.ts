@@ -1,11 +1,12 @@
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as Etag from "effect/http/Etag"
 import * as HttpPlatform from "effect/http/HttpPlatform"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import { Readable } from "node:stream"
 import { afterEach, beforeEach, vi } from "vitest"
@@ -19,7 +20,7 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(new File([], "script.js", { type: "application/custom" }))
-      assert.strictEqual(response.headers["content-type"], "application/custom")
+      Assert.strictEquals(response.headers["content-type"], "application/custom")
     }).pipe(Effect.provide(NodeHttpPlatform.layer)))
 
   it.effect("fileWeb reads the requested byte range", () =>
@@ -27,7 +28,7 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
       const file = new File(["aéz"], "file.txt")
       const response = yield* HttpServerResponse.fileWeb(file, { offset: 1, bytesToRead: 2 })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         { contentLength: response.headers["content-length"], body: yield* readResponse(response) },
         { contentLength: "2", body: "é" }
       )
@@ -41,10 +42,10 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
         bytesToRead: ByteSize.bytes(5)
       })
 
-      assert.strictEqual(response.headers["content-length"], "5")
-      assert.strictEqual(response.headers["content-type"], "text/plain")
+      Assert.strictEquals(response.headers["content-length"], "5")
+      Assert.strictEquals(response.headers["content-type"], "text/plain")
       const text = yield* readResponse(response)
-      assert.strictEqual(text, "ipsum")
+      Assert.strictEquals(text, "ipsum")
     }).pipe(Effect.provide(NodeHttpPlatform.layer)))
 
   for (
@@ -65,7 +66,7 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
         })
 
         const text = yield* readResponse(response)
-        assert.deepStrictEqual(
+        Assert.equals(
           { contentLength: response.headers["content-length"], body: text },
           { contentLength: String(expected.length), body: expected }
         )
@@ -80,9 +81,9 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
         bytesToRead: ByteSize.zero
       })
 
-      assert.strictEqual(response.headers["content-length"], "0")
+      Assert.strictEquals(response.headers["content-length"], "0")
       const text = yield* readResponse(response)
-      assert.strictEqual(text, "")
+      Assert.strictEquals(text, "")
     }).pipe(Effect.provide(NodeHttpPlatform.layer)))
 
   it.effect("fileWebResponse looks up content types case-insensitively", () =>
@@ -90,7 +91,7 @@ describe("NodeHttpPlatform", { concurrent: false }, () => {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(new File(["<h1>Effect</h1>"], "INDEX.HTML"))
 
-      assert.strictEqual(response.headers["content-type"], "text/html")
+      Assert.strictEquals(response.headers["content-type"], "text/html")
     }).pipe(Effect.provide(NodeHttpPlatform.layer)))
 })
 
@@ -118,7 +119,7 @@ describe("NodeHttpPlatform precision", { concurrent: false }, () => {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileResponse("precision.bin", { offset: maxSafe - 1, bytesToRead: 1 })
       yield* readResponse(response)
-      assert.deepStrictEqual(vi.mocked(Fs.createReadStream).mock.calls, [["precision.bin", {
+      Assert.equals(vi.mocked(Fs.createReadStream).mock.calls, [["precision.bin", {
         start: maxSafe - 1,
         end: maxSafe - 1
       }]])
@@ -128,10 +129,10 @@ describe("NodeHttpPlatform precision", { concurrent: false }, () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileResponse("precision.bin")
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(response.headers["content-length"], "9007199254740993")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(response.headers["content-length"], "9007199254740993")
       yield* readResponse(response)
-      assert.deepStrictEqual(vi.mocked(Fs.createReadStream).mock.calls, [["precision.bin", {
+      Assert.equals(vi.mocked(Fs.createReadStream).mock.calls, [["precision.bin", {
         start: 0,
         end: undefined
       }]])

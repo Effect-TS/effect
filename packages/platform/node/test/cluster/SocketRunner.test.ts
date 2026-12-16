@@ -1,5 +1,5 @@
 import { NodeClusterSocket, NodeSocketServer } from "@effect/platform-node"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema } from "effect"
 import type { Sharding } from "effect/cluster"
 import {
@@ -14,6 +14,7 @@ import {
 } from "effect/cluster"
 import { Rpc, RpcClientError, RpcSerialization } from "effect/rpc"
 import * as SocketServer from "effect/socket/SocketServer"
+import { Assert } from "effect/testing"
 
 const HOST = "127.0.0.1"
 
@@ -132,7 +133,7 @@ const assertSerialization = Effect.fnUntraced(function*(
     Effect.scoped
   )
 
-  assert.strictEqual(result, "pong")
+  Assert.strictEquals(result, "pong")
 }, Effect.provide(SharedStorage))
 
 // An entity whose reply cannot be serialized: the handler returns a
@@ -170,13 +171,13 @@ const failsWithFrameTooLarge = Effect.fnUntraced(function*<A, E, R>(effect: Effe
     Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.die("the call stalled") }),
     Effect.exit
   )
-  assert(Exit.isFailure(exit))
+  Assert.ok(Exit.isFailure(exit))
   const error = Cause.squash(exit.cause)
   // A frame the gateway rejects fails as an RpcClientError carrying the serialization error.
   const reason = error instanceof RpcClientError.RpcClientError && error.reason._tag === "SocketReadError"
     ? error.reason.cause
     : error
-  assert.include(String(reason), "maximum size of 1024")
+  Assert.includes(String(reason), "maximum size of 1024")
 })
 
 // BigDecimal.normalize creates a circular `normalized` self-reference.
@@ -207,7 +208,7 @@ describe("SocketRunner", () => {
 
         yield* Effect.gen(function*() {
           const makeClient = yield* SerializationEntity.client
-          assert.strictEqual(yield* makeClient("serialization-limit-entity").Ping(), "pong")
+          Assert.strictEquals(yield* makeClient("serialization-limit-entity").Ping(), "pong")
         }).pipe(
           Effect.provide(makeConfiguredClientLayer(port)),
           Effect.scoped
@@ -222,7 +223,7 @@ describe("SocketRunner", () => {
           Effect.exit
         )
 
-        assert.isTrue(Exit.isFailure(exit), "the configured frame limit must reject the response")
+        Assert.isExitFailure(exit, "the configured frame limit must reject the response")
       }).pipe(Effect.provide(SharedStorage)),
     15_000
   )
@@ -323,22 +324,19 @@ describe("SocketRunner", () => {
             Effect.exit,
             Effect.ensuring(Deferred.succeed(releaseSlow, void 0))
           )
-          assert.isTrue(Exit.isFailure(badExit), "the unencodable reply must fail the request")
+          Assert.isExitFailure(badExit, "the unencodable reply must fail the request")
           const failure = Exit.isFailure(badExit) ? String(Cause.squash(badExit.cause)) : ""
-          assert.include(failure, "MalformedMessage", "the caller must receive the real encode error")
-          assert.notInclude(
+          Assert.includes(failure, "MalformedMessage", "the caller must receive the real encode error")
+          Assert.notIncludes(
             failure,
             "AlreadyProcessingMessage",
             "the request must not be re-sent into the entity's dedup guard"
           )
 
           const slowExit = yield* Fiber.await(slowFiber)
-          assert.isTrue(
-            Exit.isSuccess(slowExit),
-            "a sibling in-flight request on the same connection must be unaffected"
-          )
+          Assert.isExitSuccess(slowExit, "a sibling in-flight request on the same connection must be unaffected")
           if (Exit.isSuccess(slowExit)) {
-            assert.strictEqual(slowExit.value, "done")
+            Assert.strictEquals(slowExit.value, "done")
           }
         }).pipe(
           Effect.provide(makeClientLayer(port)),

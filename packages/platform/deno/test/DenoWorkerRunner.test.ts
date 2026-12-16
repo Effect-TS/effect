@@ -1,8 +1,9 @@
 import * as DenoWorkerRunner from "@effect/platform-deno/DenoWorkerRunner"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
+import { Assert } from "effect/testing"
 
 type Listener = EventListenerOrEventListenerObject
 
@@ -73,9 +74,9 @@ describe("DenoWorkerRunner", () => {
 
       const added = fake.added.find(([type]) => type === "messageerror")
       const removed = fake.removed.find(([type]) => type === "messageerror")
-      assert.isDefined(added)
-      assert.isDefined(removed)
-      assert.strictEqual(removed[1], added[1])
+      Assert.defined(added)
+      Assert.defined(removed)
+      Assert.strictEquals(removed[1], added[1])
     }))
 
   it.effect("emits disconnects for closed SharedWorker ports", () =>
@@ -92,8 +93,8 @@ describe("DenoWorkerRunner", () => {
       first.emit("message", [1])
 
       const disconnects = runner.disconnects
-      assert.isDefined(disconnects)
-      assert.strictEqual(yield* Queue.take(disconnects), 0)
+      Assert.defined(disconnects)
+      Assert.strictEquals(yield* Queue.take(disconnects), 0)
 
       second.emit("message", [1])
       yield* Fiber.join(fiber)

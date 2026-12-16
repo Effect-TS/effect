@@ -1,5 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node-shared/NodeFileSystem"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as ChildProcess from "node:child_process"
 import * as NFS from "node:fs"
@@ -76,7 +77,7 @@ describe("FileSystem", { concurrent: false }, () => {
       const alias = Path.join(root, "alias")
       yield* fs.makeDirectory(target)
       NFS.symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir")
-      assert.strictEqual(yield* fs.realPath(alias), target)
+      Assert.strictEquals(yield* fs.realPath(alias), target)
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -106,7 +107,7 @@ describe("FileSystem", { concurrent: false }, () => {
             Effect.flatMap(fs.open(fifo, { flag: "w" }), (file) => file.writeAll(Buffer.from("piped text")))
           )
         ], { concurrency: 2 })
-        assert.strictEqual(text, "piped text")
+        Assert.strictEquals(text, "piped text")
       }).pipe(
         Effect.provide(NodeFileSystem.layer)
       )
@@ -118,14 +119,14 @@ describe("FileSystem", { concurrent: false }, () => {
       const root = yield* fs.makeTempDirectoryScoped()
       const name = "created.txt"
       const path = `${root}/${name}`
-      assert.strictEqual(yield* fs.exists(name), false)
+      Assert.strictEquals(yield* fs.exists(name), false)
 
       const fiber = yield* startWatch(fs, root, () => fs.watch(root))
       yield* fs.writeFileString(path, "")
 
       const event = yield* Fiber.join(fiber)
-      assert.strictEqual(yield* fs.exists(path), true)
-      assert.deepStrictEqual(event, { _tag: "Create", path: name })
+      Assert.strictEquals(yield* fs.exists(path), true)
+      Assert.equals(event, { _tag: "Create", path: name })
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -143,7 +144,7 @@ describe("FileSystem", { concurrent: false }, () => {
       yield* fs.writeFileString(`${root}/direct.txt`, "")
 
       const event = yield* Fiber.join(fiber)
-      assert.strictEqual(event.path, "direct.txt")
+      Assert.strictEquals(event.path, "direct.txt")
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -161,7 +162,7 @@ describe("FileSystem", { concurrent: false }, () => {
       yield* fs.writeFileString(`${root}/direct.txt`, "")
 
       const event = yield* Fiber.join(fiber)
-      assert.strictEqual(event.path, "direct.txt")
+      Assert.strictEquals(event.path, "direct.txt")
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -178,7 +179,7 @@ describe("FileSystem", { concurrent: false }, () => {
         }),
         Effect.timeout("1 second")
       )
-      assert.deepStrictEqual(event, Option.some(backendEvent))
+      Assert.equals(event, Option.some(backendEvent))
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -194,7 +195,7 @@ describe("FileSystem", { concurrent: false }, () => {
           register: () => Option.some(Stream.make(callerEvent))
         })
       )
-      assert.deepStrictEqual(event, Option.some(callerEvent))
+      Assert.equals(event, Option.some(callerEvent))
     }).pipe(
       Effect.provide(NodeFileSystem.layer),
       Effect.provideService(FileSystem.WatchBackend, {
@@ -214,7 +215,7 @@ describe("FileSystem", { concurrent: false }, () => {
       yield* fs.writeFileString(`${nested}/nested.txt`, "")
 
       const event = yield* Fiber.join(fiber)
-      assert(event.path.endsWith("nested.txt"))
+      Assert.ok(event.path.endsWith("nested.txt"))
     }).pipe(
       Effect.provide(NodeFileSystem.layer)
     ))
@@ -308,8 +309,8 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
         const file = yield* fs.open("precision.bin", { flag: "r+" })
         yield* file.seek(oversized, "start")
         const error = yield* Effect.flip(file[method](new Uint8Array([1])))
-        assert.strictEqual(error.reason._tag, "BadArgument")
-        assert.deepStrictEqual(state.positions, [])
+        Assert.strictEquals(error.reason._tag, "BadArgument")
+        Assert.equals(state.positions, [])
       }).pipe(Effect.provide(NodeFileSystem.layer)))
   }
 
@@ -319,9 +320,9 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
       const file = yield* fs.open("precision.bin", { flag: "r+" })
       yield* file.seek(maxSafe, "start")
       const error = yield* Effect.flip(file.writeAll(new Uint8Array([1, 2])))
-      assert.strictEqual(error.reason._tag, "BadArgument")
-      assert.deepStrictEqual(state.positions, [Number.MAX_SAFE_INTEGER])
-      assert.strictEqual(yield* file.seek(0n, "current"), maxSafe + 1n)
+      Assert.strictEquals(error.reason._tag, "BadArgument")
+      Assert.equals(state.positions, [Number.MAX_SAFE_INTEGER])
+      Assert.strictEquals(yield* file.seek(0n, "current"), maxSafe + 1n)
     }).pipe(Effect.provide(NodeFileSystem.layer)))
 
   it.effect("writeAll does not rewrite bytes when a later chunk fails with ESPIPE", () =>
@@ -331,7 +332,7 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
       const fs = yield* FileSystem.FileSystem
       const file = yield* fs.open("precision.bin", { flag: "r+" })
       yield* Effect.flip(file.writeAll(new Uint8Array([1, 2, 3])))
-      assert.deepStrictEqual(state.positions, [0, 1, undefined])
+      Assert.equals(state.positions, [0, 1, undefined])
     }).pipe(Effect.provide(NodeFileSystem.layer)))
 
   for (const method of ["stat", "fstat"] as const) {
@@ -345,15 +346,15 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
         state.values.size = oversized
         state.values.blksize = oversized
         const info = yield* getInfo
-        assert.strictEqual(info.size, ByteSize.bytes(oversized))
-        assert.strictEqual(Option.getOrThrow(info.blksize), ByteSize.bytes(oversized))
+        Assert.strictEquals(info.size, ByteSize.bytes(oversized))
+        Assert.strictEquals(Option.getOrThrow(info.blksize), ByteSize.bytes(oversized))
       }).pipe(Effect.provide(NodeFileSystem.layer)))
 
     it.effect(`${method} rejects unsafe mode metadata`, () =>
       Effect.gen(function*() {
         state.values.mode = maxSafe + 1n
         const error = yield* Effect.flip(getInfo)
-        assert.strictEqual(error.reason._tag, "BadArgument")
+        Assert.strictEquals(error.reason._tag, "BadArgument")
       }).pipe(Effect.provide(NodeFileSystem.layer)))
 
     for (
@@ -366,11 +367,11 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
         Effect.gen(function*() {
           Object.assign(state.values, { dev: value, ino: value, rdev: value, nlink: value, blocks: value })
           const info = yield* getInfo
-          assert.strictEqual(info.dev, expected)
+          Assert.strictEquals(info.dev, expected)
           for (const field of ["ino", "rdev", "nlink"] as const) {
-            assert.deepStrictEqual(info[field], Option.some(expected), field)
+            Assert.equals(info[field], Option.some(expected), field)
           }
-          assert.deepStrictEqual(info.blocks, Option.some(value))
+          Assert.equals(info.blocks, Option.some(value))
         }).pipe(Effect.provide(NodeFileSystem.layer)))
     }
 
@@ -378,8 +379,8 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
       Effect.gen(function*() {
         Object.assign(state.values, { uid: 1000n, gid: 1001n })
         const info = yield* getInfo
-        assert.deepStrictEqual(info.uid, Option.some(1000))
-        assert.deepStrictEqual(info.gid, Option.some(1001))
+        Assert.equals(info.uid, Option.some(1000))
+        Assert.equals(info.gid, Option.some(1001))
       }).pipe(Effect.provide(NodeFileSystem.layer)))
 
     it.effect(`${method} omits missing optional metadata`, () =>
@@ -390,11 +391,11 @@ describe("NodeFileSystem precision", { concurrent: false }, () => {
         }
         const info = yield* getInfo
         for (const field of fields) {
-          assert.deepStrictEqual(info[field], Option.none(), field)
+          Assert.equals(info[field], Option.none(), field)
         }
-        assert.strictEqual(info.type, "File")
-        assert.strictEqual(info.size, ByteSize.bytes(4n))
-        assert.deepStrictEqual(info.mtime, Option.some(new Date(0)))
+        Assert.strictEquals(info.type, "File")
+        Assert.strictEquals(info.size, ByteSize.bytes(4n))
+        Assert.equals(info.mtime, Option.some(new Date(0)))
       }).pipe(Effect.provide(NodeFileSystem.layer)))
   }
 })

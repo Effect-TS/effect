@@ -1,7 +1,8 @@
 import * as Node from "@effect/platform-node/NodeMultipartParser"
 import * as ByteSize from "effect/ByteSize"
 import * as Multipart from "effect/http/MultipartParser"
-import { assert, describe, expectTypeOf, test } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, expectTypeOf, test } from "vitest"
 
 type Expected = Array<
   | [type: "field", name: string, value: string, contentType: string]
@@ -664,9 +665,9 @@ describe("multipart", () => {
     })
     parser.end()
 
-    assert.deepStrictEqual(opts.expected, parts)
+    Assert.equals(opts.expected, parts)
     if (opts.errors) {
-      assert.deepEqual(opts.errors, errors)
+      Assert.equals(opts.errors, errors)
     }
   })
 })
@@ -682,7 +683,7 @@ describe("node api", () => {
     parser.on("file", (file) => {
       emitted = true
       expectTypeOf(file.filename).toEqualTypeOf<string | undefined>()
-      assert.strictEqual(file.filename, undefined)
+      Assert.strictEquals(file.filename, undefined)
       file.resume()
     })
 
@@ -693,7 +694,7 @@ describe("node api", () => {
     )
     parser.end()
 
-    assert.isTrue(emitted)
+    Assert.isTrue(emitted)
     parser.destroy()
   })
 
@@ -718,7 +719,7 @@ describe("node api", () => {
     )
     parser.write(new TextEncoder().encode("B".repeat(128)))
 
-    assert.strictEqual(file?.read().toString(), "A")
+    Assert.strictEquals(file?.read().toString(), "A")
     file?.destroy()
     parser.destroy()
   })
@@ -761,9 +762,9 @@ describe("node api", () => {
     })
 
     parser.on("end", () => {
-      assert.deepStrictEqual(opts.expected, parts)
+      Assert.equals(opts.expected, parts)
       if (opts.errors) {
-        assert.deepEqual(opts.errors, errors)
+        Assert.equals(opts.errors, errors)
       }
     })
 
@@ -818,10 +819,10 @@ describe("node async-iterable api", () => {
 
     try {
       await readPromise
-      assert.deepStrictEqual(opts.expected, parts)
+      Assert.equals(opts.expected, parts)
     } catch (err) {
       if (opts.errors) {
-        assert.strictEqual((err as any)._tag, opts.errors[0])
+        Assert.strictEquals((err as any)._tag, opts.errors[0])
       }
     }
   })
@@ -886,8 +887,8 @@ describe("random data", { concurrent: false }, () => {
         cursor += chunkSize
       }
       parser.end()
-      assert.isTrue(success)
-      assert.strictEqual(received, size)
+      Assert.isTrue(success)
+      Assert.strictEquals(received, size)
     }
   })
 })

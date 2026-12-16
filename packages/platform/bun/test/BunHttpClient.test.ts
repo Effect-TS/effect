@@ -1,8 +1,9 @@
 import * as BunHttpClient from "@effect/platform-bun/BunHttpClient"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import * as Os from "node:os"
 import * as Path from "node:path"
@@ -33,6 +34,6 @@ describe("BunHttpClient", () => {
           )
         )
       )
-      assert.deepStrictEqual(responses, ["layer", "request"])
+      Assert.equals(responses, ["layer", "request"])
     }))
 })

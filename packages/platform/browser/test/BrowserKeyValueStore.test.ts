@@ -1,11 +1,11 @@
 import * as BrowserKeyValueStore from "@effect/platform-browser/BrowserKeyValueStore"
 import * as IndexedDb from "@effect/platform-browser/IndexedDb"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Layer } from "effect"
 import { testLayer } from "effect-test/persistence/KeyValueStore.test"
 import * as Effect from "effect/Effect"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import { IDBKeyRange, indexedDB } from "fake-indexeddb"
 
 describe("KeyValueStore / layerLocalStorage", () => testLayer(BrowserKeyValueStore.layerLocalStorage))
@@ -39,7 +39,7 @@ describe("KeyValueStore / layerIndexedDb", () => {
     return Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
       yield* store.set("binary", new Uint8Array([0, 127, 255]))
-      assert.isTrue(yield* store.has("binary"))
+      Assert.isTrue(yield* store.has("binary"))
     }).pipe(Effect.provide(layer))
   })
 
@@ -99,7 +99,7 @@ describe("KeyValueStore / layerIndexedDb", () => {
       const store = yield* KeyValueStore.KeyValueStore
       const result = yield* Effect.result(store.set("key", "value"))
       yield* Effect.yieldNow
-      assert.isTrue(Result.isFailure(result), "the aborted transaction was reported as successful")
+      Assert.isFailure(result, "the aborted transaction was reported as successful")
     }).pipe(Effect.provide(layer))
   })
 
@@ -113,8 +113,8 @@ describe("KeyValueStore / layerIndexedDb", () => {
 
     return Effect.gen(function*() {
       const error = yield* Effect.flip(Layer.build(layer))
-      assert.strictEqual(error.method, "open")
-      assert.strictEqual(error.cause, cause)
+      Assert.strictEquals(error.method, "open")
+      Assert.strictEquals(error.cause, cause)
     })
   })
 
@@ -144,13 +144,13 @@ describe("KeyValueStore / layerIndexedDb", () => {
     return Effect.gen(function*() {
       const store = yield* KeyValueStore.KeyValueStore
       const readError = yield* Effect.flip(store.get("key"))
-      assert.strictEqual(readError.method, "get")
-      assert.strictEqual(readError.cause, readCause)
+      Assert.strictEquals(readError.method, "get")
+      Assert.strictEquals(readError.cause, readCause)
 
       const writeError = yield* Effect.flip(store.set("key", "value"))
-      assert.strictEqual(writeError.method, "set")
-      assert.strictEqual(writeError.cause, writeCause)
-      assert.isTrue(aborted, "the failed write transaction was not aborted")
+      Assert.strictEquals(writeError.method, "set")
+      Assert.strictEquals(writeError.cause, writeCause)
+      Assert.isTrue(aborted, "the failed write transaction was not aborted")
     }).pipe(Effect.provide(layer))
   })
 })

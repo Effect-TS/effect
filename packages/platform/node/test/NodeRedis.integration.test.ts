@@ -1,5 +1,5 @@
 import { NodeRedis } from "@effect/platform-node"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { RedisContainer } from "@testcontainers/redis"
 import { Clock, Duration, Effect, Fiber, Latch, Layer, Queue, Schema } from "effect"
 import * as BackingPersistenceTest from "effect-test/persistence/BackingPersistenceTest"
@@ -9,7 +9,7 @@ import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import * as RateLimiterTest from "effect-test/persistence/RateLimiterTest"
 import { CircuitBreaker, PersistedQueue, Persistence, RateLimiter, Redis } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { createServer } from "node:net"
 
 const RedisLayer = Layer.unwrap(
@@ -77,8 +77,8 @@ it.layer(RateLimiter.layerStoreRedis().pipe(Layer.provideMerge(RedisLayer)), {
         const results = yield* RateLimiterTest.consumeFractionalCosts(key)
         const stored = Number(yield* redis.send<string>("GET", `ratelimiter:${key}`))
 
-        assert.strictEqual(stored, 3.9999999999999996)
-        assert.strictEqual(results[results.length - 1].remaining, stored)
+        Assert.strictEquals(stored, 3.9999999999999996)
+        Assert.strictEquals(results[results.length - 1].remaining, stored)
       }))
 
     it.effect(
@@ -99,7 +99,7 @@ it.layer(RateLimiter.layerStoreRedis().pipe(Layer.provideMerge(RedisLayer)), {
           yield* memory.tokenBucket({ ...opts, tokens: 0.5 })
           yield* store.tokenBucket({ ...opts, tokens: 0.5 })
           const refillAt = Number(yield* redis.send<string>("GET", refillKey))
-          assert.isAbove(yield* redis.send<number>("PTTL", key), 0)
+          Assert.greaterThan(yield* redis.send<number>("PTTL", key), 0)
 
           // Use wall time: the reported bug expires these keys after 2s, before the 4s refill.
           yield* Effect.sleep("2500 millis")
@@ -110,13 +110,13 @@ it.layer(RateLimiter.layerStoreRedis().pipe(Layer.provideMerge(RedisLayer)), {
             redisRemaining: (yield* store.tokenBucket({ ...opts, tokens: 0 }))[0]
           }
           const elapsed = (yield* Clock.currentTimeMillis) - refillAt
-          assert.isAtLeast(elapsed, 2_500)
-          assert.isBelow(elapsed, 4_000)
+          Assert.greaterThanOrEqualTo(elapsed, 2_500)
+          Assert.lessThan(elapsed, 4_000)
 
           yield* Effect.sleep(4_100 - elapsed)
-          assert.strictEqual((yield* memory.tokenBucket({ ...opts, tokens: 0 }))[0], 5)
-          assert.strictEqual((yield* store.tokenBucket({ ...opts, tokens: 0 }))[0], 5)
-          assert.deepStrictEqual(beforeRefill, { keys: 2, tokens: "4.5", memoryRemaining: 4.5, redisRemaining: 4.5 })
+          Assert.strictEquals((yield* memory.tokenBucket({ ...opts, tokens: 0 }))[0], 5)
+          Assert.strictEquals((yield* store.tokenBucket({ ...opts, tokens: 0 }))[0], 5)
+          Assert.equals(beforeRefill, { keys: 2, tokens: "4.5", memoryRemaining: 4.5, redisRemaining: 4.5 })
         }).pipe(TestClock.withLive),
       10_000
     )
@@ -130,10 +130,10 @@ it.layer(RateLimiter.layerStoreRedis().pipe(Layer.provideMerge(RedisLayer)), {
         const idle = Effect.gen(function*() {
           const redis = yield* Redis.Redis
           yield* TestClock.adjust("359 seconds")
-          assert.strictEqual(yield* redis.send<number>("EXISTS", redisKey, refillKey), 2)
-          assert.strictEqual(yield* redis.send<number>("PEXPIRE", redisKey, "0"), 1)
-          assert.strictEqual(yield* redis.send<number>("PEXPIRE", refillKey, "0"), 1)
-          assert.strictEqual(yield* redis.send<number>("EXISTS", redisKey, refillKey), 0)
+          Assert.strictEquals(yield* redis.send<number>("EXISTS", redisKey, refillKey), 2)
+          Assert.strictEquals(yield* redis.send<number>("PEXPIRE", redisKey, "0"), 1)
+          Assert.strictEquals(yield* redis.send<number>("PEXPIRE", refillKey, "0"), 1)
+          Assert.strictEquals(yield* redis.send<number>("EXISTS", redisKey, refillKey), 0)
         })
         return RateLimiterTest.restartsInterval(key, onExceeded, 5, idle)
       })
@@ -160,7 +160,7 @@ it.effect("fails the initial connection by default", () =>
       }
     })).pipe(Effect.flip)
 
-    assert.instanceOf(error, Redis.RedisError)
+    Assert.instanceOf(error, Redis.RedisError)
   }))
 
 it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
@@ -169,7 +169,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
     it.effect("uses the node-redis protocol default", () =>
       Effect.gen(function*() {
         const redis = yield* NodeRedis.NodeRedis
-        assert.strictEqual(redis.client.options.RESP, undefined)
+        Assert.strictEquals(redis.client.options.RESP, undefined)
       }))
 
     it.effect("receives published messages", () =>
@@ -179,7 +179,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
 
         yield* redis.send("PUBLISH", "effect-test", "hello")
 
-        assert.deepStrictEqual(yield* Queue.take(subscription), {
+        Assert.equals(yield* Queue.take(subscription), {
           channel: "effect-test",
           message: "hello"
         })
@@ -201,7 +201,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         )
         yield* redis.send("XADD", "effect-test-reserve", "*", "key", "value")
 
-        assert.include(JSON.stringify(yield* Fiber.join(read)), "value")
+        Assert.includes(JSON.stringify(yield* Fiber.join(read)), "value")
       }))
 
     // The shared PersistedQueue suite can only assert that exhausted elements
@@ -221,17 +221,17 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         })
         const id = yield* queue.offer({ n: 42 })
         const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
-        assert.strictEqual(error, "boom")
+        Assert.strictEquals(error, "boom")
 
         const failed = yield* redis.use((client) => client.lRange(`effectq:${queueName}:failed`, 0, -1))
-        assert.strictEqual(failed.length, 1)
+        Assert.strictEquals(failed.length, 1)
         const failedItem = JSON.parse(failed[0])
-        assert.strictEqual(failedItem.id, id)
-        assert.deepStrictEqual(failedItem.element, { n: 42 })
-        assert.strictEqual(failedItem.attempts, 1)
+        Assert.strictEquals(failedItem.id, id)
+        Assert.equals(failedItem.element, { n: 42 })
+        Assert.strictEquals(failedItem.attempts, 1)
 
         const pending = yield* redis.use((client) => client.hLen(`effectq:${queueName}:pending`))
-        assert.strictEqual(pending, 0)
+        Assert.strictEquals(pending, 0)
       }))
 
     it.effect("success after lease expiry but before reset is not redelivered", () =>
@@ -241,7 +241,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         yield* queue.offer({ n: 42 }, { id: "order-1" })
         yield* queue.take((_value, { attempts }) =>
           Effect.gen(function*() {
-            assert.strictEqual(attempts, 1)
+            Assert.strictEquals(attempts, 1)
             // Redis owns the lease clock; let it expire without another claimant.
             yield* Effect.sleep("1100 millis")
           })
@@ -251,7 +251,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         const recovery = yield* makeOwnershipQueue("effectq-late-success:", "100 millis")
         const duplicate = yield* recovery.take((_value, metadata) => Effect.succeed(metadata)).pipe(Effect.forkScoped)
         yield* Effect.sleep("1500 millis")
-        assert.isUndefined(duplicate.pollUnsafe())
+        Assert.isUndefined(duplicate.pollUnsafe())
       }).pipe(TestClock.withLive), { timeout: 20000 })
 
     // it.layer shares its TestClock across concurrent tests. Each paused worker
@@ -277,11 +277,11 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           Effect.forkScoped
         )
         yield* Effect.sleep("400 millis").pipe(TestClock.withLive)
-        assert.isUndefined(duplicate.pollUnsafe())
+        Assert.isUndefined(duplicate.pollUnsafe())
         yield* finish.open
         yield* Fiber.join(claim)
         yield* Effect.sleep("1500 millis").pipe(TestClock.withLive)
-        assert.isUndefined(duplicate.pollUnsafe())
+        Assert.isUndefined(duplicate.pollUnsafe())
       }).pipe(Effect.provide(TestClock.layer())), { timeout: 20000 })
 
     it.effect("revoked ownership cannot settle recovered work before reacquisition", () =>
@@ -307,10 +307,10 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         const recovered = yield* queue.take((value, metadata) => Effect.succeed({ value, ...metadata })).pipe(
           TestClock.withLive
         )
-        assert.deepStrictEqual(recovered, { value: { n: 42 }, id: "order-1", attempts: 2 })
+        Assert.equals(recovered, { value: { n: 42 }, id: "order-1", attempts: 2 })
         const duplicate = yield* queue.take(Effect.succeed).pipe(TestClock.withLive, Effect.forkScoped)
         yield* Effect.sleep("1500 millis").pipe(TestClock.withLive)
-        assert.isUndefined(duplicate.pollUnsafe())
+        Assert.isUndefined(duplicate.pollUnsafe())
       }).pipe(Effect.provide(TestClock.layer())), { timeout: 20000 })
 
     it.effect(
@@ -326,7 +326,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           const replaced = Latch.makeUnsafe()
           const replacement = yield* b.take((_value, { attempts }) =>
             Effect.gen(function*() {
-              assert.strictEqual(attempts, 2)
+              Assert.strictEquals(attempts, 2)
               yield* replaced.open
               return yield* Effect.never
             })
@@ -335,9 +335,9 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           yield* Fiber.interrupt(stale)
           const duplicate = yield* b.take((_value, metadata) => Effect.succeed(metadata)).pipe(Effect.forkScoped)
           yield* Effect.sleep("1500 millis")
-          assert.isUndefined(duplicate.pollUnsafe())
+          Assert.isUndefined(duplicate.pollUnsafe())
           yield* Fiber.interrupt(replacement)
-          assert.strictEqual((yield* Fiber.join(duplicate)).attempts, 2)
+          Assert.strictEquals((yield* Fiber.join(duplicate)).attempts, 2)
         }).pipe(TestClock.withLive),
       { timeout: 20000 }
     )
@@ -359,7 +359,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           const bTaken = Latch.makeUnsafe()
           const replacement = yield* queue.take((_value, { attempts }) =>
             Effect.gen(function*() {
-              assert.strictEqual(attempts, 2)
+              Assert.strictEquals(attempts, 2)
               yield* bTaken.open
               return yield* Effect.never
             })
@@ -381,9 +381,9 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
           )
           // The old finalizer must not unregister the new acquisition's refresh.
           yield* Effect.sleep("1500 millis").pipe(TestClock.withLive)
-          assert.isUndefined(duplicate.pollUnsafe())
+          Assert.isUndefined(duplicate.pollUnsafe())
           yield* Fiber.interrupt(replacement)
-          assert.strictEqual((yield* Fiber.join(duplicate)).attempts, 2)
+          Assert.strictEquals((yield* Fiber.join(duplicate)).attempts, 2)
         }).pipe(Effect.provide(TestClock.layer())),
       { timeout: 20000 }
     )
@@ -414,7 +414,7 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         yield* redis.send("HSET", `${prefix}crash-recovery:attempts`, "crashed", "1")
 
         const result = yield* queue.take((value, metadata) => Effect.succeed([value.n, metadata.attempts]))
-        assert.deepStrictEqual(result, [1, 2])
+        Assert.equals(result, [1, 2])
       }).pipe(TestClock.withLive), { timeout: 20000 })
 
     it.effect("dead-letters elements from workers that crashed on the final attempt", () =>
@@ -448,16 +448,16 @@ it.layer(PersistedQueueRedisLayer, { timeout: "30 seconds" })(
         yield* Effect.sleep(1000)
 
         const failed = yield* redis.send<Array<string>>("LRANGE", `${prefix}crash-exhausted:failed`, "0", "-1")
-        assert.strictEqual(failed.length, 1)
+        Assert.strictEquals(failed.length, 1)
         const failedItem = JSON.parse(failed[0])
-        assert.strictEqual(failedItem.id, "crashed")
-        assert.deepStrictEqual(failedItem.element, { n: 1 })
-        assert.strictEqual(failedItem.attempts, 1)
-        assert.include(failedItem.lastFailure, "Lock expired after final attempt")
+        Assert.strictEquals(failedItem.id, "crashed")
+        Assert.equals(failedItem.element, { n: 1 })
+        Assert.strictEquals(failedItem.attempts, 1)
+        Assert.includes(failedItem.lastFailure, "Lock expired after final attempt")
 
         const pending = yield* redis.send<number>("HLEN", `${prefix}crash-exhausted:pending`)
-        assert.strictEqual(Number(pending), 0)
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.strictEquals(Number(pending), 0)
+        Assert.isUndefined(fiber.pollUnsafe())
       }).pipe(TestClock.withLive), { timeout: 20000 })
   }
 )

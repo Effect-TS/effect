@@ -1,7 +1,8 @@
 import * as DenoStdio from "@effect/platform-deno/DenoStdio"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Stdio from "effect/Stdio"
+import { Assert } from "effect/testing"
 
 const streams = [Deno.stdin, Deno.stdout, Deno.stderr] as const
 
@@ -36,13 +37,13 @@ describe("DenoStdio", () => {
         const stdio = yield* Stdio.Stdio
 
         yield* setIsTerminal(false, false, true)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all([stdio.stdinIsTerminal, stdio.stdoutIsTerminal, stdio.stderrIsTerminal]),
           [false, false, true]
         )
 
         yield* setIsTerminal(true, true, false)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all([stdio.stdinIsTerminal, stdio.stdoutIsTerminal, stdio.stderrIsTerminal]),
           [true, true, false]
         )

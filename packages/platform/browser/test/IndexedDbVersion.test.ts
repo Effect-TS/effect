@@ -1,6 +1,7 @@
 import { IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
+import { Assert } from "effect/testing"
 
 describe("IndexedDbVersion", () => {
   it("make single table", () => {
@@ -16,8 +17,8 @@ describe("IndexedDbVersion", () => {
 
     class Db extends IndexedDbVersion.make(Table1) {}
 
-    assert.equal(Db.tables.size, 1)
-    assert.equal(Db.tables.get("todo1"), Table1)
+    Assert.strictEquals(Db.tables.size, 1)
+    Assert.strictEquals(Db.tables.get("todo1"), Table1)
   })
 
   it("make multiple tables", () => {
@@ -43,8 +44,8 @@ describe("IndexedDbVersion", () => {
 
     class Db extends IndexedDbVersion.make(Table1, Table2) {}
 
-    assert.equal(Db.tables.size, 2)
-    assert.equal(Db.tables.get("todo1"), Table1)
-    assert.equal(Db.tables.get("todo2"), Table2)
+    Assert.strictEquals(Db.tables.size, 2)
+    Assert.strictEquals(Db.tables.get("todo1"), Table1)
+    Assert.strictEquals(Db.tables.get("todo2"), Table2)
   })
 })

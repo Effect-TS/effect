@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 const kinds = ["entity", "workflow", "queue", "singleton"] as const
@@ -25,7 +26,7 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
         )
       )
       const blocked = yield* cluster.fetchJson("/initialization/state")
-      assert.deepStrictEqual(
+      Assert.equals(
         blocked.callsCompleted,
         [],
         "A Durable Object call completed before application registration"
@@ -34,8 +35,8 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
       yield* cluster.fetchJson("/initialization/open")
       const results = yield* Effect.promise(() => Promise.all(calls))
       const initialized = yield* cluster.fetchJson("/initialization/state")
-      assert.isTrue(initialized.completed, "The application initializer did not complete")
-      assert.deepStrictEqual(
+      Assert.isTrue(initialized.completed, "The application initializer did not complete")
+      Assert.equals(
         results,
         kinds.map(() => ({ ok: true })),
         JSON.stringify(initialized)
@@ -55,7 +56,7 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
         Effect.map(cluster.fetchJson("/initialization/state"), (state) => state.started)
       )
       const blocked = yield* cluster.fetchJson("/initialization/state")
-      assert.deepStrictEqual(
+      Assert.equals(
         blocked.callsStarted,
         [],
         "A Worker request, rather than the alarm, started initialization"
@@ -94,8 +95,8 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
         )
         yield* cluster.fetchJson("/initialization/fail")
         const replacement = yield* cluster.fetchJson("/initialization/call?kind=workflow")
-        assert.isFalse(replacement.ok)
-        assert.include(
+        Assert.isFalse(replacement.ok)
+        Assert.includes(
           replacement.error,
           "deliberate Cloudflare application initialization failure",
           "The next cold caller did not run the initializer itself after the first build stalled"
@@ -104,7 +105,7 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
         yield* cluster.fetchJson("/initialization/recover")
         yield* cluster.fetchJson("/initialization/open")
         const late = yield* Effect.promise(() => stalled)
-        assert.deepStrictEqual(
+        Assert.equals(
           late,
           { ok: true },
           "The stalled build's late success was lost after the replacement failed"
@@ -124,13 +125,13 @@ describe("Cloudflare cluster integration | initialization readiness", () => {
           Promise.all(kinds.map((kind) => Effect.runPromise(cluster.fetchJson(`/initialization/call?kind=${kind}`))))
         )
         for (const result of results) {
-          assert.isFalse(result.ok)
-          assert.include(result.error, "deliberate Cloudflare application initialization failure")
+          Assert.isFalse(result.ok)
+          Assert.includes(result.error, "deliberate Cloudflare application initialization failure")
         }
 
         yield* cluster.fetchJson("/initialization/recover")
         const retried = yield* cluster.fetchJson("/initialization/call?kind=entity")
-        assert.deepStrictEqual(retried, { ok: true }, "A cold call after the failure reused the cached failure")
+        Assert.equals(retried, { ok: true }, "A cold call after the failure reused the cached failure")
       }),
     60_000
   )

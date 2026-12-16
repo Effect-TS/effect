@@ -1,6 +1,6 @@
 import * as DenoHttpPlatform from "@effect/platform-deno/DenoHttpPlatform"
 import * as DenoHttpServer from "@effect/platform-deno/DenoHttpServer"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpEffect from "effect/http/HttpEffect"
@@ -11,6 +11,7 @@ import type { HttpServerRequest } from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import { fileURLToPath } from "node:url"
 import * as Zlib from "node:zlib"
 
@@ -48,29 +49,29 @@ describe("DenoHttpCompression", () => {
   it.effect("advertises supported algorithms", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
-      assert.isTrue(platform.compression.algorithms.has("gzip"))
-      assert.isTrue(platform.compression.algorithms.has("deflate"))
-      assert.isTrue(platform.compression.algorithms.has("br"))
-      assert.strictEqual(platform.compression.algorithms.has("zstd"), zstdSupported)
+      Assert.isTrue(platform.compression.algorithms.has("gzip"))
+      Assert.isTrue(platform.compression.algorithms.has("deflate"))
+      Assert.isTrue(platform.compression.algorithms.has("br"))
+      Assert.strictEquals(platform.compression.algorithms.has("zstd"), zstdSupported)
     }).pipe(Effect.provide(DenoHttpPlatform.layer)))
 
   it("compresses one-shot bodies asynchronously with gzip and an exact Content-Length", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "gzip" })
-      assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-      assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
+      Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+      Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
       const compressed = new Uint8Array(await response.arrayBuffer())
-      assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-      assert.strictEqual(Zlib.gunzipSync(compressed).toString(), bigJson)
+      Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+      Assert.strictEquals(Zlib.gunzipSync(compressed).toString(), bigJson)
     }))
 
   it("prefers br over gzip in server order", () =>
     withHandler(bigJsonApp, undefined, async (handler) => {
       const response = await get(handler, { "accept-encoding": "gzip, br" })
-      assert.strictEqual(response.headers.get("content-encoding"), "br")
+      Assert.strictEquals(response.headers.get("content-encoding"), "br")
       const compressed = new Uint8Array(await response.arrayBuffer())
-      assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-      assert.strictEqual(Zlib.brotliDecompressSync(compressed).toString(), bigJson)
+      Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+      Assert.strictEquals(Zlib.brotliDecompressSync(compressed).toString(), bigJson)
     }))
 
   it.skipIf(!zstdSupported)(
@@ -78,10 +79,10 @@ describe("DenoHttpCompression", () => {
     () =>
       withHandler(bigJsonApp, { algorithms: ["zstd", "gzip"] }, async (handler) => {
         const response = await get(handler, { "accept-encoding": "zstd" })
-        assert.strictEqual(response.headers.get("content-encoding"), "zstd")
+        Assert.strictEquals(response.headers.get("content-encoding"), "zstd")
         const compressed = new Uint8Array(await response.arrayBuffer())
-        assert.strictEqual(response.headers.get("content-length"), compressed.byteLength.toString())
-        assert.strictEqual(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
+        Assert.strictEquals(response.headers.get("content-length"), compressed.byteLength.toString())
+        Assert.strictEquals(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
       })
   )
 
@@ -94,9 +95,9 @@ describe("DenoHttpCompression", () => {
       undefined,
       async (handler) => {
         const response = await get(handler, { "accept-encoding": "gzip" })
-        assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-        assert.strictEqual(response.headers.get("content-length"), null)
-        assert.strictEqual(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
+        Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+        Assert.isNull(response.headers.get("content-length"))
+        Assert.strictEquals(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
       }
     ))
 
@@ -109,9 +110,9 @@ describe("DenoHttpCompression", () => {
       undefined,
       async (handler) => {
         const response = await get(handler, { "accept-encoding": "br" })
-        assert.strictEqual(response.headers.get("content-encoding"), "br")
-        assert.strictEqual(response.headers.get("content-length"), null)
-        assert.strictEqual(Zlib.brotliDecompressSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
+        Assert.strictEquals(response.headers.get("content-encoding"), "br")
+        Assert.isNull(response.headers.get("content-length"))
+        Assert.strictEquals(Zlib.brotliDecompressSync(new Uint8Array(await response.arrayBuffer())).toString(), bigJson)
       }
     ))
 
@@ -123,10 +124,10 @@ describe("DenoHttpCompression", () => {
       undefined,
       async (handler) => {
         const response = await get(handler, { "accept-encoding": "gzip" })
-        assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-        assert.strictEqual(response.headers.get("content-length"), null)
-        assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
-        assert.strictEqual(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), contents)
+        Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+        Assert.isNull(response.headers.get("content-length"))
+        Assert.isTrue(response.headers.get("etag")!.startsWith("W/"))
+        Assert.strictEquals(Zlib.gunzipSync(new Uint8Array(await response.arrayBuffer())).toString(), contents)
       }
     )
   })
@@ -144,15 +145,15 @@ describe("DenoHttpCompression", () => {
       // Deno's fetch transparently decompresses gzip and strips the
       // Content-Encoding header, so assert on the round-tripped body
       const gzip = yield* client.get("/json", { headers: { "accept-encoding": "gzip" } })
-      assert.strictEqual(gzip.headers["vary"], "Accept-Encoding")
-      assert.strictEqual(yield* gzip.text, bigJson)
+      Assert.strictEquals(gzip.headers["vary"], "Accept-Encoding")
+      Assert.strictEquals(yield* gzip.text, bigJson)
       if (zstdSupported) {
         // Deno's fetch does not decode zstd, so the raw compressed payload and
         // its headers are observable
         const zstd = yield* client.get("/json", { headers: { "accept-encoding": "zstd" } })
-        assert.strictEqual(zstd.headers["content-encoding"], "zstd")
+        Assert.strictEquals(zstd.headers["content-encoding"], "zstd")
         const compressed = new Uint8Array(yield* zstd.arrayBuffer)
-        assert.strictEqual(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
+        Assert.strictEquals(Zlib.zstdDecompressSync(compressed).toString(), bigJson)
       }
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 })

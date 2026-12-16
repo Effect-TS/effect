@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Clock, Duration, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
 import { ClusterSchema, ClusterWorkflowEngine, Entity, EntityId, Sharding } from "effect/cluster"
 import { PersistedQueue } from "effect/persistence"
 import { Rpc } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { Activity, DurableClock, DurableDeferred, DurableQueue, Workflow, WorkflowEngine } from "effect/workflow"
 import { type Backend, type ClusterRunner, make } from "./harness.ts"
 
@@ -565,9 +566,9 @@ describe("cluster workflow integration", () => {
         )
         endToEndGate.openUnsafe()
 
-        assert.strictEqual(yield* Fiber.join(first), 42)
-        assert.strictEqual(yield* Fiber.join(second), 42)
-        assert.strictEqual(endToEndRuns.get(id), 1)
+        Assert.strictEquals(yield* Fiber.join(first), 42)
+        Assert.strictEquals(yield* Fiber.join(second), 42)
+        Assert.strictEquals(endToEndRuns.get(id), 1)
       }))
 
     it.live(`${backend}: replays completed activities after the owner dies`, () =>
@@ -578,18 +579,18 @@ describe("cluster workflow integration", () => {
         yield* cluster.waitForStableAssignments()
         const executionId = yield* withWorkflow(cluster, ReplayWorkflow.execute({ id }, { discard: true }))
         yield* waitForSuspended(cluster, ReplayWorkflow, executionId)
-        assert.strictEqual(replayRuns.get(id), 1)
+        Assert.strictEquals(replayRuns.get(id), 1)
 
         const owner = workflowOwner(cluster, executionId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         yield* cluster.kill(owner!)
         yield* cluster.waitForStableAssignments()
         const token = DurableDeferred.tokenFromExecutionId(ReplayGate, { workflow: ReplayWorkflow, executionId })
         yield* withWorkflow(cluster, DurableDeferred.succeed(ReplayGate, { token, value: "resumed" }))
         const result = yield* waitForComplete(cluster, ReplayWorkflow, executionId)
 
-        assert.deepStrictEqual(result.exit, Exit.succeed("resumed"))
-        assert.strictEqual(replayRuns.get(id), 1)
+        Assert.equals(result.exit, Exit.succeed("resumed"))
+        Assert.strictEquals(replayRuns.get(id), 1)
       }))
 
     it.live(`${backend}: resumes deferred workflows across a whole-cluster restart from another runner`, () =>
@@ -603,15 +604,15 @@ describe("cluster workflow integration", () => {
         yield* restart(cluster)
 
         const owner = workflowOwner(cluster, executionId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         const [controlId, controlOwner] = yield* findControlOnAnotherRunner(cluster, owner!)
         const control = yield* cluster.getClient(DeferredControl)
         const token = DurableDeferred.tokenFromExecutionId(RestartGate, { workflow: RestartWorkflow, executionId })
         const completedBy = yield* control(controlId).CompleteDeferred({ token, value: "after-restart" })
-        assert.strictEqual(completedBy, `${controlOwner.address.host}:${controlOwner.address.port}`)
+        Assert.strictEquals(completedBy, `${controlOwner.address.host}:${controlOwner.address.port}`)
 
         const result = yield* waitForComplete(cluster, RestartWorkflow, executionId)
-        assert.deepStrictEqual(result.exit, Exit.succeed("after-restart"))
+        Assert.equals(result.exit, Exit.succeed("after-restart"))
       }))
 
     it.live(`${backend}: wakes a DurableDeferred raceAll and replays the winner after owner death`, () =>
@@ -641,7 +642,7 @@ describe("cluster workflow integration", () => {
         const entriesBeforeKill = raceReplayEnters.get(id)
 
         const owner = workflowOwner(cluster, executionId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         yield* cluster.kill(owner!)
         yield* cluster.waitForStableAssignments()
 
@@ -658,8 +659,8 @@ describe("cluster workflow integration", () => {
         )
         const result = yield* waitForComplete(cluster, RaceReplayWorkflow, executionId)
 
-        assert.deepStrictEqual(result.exit, Exit.succeed("winner:after-owner-death"))
-        assert.strictEqual(raceReplayEnters.get(id), entriesBeforeKill)
+        Assert.equals(result.exit, Exit.succeed("winner:after-owner-death"))
+        Assert.strictEquals(raceReplayEnters.get(id), entriesBeforeKill)
       }))
 
     it.live(`${backend}: runs compensation and SuspendOnFailure after the owner is lost`, () =>
@@ -682,8 +683,8 @@ describe("cluster workflow integration", () => {
 
         const compensationOwner = workflowOwner(cluster, compensationExecutionId)
         const suspendOwner = workflowOwner(cluster, suspendExecutionId)
-        assert.isDefined(compensationOwner)
-        assert.isDefined(suspendOwner)
+        Assert.defined(compensationOwner)
+        Assert.defined(suspendOwner)
         yield* Effect.forEach(
           new Set([compensationOwner!, suspendOwner!]),
           cluster.kill,
@@ -707,11 +708,11 @@ describe("cluster workflow integration", () => {
           CompensationWorkflow,
           compensationExecutionId
         )
-        assert(Exit.isFailure(compensationResult.exit))
+        Assert.ok(Exit.isFailure(compensationResult.exit))
         const failure = Cause.findErrorOption(compensationResult.exit.cause)
-        assert(Option.isSome(failure))
-        assert.strictEqual(failure.value._tag, "ClusterIntegrationCompensationError")
-        assert.strictEqual(compensationRuns.get(compensationId), 1)
+        Assert.ok(Option.isSome(failure))
+        Assert.strictEquals(failure.value._tag, "ClusterIntegrationCompensationError")
+        Assert.strictEquals(compensationRuns.get(compensationId), 1)
 
         const suspendToken = DurableDeferred.tokenFromExecutionId(SuspendFailureGate, {
           workflow: SuspendFailureWorkflow,
@@ -749,7 +750,7 @@ describe("cluster workflow integration", () => {
         )
 
         const owner = workflowOwner(cluster, executionId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         const [controlId, controlOwner] = yield* findControlOnAnotherRunner(cluster, owner!)
         const control = yield* cluster.getClient(DeferredControl)
         const token = DurableDeferred.tokenFromExecutionId(RaceBoundaryGateB, {
@@ -760,7 +761,7 @@ describe("cluster workflow integration", () => {
           token,
           value: "late-winner"
         })
-        assert.strictEqual(completedBy, `${controlOwner.address.host}:${controlOwner.address.port}`)
+        Assert.strictEquals(completedBy, `${controlOwner.address.host}:${controlOwner.address.port}`)
 
         const killFiber = yield* cluster.kill(owner!).pipe(Effect.forkChild({ startImmediately: true }))
         // The uninterruptible ensuring finalizer holds Scope.close here until
@@ -770,8 +771,8 @@ describe("cluster workflow integration", () => {
         yield* cluster.waitForStableAssignments()
 
         const result = yield* waitForComplete(cluster, RaceBoundaryWorkflow, executionId)
-        assert.deepStrictEqual(result.exit, Exit.succeed("late-winner"))
-        assert.isAtLeast(raceBoundaryRuns.get(id) ?? 0, 2)
+        Assert.equals(result.exit, Exit.succeed("late-winner"))
+        Assert.greaterThanOrEqualTo(raceBoundaryRuns.get(id) ?? 0, 2)
       }))
 
     it.live(`${backend}: applies activity retry policy and preserves the exhausted error`, () =>
@@ -782,7 +783,7 @@ describe("cluster workflow integration", () => {
         const successId = `${backend}-retry-success`
         const failureId = `${backend}-retry-failure`
 
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* withWorkflow(cluster, RetryWorkflow.execute({ id: successId, succeed: true })),
           3
         )
@@ -791,10 +792,10 @@ describe("cluster workflow integration", () => {
           RetryWorkflow.execute({ id: failureId, succeed: false })
         ).pipe(Effect.flip)
 
-        assert.deepStrictEqual(retryAttempts.get(successId), [1, 2, 3])
-        assert.deepStrictEqual(retryAttempts.get(failureId), [1, 2, 3])
-        assert.strictEqual(error._tag, "ClusterIntegrationRetryError")
-        assert.strictEqual(error.attempt, 3)
+        Assert.equals(retryAttempts.get(successId), [1, 2, 3])
+        Assert.equals(retryAttempts.get(failureId), [1, 2, 3])
+        Assert.strictEquals(error._tag, "ClusterIntegrationRetryError")
+        Assert.strictEquals(error.attempt, 3)
       }))
 
     it.live(`${backend}: wakes a durable clock after a whole-cluster restart`, () =>
@@ -811,8 +812,8 @@ describe("cluster workflow integration", () => {
         yield* restart(cluster)
 
         const result = yield* waitForComplete(cluster, ClockWorkflow, executionId)
-        assert(Exit.isSuccess(result.exit))
-        assert.isAtLeast(result.exit.value - started, 900)
+        Assert.ok(Exit.isSuccess(result.exit))
+        Assert.greaterThanOrEqualTo(result.exit.value - started, 900)
       }))
 
     it.live(`${backend}: persists queued work across restart and consumes it once`, () =>
@@ -828,8 +829,8 @@ describe("cluster workflow integration", () => {
         queueWorkerGate.openUnsafe()
 
         const result = yield* waitForComplete(cluster, QueueWorkflow, executionId)
-        assert.deepStrictEqual(result.exit, Exit.succeed(`processed:${id}`))
-        assert.strictEqual(queueRuns.get(id), 1)
+        Assert.equals(result.exit, Exit.succeed(`processed:${id}`))
+        Assert.strictEquals(queueRuns.get(id), 1)
       }))
 
     it.live(`${backend}: persists interruption across a whole-cluster restart`, () =>
@@ -846,9 +847,9 @@ describe("cluster workflow integration", () => {
         yield* restart(cluster)
 
         const result = yield* waitForComplete(cluster, InterruptWorkflow, executionId)
-        assert(Exit.isFailure(result.exit))
-        assert.isTrue(Exit.hasInterrupts(result.exit))
-        assert.isTrue(Cause.hasInterrupts(result.exit.cause))
+        Assert.ok(Exit.isFailure(result.exit))
+        Assert.isTrue(Exit.hasInterrupts(result.exit))
+        Assert.isTrue(Cause.hasInterrupts(result.exit.cause))
       }))
 
     it.live(`${backend}: replays a persisted activity handoff without leaking workflow resources`, () =>
@@ -877,11 +878,11 @@ describe("cluster workflow integration", () => {
           activityHandoffState.start.openUnsafe()
 
           const result = yield* waitForComplete(cluster, workflow, executionId)
-          assert.isTrue(activityHandoffState.persisted.isOpen())
-          assert.deepStrictEqual(result.exit, Exit.succeed(`completed:${id}`))
-          assert.strictEqual(activityHandoffState.runs.get(id), 1)
-          assert.isFalse(activityHandoffState.compensations.has(id))
-          assert.deepStrictEqual(activityHandoffState.resourceEvents.get(id), [
+          Assert.isTrue(activityHandoffState.persisted.isOpen())
+          Assert.equals(result.exit, Exit.succeed(`completed:${id}`))
+          Assert.strictEquals(activityHandoffState.runs.get(id), 1)
+          Assert.isFalse(activityHandoffState.compensations.has(id))
+          Assert.equals(activityHandoffState.resourceEvents.get(id), [
             "acquire",
             "release",
             "acquire",
@@ -920,9 +921,9 @@ describe("cluster workflow integration", () => {
         activityHandoffState.faultRelease.openUnsafe()
 
         const result = yield* waitForComplete(cluster, ShutdownActivityWorkflow, executionId)
-        assert.isTrue(Exit.isFailure(result.exit))
-        assert.isTrue(Exit.hasInterrupts(result.exit))
-        assert.isTrue(activityHandoffState.compensations.has(id))
+        Assert.isExitFailure(result.exit)
+        Assert.isTrue(Exit.hasInterrupts(result.exit))
+        Assert.isTrue(activityHandoffState.compensations.has(id))
       }).pipe(
         Effect.ensuring(Effect.sync(() => {
           activityHandoffState.faultRelease.openUnsafe()
@@ -953,7 +954,7 @@ describe("cluster workflow integration", () => {
         )
 
         const owner = workflowOwner(cluster, executionId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         const stopping = yield* cluster.stop(owner!).pipe(Effect.forkChild({ startImmediately: true }))
         activityHandoffState.start.openUnsafe()
         yield* cluster.waitUntil(
@@ -966,9 +967,9 @@ describe("cluster workflow integration", () => {
 
         const result = yield* waitForComplete(cluster, ShutdownActivityWorkflow, executionId)
         yield* Fiber.join(stopping)
-        assert.deepStrictEqual(result.exit, Exit.succeed(`completed:${id}`))
-        assert.strictEqual(activityHandoffState.runs.get(id), 1)
-        assert.strictEqual((yield* cluster.messageCounts()).unprocessed, 0)
+        Assert.equals(result.exit, Exit.succeed(`completed:${id}`))
+        Assert.strictEquals(activityHandoffState.runs.get(id), 1)
+        Assert.strictEquals((yield* cluster.messageCounts()).unprocessed, 0)
       }))
   }
 })

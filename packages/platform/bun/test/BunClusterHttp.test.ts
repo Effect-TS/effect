@@ -1,5 +1,5 @@
 import * as BunClusterHttp from "@effect/platform-bun/BunClusterHttp"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ShardingConfig from "effect/cluster/ShardingConfig"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
@@ -7,6 +7,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpServer from "effect/http/HttpServer"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as NetAddress from "effect/net/NetAddress"
+import { Assert } from "effect/testing"
 
 describe("BunClusterHttp", () => {
   for (
@@ -26,16 +27,16 @@ describe("BunClusterHttp", () => {
         yield* Effect.gen(function*() {
           const server = yield* HttpServer.HttpServer
           if (server.address._tag !== "InetAddressV4") {
-            return assert.fail(`expected InetAddressV4 at 127.0.0.1, got ${server.address}`)
+            return Assert.fail(`expected InetAddressV4 at 127.0.0.1, got ${server.address}`)
           }
-          assert.strictEqual(NetAddress.formatIp(server.address.address), "127.0.0.1")
-          assert.isAbove(server.address.port, 0)
+          Assert.strictEquals(NetAddress.formatIp(server.address.address), "127.0.0.1")
+          Assert.greaterThan(server.address.port, 0)
 
           yield* server.serve(Effect.succeed(HttpServerResponse.text("cluster loopback")))
           const client = yield* HttpServer.makeTestClient.pipe(Effect.provide(FetchHttpClient.layer))
           const response = yield* client.get("/")
-          assert.strictEqual(response.status, 200)
-          assert.strictEqual(yield* response.text, "cluster loopback")
+          Assert.strictEquals(response.status, 200)
+          Assert.strictEquals(yield* response.text, "cluster loopback")
         }).pipe(
           Effect.provide(BunClusterHttp.layerHttpServer),
           Effect.provide(ShardingConfig.layer(config))

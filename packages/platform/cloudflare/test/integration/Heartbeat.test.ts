@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Fiber } from "effect"
+import { Assert } from "effect/testing"
 import { makeClusterWithHeartbeat } from "./harness.ts"
 
 describe("Cloudflare cluster integration | In-flight heartbeat", () => {
@@ -24,7 +25,7 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
               state.entered[id + "/first"] === 1 && state.entered[id + "/second"] === 1)
           )
           const running = yield* cluster.fetchJson("/blocker/rows?id=" + id)
-          assert.isNotNull(running.alarm, "In-flight persisted requests had no recovery alarm")
+          Assert.notNull(running.alarm, "In-flight persisted requests had no recovery alarm")
 
           yield* cluster.fetchJson("/blocker/open?id=" + id + "&op=first")
           yield* Fiber.join(first)
@@ -36,7 +37,7 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
               ).length === 1)
           )
           const overlapping = yield* cluster.fetchJson("/blocker/rows?id=" + id)
-          assert.isNotNull(overlapping.alarm, "Completing one request dropped the other request's recovery alarm")
+          Assert.notNull(overlapping.alarm, "Completing one request dropped the other request's recovery alarm")
 
           yield* cluster.fetchJson("/blocker/open?id=" + id + "&op=second")
           yield* Fiber.join(second)
@@ -48,7 +49,7 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
               ))
           )
           const idle = yield* cluster.fetchJson("/blocker/rows?id=" + id)
-          assert.isNull(idle.alarm, "The last completed persisted request left a wasted heartbeat wake")
+          Assert.isNull(idle.alarm, "The last completed persisted request left a wasted heartbeat wake")
         }),
       60_000
     )
@@ -66,7 +67,7 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
         )
         const running = yield* cluster.fetchJson("/blocker/rows?id=scheduled-heartbeat")
         const scheduled = yield* cluster.fetchJson("/blocker/scheduled?id=scheduled-heartbeat&offset=8000")
-        assert.isBelow(running.alarm, scheduled.deliverAt, "The heartbeat must precede the scheduled delivery")
+        Assert.lessThan(running.alarm, scheduled.deliverAt, "The heartbeat must precede the scheduled delivery")
 
         yield* cluster.fetchJson("/blocker/open?id=scheduled-heartbeat&op=hold")
         yield* cluster.waitUntil(
@@ -85,8 +86,8 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
             state.deliveries["scheduled-heartbeat"]?.length === 1)
         )
         const state = yield* cluster.fetchJson("/state")
-        assert.isAtLeast(state.deliveries["scheduled-heartbeat"][0].deliveredAt, scheduled.deliverAt)
-        assert.strictEqual(remaining.alarm, scheduled.deliverAt, "Cleanup did not leave only the scheduled alarm")
+        Assert.greaterThanOrEqualTo(state.deliveries["scheduled-heartbeat"][0].deliveredAt, scheduled.deliverAt)
+        Assert.strictEquals(remaining.alarm, scheduled.deliverAt, "Cleanup did not leave only the scheduled alarm")
       }),
     60_000
   )
@@ -107,7 +108,7 @@ describe("Cloudflare cluster integration | In-flight heartbeat", () => {
           result.rows.length === 1 && result.rows[0].processed === 1)
       )
       const kept = yield* cluster.fetchJson("/blocker/rows?id=kept-heartbeat")
-      assert.isNotNull(kept.alarm, "Completing the last request dropped the keep-alive alarm")
+      Assert.notNull(kept.alarm, "Completing the last request dropped the keep-alive alarm")
 
       yield* cluster.restart
       // Observe only Worker state after restart, never contact the entity.

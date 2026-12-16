@@ -1,7 +1,8 @@
 import * as BunSocket from "@effect/platform-bun/BunSocket"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
 import { Socket } from "effect/socket"
+import { Assert } from "effect/testing"
 
 describe("BunSocket", () => {
   it.live("passes headers and a subprotocol to the opening handshake", () =>
@@ -41,7 +42,7 @@ describe("BunSocket", () => {
       }
       const socket = yield* Socket.makeWebSocket(`ws://127.0.0.1:${server.port}`, options)
       yield* socket.reader
-      assert.deepStrictEqual(yield* Deferred.await(handshake).pipe(Effect.timeout("1 second")), {
+      Assert.equals(yield* Deferred.await(handshake).pipe(Effect.timeout("1 second")), {
         authorization: "Bearer test",
         protocol: "graphql-transport-ws"
       })

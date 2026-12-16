@@ -1,7 +1,8 @@
 import * as NodeTerminal from "@effect/platform-node-shared/NodeTerminal"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
+import { Assert } from "effect/testing"
 import { spawn, spawnSync } from "node:child_process"
 import { join } from "node:path"
 
@@ -33,9 +34,9 @@ const runFixture = (mode: string, input: string) =>
 
 const assertResult = (mode: string, input: string, expected: string) => {
   const result = runFixture(mode, input)
-  assert.isUndefined(result.error)
-  assert.strictEqual(result.status, 0, result.stderr)
-  assert.isTrue(result.stderr.includes(`RESULT ${expected}`), result.stderr)
+  Assert.isUndefined(result.error)
+  Assert.strictEquals(result.status, 0, result.stderr)
+  Assert.isTrue(result.stderr.includes(`RESULT ${expected}`), result.stderr)
 }
 
 const assertOpenResult = (mode: string, input: string, expected: string) =>
@@ -96,22 +97,22 @@ describe("NodeTerminal", { concurrent: false, timeout: 15_000 }, () => {
   it.effect("bare Esc cancels Select with QuitError and restores the cursor while stdin remains open", () =>
     Effect.gen(function*() {
       const { stderr, stdout } = yield* runOpenSelect("\x1b")
-      assert.include(stderr, "RESULT \"QuitError\"", `Bare Esc output: ${JSON.stringify(stdout)}`)
-      assert.include(stdout, "\x1b[?25l")
-      assert.isTrue(stdout.endsWith("\x1b[?25h"), stdout)
+      Assert.includes(stderr, "RESULT \"QuitError\"", `Bare Esc output: ${JSON.stringify(stdout)}`)
+      Assert.includes(stdout, "\x1b[?25l")
+      Assert.isTrue(stdout.endsWith("\x1b[?25h"), stdout)
     }))
 
   it.effect("an arrow escape sequence navigates Select and Enter submits", () =>
     Effect.gen(function*() {
       const { stderr } = yield* runOpenSelect("\x1b[B\r")
-      assert.include(stderr, "RESULT \"banana\"")
+      Assert.includes(stderr, "RESULT \"banana\"")
     }))
 
   it.effect("an explicit shouldQuit predicate can keep Esc non-cancelling", () =>
     Effect.gen(function*() {
       const { stderr, stdout } = yield* runOpenSelect("\x1b", true)
-      assert.include(stdout, "\x07")
-      assert.include(stderr, "RESULT \"apple\"")
+      Assert.includes(stdout, "\x07")
+      Assert.includes(stderr, "RESULT \"apple\"")
     }))
 
   it("does not access stdio when building or disposing an unused layer", () => {
@@ -162,10 +163,10 @@ describe("NodeTerminal", { concurrent: false, timeout: 15_000 }, () => {
       yield* mockSize(80, 24)
       const terminal = yield* NodeTerminal.make()
       const sizes = yield* terminal.size
-      assert.deepStrictEqual(yield* Queue.take(sizes), { columns: 80, rows: 24 })
+      Assert.equals(yield* Queue.take(sizes), { columns: 80, rows: 24 })
       yield* resize(100, 30)
       yield* resize(120, 50)
-      assert.deepStrictEqual(yield* Queue.takeAll(sizes), [{ columns: 120, rows: 50 }])
+      Assert.equals(yield* Queue.takeAll(sizes), [{ columns: 120, rows: 50 }])
     }))
 
   it.effect("size removes its resize listener when the scope closes", () =>
@@ -173,9 +174,9 @@ describe("NodeTerminal", { concurrent: false, timeout: 15_000 }, () => {
       const terminal = yield* NodeTerminal.make()
       const listeners = process.stdout.listenerCount("resize")
       yield* terminal.size.pipe(
-        Effect.tap(() => Effect.sync(() => assert.strictEqual(process.stdout.listenerCount("resize"), listeners + 1))),
+        Effect.tap(() => Effect.sync(() => Assert.strictEquals(process.stdout.listenerCount("resize"), listeners + 1))),
         Effect.scoped
       )
-      assert.strictEqual(process.stdout.listenerCount("resize"), listeners)
+      Assert.strictEquals(process.stdout.listenerCount("resize"), listeners)
     }))
 })

@@ -1,6 +1,7 @@
 import { makeEntityKeepAlive } from "@effect/platform-cloudflare/internal/entityKeepAlive"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Semaphore } from "effect"
+import { Assert } from "effect/testing"
 
 const makeKeepAlive = Effect.fnUntraced(function*(writes: number) {
   const gates = yield* Effect.forEach(Array.from({ length: writes }), () =>
@@ -58,8 +59,8 @@ describe("EntityKeepAlive", () => {
       yield* Deferred.succeed(gates[1].finish, undefined)
       yield* Fiber.await(second)
       yield* Fiber.join(awaitingRelease)
-      assert.deepStrictEqual(values, [true, false])
-      assert.isFalse(releasedBeforeFalseWrite)
+      Assert.equals(values, [true, false])
+      Assert.isFalse(releasedBeforeFalseWrite)
     }))
 
   it.effect("keeps the hold when the false write fails", () =>
@@ -72,7 +73,7 @@ describe("EntityKeepAlive", () => {
       yield* Deferred.die(gates[1].finish, new Error("false write failed"))
       yield* Fiber.await(second)
       yield* Effect.yieldNow
-      assert.isUndefined(awaitingRelease.pollUnsafe())
+      Assert.isUndefined(awaitingRelease.pollUnsafe())
     }))
 
   it.effect("keeps the hold when re-pinned during the false write", () =>
@@ -87,10 +88,10 @@ describe("EntityKeepAlive", () => {
       yield* Fiber.await(second)
       const third = yield* Deferred.await(gates[2].started)
       yield* Effect.yieldNow
-      assert.isUndefined(awaitingRelease.pollUnsafe())
+      Assert.isUndefined(awaitingRelease.pollUnsafe())
       yield* Deferred.succeed(gates[2].finish, undefined)
       yield* Fiber.await(third)
-      assert.deepStrictEqual(values, [true, false, true])
-      assert.isUndefined(awaitingRelease.pollUnsafe())
+      Assert.equals(values, [true, false, true])
+      Assert.isUndefined(awaitingRelease.pollUnsafe())
     }))
 })

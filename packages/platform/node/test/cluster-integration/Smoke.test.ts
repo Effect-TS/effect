@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, PrimaryKey, Schema } from "effect"
 import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 class Ping extends Schema.Class<Ping>("Ping")({
@@ -33,12 +34,12 @@ describe("cluster integration smoke", () => {
     it.live(`${backend}: persists messages and rebalances after an abrupt runner death`, () =>
       Effect.gen(function*() {
         const cluster = yield* make({ backend, entities: TestEntityLayer })
-        assert.deepStrictEqual(yield* cluster.diskSyncSettings(), diskSyncOff[backend])
+        Assert.equals(yield* cluster.diskSyncSettings(), diskSyncOff[backend])
         yield* cluster.start(3)
         yield* cluster.waitForStableAssignments()
 
         const client = yield* cluster.getClient(TestEntity)
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("entity-1").Ping(new Ping({ id: "request-1" })),
           "pong:request-1"
         )
@@ -51,11 +52,11 @@ describe("cluster integration smoke", () => {
         yield* cluster.kill(owner!)
         yield* cluster.waitForStableAssignments()
 
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("entity-1").Ping(new Ping({ id: "request-2" })),
           "pong:request-2"
         )
-        assert.strictEqual(yield* cluster.repliedMessageCount, 2)
+        Assert.strictEquals(yield* cluster.repliedMessageCount, 2)
       }))
   }
 })

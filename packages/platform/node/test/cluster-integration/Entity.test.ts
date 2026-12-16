@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Clock, Effect, Exit, Fiber, Latch, Layer, PrimaryKey, Schema, Scope } from "effect"
 import { ClusterSchema, Entity, EntityResource, Singleton } from "effect/cluster"
 import { Rpc } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { type Backend, type ClusterRunner, make } from "./harness.ts"
 
 class Request extends Schema.Class<Request>("ClusterEntityRequest")({
@@ -147,7 +148,7 @@ const findIdsByRunner = Effect.fnUntraced(function*(
     const owner = yield* cluster.ownerOfEntity(StateEntity, id)
     if (owner && runners.includes(owner) && !found.has(owner)) found.set(owner, id)
   }
-  assert.strictEqual(found.size, runners.length)
+  Assert.strictEquals(found.size, runners.length)
   return found
 })
 
@@ -196,9 +197,9 @@ describe("cluster entity integration", () => {
         // The request is durable, so the caller is interrupted rather than
         // failed: the send is not an error, this runner just cannot observe
         // the reply.
-        assert.isDefined(requestExit)
-        assert(Exit.isFailure(requestExit!))
-        assert(Cause.hasInterruptsOnly(requestExit!.cause))
+        Assert.defined(requestExit)
+        Assert.ok(Exit.isFailure(requestExit!))
+        Assert.ok(Cause.hasInterruptsOnly(requestExit!.cause))
       }))
 
     for (const persisted of [false, true] as const) {
@@ -249,8 +250,8 @@ describe("cluster entity integration", () => {
               sendDiscard.openUnsafe()
               yield* Fiber.join(stopping)
 
-              assert.isDefined(discardExit)
-              assert(Exit.isSuccess(discardExit!))
+              Assert.defined(discardExit)
+              Assert.ok(Exit.isSuccess(discardExit!))
             })
         )
       }
@@ -308,9 +309,9 @@ describe("cluster entity integration", () => {
         )
         yield* Fiber.join(held)
 
-        assert.strictEqual(generation, 2)
-        assert.strictEqual(builds, 2)
-        assert.strictEqual(replayAttempts, 2)
+        Assert.strictEquals(generation, 2)
+        Assert.strictEquals(builds, 2)
+        Assert.strictEquals(replayAttempts, 2)
       }))
 
     it.live(`${backend}: force-interrupts a stuck handler after the graceful termination timeout`, () =>
@@ -362,8 +363,8 @@ describe("cluster entity integration", () => {
           Effect.map(cluster.ownerOfEntity(StuckEntity, "stuck"), (next) => next !== undefined && next !== owner)
         )
 
-        assert.strictEqual(yield* Fiber.join(request), 2)
-        assert.strictEqual(attempts, 2)
+        Assert.strictEquals(yield* Fiber.join(request), 2)
+        Assert.strictEquals(attempts, 2)
       }))
 
     it.live(`${backend}: holds persisted messages until a slow entity layer registers`, () =>
@@ -401,7 +402,7 @@ describe("cluster entity integration", () => {
           Effect.map(Clock.currentTimeMillis, (now) => now >= deadline),
           "2 seconds"
         )
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 0,
           unprocessed: 1
@@ -410,8 +411,8 @@ describe("cluster entity integration", () => {
         registrationGate.openUnsafe()
         const [runner] = yield* Fiber.join(starting)
         yield* cluster.waitForEntityOwner(RegistrationEntity, `${backend}-slow-registration`, runner)
-        assert.strictEqual(yield* Fiber.join(request), addressString(runner.address))
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(yield* Fiber.join(request), addressString(runner.address))
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 1,
           unprocessed: 0
@@ -444,11 +445,11 @@ describe("cluster entity integration", () => {
           Effect.map(cluster.failedMessageCount, (count) => count === 1)
         )
         const exit = yield* Fiber.await(request)
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
-          assert.include(Cause.pretty(exit.cause), `Entity type '${RegistrationEntity.type}' not registered`)
+          Assert.includes(Cause.pretty(exit.cause), `Entity type '${RegistrationEntity.type}' not registered`)
         }
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 1,
           replied: 0,
           unprocessed: 0
@@ -468,11 +469,11 @@ describe("cluster entity integration", () => {
         for (const [runner, id] of ids) {
           const first = yield* client(id).Increment(new Request({ id: `${id}-1`, sequence: 0 }))
           const second = yield* client(id).Increment(new Request({ id: `${id}-2`, sequence: 0 }))
-          assert.strictEqual(first.runner, addressString(runner.address))
-          assert.strictEqual(second.runner, first.runner)
-          assert.strictEqual(first.value, 1)
-          assert.strictEqual(second.value, 2)
-          assert.isFalse(cluster.clientSharding.hasShardId(yield* cluster.shardOfEntity(StateEntity, id)))
+          Assert.strictEquals(first.runner, addressString(runner.address))
+          Assert.strictEquals(second.runner, first.runner)
+          Assert.strictEquals(first.value, 1)
+          Assert.strictEquals(second.value, 2)
+          Assert.isFalse(cluster.clientSharding.hasShardId(yield* cluster.shardOfEntity(StateEntity, id)))
         }
 
         const orderedId = ids.values().next().value!
@@ -484,12 +485,12 @@ describe("cluster entity integration", () => {
           new Request({ id: `${backend}-ordered-2`, sequence: 2 })
         ).pipe(Effect.forkChild({ startImmediately: true }))
         orderGate.openUnsafe()
-        assert.strictEqual(yield* Fiber.join(first), 1)
-        assert.strictEqual(yield* Fiber.join(second), 2)
-        assert.deepStrictEqual(order, [1, 2])
+        Assert.strictEquals(yield* Fiber.join(first), 1)
+        Assert.strictEquals(yield* Fiber.join(second), 2)
+        Assert.equals(order, [1, 2])
 
         const registrations = (yield* cluster.diagnostics()).registrations
-        assert.strictEqual(registrations.length, runners.length)
+        Assert.strictEquals(registrations.length, runners.length)
       }))
 
     it.live(`${backend}: reports mailbox saturation and revives idle entities with fresh state`, () =>
@@ -508,9 +509,9 @@ describe("cluster entity integration", () => {
         const error = yield* mailbox("full").Hold(
           new Request({ id: `${backend}-rejected`, sequence: 2 })
         ).pipe(Effect.flip)
-        assert.strictEqual(error._tag, "MailboxFull")
+        Assert.strictEquals(error._tag, "MailboxFull")
         mailboxGate.openUnsafe()
-        assert.strictEqual(yield* Fiber.join(held), 1)
+        Assert.strictEquals(yield* Fiber.join(held), 1)
 
         const state = yield* cluster.getClient(StateEntity)
         const first = yield* state("idle").Increment(
@@ -525,9 +526,9 @@ describe("cluster entity integration", () => {
         const revived = yield* state("idle").Increment(
           new Request({ id: `${backend}-idle-2`, sequence: 0 })
         )
-        assert.strictEqual(first.generation, 1)
-        assert.strictEqual(revived.generation, 2)
-        assert.strictEqual(revived.value, 1)
+        Assert.strictEquals(first.generation, 1)
+        Assert.strictEquals(revived.generation, 2)
+        Assert.strictEquals(revived.value, 1)
       }))
 
     it.live(`${backend}: rebalances on runner addition, graceful stop, and abrupt death`, () =>
@@ -543,7 +544,7 @@ describe("cluster entity integration", () => {
         }
 
         const [added] = yield* cluster.start(1)
-        assert.strictEqual(added.index, 2)
+        Assert.strictEquals(added.index, 2)
         yield* cluster.waitForStableAssignments()
         let movedId: string | undefined
         for (const [id, old] of before) {
@@ -552,12 +553,12 @@ describe("cluster entity integration", () => {
             break
           }
         }
-        assert.isDefined(movedId)
+        Assert.defined(movedId)
         const client = yield* cluster.getClient(StateEntity)
         const moved = yield* client(movedId!).Increment(
           new Request({ id: `${backend}-moved`, sequence: 0 })
         )
-        assert.strictEqual(moved.runner, addressString(added.address))
+        Assert.strictEquals(moved.runner, addressString(added.address))
 
         const stopId = (yield* findIdsByRunner(cluster, initial)).get(initial[0])!
         const request = yield* client(stopId).Ordered(
@@ -570,7 +571,7 @@ describe("cluster entity integration", () => {
           Effect.map(cluster.ownerOfEntity(StateEntity, stopId), (owner) => owner !== undefined && owner !== initial[0])
         )
         orderGate.openUnsafe()
-        assert.strictEqual(yield* Fiber.join(request), 1)
+        Assert.strictEquals(yield* Fiber.join(request), 1)
         yield* Fiber.join(stopping)
         yield* cluster.waitForStableAssignments()
 
@@ -580,9 +581,9 @@ describe("cluster entity integration", () => {
         const reply = yield* client(killId).Increment(
           new Request({ id: `${backend}-kill`, sequence: 0 })
         )
-        assert.notStrictEqual(reply.runner, addressString(killed!.address))
+        Assert.notStrictEquals(reply.runner, addressString(killed!.address))
         yield* cluster.waitForStableAssignments()
-        assert.strictEqual((yield* cluster.messageCounts()).unprocessed, 0)
+        Assert.strictEquals((yield* cluster.messageCounts()).unprocessed, 0)
       }))
 
     it.live(`${backend}: transfers frozen row locks after expiry`, () =>
@@ -600,11 +601,11 @@ describe("cluster entity integration", () => {
           "12 seconds"
         )
         const nextOwner = yield* cluster.ownerOfEntity(StateEntity, id)
-        assert.strictEqual(cluster.ownersOfShard(shard).length, 1)
-        assert.strictEqual(cluster.ownersOfShard(shard)[0], nextOwner)
+        Assert.strictEquals(cluster.ownersOfShard(shard).length, 1)
+        Assert.strictEquals(cluster.ownersOfShard(shard)[0], nextOwner)
         const client = yield* cluster.getClient(StateEntity)
         const reply = yield* client(id).Increment(new Request({ id: `${backend}-freeze`, sequence: 0 }))
-        assert.strictEqual(reply.runner, addressString(nextOwner!.address))
+        Assert.strictEquals(reply.runner, addressString(nextOwner!.address))
         yield* cluster.kill(oldOwner!)
       }))
 
@@ -623,8 +624,8 @@ describe("cluster entity integration", () => {
           Effect.map(Clock.currentTimeMillis, (now) => now >= deadline),
           "5 seconds"
         )
-        assert.strictEqual(cluster.ownersOfShard(shard).length, 0)
-        assert.deepStrictEqual(cluster.ownersOfShard(shard, true), [oldOwner])
+        Assert.strictEquals(cluster.ownersOfShard(shard).length, 0)
+        Assert.equals(cluster.ownersOfShard(shard, true), [oldOwner])
         yield* cluster.kill(oldOwner!)
         yield* cluster.waitUntil(
           "The advisory lock was not handed over after its session closed",
@@ -645,9 +646,9 @@ describe("cluster entity integration", () => {
       const [specialRunner] = yield* cluster.start(1, { assignedShardGroups: ["special"] })
       yield* cluster.waitForStableAssignments()
       const client = yield* cluster.getClient(GroupEntity)
-      assert.strictEqual(yield* client("grouped").Runner(), addressString(specialRunner.address))
-      assert.strictEqual(yield* cluster.ownerOfEntity(GroupEntity, "grouped"), specialRunner)
-      assert.strictEqual(yield* cluster.ownerOfEntity(StateEntity, "default"), defaultRunner)
+      Assert.strictEquals(yield* client("grouped").Runner(), addressString(specialRunner.address))
+      Assert.strictEquals(yield* cluster.ownerOfEntity(GroupEntity, "grouped"), specialRunner)
+      Assert.strictEquals(yield* cluster.ownerOfEntity(StateEntity, "default"), defaultRunner)
     }))
 
   it.live("runs one singleton and migrates it after owner death", () =>
@@ -672,17 +673,17 @@ describe("cluster entity integration", () => {
       yield* cluster.waitForStableAssignments()
       yield* cluster.waitUntil("The singleton did not start", Effect.sync(() => singleton.active === 1))
       const firstOwner = yield* cluster.ownerOfEntity(StateEntity, "cluster-integration-singleton")
-      assert.isTrue(runners.includes(firstOwner!))
+      Assert.isTrue(runners.includes(firstOwner!))
       yield* cluster.kill(firstOwner!)
       yield* cluster.waitUntil(
         "The singleton did not migrate",
         Effect.sync(() => singleton.starts >= 2 && singleton.active === 1)
       )
-      assert.notStrictEqual(
+      Assert.notStrictEquals(
         yield* cluster.ownerOfEntity(StateEntity, "cluster-integration-singleton"),
         firstOwner
       )
-      assert.strictEqual(singleton.maxActive, 1)
+      Assert.strictEquals(singleton.maxActive, 1)
     }))
 
   it.live("keeps EntityResource alive during movement and releases it explicitly", () =>
@@ -693,15 +694,15 @@ describe("cluster entity integration", () => {
       yield* cluster.start(2)
       yield* cluster.waitForStableAssignments()
       const client = yield* cluster.getClient(ResourceEntity)
-      assert.strictEqual(yield* client("resource").Get(), 1)
+      Assert.strictEquals(yield* client("resource").Get(), 1)
       const owner = yield* cluster.ownerOfEntity(ResourceEntity, "resource")
       yield* cluster.stop(owner!)
       yield* cluster.waitUntil(
         "The resource entity did not move",
         Effect.map(cluster.ownerOfEntity(ResourceEntity, "resource"), (next) => next !== undefined && next !== owner)
       )
-      assert.strictEqual(resourceState.released, 0)
-      assert.strictEqual(yield* client("resource").Get(), 2)
+      Assert.strictEquals(resourceState.released, 0)
+      Assert.strictEquals(yield* client("resource").Get(), 2)
       yield* client("resource").Close()
       yield* cluster.waitUntil(
         "The entity resource was not released",
@@ -718,11 +719,11 @@ describe("cluster entity integration", () => {
         const [secondRunner] = yield* second.start(1)
         yield* first.waitForStableAssignments()
         yield* second.waitForStableAssignments()
-        assert.notStrictEqual(first.prefix, second.prefix)
+        Assert.notStrictEquals(first.prefix, second.prefix)
         const firstRegistrations = (yield* first.diagnostics()).registrations
         const secondRegistrations = (yield* second.diagnostics()).registrations
-        assert.deepStrictEqual(firstRegistrations.map((row) => row.address), [addressString(firstRunner.address)])
-        assert.deepStrictEqual(secondRegistrations.map((row) => row.address), [addressString(secondRunner.address)])
+        Assert.equals(firstRegistrations.map((row) => row.address), [addressString(firstRunner.address)])
+        Assert.equals(secondRegistrations.map((row) => row.address), [addressString(secondRunner.address)])
         const firstClient = yield* first.getClient(StateEntity)
         const secondClient = yield* second.getClient(StateEntity)
         const firstReply = yield* firstClient("same-id").Increment(
@@ -731,8 +732,8 @@ describe("cluster entity integration", () => {
         const secondReply = yield* secondClient("same-id").Increment(
           new Request({ id: `${backend}-prefix-second`, sequence: 0 })
         )
-        assert.strictEqual(firstReply.runner, addressString(firstRunner.address))
-        assert.strictEqual(secondReply.runner, addressString(secondRunner.address))
+        Assert.strictEquals(firstReply.runner, addressString(firstRunner.address))
+        Assert.strictEquals(secondReply.runner, addressString(secondRunner.address))
       }))
   }
 })

@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Fiber, Queue, Schema, Stream } from "effect"
 import { ClusterSchema, Entity, EntityAddress, EntityId, EntityType, type Envelope, Snowflake } from "effect/cluster"
 import { Headers } from "effect/http"
 import { Rpc } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { make, makeRawRunnerClient } from "./harness.ts"
 
 const WatchRpc = Rpc.make("Watch", { payload: { id: Schema.String }, success: Schema.Int, stream: true })
@@ -51,12 +52,12 @@ describe("cross-runner disconnect cleanup", () => {
         Effect.forkChild({ startImmediately: true })
       )
       yield* cluster.waitUntil("host handler did not start", Effect.sync(() => counts.starts === 1))
-      assert.deepStrictEqual(counts, { starts: 1, stops: 0 })
+      Assert.equals(counts, { starts: 1, stops: 0 })
 
       // The caller "dies": its socket closes and nothing else is ever sent.
       yield* raw.disconnect
       yield* cluster.waitUntil("host handler did not stop after the caller died", Effect.sync(() => counts.stops === 1))
-      assert.deepStrictEqual(counts, { starts: 1, stops: 1 })
+      Assert.equals(counts, { starts: 1, stops: 1 })
       yield* Fiber.interrupt(caller)
     }))
 })

@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Fiber, Latch, PrimaryKey, Schema } from "effect"
 import { ClusterSchema, Entity } from "effect/cluster"
 import { Rpc } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 class Request extends Schema.Class<Request>("ClusterTransportRequest")({
@@ -71,14 +72,14 @@ describe("cluster transport integration", () => {
         volatileGate.openUnsafe()
         persistedGate.openUnsafe()
 
-        assert.strictEqual(yield* Fiber.join(volatile), `volatile:${backend}-volatile`)
-        assert.strictEqual(yield* Fiber.join(persisted), `persisted:${backend}-persisted`)
-        assert.strictEqual(runner.state(), "running")
+        Assert.strictEquals(yield* Fiber.join(volatile), `volatile:${backend}-volatile`)
+        Assert.strictEquals(yield* Fiber.join(persisted), `persisted:${backend}-persisted`)
+        Assert.strictEquals(runner.state(), "running")
         // Volatile requests have no storage fallback, so the second attempt
         // proves the cut surfaced as RunnerUnavailable and was retried.
-        assert.strictEqual(volatileAttempts, 2)
+        Assert.strictEquals(volatileAttempts, 2)
         // The persisted caller instead recovered the stored reply.
-        assert.strictEqual(persistedAttempts, 1)
+        Assert.strictEquals(persistedAttempts, 1)
       }))
   }
 })

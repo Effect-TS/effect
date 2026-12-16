@@ -1,8 +1,9 @@
 import * as DenoSocket from "@effect/platform-deno/DenoSocket"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Queue } from "effect"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 const ca = Deno.readTextFileSync(new URL("./fixtures/tls/ca.pem", import.meta.url))
 const cert = Deno.readTextFileSync(new URL("./fixtures/tls/cert.pem", import.meta.url))
@@ -133,11 +134,11 @@ describe("DenoSocket", { concurrent: false }, () => {
             : { rejectUnauthorized: true, servername }
           const error = yield* upgrade(options).pipe(Effect.flip)
 
-          assert.strictEqual(error.reason._tag, "SocketUpgradeError")
-          if (error.reason._tag === "SocketUpgradeError") assert.strictEqual(error.reason.cause, cause)
-          assert.strictEqual(receivedConn, conn)
-          assert.strictEqual(received?.unsafelyDisableHostnameVerification, false)
-          assert.strictEqual(received?.hostname, servername ?? (conn.remoteAddr as Deno.NetAddr).hostname)
+          Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+          if (error.reason._tag === "SocketUpgradeError") Assert.strictEquals(error.reason.cause, cause)
+          Assert.strictEquals(receivedConn, conn)
+          Assert.strictEquals(received?.unsafelyDisableHostnameVerification, false)
+          Assert.strictEquals(received?.hostname, servername ?? (conn.remoteAddr as Deno.NetAddr).hostname)
         })
     )
   }
@@ -159,7 +160,7 @@ describe("DenoSocket", { concurrent: false }, () => {
       while (output.length < 10) {
         for (const chunk of yield* pull) output += typeof chunk === "string" ? chunk : decoder.decode(chunk)
       }
-      assert.strictEqual(output, "HelloWorld")
+      Assert.strictEquals(output, "HelloWorld")
     }))
 
   it.effect("reports TLS handshake failures as SocketUpgradeError", () =>
@@ -171,9 +172,9 @@ describe("DenoSocket", { concurrent: false }, () => {
       const { pull, upgrade } = yield* socket.reader
 
       const error = yield* upgrade().pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "SocketUpgradeError")
-      if (error.reason._tag === "SocketUpgradeError") assert.instanceOf(error.reason.cause, Error)
-      assert.strictEqual(yield* pull.pipe(Effect.flip), error)
+      Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
+      if (error.reason._tag === "SocketUpgradeError") Assert.instanceOf(error.reason.cause, Error)
+      Assert.strictEquals(yield* pull.pipe(Effect.flip), error)
     }))
 
   it.effect("echoes over TCP", () =>
@@ -193,7 +194,7 @@ describe("DenoSocket", { concurrent: false }, () => {
         Stream.mkString
       )
 
-      assert.strictEqual(output, "HelloWorld")
+      Assert.strictEquals(output, "HelloWorld")
     }))
 
   it.effect("keeps reading after the write side closes", () =>
@@ -218,7 +219,7 @@ describe("DenoSocket", { concurrent: false }, () => {
           )
         })
         yield* read
-        assert.strictEqual(chunks.join(""), "Hello")
+        Assert.strictEquals(chunks.join(""), "Hello")
         yield* Deferred.succeed(writeClosed, undefined)
         const writer = conn.writable.getWriter()
         yield* Effect.promise(() => writer.ready.then(() => writer.write(encoder.encode("Hello"))))
@@ -239,7 +240,7 @@ describe("DenoSocket", { concurrent: false }, () => {
       )
       yield* Deferred.await(writeClosed)
 
-      assert.deepStrictEqual(yield* Queue.take(messages), encoder.encode("Hello"))
+      Assert.equals(yield* Queue.take(messages), encoder.encode("Hello"))
       yield* Fiber.join(runFiber)
     }))
 
@@ -251,7 +252,7 @@ describe("DenoSocket", { concurrent: false }, () => {
 
       yield* Effect.gen(function*() {
         const conn = yield* Effect.promise(() => listener.accept())
-        assert.strictEqual(yield* Effect.promise(() => conn.read(new Uint8Array(1))), null)
+        Assert.strictEquals(yield* Effect.promise(() => conn.read(new Uint8Array(1))), null)
         const writer = conn.writable.getWriter()
         yield* Effect.promise(() => writer.write(encoder.encode("Closed")))
         writer.releaseLock()
@@ -268,7 +269,7 @@ describe("DenoSocket", { concurrent: false }, () => {
         Stream.mkString
       )
 
-      assert.strictEqual(output, "Closed")
+      Assert.strictEquals(output, "Closed")
     }))
 
   it.effect("releases the writer after the peer has closed the connection", () =>
@@ -315,9 +316,9 @@ describe("DenoSocket", { concurrent: false }, () => {
         }
       }).pipe(Effect.scoped, Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void))
 
-      assert.deepStrictEqual(received, [encoder.encode("Second")])
-      assert.strictEqual(first.closeWrites(), 1)
-      assert.strictEqual(second.closeWrites(), 0)
+      Assert.equals(received, [encoder.encode("Second")])
+      Assert.strictEquals(first.closeWrites(), 1)
+      Assert.strictEquals(second.closeWrites(), 0)
     }))
 
   it.effect("maps connection refusal to SocketOpenError", () =>
@@ -329,11 +330,11 @@ describe("DenoSocket", { concurrent: false }, () => {
 
       const error = yield* Effect.scoped(Effect.asVoid(socket.reader)).pipe(Effect.flip)
 
-      assert.instanceOf(error, Socket.SocketError)
-      assert.strictEqual(error.reason._tag, "SocketOpenError")
+      Assert.instanceOf(error, Socket.SocketError)
+      Assert.strictEquals(error.reason._tag, "SocketOpenError")
       if (error.reason._tag === "SocketOpenError") {
-        assert.strictEqual(error.reason.kind, "Unknown")
-        assert.instanceOf(error.reason.cause, Deno.errors.ConnectionRefused)
+        Assert.strictEquals(error.reason.kind, "Unknown")
+        Assert.instanceOf(error.reason.cause, Deno.errors.ConnectionRefused)
       }
     }))
 
@@ -364,9 +365,9 @@ describe("DenoSocket", { concurrent: false }, () => {
       })
       yield* Effect.scoped(Effect.asVoid(unixSocket.reader))
 
-      assert.deepStrictEqual(noDelay, [false])
-      assert.deepStrictEqual(keepAlive, [true])
-      assert.deepStrictEqual(connectOptions, [
+      Assert.equals(noDelay, [false])
+      Assert.equals(keepAlive, [true])
+      Assert.equals(connectOptions, [
         { port: 1 },
         { transport: "unix", path: "/unused.sock" }
       ])
@@ -393,7 +394,7 @@ describe("DenoSocket", { concurrent: false }, () => {
         Stream.mkString
       )
 
-      assert.strictEqual(output, "HelloUnix")
+      Assert.strictEquals(output, "HelloUnix")
     }))
 
   it.effect("rejects TLS upgrades on Unix sockets without disrupting the connection", () =>
@@ -411,11 +412,11 @@ describe("DenoSocket", { concurrent: false }, () => {
       const { pull, upgrade } = yield* socket.reader
 
       const error = yield* upgrade().pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "SocketUpgradeError")
+      Assert.strictEquals(error.reason._tag, "SocketUpgradeError")
 
       yield* writer.write("HelloUnix")
       const [received] = yield* pull
-      assert.strictEqual(new TextDecoder().decode(received as Uint8Array), "HelloUnix")
+      Assert.strictEquals(new TextDecoder().decode(received as Uint8Array), "HelloUnix")
     }))
 
   it.effect("uses Deno's native WebSocket", () =>
@@ -451,7 +452,7 @@ describe("DenoSocket", { concurrent: false }, () => {
         const writer = yield* socket.writer
         yield* writer.write("Hello WebSocket")
 
-        assert.deepStrictEqual(yield* Queue.take(messages), new TextEncoder().encode("Hello WebSocket"))
+        Assert.equals(yield* Queue.take(messages), new TextEncoder().encode("Hello WebSocket"))
         yield* Fiber.interrupt(runFiber)
       }).pipe(
         Effect.scoped,
@@ -492,7 +493,7 @@ describe("DenoSocket", { concurrent: false }, () => {
         }
       }).pipe(Effect.scoped, Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void))
 
-      assert.deepStrictEqual(chunks, ["Hello", "World"])
-      assert.deepStrictEqual(received, ["A", "B", "C"])
+      Assert.equals(chunks, ["Hello", "World"])
+      Assert.equals(received, ["A", "B", "C"])
     }))
 })

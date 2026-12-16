@@ -1,5 +1,5 @@
 import * as DenoHttpServer from "@effect/platform-deno/DenoHttpServer"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as Tracer from "effect/Tracer"
 import * as Http from "node:http"
 import * as Http2 from "node:http2"
@@ -109,12 +110,12 @@ describe("DenoHttpServer", () => {
           })))
         }))
         const response = yield* HttpClient.get("/")
-        assert.strictEqual(response.status, 200)
+        Assert.strictEquals(response.status, 200)
         yield* response.text
-        assert.isDefined(cancellation)
+        Assert.defined(cancellation)
         yield* Effect.promise(() => cancellation!)
-        assert.strictEqual(pulled, false)
-        assert.strictEqual(finalized, true)
+        Assert.strictEquals(pulled, false)
+        Assert.strictEquals(finalized, true)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(DenoHttpServer.layerTest)))
 
     it.live("interrupts a streaming body suspended during startup when the serve scope closes", () =>
@@ -146,9 +147,9 @@ describe("DenoHttpServer", () => {
           headers: { connection: "close" }
         }).catch(() => undefined)
         yield* Deferred.await(started)
-        assert.strictEqual(finalized, false)
+        Assert.strictEquals(finalized, false)
         yield* Scope.close(serveScope, Exit.void)
-        assert.strictEqual(finalized, true)
+        Assert.strictEquals(finalized, true)
       }).pipe(Effect.timeout("2 seconds")))
   })
 
@@ -194,12 +195,12 @@ describe("DenoHttpServer", () => {
                 )
             }))
             const response = yield* HttpClient.get("/")
-            assert.strictEqual(response.status, status)
-            assert.strictEqual(yield* response.text, "")
-            assert.strictEqual(streamStarted, false)
-            assert.strictEqual(finalized, true)
+            Assert.strictEquals(response.status, status)
+            Assert.strictEquals(yield* response.text, "")
+            Assert.strictEquals(streamStarted, false)
+            Assert.strictEquals(finalized, true)
             if (status === 304) {
-              assert.strictEqual(response.headers["content-type"], "text/plain")
+              Assert.strictEquals(response.headers["content-type"], "text/plain")
             }
           }).pipe(
             Effect.timeout("2 seconds"),
@@ -225,9 +226,9 @@ describe("DenoHttpServer", () => {
               const response = yield* HttpClient.get("/").pipe(
                 Effect.provideService(FetchHttpClient.RequestInit, { client } as RequestInit)
               )
-              assert.strictEqual(response.status, status)
-              assert.strictEqual(response.headers["content-length"], undefined)
-              assert.strictEqual(yield* response.text, "")
+              Assert.strictEquals(response.status, status)
+              Assert.strictEquals(response.headers["content-length"], undefined)
+              Assert.strictEquals(yield* response.text, "")
             }).pipe(
               Effect.timeout("2 seconds"),
               Effect.provide(DenoHttpServer.layerTest)
@@ -257,14 +258,14 @@ describe("DenoHttpServer", () => {
             contentLength: 4
           })))
           const response = yield* (method === "HEAD" ? HttpClient.head("/") : HttpClient.get("/"))
-          assert.strictEqual(response.status, status)
-          assert.strictEqual(yield* response.text, "")
-          assert.strictEqual(cancelled, true)
+          Assert.strictEquals(response.status, status)
+          Assert.strictEquals(yield* response.text, "")
+          Assert.strictEquals(cancelled, true)
           if (method === "HEAD") {
-            assert.strictEqual(response.headers["content-length"], "4")
+            Assert.strictEquals(response.headers["content-length"], "4")
           }
           if (method === "HEAD" || status === 304) {
-            assert.strictEqual(response.headers["content-type"], "text/plain")
+            Assert.strictEquals(response.headers["content-type"], "text/plain")
           }
         }).pipe(
           Effect.timeout("2 seconds"),
@@ -289,15 +290,15 @@ describe("DenoHttpServer", () => {
           (app) => Effect.onExit(app, (exit) => Deferred.succeed(observed, exit))
         )
         const response = yield* HttpClient.get("/")
-        assert.strictEqual(response.status, 500)
-        assert.strictEqual(yield* response.text, "")
-        assert.isTrue(cancelled)
+        Assert.strictEquals(response.status, 500)
+        Assert.strictEquals(yield* response.text, "")
+        Assert.isTrue(cancelled)
         const exit = yield* Deferred.await(observed)
-        assert(Exit.isFailure(exit))
-        assert.strictEqual(exit.cause.reasons.length, 1)
+        Assert.ok(Exit.isFailure(exit))
+        Assert.strictEquals(exit.cause.reasons.length, 1)
         const reason = exit.cause.reasons[0]
-        assert(Cause.isDieReason(reason))
-        assert(reason.defect instanceof TypeError)
+        Assert.ok(Cause.isDieReason(reason))
+        Assert.ok(reason.defect instanceof TypeError)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(DenoHttpServer.layerTest)))
 
     it.live("answers 500 and reports the status defect before stream scope cleanup completes", () =>
@@ -314,15 +315,15 @@ describe("DenoHttpServer", () => {
         )
         yield* Effect.addFinalizer(() => release.open)
         const response = yield* HttpClient.get("/")
-        assert.strictEqual(response.status, 500)
-        assert.strictEqual(yield* response.text, "")
+        Assert.strictEquals(response.status, 500)
+        Assert.strictEquals(yield* response.text, "")
         yield* finalized.await
         const exit = yield* Deferred.await(observed)
-        assert(Exit.isFailure(exit))
-        assert.strictEqual(exit.cause.reasons.length, 1)
+        Assert.ok(Exit.isFailure(exit))
+        Assert.strictEquals(exit.cause.reasons.length, 1)
         const reason = exit.cause.reasons[0]
-        assert(Cause.isDieReason(reason))
-        assert(reason.defect instanceof RangeError)
+        Assert.ok(Cause.isDieReason(reason))
+        Assert.ok(reason.defect instanceof RangeError)
       }).pipe(Effect.timeout("2 seconds"), Effect.provide(DenoHttpServer.layerTest)))
   })
 
@@ -336,14 +337,14 @@ describe("DenoHttpServer", () => {
       const todo = yield* HttpClient.get("/todos/1").pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(Todo))
       )
-      assert.deepStrictEqual(todo, { id: 1, title: "test" })
+      Assert.equals(todo, { id: 1, title: "test" })
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("exports a weak ETag generator", () =>
     Effect.gen(function*() {
       const generator = yield* Etag.Generator
       const etag = yield* generator.fromFileWeb(new File(["test"], "test.txt", { lastModified: 0 }))
-      assert.strictEqual(etag._tag, "Weak")
+      Assert.strictEquals(etag._tag, "Weak")
     }).pipe(Effect.provide(DenoHttpServer.layerHttpServices)))
 
   it.effect("formData", () =>
@@ -355,19 +356,19 @@ describe("DenoHttpServer", () => {
           const request = yield* HttpServerRequest.HttpServerRequest
           const formData = yield* request.multipart
           const part = formData.file
-          assert(typeof part !== "string")
+          Assert.ok(typeof part !== "string")
           const file = part[0]
-          assert(typeof file !== "string")
-          assert(file.path.endsWith("/test.txt"))
-          assert.strictEqual(file.contentType, "text/plain")
-          assert.strictEqual(yield* Effect.promise(() => Deno.readTextFile(file.path)), "test")
+          Assert.ok(typeof file !== "string")
+          Assert.ok(file.path.endsWith("/test.txt"))
+          Assert.strictEquals(file.contentType, "text/plain")
+          Assert.strictEquals(yield* Effect.promise(() => Deno.readTextFile(file.path)), "test")
           return yield* HttpServerResponse.json({ ok: "file" in formData })
         })
       ).pipe(HttpRouter.serve, Layer.build)
       const formData = new FormData()
       formData.append("file", new Blob(["test"], { type: "text/plain" }), "test.txt")
       const response = yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })
-      assert.deepStrictEqual(yield* response.json, { ok: true })
+      Assert.equals(yield* response.json, { ok: true })
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("multipartStream", () =>
@@ -378,17 +379,17 @@ describe("DenoHttpServer", () => {
         Effect.gen(function*() {
           const request = yield* HttpServerRequest.HttpServerRequest
           const parts = yield* Stream.runCollect(request.multipartStream)
-          assert.strictEqual(parts.length, 2)
+          Assert.strictEquals(parts.length, 2)
           const field = parts[0]
           const file = parts[1]
-          assert(Multipart.isField(field))
-          assert.deepStrictEqual({ key: field.key, value: field.value }, { key: "name", value: "value" })
-          assert(Multipart.isFile(file))
-          assert.deepStrictEqual(
+          Assert.ok(Multipart.isField(field))
+          Assert.equals({ key: field.key, value: field.value }, { key: "name", value: "value" })
+          Assert.ok(Multipart.isFile(file))
+          Assert.equals(
             { key: file.key, name: file.name, contentType: file.contentType },
             { key: "file", name: "test.txt", contentType: "text/plain" }
           )
-          assert.strictEqual(new TextDecoder().decode(yield* file.contentEffect), "test")
+          Assert.strictEquals(new TextDecoder().decode(yield* file.contentEffect), "test")
           return HttpServerResponse.empty()
         })
       ).pipe(HttpRouter.serve, Layer.build)
@@ -396,7 +397,7 @@ describe("DenoHttpServer", () => {
       formData.append("name", "value")
       formData.append("file", new Blob(["test"], { type: "text/plain" }), "test.txt")
       const response = yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })
-      assert.strictEqual(response.status, 204)
+      Assert.strictEquals(response.status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyForm", () =>
@@ -409,8 +410,8 @@ describe("DenoHttpServer", () => {
             file: Multipart.FilesSchema,
             test: Schema.String
           }))
-          assert("file" in files)
-          assert.strictEqual(files.test, "test")
+          Assert.ok("file" in files)
+          Assert.strictEquals(files.test, "test")
           return HttpServerResponse.empty()
         })
       ).pipe(HttpRouter.serve, Layer.build)
@@ -418,7 +419,7 @@ describe("DenoHttpServer", () => {
       formData.append("file", new Blob(["test"], { type: "text/plain" }), "test.txt")
       formData.append("test", "test")
       const response = yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })
-      assert.strictEqual(response.status, 204)
+      Assert.strictEquals(response.status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("formData withMaxFileSize", () =>
@@ -442,7 +443,7 @@ describe("DenoHttpServer", () => {
       const formData = new FormData()
       formData.append("file", new Blob([new Uint8Array(1000)], { type: "text/plain" }), "test.txt")
       const response = yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })
-      assert.strictEqual(response.status, 413)
+      Assert.strictEquals(response.status, 413)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("formData withMaxFieldSize", () =>
@@ -466,7 +467,7 @@ describe("DenoHttpServer", () => {
       const formData = new FormData()
       formData.append("file", "x".repeat(1000))
       const response = yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })
-      assert.strictEqual(response.status, 413)
+      Assert.strictEquals(response.status, 413)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("mountApp", () =>
@@ -476,11 +477,11 @@ describe("DenoHttpServer", () => {
         HttpRouter.serve,
         Layer.build
       )
-      assert.strictEqual(yield* HttpClient.get("/child/1").pipe(Effect.flatMap((_) => _.text)), "/1")
-      assert.strictEqual(yield* HttpClient.get("/child").pipe(Effect.flatMap((_) => _.text)), "/")
-      assert.strictEqual(yield* HttpClient.get("/child?foo=bar").pipe(Effect.flatMap((_) => _.text)), "/?foo=bar")
-      assert.strictEqual(yield* HttpClient.get("/child/").pipe(Effect.flatMap((_) => _.text)), "/")
-      assert.strictEqual(
+      Assert.strictEquals(yield* HttpClient.get("/child/1").pipe(Effect.flatMap((_) => _.text)), "/1")
+      Assert.strictEquals(yield* HttpClient.get("/child").pipe(Effect.flatMap((_) => _.text)), "/")
+      Assert.strictEquals(yield* HttpClient.get("/child?foo=bar").pipe(Effect.flatMap((_) => _.text)), "/?foo=bar")
+      Assert.strictEquals(yield* HttpClient.get("/child/").pipe(Effect.flatMap((_) => _.text)), "/")
+      Assert.strictEquals(
         yield* HttpClient.get("/child1/", { urlParams: { foo: "bar" } }).pipe(Effect.map((_) => _.status)),
         404
       )
@@ -496,7 +497,7 @@ describe("DenoHttpServer", () => {
         )
       ).pipe(HttpRouter.serve, Layer.build)
       const response = yield* HttpClient.post("/body", { body: HttpBody.text("12345") })
-      assert.strictEqual(response.status, 413)
+      Assert.strictEquals(response.status, 413)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("answers CONNECT with 501 without running the app", () =>
@@ -532,8 +533,8 @@ describe("DenoHttpServer", () => {
           }),
         (conn) => Effect.sync(() => conn.close())
       )
-      assert.strictEqual(statusLine.split(" ")[1], "501")
-      assert.strictEqual(calls, 0)
+      Assert.strictEquals(statusLine.split(" ")[1], "501")
+      Assert.strictEquals(calls, 0)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("answers 503 while no app is served", () =>
@@ -552,14 +553,14 @@ describe("DenoHttpServer", () => {
       })
       const assertUnavailable = Effect.gen(function*() {
         const { response } = yield* get
-        assert.strictEqual(response.status, 503)
-        assert.strictEqual(response.headers.get("cache-control"), "no-store")
-        assert.strictEqual(response.headers.get("retry-after"), "1")
+        Assert.strictEquals(response.status, 503)
+        Assert.strictEquals(response.headers.get("cache-control"), "no-store")
+        Assert.strictEquals(response.headers.get("retry-after"), "1")
       })
 
       yield* assertUnavailable
       yield* server.serve(Effect.succeed(HttpServerResponse.text("served"))).pipe(Scope.provide(serveScope))
-      assert.strictEqual((yield* get).body, "served")
+      Assert.strictEquals((yield* get).body, "served")
       yield* Scope.close(serveScope, Exit.void)
       yield* assertUnavailable
     }))
@@ -579,10 +580,10 @@ describe("DenoHttpServer", () => {
       const response = yield* HttpClient.get("/", {
         headers: { "accept-encoding": "identity" }
       })
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(response.headers["content-type"], "text/plain; charset=UTF-8")
-      assert.strictEqual(response.headers.etag, "\"etag\"")
-      assert.strictEqual((yield* response.text).trim(), "lorem ipsum dolar sit amet")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(response.headers["content-type"], "text/plain; charset=UTF-8")
+      Assert.strictEquals(response.headers.etag, "\"etag\"")
+      Assert.strictEquals((yield* response.text).trim(), "lorem ipsum dolar sit amet")
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("fileWeb", () =>
@@ -604,11 +605,11 @@ describe("DenoHttpServer", () => {
         HttpServer.serveEffect()
       )
       const response = yield* HttpClient.get("/")
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(response.headers["content-type"], "text/plain")
-      assert.strictEqual(response.headers["last-modified"], now.toUTCString())
-      assert.strictEqual(response.headers.etag, "W/\"etag\"")
-      assert.strictEqual(yield* response.text, "test")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(response.headers["content-type"], "text/plain")
+      Assert.strictEquals(response.headers["last-modified"], now.toUTCString())
+      Assert.strictEquals(response.headers.etag, "W/\"etag\"")
+      Assert.strictEquals(yield* response.text, "test")
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyUrlParams", () =>
@@ -629,7 +630,7 @@ describe("DenoHttpServer", () => {
         HttpClient.execute,
         Effect.flatMap(HttpClientResponse.schemaBodyJson(Todo))
       )
-      assert.deepStrictEqual(todo, { id: 1, title: "test" })
+      Assert.equals(todo, { id: 1, title: "test" })
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyUrlParams error", () =>
@@ -646,7 +647,7 @@ describe("DenoHttpServer", () => {
         ).pipe(Effect.catchTag("SchemaError", (error) =>
           Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status: 400 }))))
       ).pipe(HttpRouter.serve, Layer.build)
-      assert.strictEqual((yield* HttpClient.get("/todos")).status, 400)
+      Assert.strictEquals((yield* HttpClient.get("/todos")).status, 400)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyFormJson", () =>
@@ -656,13 +657,13 @@ describe("DenoHttpServer", () => {
         "/upload",
         Effect.gen(function*() {
           const result = yield* HttpServerRequest.schemaBodyFormJson(Schema.Struct({ test: Schema.String }))("json")
-          assert.strictEqual(result.test, "content")
+          Assert.strictEquals(result.test, "content")
           return HttpServerResponse.empty()
         })
       ).pipe(HttpRouter.serve, Layer.build)
       const formData = new FormData()
       formData.append("json", JSON.stringify({ test: "content" }))
-      assert.strictEqual((yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })).status, 204)
+      Assert.strictEquals((yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })).status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyFormJson file", () =>
@@ -672,7 +673,7 @@ describe("DenoHttpServer", () => {
         "/upload",
         Effect.gen(function*() {
           const result = yield* HttpServerRequest.schemaBodyFormJson(Schema.Struct({ test: Schema.String }))("json")
-          assert.strictEqual(result.test, "content")
+          Assert.strictEquals(result.test, "content")
           return HttpServerResponse.empty()
         })
       ).pipe(HttpRouter.serve, Layer.build)
@@ -682,7 +683,7 @@ describe("DenoHttpServer", () => {
         new Blob([JSON.stringify({ test: "content" })], { type: "application/json" }),
         "test.json"
       )
-      assert.strictEqual((yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })).status, 204)
+      Assert.strictEquals((yield* HttpClient.post("/upload", { body: HttpBody.formData(formData) })).status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("schemaBodyFormJson url encoded", () =>
@@ -692,14 +693,14 @@ describe("DenoHttpServer", () => {
         "/upload",
         Effect.gen(function*() {
           const result = yield* HttpServerRequest.schemaBodyFormJson(Schema.Struct({ test: Schema.String }))("json")
-          assert.strictEqual(result.test, "content")
+          Assert.strictEquals(result.test, "content")
           return HttpServerResponse.empty()
         })
       ).pipe(HttpRouter.serve, Layer.build)
       const response = yield* HttpClient.post("/upload", {
         body: HttpBody.urlParams(UrlParams.fromInput({ json: JSON.stringify({ test: "content" }) }))
       })
-      assert.strictEqual(response.status, 204)
+      Assert.strictEquals(response.status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("tracing", () =>
@@ -716,11 +717,11 @@ describe("DenoHttpServer", () => {
           Tracer.Tracer,
           Tracer.make({
             span(options) {
-              assert.strictEqual(options.name, "GET")
-              assert.strictEqual(options.kind, "client")
-              assert(options.parent._tag === "Some")
+              Assert.strictEquals(options.name, "GET")
+              Assert.strictEquals(options.kind, "client")
+              Assert.ok(options.parent._tag === "Some")
               if (options.parent.value._tag !== "Span") throw new Error("Expected span parent")
-              assert.strictEqual(options.parent.value.name, "request parent")
+              Assert.strictEquals(options.parent.value.name, "request parent")
               return requestSpan
             }
           })
@@ -728,8 +729,8 @@ describe("DenoHttpServer", () => {
         Effect.withSpan("request parent"),
         Effect.repeat({ times: 2 })
       )
-      assert.strictEqual((body as any).parent._tag, "Some")
-      assert.strictEqual((body as any).parent.value.spanId, requestSpan.spanId)
+      Assert.strictEquals((body as any).parent._tag, "Some")
+      Assert.strictEquals((body as any).parent.value.spanId, requestSpan.spanId)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("html", () =>
@@ -747,9 +748,9 @@ describe("DenoHttpServer", () => {
           HttpServerResponse.htmlStream`<html>${Stream.make("<body />", 123, "hello")}</html>`
         )
       ]).pipe(HttpRouter.serve, Layer.build)
-      assert.strictEqual(yield* HttpClient.get("/home").pipe(Effect.flatMap((_) => _.text)), "<html />")
-      assert.strictEqual(yield* HttpClient.get("/about").pipe(Effect.flatMap((_) => _.text)), "<html><body /></html>")
-      assert.strictEqual(
+      Assert.strictEquals(yield* HttpClient.get("/home").pipe(Effect.flatMap((_) => _.text)), "<html />")
+      Assert.strictEquals(yield* HttpClient.get("/about").pipe(Effect.flatMap((_) => _.text)), "<html><body /></html>")
+      Assert.strictEquals(
         yield* HttpClient.get("/stream").pipe(Effect.flatMap((_) => _.text)),
         "<html><body />123hello</html>"
       )
@@ -775,7 +776,7 @@ describe("DenoHttpServer", () => {
         )
       ).pipe(HttpRouter.serve, Layer.build)
       const response = yield* HttpClient.get("/home")
-      assert.deepStrictEqual(
+      Assert.equals(
         response.cookies.toJSON(),
         Cookies.fromReadonlyRecord({
           test: Cookies.makeCookieUnsafe("test", "value"),
@@ -806,7 +807,7 @@ describe("DenoHttpServer", () => {
         }),
         { uninterruptible: true }
       ).pipe(HttpRouter.serve, Layer.build)
-      assert.strictEqual((yield* HttpClient.get("/home")).status, 204)
+      Assert.strictEquals((yield* HttpClient.get("/home")).status, 204)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.live("disposes after a client aborts a handler awaiting an upstream request", () =>
@@ -870,7 +871,7 @@ describe("DenoHttpServer", () => {
       yield* Effect.promise(() => downstream)
 
       const disposed = yield* Effect.promise(() => runtime.dispose()).pipe(Effect.timeoutOption("2 seconds"))
-      assert.strictEqual(disposed._tag, "Some")
+      Assert.strictEquals(disposed._tag, "Some")
     }))
 
   describe("HttpServerRespondable", () => {
@@ -889,8 +890,8 @@ describe("DenoHttpServer", () => {
           Layer.build
         )
         const response = yield* HttpClient.get("/home")
-        assert.strictEqual(response.status, 599)
-        assert.deepStrictEqual(
+        Assert.strictEquals(response.status, 599)
+        Assert.equals(
           yield* HttpClientResponse.schemaBodyJson(CustomError)(response),
           new CustomError({ name: "test" })
         )
@@ -902,7 +903,7 @@ describe("DenoHttpServer", () => {
           HttpRouter.serve,
           Layer.build
         )
-        assert.strictEqual((yield* HttpClient.get("/home")).status, 400)
+        Assert.strictEquals((yield* HttpClient.get("/home")).status, 400)
       }).pipe(Effect.provide(DenoHttpServer.layerTest)))
   })
 
@@ -919,7 +920,7 @@ describe("DenoHttpServer", () => {
       const port = (server.address as NetAddress.InetAddress).port
 
       for (const host of [undefined, "client.test"]) {
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* http2Get(port, { ":path": "/info", ":authority": "example.test:4573", host }),
           "example.test:4573 http://example.test:4573/info"
         )
@@ -957,7 +958,7 @@ describe("DenoHttpServer", () => {
         (session) => Effect.sync(() => session.destroy())
       )
 
-      assert.strictEqual(yield* http2Get(port, { ":path": "/" }), "ok")
+      Assert.strictEquals(yield* http2Get(port, { ":path": "/" }), "ok")
     }).pipe(
       Effect.timeout("2 seconds"),
       Effect.provide(DenoHttpServer.layerTest)
@@ -992,7 +993,7 @@ describe("DenoHttpServer", () => {
           request.destroy()
         })
       })
-      assert.strictEqual(host, "Target.TEST:80")
+      Assert.strictEquals(host, "Target.TEST:80")
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("RouterConfig", () =>
@@ -1001,8 +1002,8 @@ describe("DenoHttpServer", () => {
         HttpRouter.serve,
         Layer.build
       )
-      assert.strictEqual((yield* HttpClient.get("/123456")).status, 404)
-      assert.strictEqual((yield* HttpClient.get("/12345")).status, 204)
+      Assert.strictEquals((yield* HttpClient.get("/123456")).status, 404)
+      Assert.strictEquals((yield* HttpClient.get("/12345")).status, 204)
     }).pipe(
       Effect.provide([
         DenoHttpServer.layerTest,
@@ -1024,11 +1025,11 @@ describe("DenoHttpServer", () => {
         ])
       })))
       yield* Layer.build(handler)
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* HttpClient.get("/todos/1").pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Todo))),
         { id: 1, title: "test" }
       )
-      assert.strictEqual(yield* HttpClient.get("/todos").pipe(Effect.flatMap((_) => _.text)), "root")
+      Assert.strictEquals(yield* HttpClient.get("/todos").pipe(Effect.flatMap((_) => _.text)), "root")
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("cancels a file body for HEAD requests", () =>
@@ -1039,9 +1040,9 @@ describe("DenoHttpServer", () => {
           ...platform,
           fileResponse: (path, options) =>
             Effect.map(platform.fileResponse(path, options), (response) => {
-              assert.strictEqual(response.body._tag, "Raw")
+              Assert.strictEquals(response.body._tag, "Raw")
               const source = (response.body as HttpBody.Raw).body
-              assert(source instanceof ReadableStream)
+              Assert.ok(source instanceof ReadableStream)
               const reader = source.getReader()
               const body = new ReadableStream<Uint8Array>({
                 pull(controller) {
@@ -1069,8 +1070,8 @@ describe("DenoHttpServer", () => {
         HttpServer.serveEffect()
       )
       const response = yield* HttpClient.head("/")
-      assert.strictEqual(response.status, 200)
-      assert(cancelled)
+      Assert.strictEquals(response.status, 200)
+      Assert.ok(cancelled)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("ignores cancellation errors for HEAD response bodies", () => {
@@ -1082,7 +1083,7 @@ describe("DenoHttpServer", () => {
         HttpServer.serveEffect()
       )
       const response = yield* HttpClient.head("/")
-      assert.strictEqual(response.status, 200)
+      Assert.strictEquals(response.status, 200)
     }).pipe(
       Effect.ensuring(Effect.sync(() => reader.releaseLock())),
       Effect.provide(DenoHttpServer.layerTest)
@@ -1100,8 +1101,8 @@ describe("DenoHttpServer", () => {
       const server = yield* HttpServer.HttpServer
       const port = (server.address as NetAddress.InetAddress).port
       const messages = yield* connectWebSocket(`ws://127.0.0.1:${port}/`, (socket) => socket.send("hello"), 1)
-      assert.deepStrictEqual(messages, ["hello"])
-      assert.strictEqual(yield* Deferred.await(logged), 101)
+      Assert.equals(messages, ["hello"])
+      Assert.strictEquals(yield* Deferred.await(logged), 101)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("logs status 101 for a WebSocket upgraded through a prefixed route", () =>
@@ -1125,8 +1126,8 @@ describe("DenoHttpServer", () => {
       const server = yield* HttpServer.HttpServer
       const port = (server.address as NetAddress.InetAddress).port
       const messages = yield* connectWebSocket(`ws://127.0.0.1:${port}/ws`, (socket) => socket.send("hello"), 1)
-      assert.deepStrictEqual(messages, ["hello"])
-      assert.strictEqual(yield* Deferred.await(logged), 101)
+      Assert.equals(messages, ["hello"])
+      Assert.strictEquals(yield* Deferred.await(logged), 101)
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("fails upgrades to protocols other than WebSocket", () =>
@@ -1147,8 +1148,8 @@ describe("DenoHttpServer", () => {
       const response = yield* Effect.promise(() =>
         fetch(`http://127.0.0.1:${port}/attach`, { headers: { connection: "Upgrade", upgrade: "tcp" } })
       )
-      assert.strictEqual(response.status, 501)
-      assert.include(yield* Effect.promise(() => response.text()), "Deno.serve only supports WebSocket upgrades")
+      Assert.strictEquals(response.status, 501)
+      Assert.includes(yield* Effect.promise(() => response.text()), "Deno.serve only supports WebSocket upgrades")
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.effect("preserves eager WebSocket frames across an async boundary", () =>
@@ -1166,7 +1167,7 @@ describe("DenoHttpServer", () => {
         socket.send("second")
       }, 2)
 
-      assert.deepStrictEqual(messages, ["first", "second"])
+      Assert.equals(messages, ["first", "second"])
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 
   it.live("replays WebSocket frames that arrive before a reader when the client closes first", () =>
@@ -1179,8 +1180,8 @@ describe("DenoHttpServer", () => {
           Effect.gen(function*() {
             yield* Deferred.await(clientClosed)
             const { frames, reason } = yield* readUntilFailure(yield* socket.reader)
-            assert.deepStrictEqual(frames, ["first", "second"])
-            assert.deepStrictEqual(reason, new Socket.SocketCloseError({ code: 1000, closeReason: "done" }))
+            Assert.equals(frames, ["first", "second"])
+            Assert.equals(reason, new Socket.SocketCloseError({ code: 1000, closeReason: "done" }))
           })
         )
       )
@@ -1228,9 +1229,9 @@ describe("DenoHttpServer", () => {
                 if (activeReader !== undefined) yield* (yield* socket.writer).write("ready")
                 yield* Deferred.await(clientClosed)
                 const { frames, reason } = yield* readUntilFailure(activeReader ?? (yield* socket.reader))
-                assert.deepStrictEqual(frames, retained)
-                assert(reason._tag === "SocketReadError")
-                assert.strictEqual(
+                Assert.equals(frames, retained)
+                Assert.ok(reason._tag === "SocketReadError")
+                Assert.strictEquals(
                   String(reason.cause),
                   `Error: Socket highWaterMark of ${highWaterMark} bytes exceeded`
                 )
@@ -1267,7 +1268,7 @@ describe("DenoHttpServer", () => {
           while (true) {
             const chunk = yield* pull
             for (const message of chunk) {
-              assert(message instanceof Uint8Array)
+              Assert.ok(message instanceof Uint8Array)
               yield* Queue.offer(received, message)
             }
           }
@@ -1282,7 +1283,7 @@ describe("DenoHttpServer", () => {
       const socket = yield* openWebSocket(`ws://127.0.0.1:${port}/`)
       socket.send(new Uint8Array([1, 2, 3]))
 
-      assert.deepStrictEqual(yield* Queue.take(received), new Uint8Array([1, 2, 3]))
+      Assert.equals(yield* Queue.take(received), new Uint8Array([1, 2, 3]))
       socket.close()
     }).pipe(Effect.provide(DenoHttpServer.layerTest)))
 })

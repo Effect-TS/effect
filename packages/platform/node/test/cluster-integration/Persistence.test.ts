@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Clock, DateTime, Effect, Exit, Fiber, Latch, Option, PrimaryKey, Schema, Stream } from "effect"
 import { ClusterSchema, DeliverAt, Entity, EntityId, ShardId } from "effect/cluster"
 import { Rpc, RpcSchema } from "effect/rpc"
+import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 class KeyedPayload extends Schema.Class<KeyedPayload>("ClusterPersistenceKeyedPayload")({
@@ -135,12 +136,12 @@ const assertStoredAsDefect = Effect.fnUntraced(function*<A, E>(
 ) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const exit = yield* request.pipe(Effect.exit)
-    assert.isTrue(Exit.isFailure(exit))
+    Assert.isExitFailure(exit)
     if (Exit.isFailure(exit)) {
-      assert.include(Cause.pretty(exit.cause), "MalformedMessage")
+      Assert.includes(Cause.pretty(exit.cause), "MalformedMessage")
     }
   }
-  assert.strictEqual(count(tag, id), 1)
+  Assert.strictEquals(count(tag, id), 1)
 })
 
 const PersistenceEntityLayer = PersistenceEntity.toLayer({
@@ -250,13 +251,13 @@ describe("cluster message persistence integration", () => {
 
         yield* cluster.start(1)
         yield* cluster.waitForStableAssignments()
-        assert.strictEqual(yield* Fiber.join(replyFiber), `persisted:${backend}-restart`)
+        Assert.strictEquals(yield* Fiber.join(replyFiber), `persisted:${backend}-restart`)
         yield* cluster.waitUntil(
           "The persisted reply was not recorded",
           Effect.map(cluster.repliedMessageCount, (value) => value === 1)
         )
-        assert.strictEqual(count("Persisted", `${backend}-restart`), 1)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(count("Persisted", `${backend}-restart`), 1)
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 1,
           unprocessed: 0
@@ -277,8 +278,8 @@ describe("cluster message persistence integration", () => {
         const id = `${backend}-fenced`
         yield* cluster.holdShardLockCheck(runner, yield* cluster.shardOfEntity(PersistenceEntity, "fence"))
 
-        assert.strictEqual(yield* client("fence").Persisted(new KeyedPayload({ id })), `persisted:${id}`)
-        assert.strictEqual(count("Persisted", id), 2)
+        Assert.strictEquals(yield* client("fence").Persisted(new KeyedPayload({ id })), `persisted:${id}`)
+        Assert.strictEquals(count("Persisted", id), 2)
       }))
 
     it.live(`${backend}: serves primary-key duplicates from the stored reply`, () =>
@@ -291,14 +292,14 @@ describe("cluster message persistence integration", () => {
         const id = `${backend}-stored`
         const payload = new KeyedPayload({ id })
 
-        assert.strictEqual(yield* client("stored").StoredReply(payload), `stored:${id}`)
+        Assert.strictEquals(yield* client("stored").StoredReply(payload), `stored:${id}`)
         const firstOwner = yield* cluster.ownerOfEntity(PersistenceEntity, "stored")
         yield* cluster.kill(firstOwner!)
         yield* cluster.waitForStableAssignments()
 
-        assert.strictEqual(yield* client("stored").StoredReply(payload), `stored:${id}`)
-        assert.strictEqual(count("StoredReply", id), 1)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(yield* client("stored").StoredReply(payload), `stored:${id}`)
+        Assert.strictEquals(count("StoredReply", id), 1)
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 1,
           unprocessed: 0
@@ -338,9 +339,9 @@ describe("cluster message persistence integration", () => {
           Effect.sync(() => state.completedUninterruptible === 1)
         )
 
-        assert.strictEqual(yield* Fiber.join(replyFiber), `uninterruptible:${id}`)
+        Assert.strictEquals(yield* Fiber.join(replyFiber), `uninterruptible:${id}`)
         yield* Fiber.join(stopping)
-        assert.strictEqual(yield* cluster.repliedMessageCount, 1)
+        Assert.strictEquals(yield* cluster.repliedMessageCount, 1)
       }))
 
     it.live(`${backend}: does not store or redeliver a volatile request after runner failure`, () =>
@@ -376,9 +377,9 @@ describe("cluster message persistence integration", () => {
           "2 seconds"
         )
 
-        assert.strictEqual(count("Volatile", id), 1)
-        assert.strictEqual(state.completedVolatile, 0)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(count("Volatile", id), 1)
+        Assert.strictEquals(state.completedVolatile, 0)
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 0,
           unprocessed: 0
@@ -411,7 +412,7 @@ describe("cluster message persistence integration", () => {
         )
 
         yield* Fiber.join(caller)
-        assert.strictEqual(count("Volatile", id), 1)
+        Assert.strictEquals(count("Volatile", id), 1)
       }))
 
     it.live(`${backend}: stores an unencodable persisted reply as a defect and does not hang the caller`, () =>
@@ -425,7 +426,7 @@ describe("cluster message persistence integration", () => {
         const payload = new KeyedPayload({ id })
 
         yield* assertStoredAsDefect(client("unencodable").Unencodable(payload), "Unencodable", id)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 1,
           replied: 0,
           unprocessed: 0
@@ -455,16 +456,16 @@ describe("cluster message persistence integration", () => {
         const bad = yield* client(badEntityId).Unencodable(
           new KeyedPayload({ id: badId })
         ).pipe(Effect.exit)
-        assert.isTrue(Exit.isFailure(bad))
+        Assert.isExitFailure(bad)
         if (Exit.isFailure(bad)) {
-          assert.include(Cause.pretty(bad.cause), "MalformedMessage")
+          Assert.includes(Cause.pretty(bad.cause), "MalformedMessage")
         }
 
         state.healthyGate.openUnsafe()
-        assert.strictEqual(yield* Fiber.join(healthy), `healthy:${healthyId}`)
-        assert.strictEqual(count("Unencodable", badId), 1)
-        assert.strictEqual(count("Healthy", healthyId), 1)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(yield* Fiber.join(healthy), `healthy:${healthyId}`)
+        Assert.strictEquals(count("Unencodable", badId), 1)
+        Assert.strictEquals(count("Healthy", healthyId), 1)
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 1,
           replied: 1,
           unprocessed: 0
@@ -486,7 +487,7 @@ describe("cluster message persistence integration", () => {
           "NonJsonFailure",
           id
         )
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 1,
           replied: 0,
           unprocessed: 0
@@ -503,33 +504,33 @@ describe("cluster message persistence integration", () => {
         const typedId = `${backend}-typed`
         const defectId = `${backend}-defect`
 
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("failures").TypedFailure(new KeyedPayload({ id: typedId })).pipe(Effect.flip),
           `typed:${typedId}`
         )
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("failures").TypedFailure(new KeyedPayload({ id: typedId })).pipe(Effect.flip),
           `typed:${typedId}`
         )
-        assert.strictEqual(count("TypedFailure", typedId), 1)
+        Assert.strictEquals(count("TypedFailure", typedId), 1)
 
         const firstDefect = yield* client("failures").Defect(
           new KeyedPayload({ id: defectId })
         ).pipe(Effect.exit)
-        assert.isTrue(Exit.isFailure(firstDefect))
+        Assert.isExitFailure(firstDefect)
         if (Exit.isFailure(firstDefect)) {
-          assert.include(Cause.pretty(firstDefect.cause), `defect:${defectId}`)
+          Assert.includes(Cause.pretty(firstDefect.cause), `defect:${defectId}`)
         }
         const storedDefect = yield* client("failures").Defect(
           new KeyedPayload({ id: defectId })
         ).pipe(Effect.exit)
-        assert.isTrue(Exit.isFailure(storedDefect))
+        Assert.isExitFailure(storedDefect)
         if (Exit.isFailure(storedDefect)) {
-          assert.include(Cause.pretty(storedDefect.cause), `defect:${defectId}`)
+          Assert.includes(Cause.pretty(storedDefect.cause), `defect:${defectId}`)
         }
-        assert.strictEqual(count("Defect", defectId), 1)
+        Assert.strictEquals(count("Defect", defectId), 1)
 
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("failures").Healthy(new KeyedPayload({ id: `${backend}-healthy` })),
           `healthy:${backend}-healthy`
         )
@@ -537,7 +538,7 @@ describe("cluster message persistence integration", () => {
           "The failure replies were not persisted",
           Effect.map(cluster.messageCounts(), (counts) => counts.failed === 2 && counts.replied === 1)
         )
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 2,
           replied: 1,
           unprocessed: 0
@@ -575,16 +576,16 @@ describe("cluster message persistence integration", () => {
           "The malformed persisted envelope was not stored as a defect",
           Effect.map(cluster.failedMessageCount, (value) => value === 1)
         )
-        assert.strictEqual(count("Healthy", malformedId), 0)
+        Assert.strictEquals(count("Healthy", malformedId), 0)
 
         const client = yield* cluster.getClient(PersistenceEntity)
         const healthyId = `${backend}-malformed-stored-healthy`
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client("malformed-stored-healthy").Healthy(new KeyedPayload({ id: healthyId })),
           `healthy:${healthyId}`
         )
-        assert.strictEqual(count("Healthy", healthyId), 1)
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.strictEquals(count("Healthy", healthyId), 1)
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 1,
           replied: 1,
           unprocessed: 0
@@ -601,9 +602,9 @@ describe("cluster message persistence integration", () => {
         const entityId = `${backend}-shutdown-stream`
         const id = `${entityId}-restart`
         const owner = yield* cluster.ownerOfEntity(PersistenceEntity, entityId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         const peer = runners.find((runner) => runner !== owner)
-        assert.isDefined(peer)
+        Assert.defined(peer)
         const values = yield* client(entityId).Streamed(new KeyedPayload({ id })).pipe(
           Stream.runCollect,
           Effect.forkChild({ startImmediately: true })
@@ -619,12 +620,12 @@ describe("cluster message persistence integration", () => {
         yield* cluster.waitForStableAssignments()
 
         const healthyId = `${backend}-shutdown-stream-healthy`
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* client(entityId).Healthy(new KeyedPayload({ id: healthyId })),
           `healthy:${healthyId}`
         )
-        assert.deepStrictEqual(Array.from(yield* Fiber.join(values)), [0, 1, 2, 3, 4])
-        assert.strictEqual(yield* cluster.ownerOfEntity(PersistenceEntity, entityId), peer)
+        Assert.equals(Array.from(yield* Fiber.join(values)), [0, 1, 2, 3, 4])
+        Assert.strictEquals(yield* cluster.ownerOfEntity(PersistenceEntity, entityId), peer)
       }))
 
     it.live(`${backend}: round-trips a chunked reply through storage`, () =>
@@ -636,12 +637,12 @@ describe("cluster message persistence integration", () => {
         const client = yield* cluster.getClient(PersistenceEntity)
         const id = `${backend}-stream`
         const values = yield* client("stream").Streamed(new KeyedPayload({ id })).pipe(Stream.runCollect)
-        assert.deepStrictEqual(Array.from(values), [0, 1, 2, 3, 4])
+        Assert.equals(Array.from(values), [0, 1, 2, 3, 4])
         yield* cluster.waitUntil(
           "The terminal stream reply was not persisted",
           Effect.map(cluster.repliedMessageCount, (value) => value === 1)
         )
-        assert.strictEqual(count("Streamed", id), 1)
+        Assert.strictEquals(count("Streamed", id), 1)
       }))
 
     it.live(`${backend}: resumes a persisted stream after its runner is killed`, () =>
@@ -676,7 +677,7 @@ describe("cluster message persistence integration", () => {
         )
         state.streamThirdGate.openUnsafe()
 
-        assert.deepStrictEqual(Array.from(yield* Fiber.join(valuesFiber)), [0, 1, 2, 3, 4])
+        Assert.equals(Array.from(yield* Fiber.join(valuesFiber)), [0, 1, 2, 3, 4])
         yield* cluster.waitUntil(
           "The terminal stream reply was not persisted after recovery",
           Effect.map(
@@ -684,7 +685,7 @@ describe("cluster message persistence integration", () => {
             (counts) => counts.replied === 1 && counts.unprocessed === 0
           )
         )
-        assert.deepStrictEqual(yield* cluster.messageCounts(), {
+        Assert.equals(yield* cluster.messageCounts(), {
           failed: 0,
           replied: 1,
           unprocessed: 0
@@ -702,9 +703,9 @@ describe("cluster message persistence integration", () => {
         const entityId = `${backend}-terminal-race`
         const id = entityId
         const owner = yield* cluster.ownerOfEntity(PersistenceEntity, entityId)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         const peer = runners.find((runner) => runner !== owner)
-        assert.isDefined(peer)
+        Assert.defined(peer)
         const received: Array<number> = []
         const payload = new KeyedPayload({ id })
         const values = yield* client(entityId).Streamed(payload).pipe(
@@ -720,7 +721,7 @@ describe("cluster message persistence integration", () => {
           "The client did not receive the final stream value before owner death",
           Effect.sync(() => received.length === 1)
         )
-        assert.deepStrictEqual(received, [0])
+        Assert.equals(received, [0])
 
         yield* cluster.kill(owner)
         yield* cluster.waitForEntityOwner(PersistenceEntity, entityId, peer)
@@ -730,7 +731,7 @@ describe("cluster message persistence integration", () => {
         )
         state.streamTerminalGate.openUnsafe()
 
-        assert.deepStrictEqual(Array.from(yield* Fiber.join(values)), [0])
+        Assert.equals(Array.from(yield* Fiber.join(values)), [0])
         yield* cluster.waitUntil(
           "The surviving terminal stream reply was not persisted",
           Effect.map(
@@ -738,8 +739,8 @@ describe("cluster message persistence integration", () => {
             (counts) => counts.replied === 1 && counts.unprocessed === 0
           )
         )
-        assert.strictEqual(count("Streamed", id), 2)
-        assert.strictEqual(yield* cluster.ownerOfEntity(PersistenceEntity, entityId), peer)
+        Assert.strictEquals(count("Streamed", id), 2)
+        Assert.strictEquals(yield* cluster.ownerOfEntity(PersistenceEntity, entityId), peer)
       }))
 
     it.live(`${backend}: delivers scheduled messages only after their deadline`, () =>
@@ -760,8 +761,8 @@ describe("cluster message persistence integration", () => {
           Effect.map(Clock.currentTimeMillis, (now) => now >= deliverAt - 500),
           "2 seconds"
         )
-        assert.strictEqual(count("Scheduled", id), 0)
-        assert.deepStrictEqual(state.scheduledDeliveries, [])
+        Assert.strictEquals(count("Scheduled", id), 0)
+        Assert.equals(state.scheduledDeliveries, [])
 
         yield* cluster.waitUntil(
           "The scheduled message was not delivered after its deadline",
@@ -773,8 +774,8 @@ describe("cluster message persistence integration", () => {
           Effect.map(cluster.repliedMessageCount, (value) => value === 1)
         )
         const deliveredAt = yield* Fiber.join(replyFiber)
-        assert.isAtLeast(deliveredAt, deliverAt)
-        assert.strictEqual(state.scheduledDeliveries[0], deliveredAt)
+        Assert.greaterThanOrEqualTo(deliveredAt, deliverAt)
+        Assert.strictEquals(state.scheduledDeliveries[0], deliveredAt)
       }))
   }
 })

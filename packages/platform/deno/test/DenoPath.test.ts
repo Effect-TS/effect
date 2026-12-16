@@ -1,6 +1,7 @@
 import * as DenoPath from "@effect/platform-deno/DenoPath"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Path } from "effect"
+import { Assert } from "effect/testing"
 
 it.layer(DenoPath.layer)("Integration", (it) => {
   it.effect("runs the demo program", () =>
@@ -11,7 +12,7 @@ it.layer(DenoPath.layer)("Integration", (it) => {
       // Join parts of a path to create a complete file path
       const tmpPath = path.join("tmp", "file.txt")
 
-      assert.strictEqual(tmpPath, "tmp/file.txt")
+      Assert.strictEquals(tmpPath, "tmp/file.txt")
     }))
 })
 
@@ -20,8 +21,8 @@ it.layer(DenoPath.layerPosix)("POSIX file URLs", (it) => {
     Effect.gen(function*() {
       const path = yield* Path.Path
 
-      assert.strictEqual(yield* path.fromFileUrl(new URL("file:///tmp/file.txt")), "/tmp/file.txt")
-      assert.strictEqual((yield* path.toFileUrl("/tmp/file.txt")).href, "file:///tmp/file.txt")
+      Assert.strictEquals(yield* path.fromFileUrl(new URL("file:///tmp/file.txt")), "/tmp/file.txt")
+      Assert.strictEquals((yield* path.toFileUrl("/tmp/file.txt")).href, "file:///tmp/file.txt")
     }))
 })
 
@@ -30,8 +31,8 @@ it.layer(DenoPath.layerWin32)("Windows file URLs", (it) => {
     Effect.gen(function*() {
       const path = yield* Path.Path
 
-      assert.strictEqual(yield* path.fromFileUrl(new URL("file:///C:/Users/me/file.txt")), "C:\\Users\\me\\file.txt")
-      assert.strictEqual(
+      Assert.strictEquals(yield* path.fromFileUrl(new URL("file:///C:/Users/me/file.txt")), "C:\\Users\\me\\file.txt")
+      Assert.strictEquals(
         (yield* path.toFileUrl("C:\\Users\\me\\file.txt")).href,
         "file:///C:/Users/me/file.txt"
       )

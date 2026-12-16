@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 // After a restart nothing in these tests messages the entity before the
@@ -36,7 +37,7 @@ describe("Cloudflare cluster integration | KeepAlive recovery", () => {
       yield* cluster.restart
       yield* Effect.sleep("2 seconds")
       const state = yield* cluster.fetchJson("/state")
-      assert.isUndefined(
+      Assert.isUndefined(
         state.builds["Pinned/recover"],
         "The entity was rebuilt after a restart although it had released keepAlive"
       )

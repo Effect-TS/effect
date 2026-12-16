@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Multipart } from "effect/http"
 import {
@@ -10,6 +10,7 @@ import {
   HttpApiSchema,
   OpenApi
 } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 describe("OpenAPI spec", () => {
   describe("api", () => {
@@ -22,12 +23,12 @@ describe("OpenAPI spec", () => {
         .annotate(OpenApi.Summary, "summary")
         .annotate(OpenApi.Servers, [{ url: "https://example.com" }])
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.info.title, "title")
-      assert.deepStrictEqual(spec.info.version, "version")
-      assert.deepStrictEqual(spec.info.description, "description")
-      assert.deepStrictEqual(spec.info.license, { name: "license" })
-      assert.deepStrictEqual(spec.info.summary, "summary")
-      assert.deepStrictEqual(spec.servers, [{ url: "https://example.com" }])
+      Assert.equals(spec.info.title, "title")
+      Assert.equals(spec.info.version, "version")
+      Assert.equals(spec.info.description, "description")
+      Assert.equals(spec.info.license, { name: "license" })
+      Assert.equals(spec.info.summary, "summary")
+      Assert.equals(spec.servers, [{ url: "https://example.com" }])
     })
 
     it("annotateMerge", () => {
@@ -40,19 +41,19 @@ describe("OpenAPI spec", () => {
         servers: [{ url: "https://example.com" }]
       }))
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.info.title, "title")
-      assert.deepStrictEqual(spec.info.version, "version")
-      assert.deepStrictEqual(spec.info.description, "description")
-      assert.deepStrictEqual(spec.info.license, { name: "license" })
-      assert.deepStrictEqual(spec.info.summary, "summary")
-      assert.deepStrictEqual(spec.servers, [{ url: "https://example.com" }])
+      Assert.equals(spec.info.title, "title")
+      Assert.equals(spec.info.version, "version")
+      Assert.equals(spec.info.description, "description")
+      Assert.equals(spec.info.license, { name: "license" })
+      Assert.equals(spec.info.summary, "summary")
+      Assert.equals(spec.servers, [{ url: "https://example.com" }])
     })
 
     it("AdditionalSchemas", () => {
       const Api = HttpApi.make("api")
         .annotate(HttpApi.AdditionalSchemas, [Schema.String.annotate({ identifier: "A" })])
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.components.schemas, {
+      Assert.equals(spec.components.schemas, {
         A: {
           "type": "string"
         }
@@ -65,7 +66,7 @@ describe("OpenAPI spec", () => {
           tags: [{ name: "A" }]
         })
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.tags, [{ name: "A" }])
+      Assert.equals(spec.tags, [{ name: "A" }])
     })
 
     it("Transform", () => {
@@ -75,7 +76,7 @@ describe("OpenAPI spec", () => {
           tags: [{ name: "A" }]
         }))
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.tags, [{ name: "A" }])
+      Assert.equals(spec.tags, [{ name: "A" }])
     })
   })
 
@@ -105,7 +106,7 @@ describe("OpenAPI spec", () => {
             .annotate(OpenApi.Exclude, true)
         )
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec, {
+      Assert.equals(spec, {
         "openapi": "3.1.0",
         "info": {
           "title": "Api",
@@ -140,7 +141,7 @@ describe("OpenAPI spec", () => {
         )
       )
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.paths, {
+      Assert.equals(spec.paths, {
         "/": {
           "get": {
             "tags": [
@@ -197,7 +198,7 @@ describe("OpenAPI spec", () => {
             )
         )
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec, {
+        Assert.equals(spec, {
           "openapi": "3.1.0",
           "info": {
             "title": "Api",
@@ -263,7 +264,7 @@ describe("OpenAPI spec", () => {
           )
         )
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec.paths, {
+        Assert.equals(spec.paths, {
           "/users": {
             "get": {
               "tags": [
@@ -291,7 +292,7 @@ describe("OpenAPI spec", () => {
             }
           }
         })
-        assert.deepStrictEqual(spec.components.schemas, {
+        Assert.equals(spec.components.schemas, {
           User: {
             "type": "object",
             "properties": {
@@ -323,7 +324,7 @@ describe("OpenAPI spec", () => {
             )
         )
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.paths["*"].get?.responses, {
+      Assert.equals(spec.paths["*"].get?.responses, {
         "200": {
           description: "Success",
           content: {
@@ -356,7 +357,7 @@ describe("OpenAPI spec", () => {
             ).middleware(M)
         )
       const spec = OpenApi.fromApi(Api)
-      assert.deepStrictEqual(spec.paths["/a"].get?.responses, {
+      Assert.equals(spec.paths["/a"].get?.responses, {
         "200": {
           description: "Success",
           content: {
@@ -394,7 +395,7 @@ describe("OpenAPI spec", () => {
               )
           )
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec.paths["/a/{id}"].get?.parameters, [
+        Assert.equals(spec.paths["/a/{id}"].get?.parameters, [
           {
             name: "id",
             in: "path",
@@ -424,7 +425,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.parameters, [
+          Assert.equals(spec.paths["/a"].get?.parameters, [
             {
               name: "required",
               in: "query",
@@ -461,7 +462,7 @@ describe("OpenAPI spec", () => {
                 .add(HttpApiEndpoint.post("a", "/a", { payload: HttpApiSchema.NoContent }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.requestBody, undefined)
+          Assert.equals(spec.paths["/a"].post?.requestBody, undefined)
         })
 
         it("NoContent + payload", () => {
@@ -471,7 +472,7 @@ describe("OpenAPI spec", () => {
                 .add(HttpApiEndpoint.post("a", "/a", { payload: [HttpApiSchema.NoContent, Schema.String] }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+          Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
             "application/json": {
               schema: {
                 "type": "string"
@@ -491,7 +492,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+          Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
             "application/json": {
               schema: {
                 "type": "string"
@@ -512,7 +513,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "multipart/form-data": {
                 schema: {
                   "type": "string"
@@ -532,7 +533,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "multipart/form-data": {
                 schema: {
                   "type": "string"
@@ -554,7 +555,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "application/problem+json": {
                 schema: {
                   "type": "string"
@@ -574,7 +575,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "text/plain": {
                 schema: {
                   "type": "string"
@@ -596,7 +597,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "application/x-www-form-urlencoded": {
                 schema: {
                   "type": "object",
@@ -623,7 +624,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "application/octet-stream": {
                 schema: {
                   "type": "string",
@@ -648,7 +649,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "application/json": {
                 schema: {
                   "type": "object",
@@ -686,7 +687,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "multipart/form-data": {
                 schema: {
                   type: "array",
@@ -710,7 +711,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "multipart/form-data": {
                 schema: {
                   type: "string",
@@ -733,7 +734,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "multipart/form-data": {
                 schema: {
                   type: "object",
@@ -763,7 +764,7 @@ describe("OpenAPI spec", () => {
                   )
               )
             const spec = OpenApi.fromApi(Api)
-            assert.deepStrictEqual(spec.paths["/a"].post?.requestBody?.content, {
+            Assert.equals(spec.paths["/a"].post?.requestBody?.content, {
               "application/json": {
                 schema: {
                   type: "object",
@@ -801,7 +802,7 @@ describe("OpenAPI spec", () => {
               .add(HttpApiEndpoint.get("a", "/a"))
           )
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec.paths["/a"].get?.responses["204"], {
+        Assert.equals(spec.paths["/a"].get?.responses["204"], {
           description: "<No Content>"
         })
       })
@@ -815,7 +816,7 @@ describe("OpenAPI spec", () => {
               }))
           )
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+        Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
           "application/json": {
             schema: {
               "type": "string"
@@ -834,7 +835,7 @@ describe("OpenAPI spec", () => {
                 }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["204"], {
+          Assert.equals(spec.paths["/a"].get?.responses["204"], {
             description: "<No Content>"
           })
         })
@@ -848,7 +849,7 @@ describe("OpenAPI spec", () => {
                 }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["204"], {
+          Assert.equals(spec.paths["/a"].get?.responses["204"], {
             description: "<No Content>"
           })
         })
@@ -862,7 +863,7 @@ describe("OpenAPI spec", () => {
                 }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["201"], {
+          Assert.equals(spec.paths["/a"].get?.responses["201"], {
             description: "<No Content>"
           })
         })
@@ -876,7 +877,7 @@ describe("OpenAPI spec", () => {
                 }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["201"], {
+          Assert.equals(spec.paths["/a"].get?.responses["201"], {
             description: "<No Content>"
           })
         })
@@ -890,7 +891,7 @@ describe("OpenAPI spec", () => {
                 }))
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["202"], {
+          Assert.equals(spec.paths["/a"].get?.responses["202"], {
             description: "<No Content>"
           })
         })
@@ -910,7 +911,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/problem+json": {
               schema: {
                 "type": "string"
@@ -930,7 +931,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "text/plain": {
               schema: {
                 "type": "string"
@@ -952,7 +953,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/x-www-form-urlencoded": {
               schema: {
                 "type": "object",
@@ -979,7 +980,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/octet-stream": {
               schema: {
                 "type": "string",
@@ -1010,13 +1011,13 @@ describe("OpenAPI spec", () => {
           const spec = OpenApi.fromApi(Api)
           const mediaType = spec.paths["/a"].get?.responses["200"].content?.["text/event-stream"]
           const stream = mediaType?.["x-effect-stream"]
-          assert.strictEqual(stream?.encoding, "sse")
+          Assert.strictEquals(stream?.encoding, "sse")
           if (stream?.encoding !== "sse") {
-            assert.fail("expected SSE stream metadata")
+            Assert.fail("expected SSE stream metadata")
           }
-          assert.strictEqual(stream.failureEvent, "effect/http-api/stream/failure")
-          assert.strictEqual(typeof stream.causeSchema, "object")
-          assert.strictEqual(typeof stream.errorSchema, "object")
+          Assert.strictEquals(stream.failureEvent, "effect/http-api/stream/failure")
+          Assert.strictEquals(typeof stream.causeSchema, "object")
+          Assert.strictEquals(typeof stream.errorSchema, "object")
         })
 
         it("StreamSse with annotated status", () => {
@@ -1040,8 +1041,8 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.strictEqual(spec.paths["/a"].get?.responses["200"], undefined)
-          assert.strictEqual(
+          Assert.strictEquals(spec.paths["/a"].get?.responses["200"], undefined)
+          Assert.strictEquals(
             spec.paths["/a"].get?.responses["202"].content?.["text/event-stream"]?.["x-effect-stream"]?.encoding,
             "sse"
           )
@@ -1058,7 +1059,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/octet-stream": {
               schema: {
                 "type": "string",
@@ -1086,7 +1087,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses["101"], {
+          Assert.equals(spec.paths["/a"].post?.responses["101"], {
             description: "Switching Protocols",
             headers: {
               connection: { schema: { type: "string", enum: ["Upgrade"] }, required: true },
@@ -1094,8 +1095,8 @@ describe("OpenAPI spec", () => {
               "x-stream": { schema: { type: "string", enum: ["raw", "multiplexed"] }, required: true }
             }
           })
-          assert.deepStrictEqual(Object.keys(spec.paths["/a"].post?.requestBody?.content ?? {}), ["application/json"])
-          assert.strictEqual(spec.paths["/a"].post?.responses["200"], undefined)
+          Assert.equals(Object.keys(spec.paths["/a"].post?.requestBody?.content ?? {}), ["application/json"])
+          Assert.strictEquals(spec.paths["/a"].post?.responses["200"], undefined)
         })
 
         it("Upgrade with an ordinary success", () => {
@@ -1109,7 +1110,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(Object.keys(spec.paths["/a"].post?.responses ?? {}).sort(), ["101", "200"])
+          Assert.equals(Object.keys(spec.paths["/a"].post?.responses ?? {}).sort(), ["101", "200"])
         })
 
         it("StreamUint8Array with annotated status", () => {
@@ -1123,8 +1124,8 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.strictEqual(spec.paths["/a"].get?.responses["200"], undefined)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["206"].content, {
+          Assert.strictEquals(spec.paths["/a"].get?.responses["200"], undefined)
+          Assert.equals(spec.paths["/a"].get?.responses["206"].content, {
             "application/octet-stream": {
               schema: {
                 "type": "string",
@@ -1151,7 +1152,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/x-www-form-urlencoded": {
               schema: {
                 "anyOf": [
@@ -1197,7 +1198,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["200"].content, {
+          Assert.equals(spec.paths["/a"].get?.responses["200"].content, {
             "application/json": {
               "schema": {
                 "type": "string"
@@ -1223,10 +1224,10 @@ describe("OpenAPI spec", () => {
 
         class Api extends HttpApi.make("api").add(Group) {}
         const spec = OpenApi.fromApi(Api)
-        assert.deepStrictEqual(spec.paths["/a"].post?.responses["400"], {
+        Assert.equals(spec.paths["/a"].post?.responses["400"], {
           description: "BadRequest"
         })
-        assert.deepStrictEqual(spec.components.schemas, {})
+        Assert.equals(spec.components.schemas, {})
       })
 
       describe("1 endopoint", () => {
@@ -1241,7 +1242,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1263,7 +1264,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {})
+          Assert.equals(spec.components.schemas, {})
         })
 
         it("identifier annotation", () => {
@@ -1277,7 +1278,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1299,7 +1300,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {
+          Assert.equals(spec.components.schemas, {
             id: {
               "type": "string"
             }
@@ -1317,7 +1318,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1339,7 +1340,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {})
+          Assert.equals(spec.components.schemas, {})
         })
       })
 
@@ -1361,7 +1362,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1383,7 +1384,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.paths["/b"].post?.responses, {
+          Assert.equals(spec.paths["/b"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1405,7 +1406,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {})
+          Assert.equals(spec.components.schemas, {})
         })
 
         it("identifier annotation", () => {
@@ -1425,7 +1426,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1447,7 +1448,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.paths["/b"].post?.responses, {
+          Assert.equals(spec.paths["/b"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1469,7 +1470,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {
+          Assert.equals(spec.components.schemas, {
             id: {
               "type": "string"
             }
@@ -1493,7 +1494,7 @@ describe("OpenAPI spec", () => {
 
           class Api extends HttpApi.make("api").add(Group) {}
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].post?.responses, {
+          Assert.equals(spec.paths["/a"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1515,7 +1516,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.paths["/b"].post?.responses, {
+          Assert.equals(spec.paths["/b"].post?.responses, {
             "200": {
               description: "Success",
               content: {
@@ -1537,7 +1538,7 @@ describe("OpenAPI spec", () => {
               }
             }
           })
-          assert.deepStrictEqual(spec.components.schemas, {})
+          Assert.equals(spec.components.schemas, {})
         })
       })
 
@@ -1553,7 +1554,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["400"], {
+          Assert.equals(spec.paths["/a"].get?.responses["400"], {
             description: "<No Content>"
           })
         })
@@ -1569,7 +1570,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["401"], {
+          Assert.equals(spec.paths["/a"].get?.responses["401"], {
             description: "<No Content>"
           })
         })
@@ -1585,7 +1586,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["401"], {
+          Assert.equals(spec.paths["/a"].get?.responses["401"], {
             description: "Unauthorized"
           })
         })
@@ -1601,7 +1602,7 @@ describe("OpenAPI spec", () => {
                 )
             )
           const spec = OpenApi.fromApi(Api)
-          assert.deepStrictEqual(spec.paths["/a"].get?.responses["400"], {
+          Assert.equals(spec.paths["/a"].get?.responses["400"], {
             description: "BadRequest"
           })
         })

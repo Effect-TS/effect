@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient"
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import {
   Array,
   ByteSize,
@@ -51,29 +51,30 @@ import {
   OpenApi
 } from "effect/http-api"
 import type * as Socket from "effect/socket/Socket"
+import { Assert } from "effect/testing"
 import * as Http from "node:http"
 import type * as Net from "node:net"
 
 function* assertServerText(res: HttpClientResponse.HttpClientResponse, status: number, text: string) {
-  assert.strictEqual(res.status, status)
-  assert.strictEqual(yield* res.text, text)
+  Assert.strictEquals(res.status, status)
+  Assert.strictEquals(yield* res.text, text)
 }
 
 function* assertServerJson(res: HttpClientResponse.HttpClientResponse, status: number, json: unknown) {
-  assert.strictEqual(res.status, status)
-  assert.deepStrictEqual(yield* res.json, json)
+  Assert.strictEquals(res.status, status)
+  Assert.equals(yield* res.json, json)
 }
 
 function* assertClientText<E, R>(res: Effect.Effect<string, E, R>, text: string) {
-  assert.strictEqual(yield* res, text)
+  Assert.strictEquals(yield* res, text)
 }
 
 function* assertClientJson<E, R>(res: Effect.Effect<unknown, E, R>, json: unknown) {
-  assert.deepStrictEqual(yield* res, json)
+  Assert.equals(yield* res, json)
 }
 
 function* assertClientError<A, E, R>(res: Effect.Effect<A, E, R>, error: E) {
-  assert.ok(Equal.equals(yield* Effect.flip(res), error))
+  Assert.ok(Equal.equals(yield* Effect.flip(res), error))
 }
 
 describe("HttpApi", () => {
@@ -110,7 +111,7 @@ describe("HttpApi", () => {
         HttpClientRequest.bodyFormData(data),
         HttpClient.execute
       )
-      assert.strictEqual(response.status, 413)
+      Assert.strictEquals(response.status, 413)
     }).pipe(Effect.provide(ApiLayer))
   })
 
@@ -278,8 +279,8 @@ describe("HttpApi", () => {
         const client = yield* HttpApiClient.make(Api).pipe(
           Effect.provide(MClient)
         )
-        assert.strictEqual(yield* client.group.a(), "from-client")
-        assert.deepStrictEqual(yield* Ref.get(metadata), {
+        Assert.strictEquals(yield* client.group.a(), "from-client")
+        Assert.equals(yield* Ref.get(metadata), {
           group: "group",
           endpoint: "a"
         })
@@ -349,8 +350,8 @@ describe("HttpApi", () => {
           Effect.provide([M1Client, M2Client])
         )
 
-        assert.strictEqual(yield* client.group.a(), "11")
-        assert.deepStrictEqual(order, ["m2-before", "m1-before", "m1-after", "m2-after"])
+        Assert.strictEquals(yield* client.group.a(), "11")
+        Assert.equals(order, ["m2-before", "m1-before", "m1-after", "m2-after"])
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -403,7 +404,7 @@ describe("HttpApi", () => {
         )
 
         yield* assertClientError(client.group.a(), new ClientFailure({}))
-        assert.isFalse(handled)
+        Assert.isFalse(handled)
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -433,7 +434,7 @@ describe("HttpApi", () => {
 
       return Effect.gen(function*() {
         const client = yield* HttpApiClient.make(Api)
-        assert.strictEqual(yield* client.group.a(), "missing")
+        Assert.strictEquals(yield* client.group.a(), "missing")
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -479,7 +480,7 @@ describe("HttpApi", () => {
           Effect.provideService(HeaderValue, "from-effect")
         )
 
-        assert.strictEqual(yield* client.group.a(), "from-effect")
+        Assert.strictEquals(yield* client.group.a(), "from-effect")
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -520,7 +521,7 @@ describe("HttpApi", () => {
 
       return Effect.gen(function*() {
         const client = yield* HttpApiClient.make(Api)
-        assert.strictEqual(yield* client.group.a(), "")
+        Assert.strictEquals(yield* client.group.a(), "")
 
         const MClient = HttpApiMiddleware.layerClient(
           M,
@@ -528,7 +529,7 @@ describe("HttpApi", () => {
         )
         const authedClient = yield* HttpApiClient.make(Api).pipe(Effect.provide(MClient))
 
-        assert.strictEqual(yield* authedClient.group.a(), "token")
+        Assert.strictEquals(yield* authedClient.group.a(), "token")
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -576,7 +577,7 @@ describe("HttpApi", () => {
         )
         const client = yield* HttpApiClient.make(Api).pipe(Effect.provide(MClient))
 
-        assert.strictEqual(yield* client.group.a(), "usér:pässword€")
+        Assert.strictEquals(yield* client.group.a(), "usér:pässword€")
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -635,7 +636,7 @@ describe("HttpApi", () => {
       const secret = Effect.succeed(Redacted.make("a b;c"))
 
       return Effect.gen(function*() {
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all([
             call(HttpApiMiddleware.layerClientSecurity(M, "header", secret)),
             call(HttpApiMiddleware.layerClientSecurity(M, "query", secret)),
@@ -709,8 +710,8 @@ describe("HttpApi", () => {
             }
           })
         )
-        assert.strictEqual(firstResponse.status, 200)
-        assert.deepStrictEqual(await firstResponse.json(), { marker: "first" })
+        Assert.strictEquals(firstResponse.status, 200)
+        Assert.equals(await firstResponse.json(), { marker: "first" })
 
         const secondResponse = await second.handler(
           new Request("http://localhost/a", {
@@ -719,8 +720,8 @@ describe("HttpApi", () => {
             }
           })
         )
-        assert.strictEqual(secondResponse.status, 200)
-        assert.deepStrictEqual(await secondResponse.json(), { marker: "second" })
+        Assert.strictEquals(secondResponse.status, 200)
+        Assert.equals(await secondResponse.json(), { marker: "second" })
       } finally {
         await first.dispose()
         await second.dispose()
@@ -790,7 +791,7 @@ describe("HttpApi", () => {
       return Effect.gen(function*() {
         yield* assertServerJson(yield* HttpClient.get("/health"), 200, "ok")
         yield* assertServerJson(yield* HttpClient.get("/users"), 200, "ok")
-        assert.deepStrictEqual(calls, [
+        Assert.equals(calls, [
           "m2:health.health",
           "m1:health.health",
           "m2:users.list",
@@ -828,8 +829,8 @@ describe("HttpApi", () => {
         Effect.flatMap((cause) =>
           Effect.sync(() => {
             const defect = Cause.squash(cause)
-            assert(Context.isServiceNotFoundError(defect))
-            assert.strictEqual(defect.key, "Server/MissingMiddleware")
+            Assert.ok(Context.isServiceNotFoundError(defect))
+            Assert.strictEquals(defect.key, "Server/MissingMiddleware")
           })
         )
       ) as Effect.Effect<void, HttpClientResponse.HttpClientResponse>
@@ -870,10 +871,13 @@ describe("HttpApi", () => {
       Effect.flatMap((cause) =>
         Effect.sync(() => {
           const defect = Cause.squash(cause)
-          assert.strictEqual(typeof defect, "string")
-          assert.include(defect, "HttpApiGroup \"health\" not found")
-          assert.include(defect, "HttpApiBuilder.group(api, \"health\", ...)")
-          assert.include(defect, "Available groups: effect/http-api/HttpApiGroup/users")
+          Assert.strictEquals(typeof defect, "string")
+          Assert.isString(defect)
+          Assert.includes(defect, "HttpApiGroup \"health\" not found")
+          Assert.isString(defect)
+          Assert.includes(defect, "HttpApiBuilder.group(api, \"health\", ...)")
+          Assert.isString(defect)
+          Assert.includes(defect, "Available groups: effect/http-api/HttpApiGroup/users")
         })
       )
     ) as Effect.Effect<void, HttpClientResponse.HttpClientResponse>
@@ -1049,11 +1053,11 @@ describe("HttpApi", () => {
             Effect.gen(function*() {
               const client = yield* HttpApiClient.make(Api)
               const items = yield* client.group.ndjson({ payload: Stream.make({ n: 1 }, { n: 2 }, { n: 3 }) })
-              assert.deepStrictEqual(items, [{ n: 1 }, { n: 2 }, { n: 3 }])
+              Assert.equals(items, [{ n: 1 }, { n: 2 }, { n: 3 }])
               const total = yield* client.group.bytes({
                 payload: Stream.make(new Uint8Array(2), new Uint8Array(3))
               })
-              assert.strictEqual(total, 5)
+              Assert.strictEquals(total, 5)
             }).pipe(Effect.provide(ApiLayer)))
 
           it.effect("fails with an HttpClientError when the source fails before the method returns", () =>
@@ -1062,7 +1066,7 @@ describe("HttpApi", () => {
               const error = yield* client.group.ndjson({
                 payload: Stream.make({ n: 1 }).pipe(Stream.concat(Stream.fail("SourceError" as const)))
               }).pipe(Effect.flip)
-              assert.strictEqual(error._tag, "HttpClientError")
+              Assert.strictEquals(error._tag, "HttpClientError")
             }).pipe(Effect.provide(ApiLayer)))
 
           it.live("interrupts the upload once the response is decoded", () =>
@@ -1075,7 +1079,7 @@ describe("HttpApi", () => {
                   Stream.ensuring(Deferred.succeed(finalized, undefined))
                 )
               })
-              assert.strictEqual(result, "ok")
+              Assert.strictEquals(result, "ok")
               yield* Deferred.await(finalized).pipe(Effect.timeout("1 second"))
             }).pipe(Effect.provide(ApiLayer)))
 
@@ -1091,15 +1095,15 @@ describe("HttpApi", () => {
                   return Stream.make({ n: 1 }, { n: 2 })
                 })
               })
-              assert.deepStrictEqual(items, [{ n: 1 }, { n: 2 }])
-              assert.strictEqual(runs, 2)
+              Assert.equals(items, [{ n: 1 }, { n: 2 }])
+              Assert.strictEquals(runs, 2)
             }).pipe(Effect.provide(ApiLayer)))
 
           it.effect("sends the buffered or streaming member of a mixed payload", () =>
             Effect.gen(function*() {
               const client = yield* HttpApiClient.make(Api)
-              assert.strictEqual(yield* client.group.mixed({ payload: [{ n: 1 }, { n: 2 }] }), "array:2")
-              assert.strictEqual(yield* client.group.mixed({ payload: Stream.make({ n: 1 }, { n: 2 }) }), "stream:2")
+              Assert.strictEquals(yield* client.group.mixed({ payload: [{ n: 1 }, { n: 2 }] }), "array:2")
+              Assert.strictEquals(yield* client.group.mixed({ payload: Stream.make({ n: 1 }, { n: 2 }) }), "stream:2")
             }).pipe(Effect.provide(ApiLayer)))
         })
       })
@@ -1130,8 +1134,8 @@ describe("HttpApi", () => {
     return Effect.gen(function*() {
       const client = yield* HttpApiClient.make(Api)
       const error = yield* Effect.flip(client.group.get())
-      assert(error._tag === "HttpClientError")
-      assert.strictEqual(error.reason._tag, "StatusCodeError")
+      Assert.ok(error._tag === "HttpClientError")
+      Assert.strictEquals(error.reason._tag, "StatusCodeError")
     }).pipe(Effect.provide(ApiLayer))
   })
 
@@ -1317,61 +1321,61 @@ describe("HttpApi", () => {
       return Effect.gen(function*() {
         // server side
         const refused = yield* HttpClient.post("/containers/abc/attach")
-        assert.strictEqual(refused.status, 426)
-        assert.strictEqual(refused.headers.upgrade, "tcp")
+        Assert.strictEquals(refused.status, 426)
+        Assert.strictEquals(refused.headers.upgrade, "tcp")
 
         const missingConnection = yield* HttpClient.post("/containers/abc/attach", {
           headers: { upgrade: "tcp" }
         })
-        assert.strictEqual(missingConnection.status, 426)
-        assert.strictEqual(missingConnection.headers.upgrade, "tcp")
+        Assert.strictEquals(missingConnection.status, 426)
+        Assert.strictEquals(missingConnection.headers.upgrade, "tcp")
 
         // the upgrade is checked before the payload is decoded
         const invalidPayload = HttpBody.text("{", "application/json")
         const refusedStart = yield* HttpClient.post("/containers/abc/start", { body: invalidPayload })
-        assert.strictEqual(refusedStart.status, 426)
+        Assert.strictEquals(refusedStart.status, 426)
         const invalidStart = yield* HttpClient.post("/containers/abc/start", {
           headers: { connection: "Upgrade", upgrade: "tcp" },
           body: invalidPayload
         })
-        assert.strictEqual(invalidStart.status, 400)
+        Assert.strictEquals(invalidStart.status, 400)
         const detachedStart = yield* HttpClient.post("/containers/abc/start", {
           headers: { connection: "Upgrade", upgrade: "tcp" },
           body: HttpBody.text(JSON.stringify({ tty: false, detach: true }), "application/json")
         })
-        assert.strictEqual(detachedStart.status, 200)
-        assert.strictEqual(yield* detachedStart.json, "abc:detached")
+        Assert.strictEquals(detachedStart.status, 200)
+        Assert.strictEquals(yield* detachedStart.json, "abc:detached")
 
         // client side
         const client = yield* HttpApiClient.make(Api)
         const attached = yield* client.containers.attach({ params: { id: "abc" } })
-        assert.isTrue(HttpApiClient.isUpgraded(attached))
+        Assert.isTrue(HttpApiClient.isUpgraded(attached))
         const { headers, socket } = attached
-        assert.strictEqual(headers.upgrade, "tcp")
+        Assert.strictEquals(headers.upgrade, "tcp")
         const reader = yield* socket.reader
         yield* Effect.scoped(Effect.flatMap(socket.writer, (writer) => writer.write("ping")))
-        assert.strictEqual(yield* readUntilClose(reader), "abc:ping")
+        Assert.strictEquals(yield* readUntilClose(reader), "abc:ping")
 
         const error = yield* Effect.flip(client.containers.attach({ params: { id: "missing" } }))
-        assert.deepStrictEqual(error, new NotFound())
+        Assert.equals(error, new NotFound())
 
         const started = yield* client.containers.start({ params: { id: "abc" }, payload: { tty: true, detach: false } })
-        if (!HttpApiClient.isUpgraded(started)) return assert.fail("expected an upgrade")
-        assert.deepStrictEqual(started.headers, { "content-type": "application/raw" })
+        if (!HttpApiClient.isUpgraded(started)) return Assert.fail("expected an upgrade")
+        Assert.equals(started.headers, { "content-type": "application/raw" })
         const startReader = yield* started.socket.reader
         yield* Effect.scoped(Effect.flatMap(started.socket.writer, (writer) => writer.write("ping")))
-        assert.strictEqual(yield* readUntilClose(startReader), "abc:true:ping")
+        Assert.strictEquals(yield* readUntilClose(startReader), "abc:true:ping")
 
         const detached = yield* client.containers.start({
           params: { id: "abc" },
           payload: { tty: false, detach: true }
         })
-        assert.strictEqual(detached, "abc:detached")
+        Assert.strictEquals(detached, "abc:detached")
 
         const startError = yield* Effect.flip(
           client.containers.start({ params: { id: "missing" }, payload: { tty: false, detach: false } })
         )
-        assert.deepStrictEqual(startError, new NotFound())
+        Assert.equals(startError, new NotFound())
       }).pipe(Effect.scoped, Effect.provide(ApiLayer))
     })
 
@@ -1380,7 +1384,7 @@ describe("HttpApi", () => {
         const { baseUrl, closed } = yield* makeUpgradeServer
         const client = yield* HttpApiClient.make(UpgradeApi, { baseUrl })
         const error = yield* Effect.flip(Effect.scoped(client.containers.start()))
-        assert.strictEqual(error._tag, "SchemaError")
+        Assert.strictEquals(error._tag, "SchemaError")
         yield* Deferred.await(closed).pipe(Effect.timeout("2 seconds"))
       }).pipe(Effect.scoped, Effect.provide(NodeHttpClient.layerNodeHttp)))
 
@@ -1401,7 +1405,7 @@ describe("HttpApi", () => {
         })
         const decodeStart = HttpApiClient.decodeResponse(UpgradeApi, { group: "containers", endpoint: "start" })
         const exit = yield* Fiber.await(yield* Effect.forkChild(decodeStart(interrupted)))
-        assert.isTrue(Exit.hasInterrupts(exit))
+        Assert.isTrue(Exit.hasInterrupts(exit))
         yield* Deferred.await(closed).pipe(Effect.timeout("2 seconds"))
       }).pipe(Effect.scoped, Effect.provide(NodeHttpClient.layerNodeHttp)))
 
@@ -1426,8 +1430,8 @@ describe("HttpApi", () => {
       )
       try {
         const response = await handler(new Request("http://localhost/items/123", { method: "DELETE" }))
-        assert.strictEqual(response.status, 204)
-        assert.strictEqual(response.body, null)
+        Assert.strictEquals(response.status, 204)
+        Assert.strictEquals(response.body, null)
       } finally {
         await dispose()
       }
@@ -1458,7 +1462,7 @@ describe("HttpApi", () => {
             // server side
             const res = yield* HttpClient.get("/a")
             yield* assertServerJson(res, 200, "a")
-            assert.strictEqual(res.headers["content-type"], "application/scim+json")
+            Assert.strictEquals(res.headers["content-type"], "application/scim+json")
 
             // client side
             const client = yield* HttpApiClient.make(Api)
@@ -1509,8 +1513,8 @@ describe("HttpApi", () => {
               }),
               Effect.flip
             )
-            assert.deepStrictEqual(delivered, [{ text: "a" }])
-            assert(error._tag === "HttpClientError" && error.reason._tag === "DecodeError")
+            Assert.equals(delivered, [{ text: "a" }])
+            Assert.ok(error._tag === "HttpClientError" && error.reason._tag === "DecodeError")
           }).pipe(Effect.provide(makeApiLayer(Deferred.await(firstItemReceived))))
         }))
     })
@@ -1609,7 +1613,7 @@ describe("HttpApi", () => {
             query: { id: 123 },
             payload: { name: "Joe" }
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             apiClientUser,
             expected
           )
@@ -1617,7 +1621,7 @@ describe("HttpApi", () => {
             query: { id: 123 },
             payload: { name: "Joe" }
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             groupClientUser,
             expected
           )
@@ -1625,7 +1629,7 @@ describe("HttpApi", () => {
             query: { id: 123 },
             payload: { name: "Joe" }
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             endpointClientUser,
             expected
           )
@@ -1637,7 +1641,7 @@ describe("HttpApi", () => {
           const data = new FormData()
           data.append("file", new Blob(["hello"], { type: "text/plain" }), "hello.txt")
           const result = yield* client.users.upload({ payload: data, params: {} })
-          assert.deepStrictEqual(result, {
+          Assert.equals(result, {
             contentType: "text/plain",
             length: 5
           })
@@ -1649,7 +1653,7 @@ describe("HttpApi", () => {
           const data = new FormData()
           data.append("file", new Blob(["hello"], { type: "text/plain" }), "hello.txt")
           const result = yield* client.users.uploadStream({ payload: data })
-          assert.deepStrictEqual(result, {
+          Assert.equals(result, {
             contentType: "text/plain",
             length: 5
           })
@@ -1682,7 +1686,7 @@ describe("HttpApi", () => {
         return Effect.gen(function*() {
           const client = yield* HttpApiClient.make(Api)
           const result = yield* client.group.get({ headers: { id: 1 } })
-          assert.strictEqual(result, "User 1")
+          Assert.strictEquals(result, "User 1")
         }).pipe(Effect.provide(ApiLayer))
       })
 
@@ -1694,7 +1698,7 @@ describe("HttpApi", () => {
             query: {}
           })
           const user = users[0]
-          assert.deepStrictEqual(
+          Assert.equals(
             user,
             new User({
               id: 1,
@@ -1709,9 +1713,9 @@ describe("HttpApi", () => {
       it.effect("empty errors have no body", () =>
         Effect.gen(function*() {
           const response = yield* HttpClient.get("/groups/0")
-          assert.strictEqual(response.status, 418)
+          Assert.strictEquals(response.status, 418)
           const text = yield* response.text
-          assert.strictEqual(text, "")
+          Assert.strictEquals(text, "")
         }).pipe(Effect.provide(HttpLayer)))
 
       it.effect("empty errors decode", () =>
@@ -1720,7 +1724,7 @@ describe("HttpApi", () => {
           const error = yield* client.groups.findById({ params: { id: 0 } }).pipe(
             Effect.flip
           )
-          assert.deepStrictEqual(error, new GroupError({}))
+          Assert.equals(error, new GroupError({}))
         }).pipe(Effect.provide(HttpLayer)))
 
       it.effect("default to 500 status code", () =>
@@ -1729,9 +1733,9 @@ describe("HttpApi", () => {
             HttpClientRequest.setHeaders({ page: "0" }),
             HttpClient.execute
           )
-          assert.strictEqual(response.status, 500)
+          Assert.strictEquals(response.status, 500)
           const body = yield* response.json
-          assert.deepStrictEqual(body, {
+          Assert.equals(body, {
             _tag: "NoStatusError"
           })
         }).pipe(Effect.provide(HttpLayer)))
@@ -1743,7 +1747,7 @@ describe("HttpApi", () => {
             HttpClientRequest.bodyJsonUnsafe({ name: "boom" }),
             HttpClient.execute
           )
-          assert.strictEqual(response.status, 400)
+          Assert.strictEquals(response.status, 400)
         }).pipe(Effect.provide(HttpLayer)))
 
       it.effect("BadRequest", () =>
@@ -1752,8 +1756,8 @@ describe("HttpApi", () => {
           const error = yield* client.users.upload({ params: {}, payload: new FormData() }).pipe(
             Effect.flip
           )
-          assert(error._tag === "HttpClientError" && error.reason._tag === "DecodeError")
-          assert.strictEqual(error.reason.response.status, 400)
+          Assert.ok(error._tag === "HttpClientError" && error.reason._tag === "DecodeError")
+          Assert.strictEquals(error.reason.response.status, 400)
         }).pipe(Effect.provide(HttpLayer)))
     })
 
@@ -1762,8 +1766,8 @@ describe("HttpApi", () => {
         const client = yield* HttpApiClient.make(Api)
         const users = yield* client.users.list({ headers: { page: 1 }, query: {} })
         const user = users[0]
-        assert.strictEqual(user.name, "page 1")
-        assert.deepStrictEqual(user.createdAt, DateTime.makeUnsafe(0))
+        Assert.strictEquals(user.name, "page 1")
+        Assert.equals(user.createdAt, DateTime.makeUnsafe(0))
       }).pipe(Effect.provide(HttpLayer)))
 
     it.effect("custom client context", () =>
@@ -1788,8 +1792,8 @@ describe("HttpApi", () => {
           )
         )
         const user = users[0]
-        assert.strictEqual(user.name, "page 1")
-        assert.isTrue(tapped)
+        Assert.strictEquals(user.name, "page 1")
+        Assert.isTrue(tapped)
       }).pipe(Effect.provide(HttpLayer)))
 
     describe("security", () => {
@@ -1808,7 +1812,7 @@ describe("HttpApi", () => {
             httpClient: HttpClient.withCookiesRef(yield* HttpClient.HttpClient, ref)
           })
           const user = yield* client.users.findById({ params: { id: -1 } })
-          assert.strictEqual(user.name, "foo")
+          Assert.strictEquals(user.name, "foo")
         }).pipe(Effect.provide(HttpLayer)))
 
       it.effect("apiKey header security", () =>
@@ -1827,7 +1831,7 @@ describe("HttpApi", () => {
             Effect.provideService(HttpServerRequest.ParsedSearchParams, {})
           )
           const redacted = yield* decode
-          assert.strictEqual(Redacted.value(redacted), "foo")
+          Assert.strictEquals(Redacted.value(redacted), "foo")
         }).pipe(Effect.provide(HttpLayer)))
 
       it.effect("apiKey query security", () =>
@@ -1841,7 +1845,7 @@ describe("HttpApi", () => {
               api_key: "foo"
             })
           )
-          assert.strictEqual(Redacted.value(redacted), "foo")
+          Assert.strictEquals(Redacted.value(redacted), "foo")
         }).pipe(Effect.provide(HttpLayer)))
     })
 
@@ -1853,8 +1857,8 @@ describe("HttpApi", () => {
           query: {},
           responseMode: "decoded-and-response"
         })
-        assert.strictEqual(users[0].name, "page 1")
-        assert.strictEqual(response.status, 200)
+        Assert.strictEquals(users[0].name, "page 1")
+        Assert.strictEquals(response.status, 200)
       }).pipe(Effect.provide(HttpLayer)))
 
     it.effect("client responseMode response-only skips decoding", () => {
@@ -1887,8 +1891,8 @@ describe("HttpApi", () => {
         const response = yield* client.group.bad({
           responseMode: "response-only"
         })
-        assert.strictEqual(response.status, 200)
-        assert.strictEqual(yield* response.text, "not-json")
+        Assert.strictEquals(response.status, 200)
+        Assert.strictEquals(yield* response.text, "not-json")
       }).pipe(Effect.provide(ApiLayer))
     })
 
@@ -1899,8 +1903,8 @@ describe("HttpApi", () => {
           payload: { name: "Some group" },
           responseMode: "decoded-and-response"
         })
-        assert.deepStrictEqual(group, new Group({ id: 1, name: "Some group" }))
-        assert.strictEqual(response.status, 200)
+        Assert.equals(group, new Group({ id: 1, name: "Some group" }))
+        Assert.strictEquals(response.status, 200)
 
         const data = new FormData()
         data.set("name", "Some group")
@@ -1908,13 +1912,13 @@ describe("HttpApi", () => {
           payload: data,
           responseMode: "decoded-and-response"
         })
-        assert.deepStrictEqual(group, new Group({ id: 1, name: "Some group" }))
-        assert.strictEqual(response.status, 200)
+        Assert.equals(group, new Group({ id: 1, name: "Some group" }))
+        Assert.strictEquals(response.status, 200)
 
         group = yield* client.groups.create({
           payload: { foo: "Some group" }
         })
-        assert.deepStrictEqual(group, new Group({ id: 1, name: "Some group" }))
+        Assert.equals(group, new Group({ id: 1, name: "Some group" }))
       }).pipe(Effect.provide(HttpLayer)))
 
     it.effect(".handle can return HttpServerResponse", () =>
@@ -1924,7 +1928,7 @@ describe("HttpApi", () => {
           params: { id: 1 },
           payload: { name: "Some group" }
         })
-        assert.deepStrictEqual(response, {
+        Assert.equals(response, {
           id: 1,
           name: "Some group"
         })
@@ -1937,7 +1941,7 @@ describe("HttpApi", () => {
           params: { id: 1 },
           payload: { name: "Some group" }
         })
-        assert.deepStrictEqual(response, {
+        Assert.equals(response, {
           id: 1,
           name: "Some group"
         })
@@ -1989,7 +1993,7 @@ describe("HttpApi", () => {
       return Effect.gen(function*() {
         const client = yield* HttpApiClient.make(Api)
         const response = yield* client.group.error().pipe(Effect.flip)
-        assert.deepStrictEqual(response, new RateLimitError({ message: "Rate limit exceeded" }))
+        Assert.equals(response, new RateLimitError({ message: "Rate limit exceeded" }))
       }).pipe(Effect.provide(ApiLayer))
     })
   })
@@ -1999,7 +2003,7 @@ describe("HttpApi", () => {
       Effect.gen(function*() {
         const client = yield* HttpApiTest.groups(Api, ["groups"])
         const result = yield* client.groups.findById({ params: { id: 0 } })
-        assert.deepStrictEqual(result, new Group({ id: 1, name: "foo" }))
+        Assert.equals(result, new Group({ id: 1, name: "foo" }))
       }).pipe(
         Effect.provide([
           NodeHttpServer.layerHttpServices,

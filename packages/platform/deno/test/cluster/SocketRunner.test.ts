@@ -1,5 +1,5 @@
 import { DenoClusterSocket, DenoSocketServer } from "@effect/platform-deno"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { BigDecimal, Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PrimaryKey, Schema } from "effect"
 import type { Sharding } from "effect/cluster"
 import {
@@ -14,6 +14,7 @@ import {
 } from "effect/cluster"
 import { Rpc, RpcSerialization } from "effect/rpc"
 import * as SocketServer from "effect/socket/SocketServer"
+import { Assert } from "effect/testing"
 
 class TestPayload extends Schema.Class<TestPayload>("TestPayload")({
   id: Schema.String,
@@ -187,22 +188,19 @@ describe("SocketRunner", () => {
             Effect.exit,
             Effect.ensuring(Deferred.succeed(releaseSlow, void 0))
           )
-          assert.isTrue(Exit.isFailure(badExit), "the unencodable reply must fail the request")
+          Assert.isExitFailure(badExit, "the unencodable reply must fail the request")
           const failure = Exit.isFailure(badExit) ? String(Cause.squash(badExit.cause)) : ""
-          assert.include(failure, "MalformedMessage", "the caller must receive the real encode error")
-          assert.notInclude(
+          Assert.includes(failure, "MalformedMessage", "the caller must receive the real encode error")
+          Assert.notIncludes(
             failure,
             "AlreadyProcessingMessage",
             "the request must not be re-sent into the entity's dedup guard"
           )
 
           const slowExit = yield* Fiber.await(slowFiber)
-          assert.isTrue(
-            Exit.isSuccess(slowExit),
-            "a sibling in-flight request on the same connection must be unaffected"
-          )
+          Assert.isExitSuccess(slowExit, "a sibling in-flight request on the same connection must be unaffected")
           if (Exit.isSuccess(slowExit)) {
-            assert.strictEqual(slowExit.value, "done")
+            Assert.strictEquals(slowExit.value, "done")
           }
         }).pipe(
           Effect.provide(makeClientLayer(port)),

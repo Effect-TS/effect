@@ -1,9 +1,10 @@
 import * as NodeDatagramSocket from "@effect/platform-node-shared/NodeDatagramSocket"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as NetAddress from "effect/net/NetAddress"
 import type * as DatagramSocket from "effect/socket/DatagramSocket"
+import { Assert } from "effect/testing"
 import * as Dgram from "node:dgram"
 import type * as Dns from "node:dns"
 import { vi } from "vitest"
@@ -49,15 +50,15 @@ describe("NodeDatagramSocket", () => {
         { payload: "b", address: server.reader.address }
       ])
       const received = yield* pullN(server.reader, 2)
-      assert.deepStrictEqual(text(received), ["a", "b"])
-      assert.strictEqual(NetAddress.formatInet(received[0].address), NetAddress.formatInet(client.reader.address))
+      Assert.equals(text(received), ["a", "b"])
+      Assert.strictEquals(NetAddress.formatInet(received[0].address), NetAddress.formatInet(client.reader.address))
 
       for (const datagram of received) {
         yield* server.writer.write({ payload: datagram.payload, address: datagram })
       }
       const replies = yield* pullN(client.reader, 2)
-      assert.deepStrictEqual(text(replies), ["a", "b"])
-      assert.strictEqual(NetAddress.formatInet(replies[0].address), NetAddress.formatInet(server.reader.address))
+      Assert.equals(text(replies), ["a", "b"])
+      Assert.strictEquals(NetAddress.formatInet(replies[0].address), NetAddress.formatInet(server.reader.address))
     }), 5_000)
 
   it.live("resolves a hostname peer once per reader", () =>
@@ -70,8 +71,8 @@ describe("NodeDatagramSocket", () => {
         yield* client.writer.write({ payload })
       }
       const received = yield* pullN(server.reader, 3)
-      assert.deepStrictEqual(text(received), ["a", "b", "c"])
-      assert.strictEqual(lookups() - before, 1)
+      Assert.equals(text(received), ["a", "b", "c"])
+      Assert.strictEquals(lookups() - before, 1)
     }), 5_000)
 
   it.live("a send error fails the write with DatagramSocketWriteError", () =>
@@ -83,14 +84,14 @@ describe("NodeDatagramSocket", () => {
 
       const error = yield* Effect.flip(client.writer.write({ payload: tooLarge, address }))
       const reason = error.reason
-      if (reason._tag !== "DatagramSocketWriteError") return assert.fail("expected a write error")
-      assert.strictEqual(reason.kind, "MessageTooLarge")
-      assert.strictEqual(reason.address && NetAddress.formatInet(reason.address), NetAddress.formatInet(address))
+      if (reason._tag !== "DatagramSocketWriteError") return Assert.fail("expected a write error")
+      Assert.strictEquals(reason.kind, "MessageTooLarge")
+      Assert.strictEquals(reason.address && NetAddress.formatInet(reason.address), NetAddress.formatInet(address))
 
       // a send error is not terminal
       yield* client.writer.write({ payload: "b", address })
       const received = yield* pullN(server.reader, 1)
-      assert.deepStrictEqual(text(received), ["b"])
+      Assert.equals(text(received), ["b"])
     }), 5_000)
 
   it.live("fromSocket adopts a bound socket and closes it with the reader", () =>
@@ -110,11 +111,11 @@ describe("NodeDatagramSocket", () => {
       yield* Effect.scoped(Effect.gen(function*() {
         const reader = yield* socket.reader
         const writer = yield* socket.writer
-        assert.strictEqual(reader.address.port, adopted[0].address().port)
+        Assert.strictEquals(reader.address.port, adopted[0].address().port)
         yield* writer.write({ payload: "a" })
         const received = yield* pullN(server.reader, 1)
-        assert.deepStrictEqual(text(received), ["a"])
-        assert.strictEqual(received[0].address.port, reader.address.port)
+        Assert.equals(text(received), ["a"])
+        Assert.strictEquals(received[0].address.port, reader.address.port)
       }))
       yield* Deferred.await(closed).pipe(Effect.timeout("2 seconds"))
     }), 5_000)

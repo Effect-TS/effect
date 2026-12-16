@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Clock, Context, Cron, DateTime, Duration, Effect, Latch, Layer } from "effect"
 import { ClusterCron, ClusterSchema, Entity } from "effect/cluster"
+import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 interface Tick {
@@ -42,13 +43,13 @@ const assertScheduledFromExecutionTime = (
   startIndex = 1
 ) => {
   for (let index = startIndex; index < ticks.length; index++) {
-    assert.strictEqual(ticks[index].scheduled, nextScheduled(cron, ticks[index - 1].at))
+    Assert.strictEquals(ticks[index].scheduled, nextScheduled(cron, ticks[index - 1].at))
   }
 }
 
 const assertScheduledFromPrevious = (cron: Cron.Cron, ticks: ReadonlyArray<Tick>) => {
   for (let index = 1; index < ticks.length; index++) {
-    assert.strictEqual(ticks[index].scheduled, nextScheduled(cron, ticks[index - 1].scheduled))
+    Assert.strictEquals(ticks[index].scheduled, nextScheduled(cron, ticks[index - 1].scheduled))
   }
 }
 
@@ -87,9 +88,9 @@ describe("cluster cron integration", () => {
         )
 
         const firstFour = ticks.slice(0, 4)
-        assert.strictEqual(new Set(firstFour.map((tick) => tick.scheduled)).size, firstFour.length)
+        Assert.strictEquals(new Set(firstFour.map((tick) => tick.scheduled)).size, firstFour.length)
         assertScheduledFromExecutionTime(everySecond, firstFour)
-        assert.strictEqual(successfulAttempts, failingAttempts - 1)
+        Assert.strictEquals(successfulAttempts, failingAttempts - 1)
       }))
 
     it.live(`${backend}: calculates the next run from the previous instant or the current time`, () =>
@@ -151,8 +152,8 @@ describe("cluster cron integration", () => {
         const currentSecond = DateTime.toEpochMillis(DateTime.makeUnsafe(currentTicks[1].scheduled))
         assertScheduledFromPrevious(everySecond, previousTicks)
         assertScheduledFromExecutionTime(everySecond, currentTicks, 2)
-        assert.isAtLeast(previousTicks[1].at - previousSecond, 2_000)
-        assert.isAtMost(currentTicks[1].at - currentSecond, 1_000)
+        Assert.greaterThanOrEqualTo(previousTicks[1].at - previousSecond, 2_000)
+        Assert.lessThanOrEqualTo(currentTicks[1].at - currentSecond, 1_000)
       }))
 
     it.live(`${backend}: catches up or skips stale runs and preserves the schedule across restart`, () =>
@@ -195,8 +196,8 @@ describe("cluster cron integration", () => {
           Effect.map(Clock.currentTimeMillis, (now) => now >= stoppedAt + 3_200),
           "5 seconds"
         )
-        assert.strictEqual(catchUpTicks.length, catchUpBefore)
-        assert.strictEqual(skipTicks.length, skipBefore)
+        Assert.strictEquals(catchUpTicks.length, catchUpBefore)
+        Assert.strictEquals(skipTicks.length, skipBefore)
 
         yield* cluster.start(3)
         yield* cluster.waitForStableAssignments()
@@ -217,12 +218,15 @@ describe("cluster cron integration", () => {
         const firstCatchUp = catchUpTicks[catchUpBefore]
         const firstAfterSkip = skipTicks[skipBefore]
         const firstAfterSkipScheduledAt = DateTime.toEpochMillis(DateTime.makeUnsafe(firstAfterSkip.scheduled))
-        assert.strictEqual(
+        Assert.strictEquals(
           firstCatchUp.scheduled,
           nextScheduled(everySecond, lastScheduledBeforeRestart)
         )
-        assert.isAtLeast(firstCatchUp.at - DateTime.toEpochMillis(DateTime.makeUnsafe(firstCatchUp.scheduled)), 2_000)
-        assert.isAtMost(firstAfterSkip.at - firstAfterSkipScheduledAt, 750)
+        Assert.greaterThanOrEqualTo(
+          firstCatchUp.at - DateTime.toEpochMillis(DateTime.makeUnsafe(firstCatchUp.scheduled)),
+          2_000
+        )
+        Assert.lessThanOrEqualTo(firstAfterSkip.at - firstAfterSkipScheduledAt, 750)
         assertScheduledFromPrevious(everySecond, catchUpTicks)
       }))
 
@@ -244,7 +248,7 @@ describe("cluster cron integration", () => {
           Effect.sync(() => ticks.length >= 2)
         )
         const owner = yield* cluster.ownerOfEntity(cronProbe(name), name)
-        assert.isDefined(owner)
+        Assert.defined(owner)
         yield* cluster.kill(owner!)
         const afterKill = ticks.length
         yield* cluster.waitUntil(
@@ -255,8 +259,8 @@ describe("cluster cron integration", () => {
         yield* cluster.waitForStableAssignments()
 
         assertScheduledFromPrevious(everySecond, ticks)
-        assert.strictEqual(new Set(ticks.map((tick) => tick.scheduled)).size, ticks.length)
-        assert.isTrue(ticks.slice(afterKill).every((tick) => tick.runner !== addressString(owner!.address)))
+        Assert.strictEquals(new Set(ticks.map((tick) => tick.scheduled)).size, ticks.length)
+        Assert.isTrue(ticks.slice(afterKill).every((tick) => tick.runner !== addressString(owner!.address)))
       }))
 
     it.live(`${backend}: assigns cron singletons and executions to their shard groups`, () =>
@@ -292,13 +296,13 @@ describe("cluster cron integration", () => {
           Effect.sync(() => defaultTicks.length >= 2 && specialTicks.length >= 2)
         )
 
-        assert.strictEqual(yield* cluster.ownerOfEntity(cronProbe(defaultName), defaultName), defaultRunner)
-        assert.strictEqual(
+        Assert.strictEquals(yield* cluster.ownerOfEntity(cronProbe(defaultName), defaultName), defaultRunner)
+        Assert.strictEquals(
           yield* cluster.ownerOfEntity(cronProbe(specialName, "special"), specialName),
           specialRunner
         )
-        assert.isTrue(defaultTicks.every((tick) => tick.runner === addressString(defaultRunner.address)))
-        assert.isTrue(specialTicks.every((tick) => tick.runner === addressString(specialRunner.address)))
+        Assert.isTrue(defaultTicks.every((tick) => tick.runner === addressString(defaultRunner.address)))
+        Assert.isTrue(specialTicks.every((tick) => tick.runner === addressString(specialRunner.address)))
       }))
   }
 })

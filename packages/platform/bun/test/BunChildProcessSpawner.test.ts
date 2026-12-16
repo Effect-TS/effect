@@ -1,11 +1,12 @@
 import * as BunChildProcessSpawner from "@effect/platform-bun/BunChildProcessSpawner"
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
 import * as BunPath from "@effect/platform-bun/BunPath"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { ChildProcess } from "effect/process"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as ChildProcessSpawnerTest from "../../../effect/test/process/ChildProcessSpawnerTest.ts"
 
 const layer = BunChildProcessSpawner.layer.pipe(
@@ -27,6 +28,6 @@ it.live.skipIf(process.platform === "win32")(
         return handle
       }))
 
-      assert.isFalse(yield* handle.isRunning)
+      Assert.isFalse(yield* handle.isRunning)
     }).pipe(Effect.provide(layer))
 )

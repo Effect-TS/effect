@@ -1,10 +1,11 @@
 import * as DenoFileSystem from "@effect/platform-deno/DenoFileSystem"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import { afterEach } from "vitest"
 import { testLayer } from "../../../effect/test/FileSystem.test-utils.ts"
 
@@ -23,8 +24,8 @@ describe("stat", () => {
       const native = Deno.statSync(path)
       const info = yield* fs.stat(path)
 
-      assert.strictEqual(info.dev, BigInt(native.dev))
-      assert.deepStrictEqual(info.ino, Option.map(Option.fromNullishOr(native.ino), BigInt))
+      Assert.strictEquals(info.dev, BigInt(native.dev))
+      Assert.equals(info.ino, Option.map(Option.fromNullishOr(native.ino), BigInt))
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 })
 
@@ -40,7 +41,7 @@ describe("watch", () => {
           register: () => Option.some(Stream.make(callerEvent))
         })
       )
-      assert.deepStrictEqual(event, Option.some(callerEvent))
+      Assert.equals(event, Option.some(callerEvent))
     }).pipe(
       Effect.provide(DenoFileSystem.layer),
       Effect.provideService(FileSystem.WatchBackend, {
@@ -60,7 +61,7 @@ describe("watch", () => {
         }),
         Effect.timeout("1 second")
       )
-      assert.deepStrictEqual(event, Option.some(backendEvent))
+      Assert.equals(event, Option.some(backendEvent))
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 })
 
@@ -85,7 +86,7 @@ describe("truncate", () => {
           }
         }))
 
-        assert.deepStrictEqual({
+        Assert.equals({
           threwAtCall,
           content: yield* fs.readFileString(path),
           position: yield* file.seek(BigInt(0), "current")
@@ -107,7 +108,7 @@ describe.skipIf(Deno.build.os === "windows")("writeFile", () => {
 
       yield* fs.writeFileString(path, "content", { mode: 0o600 })
 
-      assert.strictEqual((yield* fs.stat(path)).mode & 0o777, 0o600)
+      Assert.strictEquals((yield* fs.stat(path)).mode & 0o777, 0o600)
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 
   it.effect("preserves the mode of an existing file", () =>
@@ -118,7 +119,7 @@ describe.skipIf(Deno.build.os === "windows")("writeFile", () => {
 
       yield* fs.writeFileString(path, "content", { mode: 0o600 })
 
-      assert.strictEqual((yield* fs.stat(path)).mode & 0o777, 0o640)
+      Assert.strictEquals((yield* fs.stat(path)).mode & 0o777, 0o640)
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 })
 
@@ -158,8 +159,8 @@ describe("File native I/O under interruption", { concurrent: false }, () => {
       )
       const readsBeforeRelease = calls
       released.resolve()
-      assert.strictEqual(readsBeforeRelease, 1)
-      assert.strictEqual(new TextDecoder().decode(yield* Fiber.join(next)), "fghij")
-      assert.strictEqual(yield* fs.readFileString(path), "abcdefghij")
+      Assert.strictEquals(readsBeforeRelease, 1)
+      Assert.strictEquals(new TextDecoder().decode(yield* Fiber.join(next)), "fghij")
+      Assert.strictEquals(yield* fs.readFileString(path), "abcdefghij")
     }).pipe(Effect.provide(DenoFileSystem.layer)))
 })

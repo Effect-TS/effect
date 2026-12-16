@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
+import { Assert } from "effect/testing"
 import { type Backend, make } from "./harness.ts"
 
 describe("cluster lock-storage integration", () => {
@@ -21,7 +22,7 @@ describe("cluster lock-storage integration", () => {
             Effect.gen(function*() {
               yield* cluster.faultLock(faulted, "blackhole")
               const assignments = Object.values(cluster.assignmentMap())
-              assert(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
+              Assert.ok(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
               return assignments.every((owners) => !owners.includes(faultedAddress)) &&
                 assignments.some((owners) => owners.includes(peerAddress))
             })
@@ -29,7 +30,7 @@ describe("cluster lock-storage integration", () => {
 
           yield* cluster.faultLock(faulted, "clear")
           const recovered = yield* cluster.waitForStableAssignments()
-          assert(
+          Assert.ok(
             Object.values(recovered).some((owners) => owners.includes(faultedAddress)),
             "The recovered runner did not rejoin the assignment ring"
           )
@@ -48,7 +49,7 @@ describe("cluster lock-storage integration", () => {
           "The faulted runner did not drop its shards",
           Effect.sync(() => {
             const assignments = Object.values(cluster.assignmentMap())
-            assert(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
+            Assert.ok(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
             return assignments.every((owners) => !owners.includes(faultedAddress))
           })
         )
@@ -59,7 +60,7 @@ describe("cluster lock-storage integration", () => {
           "The peer did not make progress while the forced release was pending",
           Effect.sync(() => {
             const assignments = Object.values(cluster.assignmentMap())
-            assert(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
+            Assert.ok(assignments.every((owners) => owners.length <= 1), "A shard had multiple owners")
             return assignments.some((owners) => owners.includes(peerAddress))
           })
         )
@@ -72,7 +73,7 @@ describe("cluster lock-storage integration", () => {
           Effect.sync(() => {
             const assignments = cluster.assignmentMap()
             const owners = Object.values(assignments)
-            assert(owners.every((shardOwners) => shardOwners.length <= 1), "A shard had multiple owners")
+            Assert.ok(owners.every((shardOwners) => shardOwners.length <= 1), "A shard had multiple owners")
             const complete = owners.every((shardOwners) => shardOwners.length === 1) &&
               owners.some((shardOwners) => shardOwners.includes(faultedAddress)) &&
               owners.some((shardOwners) => shardOwners.includes(peerAddress))
@@ -103,7 +104,7 @@ describe("cluster lock-storage integration", () => {
           "The peer did not acquire shards while the other lock query remained stuck",
           Effect.sync(() => {
             const owners = Object.values(cluster.assignmentMap())
-            assert(owners.every((shardOwners) => !shardOwners.includes(faultedAddress)))
+            Assert.ok(owners.every((shardOwners) => !shardOwners.includes(faultedAddress)))
             return owners.some((shardOwners) => shardOwners.includes(peerAddress))
           })
         )
@@ -126,7 +127,7 @@ describe("cluster lock-storage integration", () => {
           Effect.gen(function*() {
             yield* cluster.faultLock(faulted, "fail")
             const assignments = Object.values(cluster.assignmentMap())
-            assert(
+            Assert.ok(
               assignments.every((owners) => owners.length === 1 && owners.includes(faultedAddress)),
               "The runner lost a shard during lock-connection rebuild"
             )

@@ -1,5 +1,5 @@
 import * as NodeWorker from "@effect/platform-node/NodeWorker"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -7,7 +7,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import { WorkerError } from "effect/workers/WorkerError"
 import * as ChildProcess from "node:child_process"
@@ -34,7 +34,7 @@ describe("NodeWorkerRunner", () => {
 
         yield* worker.send(undefined)
 
-        assert.deepStrictEqual(yield* Queue.take(replies), { value: 42 })
+        Assert.equals(yield* Queue.take(replies), { value: 42 })
       })
     ), { timeout: 20_000 })
 
@@ -60,10 +60,10 @@ describe("NodeWorkerRunner", () => {
 
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* TestClock.adjust(Duration.millis(999))
-      assert.strictEqual(terminated, 0)
+      Assert.strictEquals(terminated, 0)
       yield* TestClock.adjust(Duration.millis(1))
       yield* Fiber.join(closing)
-      assert.strictEqual(terminated, 1)
+      Assert.strictEquals(terminated, 1)
     }))
 
   it.live("a child process worker ends when its parent is gone", () =>
@@ -79,7 +79,7 @@ describe("NodeWorkerRunner", () => {
       child.send([0, undefined])
       child.disconnect()
 
-      assert.deepStrictEqual(yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10))), [0, null])
+      Assert.equals(yield* Deferred.await(exited).pipe(Effect.timeout(Duration.seconds(10))), [0, null])
     }), { timeout: 20_000 })
 
   it.live("fails a worker that cannot be spawned before CloseTimeout", () =>
@@ -92,8 +92,8 @@ describe("NodeWorkerRunner", () => {
         Effect.timeout(Duration.seconds(5)),
         Effect.flip
       )
-      assert.instanceOf(error, WorkerError)
-      assert.strictEqual(error.reason._tag, "WorkerReceiveError")
-      assert.strictEqual((error.reason.cause as NodeJS.ErrnoException).code, "ENOENT")
+      Assert.instanceOf(error, WorkerError)
+      Assert.strictEquals(error.reason._tag, "WorkerReceiveError")
+      Assert.strictEquals((error.reason.cause as NodeJS.ErrnoException).code, "ENOENT")
     }), { timeout: 30_000 })
 })

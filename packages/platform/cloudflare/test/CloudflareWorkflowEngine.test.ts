@@ -6,10 +6,10 @@ import {
   type WorkflowAlarm,
   type WorkflowRuntime
 } from "@effect/platform-cloudflare/internal/workflowRuntime"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Latch, Layer, Option, Schema } from "effect"
 import { RpcTest } from "effect/rpc"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import {
   Activity,
   DurableClock,
@@ -280,8 +280,8 @@ describe("CloudflareWorkflowEngine", () => {
         value: undefined
       })
       yield* pollUntil(Child, childId, "Complete")
-      assert.strictEqual(namespace.store(childName).sql.parents.size, 1)
-      assert.strictEqual(namespace.store(childName).alarm.current, 60_000)
+      Assert.strictEquals(namespace.store(childName).sql.parents.size, 1)
+      Assert.strictEquals(namespace.store(childName).alarm.current, 60_000)
 
       namespace.hungResumes.clear()
       namespace.crash()
@@ -289,8 +289,8 @@ describe("CloudflareWorkflowEngine", () => {
       namespace.store(childName).alarm.current = null
       yield* Effect.promise(() => namespace.getByName(childName).runAlarm())
       const result = yield* pollUntil(Parent, parentId, "Complete")
-      assert(result._tag === "Complete" && Exit.isSuccess(result.exit))
-      assert.strictEqual(namespace.store(childName).sql.parents.size, 0)
+      Assert.ok(result._tag === "Complete" && Exit.isSuccess(result.exit))
+      Assert.strictEquals(namespace.store(childName).sql.parents.size, 0)
     }).pipe(Effect.provide(layer))
   })
 
@@ -314,8 +314,8 @@ describe("CloudflareWorkflowEngine", () => {
         yield* Deferred.await(started)
         const name = encodeName(Waiting._tag, id)
         yield* Effect.promise(() => namespace.getByName(name).resume())
-        assert.strictEqual(namespace.store(name).sql.execution?.resume_pending, 1)
-        assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+        Assert.strictEquals(namespace.store(name).sql.execution?.resume_pending, 1)
+        Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
         yield* Deferred.succeed(release, undefined)
         yield* pollUntil(Waiting, id, "Complete")
       }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)), Effect.provide(layer))
@@ -339,8 +339,8 @@ describe("CloudflareWorkflowEngine", () => {
       const result = yield* client.Proxied({ id: "proxy:id" })
       const executionId = yield* Proxied.executionId({ id: "proxy:id" })
 
-      assert.strictEqual(result, "done-proxy:id")
-      assert.deepStrictEqual(Array.from(namespace.stores.keys()), [encodeName("Proxied", executionId)])
+      Assert.strictEquals(result, "done-proxy:id")
+      Assert.equals(Array.from(namespace.stores.keys()), [encodeName("Proxied", executionId)])
     }).pipe(
       Effect.provide(WorkflowProxyServer.layerRpcHandlers(workflows)),
       Effect.provide(workflowLayer)
@@ -382,13 +382,13 @@ describe("CloudflareWorkflowEngine", () => {
       namespace.crash()
       yield* Crashing.resume(executionId)
       const result = yield* pollUntil(Crashing, executionId, "Complete")
-      assert(result._tag === "Complete" && Exit.isSuccess(result.exit))
-      assert.strictEqual(result.exit.value, 42)
-      assert.strictEqual(invocations, 2)
+      Assert.ok(result._tag === "Complete" && Exit.isSuccess(result.exit))
+      Assert.strictEquals(result.exit.value, 42)
+      Assert.strictEquals(invocations, 2)
 
       // The result is keyed `${name}/${attempt}` in the execution object.
       const store = namespace.stores.get(encodeName("Crashing", executionId))!
-      assert.deepStrictEqual(Array.from(store.sql.activities.keys()), ["compute/1"])
+      Assert.equals(Array.from(store.sql.activities.keys()), ["compute/1"])
     }).pipe(Effect.provide(layer))
   })
 
@@ -423,11 +423,11 @@ describe("CloudflareWorkflowEngine", () => {
 
       // Nobody awaits a discarded run, so only its alarm can bring it back.
       namespace.crash()
-      assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+      Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
       namespace.now = 60_000
       yield* Effect.promise(() => namespace.getByName(name).runAlarm())
       const result = yield* pollUntil(Lost, executionId, "Complete")
-      assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed(42) }))
+      Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed(42) }))
     }).pipe(Effect.provide(layer))
   })
 
@@ -452,36 +452,36 @@ describe("CloudflareWorkflowEngine", () => {
 
         namespace.now = 50_000
         yield* Effect.promise(() => namespace.getByName(name).runAlarm())
-        assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
 
         namespace.now = 60_000
         yield* Effect.promise(() => namespace.getByName(name).runAlarm())
-        assert.strictEqual(namespace.store(name).alarm.current, 120_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 120_000)
 
         yield* release.open
         yield* pollUntil(Long, executionId, "Suspended")
         yield* namespace.settle()
-        assert.strictEqual(runs, 1, "a guard alarm during a live attempt must not replay it")
-        assert.strictEqual(namespace.store(name).alarm.current, null)
+        Assert.strictEquals(runs, 1, "a guard alarm during a live attempt must not replay it")
+        Assert.strictEquals(namespace.store(name).alarm.current, null)
 
         yield* started.close
         yield* release.close
         namespace.now = 0
         yield* Long.resume(executionId)
         yield* started.await
-        assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
 
         namespace.now = 50_000
         yield* Long.resume(executionId)
-        assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
 
         namespace.now = 60_000
         yield* Effect.promise(() => namespace.getByName(name).runAlarm())
-        assert.strictEqual(namespace.store(name).alarm.current, 120_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 120_000)
 
         yield* release.open
         yield* namespace.settle()
-        assert.strictEqual(namespace.store(name).alarm.current, null)
+        Assert.strictEquals(namespace.store(name).alarm.current, null)
       }).pipe(Effect.ensuring(release.open), Effect.provide(layer))
     }))
 
@@ -498,14 +498,14 @@ describe("CloudflareWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* Sleeping.execute({}, { discard: true })
         const name = encodeName(Sleeping._tag, executionId)
-        assert.strictEqual(namespace.store(name).alarm.current, 60_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 60_000)
 
         yield* TestClock.adjust("2 seconds")
         namespace.now = 2_000
         yield* release.open
         yield* pollUntil(Sleeping, executionId, "Suspended")
         yield* namespace.settle()
-        assert.strictEqual(namespace.store(name).alarm.current, 62_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 62_000)
       }).pipe(Effect.ensuring(release.open), Effect.provide(layer))
     }))
 
@@ -529,7 +529,7 @@ describe("CloudflareWorkflowEngine", () => {
         const name = encodeName(Racing._tag, executionId)
         yield* pollUntil(Racing, executionId, "Suspended")
         yield* namespace.settle()
-        assert.strictEqual(namespace.store(name).alarm.current, 180_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 180_000)
 
         const stub = namespace.getByName(name)
         yield* Effect.promise(() =>
@@ -539,7 +539,7 @@ describe("CloudflareWorkflowEngine", () => {
           ])
         )
         yield* started.await
-        assert.strictEqual(namespace.store(name).alarm.current, 5_000)
+        Assert.strictEquals(namespace.store(name).alarm.current, 5_000)
         yield* release.open
         yield* namespace.settle()
       }).pipe(Effect.ensuring(release.open), Effect.provide(layer))
@@ -582,11 +582,11 @@ describe("CloudflareWorkflowEngine", () => {
 
         const first = yield* wake()
         const second = yield* wake()
-        assert.deepStrictEqual(second, first)
+        Assert.equals(second, first)
 
         yield* wake()
         const result = yield* pollUntil(Looping, executionId, "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed("done") }))
+        Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed("done") }))
       }).pipe(Effect.provide(layer))
     }))
 
@@ -630,7 +630,7 @@ describe("CloudflareWorkflowEngine", () => {
         yield* release.open
         yield* pollUntil(Replacing, executionId, "Complete")
         yield* namespace.settle()
-        assert.strictEqual(runs, 2)
+        Assert.strictEquals(runs, 2)
       }).pipe(Effect.ensuring(release.open), Effect.provide(layer))
     }))
 
@@ -656,8 +656,8 @@ describe("CloudflareWorkflowEngine", () => {
       yield* namespace.settle()
 
       const child = yield* Child.poll(yield* Child.executionId({}))
-      assert(Option.isSome(child) && child.value._tag === "Complete" && Exit.hasDies(child.value.exit))
-      assert.strictEqual(parentRuns, 2, "the stored defect wakes the parent once")
+      Assert.ok(Option.isSome(child) && child.value._tag === "Complete" && Exit.hasDies(child.value.exit))
+      Assert.strictEquals(parentRuns, 2, "the stored defect wakes the parent once")
     }).pipe(Effect.provide(layer))
   })
 
@@ -688,7 +688,7 @@ describe("CloudflareWorkflowEngine", () => {
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
         result = yield* Parent.poll(executionId)
       }
-      assert.deepStrictEqual(result.value, new Workflow.Complete({ exit: Exit.succeed("child") }))
+      Assert.equals(result.value, new Workflow.Complete({ exit: Exit.succeed("child") }))
     }).pipe(Effect.provide(layer))
   })
 
@@ -723,8 +723,8 @@ describe("CloudflareWorkflowEngine", () => {
       const token = DurableDeferred.tokenFromExecutionId(Gate, { workflow: Child, executionId: childExecutionId })
       yield* DurableDeferred.succeed(Gate, { token, value: "child" })
       const result = yield* pollUntil(Parent, parentExecutionId, "Complete")
-      assert(result._tag === "Complete" && Exit.isSuccess(result.exit))
-      assert.strictEqual(result.exit.value, "parent-child")
+      Assert.ok(result._tag === "Complete" && Exit.isSuccess(result.exit))
+      Assert.strictEquals(result.exit.value, "parent-child")
     }).pipe(Effect.provide(layer))
   })
 
@@ -764,15 +764,15 @@ describe("CloudflareWorkflowEngine", () => {
         value: "done"
       })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* pollUntil(Child, childId, "Complete"),
         new Workflow.Complete({ exit: Exit.succeed("done") })
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* pollUntil(Parent, parentA, "Complete"),
         new Workflow.Complete({ exit: Exit.succeed("A:done") })
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* pollUntil(Parent, parentB, "Complete"),
         new Workflow.Complete({ exit: Exit.succeed("B:done") })
       )
@@ -805,7 +805,7 @@ describe("CloudflareWorkflowEngine", () => {
       yield* DurableDeferred.succeed(Gate, { token, value: undefined })
       yield* pollUntil(Suspends, executionId, "Complete")
 
-      assert.deepStrictEqual(finalized, [2, 1])
+      Assert.equals(finalized, [2, 1])
     }).pipe(Effect.provide(layer))
   })
 
@@ -836,8 +836,8 @@ describe("CloudflareWorkflowEngine", () => {
       const token = DurableDeferred.tokenFromExecutionId(Gate, { workflow: Defects, executionId })
       yield* DurableDeferred.succeed(Gate, { token, value: undefined })
       const result = yield* pollUntil(Defects, executionId, "Complete")
-      assert.isTrue(Exit.hasDies(result.exit), "a defect is a terminal result")
-      assert.deepStrictEqual(events, [2, 1], "a defect must close earlier attempts' scopes")
+      Assert.isTrue(Exit.hasDies(result.exit), "a defect is a terminal result")
+      Assert.equals(events, [2, 1], "a defect must close earlier attempts' scopes")
     }).pipe(Effect.provide(layer))
   })
 
@@ -871,8 +871,8 @@ describe("CloudflareWorkflowEngine", () => {
       const token = DurableDeferred.tokenFromExecutionId(Gate, { workflow: Suspends, executionId })
       yield* DurableDeferred.succeed(Gate, { token, value: undefined })
       const result = yield* pollUntil(Suspends, executionId, "Complete")
-      assert.isTrue(Exit.hasDies(result.exit), "a dying finalizer must not be stored as success")
-      assert.deepStrictEqual(finalized, [2, 1])
+      Assert.isTrue(Exit.hasDies(result.exit), "a dying finalizer must not be stored as success")
+      Assert.equals(finalized, [2, 1])
     }).pipe(Effect.provide(layer))
   })
 
@@ -904,8 +904,8 @@ describe("CloudflareWorkflowEngine", () => {
 
       yield* engine.interruptUnsafe(Hard, executionId)
       const result = yield* pollUntil(Hard, executionId, "Complete")
-      assert(result._tag === "Complete" && Exit.isFailure(result.exit))
-      assert.isTrue(Exit.hasInterrupts(result.exit))
+      Assert.ok(result._tag === "Complete" && Exit.isFailure(result.exit))
+      Assert.isTrue(Exit.hasInterrupts(result.exit))
     }).pipe(Effect.provide(layer))
   })
 
@@ -931,9 +931,9 @@ describe("CloudflareWorkflowEngine", () => {
         yield* release.open
         const result = yield* pollUntil(Running, executionId, "Complete")
 
-        assert.deepStrictEqual(events, [])
-        assert(result._tag === "Complete" && Exit.isFailure(result.exit))
-        assert.isTrue(Exit.hasInterrupts(result.exit))
+        Assert.equals(events, [])
+        Assert.ok(result._tag === "Complete" && Exit.isFailure(result.exit))
+        Assert.isTrue(Exit.hasInterrupts(result.exit))
       }).pipe(Effect.provide(layer))
     }))
 
@@ -974,11 +974,11 @@ describe("CloudflareWorkflowEngine", () => {
       })
       yield* pollUntil(Child, childId, "Complete")
       yield* namespace.settle()
-      assert.strictEqual(failures, 1, "only an explicit resume may replay the failed activity")
+      Assert.strictEquals(failures, 1, "only an explicit resume may replay the failed activity")
 
       yield* Parent.resume(executionId)
       yield* namespace.settle()
-      assert.strictEqual(failures, 2)
+      Assert.strictEquals(failures, 2)
     }).pipe(Effect.provide(layer))
   })
 
@@ -1013,7 +1013,7 @@ describe("CloudflareWorkflowEngine", () => {
           while (namespace.store(name).alarm.current === null) yield* Effect.yieldNow
           yield* Deferred.succeed(fail, undefined)
           const suspended = yield* pollUntil(Failing, executionId, "Suspended")
-          assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+          Assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
 
           if (wake === "deferred") {
             yield* DurableDeferred.succeed(Gate, {
@@ -1025,12 +1025,12 @@ describe("CloudflareWorkflowEngine", () => {
             yield* Effect.promise(() => namespace.getByName(name).runAlarm())
           }
           yield* namespace.settle()
-          assert.strictEqual(failures, 1, "only an explicit resume may replay the failed activity")
-          assert.deepStrictEqual(yield* Failing.poll(executionId), Option.some(suspended))
+          Assert.strictEquals(failures, 1, "only an explicit resume may replay the failed activity")
+          Assert.equals(yield* Failing.poll(executionId), Option.some(suspended))
 
           yield* Failing.resume(executionId)
           yield* namespace.settle()
-          assert.strictEqual(failures, 2)
+          Assert.strictEquals(failures, 2)
         }).pipe(Effect.provide(layer))
       })
     })
@@ -1068,7 +1068,7 @@ describe("CloudflareWorkflowEngine", () => {
       // The parent carries the child's cause but did not fail itself.
       yield* Child.resume(yield* Child.executionId({}))
       const result = yield* pollUntil(Parent, executionId, "Complete")
-      assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed(2) }))
+      Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed(2) }))
     }).pipe(Effect.provide(layer))
   })
 
@@ -1105,7 +1105,7 @@ describe("CloudflareWorkflowEngine", () => {
         yield* Failing.resume(executionId)
         yield* release.open
         yield* namespace.settle()
-        assert.strictEqual(failures, 2, "the explicit resume must replay the failed activity once")
+        Assert.strictEquals(failures, 2, "the explicit resume must replay the failed activity once")
       }).pipe(Effect.provide(layer))
     })
   })
@@ -1140,7 +1140,7 @@ describe("CloudflareWorkflowEngine", () => {
         const childId = yield* Child.executionId({})
         yield* pollUntil(Parent, executionId, "Suspended")
         yield* pollUntil(Child, childId, "Suspended")
-        assert.strictEqual(parentRuns, 1)
+        Assert.strictEquals(parentRuns, 1)
 
         yield* DurableDeferred.succeed(ChildGate, {
           token: DurableDeferred.tokenFromExecutionId(ChildGate, { workflow: Child, executionId: childId }),
@@ -1149,9 +1149,9 @@ describe("CloudflareWorkflowEngine", () => {
         yield* namespace.settle()
         if (outcome === "completes") {
           const child = yield* Child.poll(childId)
-          assert(Option.isSome(child) && child.value._tag === "Complete")
+          Assert.ok(Option.isSome(child) && child.value._tag === "Complete")
         }
-        assert.strictEqual(parentRuns, 1, "a detached child must not wake its parent")
+        Assert.strictEquals(parentRuns, 1, "a detached child must not wake its parent")
       }).pipe(Effect.provide(layer))
     })
   }
@@ -1221,17 +1221,17 @@ describe("deferred self-completion", () => {
           if (!failure) {
             yield* cleanup.await
             for (let i = 0; i < 20; i++) yield* Effect.yieldNow
-            assert.deepStrictEqual(events, ["start-1", "cleanup-start"], "replay must wait for cleanup")
+            Assert.equals(events, ["start-1", "cleanup-start"], "replay must wait for cleanup")
             yield* release.open
           }
           const result = yield* Fiber.join(execution)
           if (failure) {
-            assert.ok(Exit.isFailure(result))
-            assert.ok(result.cause.reasons.length > 0)
-            assert.ok(result.cause.reasons.every((reason) => Cause.isFailReason(reason) && reason.error === "boom"))
+            Assert.ok(Exit.isFailure(result))
+            Assert.ok(result.cause.reasons.length > 0)
+            Assert.ok(result.cause.reasons.every((reason) => Cause.isFailReason(reason) && reason.error === "boom"))
           } else {
-            assert.deepStrictEqual(result, Exit.succeed("ok"))
-            assert.deepStrictEqual(events, ["start-1", "cleanup-start", "cleanup-end", "end-1", "start-2", "end-2"])
+            Assert.equals(result, Exit.succeed("ok"))
+            Assert.equals(events, ["start-1", "cleanup-start", "cleanup-end", "end-1", "start-2", "end-2"])
           }
         }).pipe(Effect.provide(layer))
       }), 5_000)
@@ -1263,8 +1263,8 @@ describe("deferred self-completion", () => {
     return Effect.gen(function*() {
       const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
       const result = yield* pollUntil(workflow, executionId, "Complete")
-      assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.void }))
-      assert.deepStrictEqual(attempts, [1, 2, 3])
+      Assert.equals(result, new Workflow.Complete({ exit: Exit.void }))
+      Assert.equals(attempts, [1, 2, 3])
     }).pipe(Effect.provide(layer))
   })
 
@@ -1294,16 +1294,16 @@ describe("deferred self-completion", () => {
     return Effect.gen(function*() {
       const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
       const suspended = yield* pollUntil(workflow, executionId, "Suspended")
-      assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
-      assert.strictEqual(runs, 1)
-      assert.deepStrictEqual(attempts, [1, 2, 3])
+      Assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+      Assert.strictEquals(runs, 1)
+      Assert.equals(attempts, [1, 2, 3])
 
       yield* workflow.resume(executionId)
       yield* namespace.settle()
       const replayed = yield* pollUntil(workflow, executionId, "Suspended")
-      assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
-      assert.strictEqual(runs, 2)
-      assert.deepStrictEqual(attempts, [1, 2, 3])
+      Assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
+      Assert.strictEquals(runs, 2)
+      Assert.equals(attempts, [1, 2, 3])
     }).pipe(Effect.provide(layer))
   })
 })

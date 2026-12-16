@@ -1,15 +1,16 @@
 import type * as BunFileSystem from "@effect/platform-bun/BunFileSystem"
 import * as BunHttpPlatform from "@effect/platform-bun/BunHttpPlatform"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import type * as HttpBody from "effect/http/HttpBody"
 import * as HttpPlatform from "effect/http/HttpPlatform"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import { Assert } from "effect/testing"
 import { afterEach, beforeEach, vi } from "vitest"
 
 const readBody = (body: HttpBody.HttpBody) => {
-  assert.strictEqual(body._tag, "Raw")
+  Assert.strictEquals(body._tag, "Raw")
   return Effect.promise(() => new Response((body as HttpBody.Raw).body as BodyInit).text())
 }
 
@@ -59,8 +60,8 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
       ] as const
       for (const [options, expected] of cases) {
         const response = yield* platform.fileWebResponse(file, options)
-        assert.strictEqual(yield* readBody(response.body), expected)
-        assert.strictEqual(response.headers["content-length"], String(expected.length))
+        Assert.strictEquals(yield* readBody(response.body), expected)
+        Assert.strictEquals(response.headers["content-length"], String(expected.length))
       }
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
@@ -78,7 +79,7 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
         const platform = yield* HttpPlatform.HttpPlatform
         const file = new File(["abcd"], "file.txt", { type: "text/plain", lastModified: 0 })
         const response = yield* platform.fileWebResponse(file, { offset, bytesToRead })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* readResponse(response),
           { contentLength: String(expected.length), body: expected }
         )
@@ -104,7 +105,7 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
           offset: ByteSize.bytes(file.size + offsetFromEnd),
           bytesToRead: bytesToRead === undefined ? undefined : ByteSize.bytes(bytesToRead)
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* readResponse(response),
           { contentLength: String(expected.length), body: expected }
         )
@@ -118,7 +119,7 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
       const sliced = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 2 })
       const empty = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 0 })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         { sliced: yield* readBody(sliced.body), empty: yield* readBody(empty.body) },
         { sliced: "bc", empty: "" }
       )
@@ -129,7 +130,7 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(new File(["<h1>Effect</h1>"], "INDEX.HTML"))
 
-      assert.strictEqual(response.headers["content-type"], "text/html")
+      Assert.strictEquals(response.headers["content-type"], "text/html")
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
   it.effect("fileResponse supports exact and empty ranges", () =>
@@ -143,7 +144,7 @@ describe("BunHttpPlatform", { concurrent: false }, () => {
         bytesToRead: ByteSize.zero
       })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         { exact: yield* readBody(exact.body), empty: yield* readBody(empty.body) },
         { exact: "import", empty: "" }
       )
@@ -177,20 +178,20 @@ describe("BunHttpPlatform precision", { concurrent: false }, () => {
       const maxSafe = Number.MAX_SAFE_INTEGER
       const platform = yield* HttpPlatform.HttpPlatform
       yield* platform.fileResponse("precision.bin", { offset: maxSafe - 1, bytesToRead: 1 })
-      assert.deepStrictEqual(slice.mock.calls, [[maxSafe - 1, maxSafe]])
+      Assert.equals(slice.mock.calls, [[maxSafe - 1, maxSafe]])
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 
   it.effect("serves a whole oversized file without slicing it", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileResponse("precision.bin")
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(response.headers["content-length"], "9007199254740993")
-      assert.strictEqual(response.body._tag, "Raw")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(response.headers["content-length"], "9007199254740993")
+      Assert.strictEquals(response.body._tag, "Raw")
       if (response.body._tag === "Raw") {
-        assert.strictEqual(response.body.body, vi.mocked(Bun.file).mock.results[0].value)
+        Assert.strictEquals(response.body.body, vi.mocked(Bun.file).mock.results[0].value)
       }
-      assert.strictEqual(vi.mocked(Bun.file).mock.calls.length, 1)
-      assert.deepStrictEqual(slice.mock.calls, [])
+      Assert.strictEquals(vi.mocked(Bun.file).mock.calls.length, 1)
+      Assert.equals(slice.mock.calls, [])
     }).pipe(Effect.provide(BunHttpPlatform.layer)))
 })

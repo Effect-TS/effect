@@ -1,9 +1,10 @@
 import * as BunStream from "@effect/platform-bun/BunStream"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 describe("BunStream", () => {
   it.effect("preserves mapped failures from errored readable streams", () =>
@@ -18,10 +19,10 @@ describe("BunStream", () => {
         onError: (error) => new Error(`mapped: ${(error as Error).message}`)
       }).pipe(Stream.runDrain, Effect.exit)
 
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.isExitFailure(exit)
       if (Exit.isFailure(exit)) {
-        assert.isTrue(exit.cause.reasons.every(Cause.isFailReason))
-        assert.deepStrictEqual(Cause.squash(exit.cause), new Error("mapped: boom"))
+        Assert.isTrue(exit.cause.reasons.every(Cause.isFailReason))
+        Assert.equals(Cause.squash(exit.cause), new Error("mapped: boom"))
       }
     }))
 })

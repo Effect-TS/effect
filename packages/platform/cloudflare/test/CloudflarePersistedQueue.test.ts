@@ -3,10 +3,11 @@ import { encodeName } from "@effect/platform-cloudflare/internal/clusterName"
 import { armAlarm, type EntityAlarm } from "@effect/platform-cloudflare/internal/entityStorage"
 import { makeQueueRuntime, type QueueRuntime } from "@effect/platform-cloudflare/internal/queueRuntime"
 import { earliestLeaseExpiry } from "@effect/platform-cloudflare/internal/queueStorage"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Clock, Effect, Fiber, Latch, Layer, Schedule, Schema } from "effect"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import { PersistedQueue } from "effect/persistence"
+import { Assert } from "effect/testing"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteStorage } from "./fixtures/sqliteStorage.ts"
 
@@ -121,7 +122,7 @@ const completedBehindStaleLease = Effect.fnUntraced(function*(namespace: FakeQue
   namespace.now = 600
   yield* Effect.promise(() => namespace.fireDueAlarms())
   const live = yield* Effect.promise(() => runtime.take("live", 10, 500))
-  assert.strictEqual(live.id, "a")
+  Assert.strictEquals(live.id, "a")
   yield* Effect.promise(() => runtime.complete("a", "live"))
   return runtime
 })
@@ -135,7 +136,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* queue.take(() => Effect.void)
       yield* queue.offer("again", { id: "a" })
       yield* queue.offer("next", { id: "b" })
-      assert.strictEqual(yield* queue.take((value) => Effect.succeed(value)), "next")
+      Assert.strictEquals(yield* queue.take((value) => Effect.succeed(value)), "next")
     }).pipe(Effect.provide(namespace.layer))
   })
 
@@ -149,7 +150,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* queue.offer("job", { id: "a" })
       // The interrupted taker's waiter is gone; the item is immediately
       // available instead of leased to a dead taker for the lease period.
-      assert.strictEqual(yield* queue.take((value) => Effect.succeed(value)), "job")
+      Assert.strictEquals(yield* queue.take((value) => Effect.succeed(value)), "job")
     }).pipe(Effect.provide(namespace.layer))
   })
 
@@ -162,13 +163,13 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("a", "\"first\""))
       yield* Effect.promise(() => pending)
       const store = namespace.stores.get(objectName("raced"))!
-      assert.isNotNull(leaseUntil(store.sql, "a"))
+      Assert.notNull(leaseUntil(store.sql, "a"))
       // The taker's fiber was interrupted after the item was leased but
       // before it could register its finalizer; the cancel releases it.
       yield* Effect.promise(() => runtime.cancelTake("taker-1"))
-      assert.isNull(leaseUntil(store.sql, "a"))
+      Assert.isNull(leaseUntil(store.sql, "a"))
       const replay = yield* Effect.promise(() => runtime.take("taker-2", 10, 500))
-      assert.strictEqual(replay.id, "a")
+      Assert.strictEquals(replay.id, "a")
     })
   })
 
@@ -182,7 +183,7 @@ describe("CloudflarePersistedQueue", () => {
       const runtime = namespace.getByName(name)
       yield* Effect.promise(() => runtime.cancelTake("taker"))
       // The cancel refunded the only attempt, so another taker gets the item now.
-      assert.strictEqual((yield* takeNow(runtime, "next", 1))?.id, "a")
+      Assert.strictEquals((yield* takeNow(runtime, "next", 1))?.id, "a")
     })
   })
 
@@ -195,10 +196,10 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("b", "\"second\""))
       // The lease on "a" expires before its alarm runs; the retried take gets "b".
       namespace.now = 600
-      assert.strictEqual((yield* Effect.promise(() => runtime.take("taker", 1, 500))).id, "b")
+      Assert.strictEquals((yield* Effect.promise(() => runtime.take("taker", 1, 500))).id, "b")
       yield* Effect.promise(() => runtime.cancelTake("taker"))
       // "a" spent its only attempt, so only "b" is available again.
-      assert.strictEqual((yield* takeNow(runtime, "next", 1))?.id, "b")
+      Assert.strictEquals((yield* takeNow(runtime, "next", 1))?.id, "b")
     })
   })
 
@@ -213,7 +214,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* Fiber.interrupt(fiber)
       // The interrupt refunded the claim, so the only attempt is still unused.
       const item = yield* takeNow(namespace.getByName(objectName("refund")), "next", 1)
-      assert.strictEqual(item?.id, "a")
+      Assert.strictEquals(item?.id, "a")
     }).pipe(Effect.provide(namespace.layer))
   })
 
@@ -226,9 +227,9 @@ describe("CloudflarePersistedQueue", () => {
       const retried = runtime.take("taker", 10, 500)
       yield* Effect.promise(() => runtime.offer("a", "\"first\""))
       yield* Effect.promise(() => runtime.offer("b", "\"second\""))
-      assert.strictEqual((yield* Effect.promise(() => retried)).id, "a")
+      Assert.strictEquals((yield* Effect.promise(() => retried)).id, "a")
       // No stale waiter leased "b" to a taker that will never handle it.
-      assert.strictEqual((yield* takeNow(runtime, "other"))?.id, "b")
+      Assert.strictEquals((yield* takeNow(runtime, "other"))?.id, "b")
     })
   })
 
@@ -240,7 +241,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("b", "\"second\""))
       const first = yield* Effect.promise(() => runtime.take("taker", 10, 500))
       const retried = yield* Effect.promise(() => runtime.take("taker", 10, 500))
-      assert.deepStrictEqual({ ...retried }, { ...first })
+      Assert.equals({ ...retried }, { ...first })
     })
   })
 
@@ -254,7 +255,7 @@ describe("CloudflarePersistedQueue", () => {
       // The object restarted before the lease reached the Worker.
       namespace.crash()
       const retried = yield* takeNow(namespace.getByName(name), "taker")
-      assert.deepStrictEqual({ ...retried }, { ...first })
+      Assert.equals({ ...retried }, { ...first })
     })
   })
 
@@ -265,13 +266,13 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("a", "\"first\""))
       yield* Effect.promise(() => runtime.offer("b", "\"second\""))
       const item = yield* Effect.promise(() => runtime.take("taker-1", 10, 500))
-      assert.strictEqual(item.id, "a")
+      Assert.strictEquals(item.id, "a")
       yield* Effect.promise(() => runtime.fail(item.id, "boom", "taker-1"))
       // The retry sorts after the untouched item, so "a" cannot hot-loop.
       const next = yield* Effect.promise(() => runtime.take("taker-2", 10, 500))
-      assert.strictEqual(next.id, "b")
+      Assert.strictEquals(next.id, "b")
       const retried = yield* Effect.promise(() => runtime.take("taker-3", 10, 500))
-      assert.strictEqual(retried.id, "a")
+      Assert.strictEquals(retried.id, "a")
     })
   })
 
@@ -288,12 +289,12 @@ describe("CloudflarePersistedQueue", () => {
       yield* queue.offer("fresh", { id: "b" })
       // The retry stays hidden for its delay, so the fresh item is delivered now.
       const early = yield* takeNow(namespace.getByName(objectName("backoff")), "early")
-      assert.strictEqual(early?.id, "b")
+      Assert.strictEquals(early?.id, "b")
 
       namespace.now = 60_000
       yield* Effect.promise(() => namespace.fireDueAlarms())
       // The delay has passed, so take delivers the retry without waiting again.
-      assert.strictEqual(yield* queue.take((value) => Effect.succeed(value)), "bad")
+      Assert.strictEquals(yield* queue.take((value) => Effect.succeed(value)), "bad")
     }).pipe(Effect.provide(namespace.layer))
   })
 
@@ -305,24 +306,24 @@ describe("CloudflarePersistedQueue", () => {
       const runtime = namespace.getByName(name)
       yield* Effect.promise(() => runtime.offer("a", "\"first\""))
       const item = yield* Effect.promise(() => runtime.take("taker-1", 10, 500))
-      assert.strictEqual(item.id, "a")
+      Assert.strictEquals(item.id, "a")
       const store = namespace.stores.get(name)!
-      assert.strictEqual(store.alarm.current, 1500)
+      Assert.strictEquals(store.alarm.current, 1500)
 
       // The worker died mid-processing and the object lost its alarm.
       namespace.crash()
       store.alarm.current = null
       namespace.getByName(name)
       yield* settle()
-      assert.strictEqual(store.alarm.current, 1500)
+      Assert.strictEquals(store.alarm.current, 1500)
 
       namespace.now = 2000
       yield* Effect.promise(() => namespace.fireDueAlarms())
       const replay = yield* Effect.promise(() => namespace.getByName(name).take("taker-2", 10, 500))
-      assert.strictEqual(replay.id, "a")
-      assert.strictEqual(replay.element, "\"first\"")
+      Assert.strictEquals(replay.id, "a")
+      Assert.strictEquals(replay.element, "\"first\"")
       // The crashed claim still used an attempt.
-      assert.strictEqual(replay.attempts, item.attempts + 1)
+      Assert.strictEquals(replay.attempts, item.attempts + 1)
     })
   })
 
@@ -342,7 +343,7 @@ describe("CloudflarePersistedQueue", () => {
       const restarted = namespace.getByName(name)
       yield* Effect.promise(() => restarted.offer("a", "\"second\"", 0, "untilExecuted"))
       const item = yield* takeNow(restarted, "taker-2")
-      assert.strictEqual(item?.element, "\"second\"")
+      Assert.strictEquals(item?.element, "\"second\"")
     })
   })
 
@@ -354,11 +355,11 @@ describe("CloudflarePersistedQueue", () => {
       yield* legacy.offer(1, { id: "job" })
       yield* queue.offer("next", { id: "other" })
       // The incompatible payload is skipped.
-      assert.strictEqual(yield* queue.take((value) => Effect.succeed(value)), "next")
+      Assert.strictEquals(yield* queue.take((value) => Effect.succeed(value)), "next")
 
       yield* queue.offer("fixed", { id: "job", deduplicate: "untilExecuted" })
       const item = yield* takeNow(namespace.getByName(objectName("repaired")), "taker")
-      assert.strictEqual(item?.element, "\"fixed\"")
+      Assert.strictEquals(item?.element, "\"fixed\"")
     }).pipe(Effect.provide(namespace.layer))
   })
 
@@ -369,13 +370,13 @@ describe("CloudflarePersistedQueue", () => {
       namespace.now = 1000
       yield* Effect.promise(() => namespace.getByName(name).offer("a", "\"delayed\"", 500))
       const store = namespace.stores.get(name)!
-      assert.strictEqual(store.alarm.current, 1500)
+      Assert.strictEquals(store.alarm.current, 1500)
 
       namespace.crash()
       store.alarm.current = null
       const runtime = namespace.getByName(name)
       yield* settle()
-      assert.strictEqual(store.alarm.current, 1500)
+      Assert.strictEquals(store.alarm.current, 1500)
 
       let delivered: string | undefined
       const pending = runtime.take("taker", 10, 500).then((item) => {
@@ -385,14 +386,14 @@ describe("CloudflarePersistedQueue", () => {
       namespace.now = 1499
       yield* Effect.promise(() => namespace.fireDueAlarms())
       yield* settle()
-      assert.isUndefined(delivered)
+      Assert.isUndefined(delivered)
 
       namespace.now = 1500
       yield* Effect.promise(() => namespace.fireDueAlarms())
       const item = yield* Effect.promise(() => pending)
-      assert.strictEqual(item.id, "a")
-      assert.strictEqual(item.element, "\"delayed\"")
-      assert.strictEqual(item.attempts, 0)
+      Assert.strictEquals(item.id, "a")
+      Assert.strictEquals(item.element, "\"delayed\"")
+      Assert.strictEquals(item.attempts, 0)
     })
   })
 
@@ -404,22 +405,22 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("a", "\"slow\""))
       const item = yield* Effect.promise(() => runtime.take("taker-1", 10, 500))
       const store = namespace.stores.get(name)!
-      assert.strictEqual(store.alarm.current, 500)
+      Assert.strictEquals(store.alarm.current, 500)
       namespace.now = 400
       yield* Effect.promise(() => runtime.extend(item.id, 500, "taker-1"))
-      assert.strictEqual(leaseUntil(store.sql, "a"), 900)
+      Assert.strictEquals(leaseUntil(store.sql, "a"), 900)
 
       // The stale alarm fires at the original expiry, finds the lease still
       // live, and re-arms the watchdog at the extended expiry.
       namespace.now = 500
       yield* Effect.promise(() => namespace.fireDueAlarms())
-      assert.isNotNull(leaseUntil(store.sql, "a"))
-      assert.strictEqual(store.alarm.current, 900)
+      Assert.notNull(leaseUntil(store.sql, "a"))
+      Assert.strictEquals(store.alarm.current, 900)
 
       namespace.now = 1000
       yield* Effect.promise(() => namespace.fireDueAlarms())
       const replay = yield* Effect.promise(() => runtime.take("taker-2", 10, 500))
-      assert.strictEqual(replay.id, "a")
+      Assert.strictEquals(replay.id, "a")
     })
   })
 
@@ -430,7 +431,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("a", "\"second\"", 0, "untilExecuted"))
       yield* Effect.promise(() => runtime.complete("a", "stale"))
       const item = yield* takeNow(runtime, "next")
-      assert.strictEqual(item?.element, "\"second\"")
+      Assert.strictEquals(item?.element, "\"second\"")
     })
   })
 
@@ -442,12 +443,12 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.offer("a", "\"second\"", 1000, "untilExecuted"))
       yield* Effect.promise(() => runtime.extend("a", 5000, "stale"))
       yield* Effect.promise(() => runtime.release("a", "stale"))
-      assert.isUndefined(yield* takeNow(runtime, "early"))
+      Assert.isUndefined(yield* takeNow(runtime, "early"))
 
       namespace.now = 1600
       yield* Effect.promise(() => namespace.fireDueAlarms())
       const item = yield* takeNow(runtime, "due")
-      assert.strictEqual(item?.element, "\"second\"")
+      Assert.strictEquals(item?.element, "\"second\"")
     })
   })
 
@@ -456,7 +457,7 @@ describe("CloudflarePersistedQueue", () => {
     return Effect.gen(function*() {
       const runtime = yield* completedBehindStaleLease(namespace, objectName("stale-fail"))
       yield* Effect.promise(() => runtime.fail("a", "boom", "stale"))
-      assert.isUndefined(yield* takeNow(runtime, "next"))
+      Assert.isUndefined(yield* takeNow(runtime, "next"))
     })
   })
 
@@ -470,7 +471,7 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.fail("a", "boom", "taker"))
       yield* Effect.promise(() => runtime.fail("a", "boom", "taker"))
       const item = yield* takeNow(runtime, "next")
-      assert.strictEqual(item?.id, "a")
+      Assert.strictEquals(item?.id, "a")
     })
   })
 
@@ -485,21 +486,21 @@ describe("CloudflarePersistedQueue", () => {
       yield* Effect.promise(() => runtime.take("taker-1", 10, 500))
       yield* Effect.promise(() => runtime.take("taker-2", 10, 5000))
       const store = namespace.stores.get(name)!
-      assert.strictEqual(store.alarm.current, 500)
+      Assert.strictEquals(store.alarm.current, 500)
 
       let woken: string | undefined
       const waiting = runtime.take("taker-3", 10, 500).then((item) => {
         woken = item.id
       })
       yield* settle()
-      assert.isUndefined(woken)
+      Assert.isUndefined(woken)
 
       namespace.now = 600
       yield* Effect.promise(() => namespace.fireDueAlarms())
       yield* Effect.promise(() => waiting)
-      assert.strictEqual(woken, "a")
+      Assert.strictEquals(woken, "a")
       // Re-armed at the earliest remaining lease: the waiter's fresh lease.
-      assert.strictEqual(store.alarm.current, 1100)
+      Assert.strictEquals(store.alarm.current, 1100)
     })
   })
 })

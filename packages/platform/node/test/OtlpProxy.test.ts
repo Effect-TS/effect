@@ -1,5 +1,5 @@
 import { NodeHttpServer } from "@effect/platform-node"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, Layer, Stream } from "effect"
 import {
   HttpBody,
@@ -12,6 +12,7 @@ import {
 } from "effect/http"
 import type * as NetAddress from "effect/net/NetAddress"
 import { OtlpProxy } from "effect/observability"
+import { Assert } from "effect/testing"
 import * as Http from "node:http"
 
 describe("OtlpProxy on NodeHttpServer", () => {
@@ -41,8 +42,8 @@ describe("OtlpProxy on NodeHttpServer", () => {
         body: HttpBody.stream(Stream.make(bytes), "application/x-protobuf")
       })
 
-      assert.deepStrictEqual([declared.status, chunked.status], [200, 200])
-      assert.strictEqual(forwarded.length, 2)
+      Assert.equals([declared.status, chunked.status], [200, 200])
+      Assert.strictEquals(forwarded.length, 2)
     }).pipe(Effect.provide(NodeHttpServer.layerTest)))
 
   it.effect.each([
@@ -66,8 +67,8 @@ describe("OtlpProxy on NodeHttpServer", () => {
         const port = (server.address as NetAddress.InetAddress).port
 
         const response = yield* headersOnlyRequest(port, headers)
-        assert.deepStrictEqual(response, { status: 413, continues: 0 })
-        assert.strictEqual(forwarded.length, 0)
+        Assert.equals(response, { status: 413, continues: 0 })
+        Assert.strictEquals(forwarded.length, 0)
       }).pipe(Effect.provide(NodeHttpServer.layerTest))
   )
 })

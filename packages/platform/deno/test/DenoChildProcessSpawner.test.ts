@@ -1,6 +1,6 @@
 import * as DenoChildProcessSpawner from "@effect/platform-deno/DenoChildProcessSpawner"
 import * as DenoPath from "@effect/platform-deno/DenoPath"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
@@ -8,6 +8,7 @@ import * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import { ChildProcess } from "effect/process"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as ChildProcessSpawnerTest from "../../../effect/test/process/ChildProcessSpawnerTest.ts"
 
@@ -66,7 +67,7 @@ describe("DenoChildProcessSpawner options", () => {
   it.effect("rejects detached", () =>
     Effect.gen(function*() {
       const error = yield* ChildProcess.make("echo", ["test"], { detached: false }).pipe(Effect.flip)
-      assert.deepStrictEqual(
+      Assert.equals(
         error.reason,
         new PlatformError.BadArgument({
           module: "ChildProcessSpawner",
@@ -81,7 +82,7 @@ describe("DenoChildProcessSpawner options", () => {
       const error = yield* ChildProcess.make("echo", ["test"], {
         additionalFds: { fd3: { type: "output" } }
       }).pipe(Effect.flip)
-      assert.deepStrictEqual(
+      Assert.equals(
         error.reason,
         new PlatformError.BadArgument({
           module: "ChildProcessSpawner",
@@ -97,7 +98,7 @@ describe("DenoChildProcessSpawner options", () => {
         ChildProcess.pipeTo(ChildProcess.make("cat"), { from: "fd3" }),
         Effect.flip
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         error.reason,
         new PlatformError.BadArgument({
           module: "ChildProcessSpawner",
@@ -111,7 +112,7 @@ describe("DenoChildProcessSpawner options", () => {
     Effect.gen(function*() {
       for (const options of [{ stdin: 0 }, { stdout: 1 }, { stderr: 2 }] as const) {
         const error = yield* ChildProcess.make("echo", ["test"], options).pipe(Effect.flip)
-        assert.strictEqual(error.reason._tag, "BadArgument")
+        Assert.strictEquals(error.reason._tag, "BadArgument")
       }
     }).pipe(Effect.provide(layer)))
 
@@ -143,13 +144,13 @@ describe("DenoChildProcessSpawner options", () => {
       const rootFinalSize = (yield* Effect.promise(() => Deno.stat(rootHeartbeat))).size
       const childFinalSize = (yield* Effect.promise(() => Deno.stat(childHeartbeat))).size
 
-      assert.strictEqual(rootFinalSize, rootSizeAfterKill)
-      assert.strictEqual(childFinalSize, childSizeAfterKill)
+      Assert.strictEquals(rootFinalSize, rootSizeAfterKill)
+      Assert.strictEquals(childFinalSize, childSizeAfterKill)
     }).pipe(Effect.provide(layer)))
 
   it.effect("uses a custom shell", () =>
     Effect.gen(function*() {
       const result = yield* output(ChildProcess.make("printf custom-shell", { shell: "/bin/sh" }))
-      assert.strictEqual(result, "custom-shell")
+      Assert.strictEquals(result, "custom-shell")
     }))
 })

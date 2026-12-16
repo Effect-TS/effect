@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import { makeCluster } from "./harness.ts"
 
 describe("Cloudflare cluster integration | Persistence", () => {
@@ -14,7 +15,7 @@ describe("Cloudflare cluster integration | Persistence", () => {
         Effect.map(cluster.fetchJson("/state"), (state) => (state.entered["pin/first"] ?? 0) === 1)
       )
       const state = yield* cluster.fetchJson("/state")
-      assert.isUndefined(state.completed["pin/first"], "The gated handler completed unexpectedly")
+      Assert.isUndefined(state.completed["pin/first"], "The gated handler completed unexpectedly")
 
       yield* cluster.fetchJson("/blocker/open?id=pin&op=first")
       yield* cluster.waitUntil(
@@ -41,7 +42,7 @@ describe("Cloudflare cluster integration | Persistence", () => {
 
       // First contact wakes the entity and replays the unprocessed row.
       const before = yield* cluster.fetchJson("/blocker/get?id=replay")
-      assert.strictEqual(before.value, 0, "The interrupted execution completed before the restart")
+      Assert.strictEquals(before.value, 0, "The interrupted execution completed before the restart")
       yield* cluster.waitUntil(
         "The persisted Hold request was not replayed after the isolate restart",
         Effect.map(cluster.fetchJson("/state"), (state) => (state.entered["replay/first"] ?? 0) === 1)
@@ -52,7 +53,7 @@ describe("Cloudflare cluster integration | Persistence", () => {
         Effect.map(cluster.fetchJson("/state"), (state) => (state.completed["replay/first"] ?? 0) === 1)
       )
       const after = yield* cluster.fetchJson("/blocker/get?id=replay")
-      assert.strictEqual(after.value, 1, "The replayed request did not update entity state exactly once")
+      Assert.strictEquals(after.value, 1, "The replayed request did not update entity state exactly once")
     }), 60_000)
 
   it.effect(
@@ -62,18 +63,18 @@ describe("Cloudflare cluster integration | Persistence", () => {
         const cluster = yield* makeCluster
 
         const first = yield* cluster.fetchJson("/counter/increment?id=stored&op=same")
-        assert.strictEqual(first.value, 1)
+        Assert.strictEquals(first.value, 1)
 
         yield* cluster.restart
 
         const duplicate = yield* cluster.fetchJson("/counter/increment?id=stored&op=same")
-        assert.strictEqual(
+        Assert.strictEquals(
           duplicate.value,
           1,
           "The duplicate was not served from the reply stored in Durable Object SQLite"
         )
         const read = yield* cluster.fetchJson("/counter/get?id=stored")
-        assert.strictEqual(read.value, 0, "The deduplicated request re-ran the handler after the restart")
+        Assert.strictEquals(read.value, 0, "The deduplicated request re-ran the handler after the restart")
       }),
     60_000
   )
@@ -85,32 +86,32 @@ describe("Cloudflare cluster integration | Persistence", () => {
         const cluster = yield* makeCluster
 
         const exploded = yield* cluster.fetchJson("/flaky/boom?id=terminal&op=one")
-        assert.strictEqual(exploded._tag, "Failure", "The exhausted defect retry did not surface a terminal defect")
-        assert.include(exploded.cause, "boom:terminal")
+        Assert.strictEquals(exploded._tag, "Failure", "The exhausted defect retry did not surface a terminal defect")
+        Assert.includes(exploded.cause, "boom:terminal")
 
         const state = yield* cluster.fetchJson("/state")
-        assert.strictEqual(
+        Assert.strictEquals(
           state.attempts["terminal/one"],
           3,
           "The defectRetryPolicy of Schedule.recurs(2) did not run the handler exactly three times"
         )
-        assert.isAtLeast(
+        Assert.greaterThanOrEqualTo(
           state.builds.Flaky,
           2,
           "The entity handlers were not rebuilt in-wake after the terminal defect"
         )
 
         const duplicate = yield* cluster.fetchJson("/flaky/boom?id=terminal&op=one")
-        assert.strictEqual(duplicate._tag, "Failure")
+        Assert.strictEquals(duplicate._tag, "Failure")
         const replayed = yield* cluster.fetchJson("/state")
-        assert.strictEqual(
+        Assert.strictEquals(
           replayed.attempts["terminal/one"],
           3,
           "The stored terminal defect was not served for the duplicate primary key"
         )
 
         const healthy = yield* cluster.fetchJson("/flaky/ping?id=terminal")
-        assert.strictEqual(healthy.value, "pong", "The entity did not serve new requests after the terminal defect")
+        Assert.strictEquals(healthy.value, "pong", "The entity did not serve new requests after the terminal defect")
       }),
     60_000
   )
@@ -122,7 +123,7 @@ describe("Cloudflare cluster integration | Persistence", () => {
       yield* cluster.fetchJson("/counter/increment-volatile?id=journal")
       yield* cluster.fetchJson("/counter/increment?id=journal&op=one")
       const rows = yield* cluster.fetchJson("/counter/rows?id=journal")
-      assert.strictEqual(
+      Assert.strictEquals(
         rows.rows.length,
         1,
         "Volatile requests were journaled alongside the persisted request"
@@ -132,9 +133,9 @@ describe("Cloudflare cluster integration | Persistence", () => {
 
       // Only the persisted increment survives; the volatile one was RAM-only.
       const read = yield* cluster.fetchJson("/counter/get?id=journal")
-      assert.strictEqual(read.value, 0, "In-memory state unexpectedly survived the isolate restart")
+      Assert.strictEquals(read.value, 0, "In-memory state unexpectedly survived the isolate restart")
       const replayed = yield* cluster.fetchJson("/counter/rows?id=journal")
-      assert.strictEqual(replayed.rows.length, 1, "The journal was not preserved across the isolate restart")
-      assert.strictEqual(replayed.rows[0].processed, 1, "The persisted request lost its processed marker")
+      Assert.strictEquals(replayed.rows.length, 1, "The journal was not preserved across the isolate restart")
+      Assert.strictEquals(replayed.rows[0].processed, 1, "The persisted request lost its processed marker")
     }), 60_000)
 })
