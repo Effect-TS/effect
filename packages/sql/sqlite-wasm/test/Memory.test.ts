@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
+import { Assert } from "effect/testing"
 
 // The wa-sqlite loader fetches its wasm from a file URL, which Node's fetch
 // does not support.
@@ -36,17 +37,17 @@ describe("Memory", () => {
             : executeUnprepared.apply(conn, args)
       })
       const failedCommit = yield* Effect.exit(sql.withTransaction(sql`INSERT INTO child VALUES (999)`))
-      assert.isTrue(Exit.isFailure(failedCommit))
+      Assert.isExitFailure(failedCommit)
 
       const rejected = yield* Effect.exit(sql.export)
-      assert.isTrue(Exit.isFailure(rejected), "export bypassed the rejected connection")
+      Assert.isExitFailure(rejected, "export bypassed the rejected connection")
       if (Exit.isFailure(rejected)) {
-        assert.match(Cause.pretty(rejected.cause), /cannot be reused after failed COMMIT cleanup/i)
+        Assert.match(Cause.pretty(rejected.cause), /cannot be reused after failed COMMIT cleanup/i)
       }
 
       failRollback = false
       const snapshot = yield* SqliteClient.makeMemory({})
       yield* snapshot.import(yield* sql.export)
-      assert.deepStrictEqual(yield* snapshot`SELECT * FROM child`, [])
+      Assert.equals(yield* snapshot`SELECT * FROM child`, [])
     }).pipe(Effect.provide(Reactivity.layer)))
 })

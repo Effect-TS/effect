@@ -1,14 +1,14 @@
 import { MysqlClient } from "@effect/sql-mysql2"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Scheduler from "effect/Scheduler"
 import { SqlClient } from "effect/sql"
+import { Assert } from "effect/testing"
 import * as Mysql from "mysql2"
 import { EventEmitter } from "node:events"
 import { Readable } from "node:stream"
 import { vi } from "vitest"
-
 import { MysqlDatabase } from "./utils.ts"
 
 vi.mock("mysql2", { spy: true })
@@ -22,7 +22,7 @@ describe("MysqlClient", () => {
       yield* sql`CREATE TABLE stream_regression_test (id INT PRIMARY KEY AUTO_INCREMENT, value VARCHAR(255))`
 
       const testData = Array.from({ length: 100 }, (_, i) => ({ value: `row_${i}` }))
-      assert(Arr.isArrayNonEmpty(testData))
+      Assert.ok(Arr.isArrayNonEmpty(testData))
       yield* sql`INSERT INTO stream_regression_test ${sql.insert(testData)}`
 
       const directResults = yield* sql`SELECT * FROM stream_regression_test`
@@ -33,7 +33,7 @@ describe("MysqlClient", () => {
 
       yield* sql`DROP TABLE stream_regression_test`
 
-      assert.strictEqual(
+      Assert.strictEquals(
         streamResults.length,
         directResults.length,
         `Stream returned ${streamResults.length} rows, expected ${directResults.length}`
@@ -65,13 +65,13 @@ describe("MysqlClient", () => {
             Effect.flip
           )
           // READ COMMITTED, where MySQL's default REPEATABLE READ would not see it
-          assert.isTrue(sawConcurrentCommit)
+          Assert.isTrue(sawConcurrentCommit)
         }).pipe(Effect.provide(MysqlClient.layer({
           url: database.url,
           maxConnections: 1
         })))
         // the failure rolled back the transaction's own insert
-        assert.deepStrictEqual(yield* sql`SELECT value FROM begin_statement`, [{ value: "committed" }])
+        Assert.equals(yield* sql`SELECT value FROM begin_statement`, [{ value: "committed" }])
       }).pipe(Effect.provide(MysqlDatabase.client.pipe(Layer.provideMerge(MysqlDatabase.layer)))),
     { timeout: 60_000 }
   )
@@ -110,7 +110,7 @@ describe("MysqlClient", () => {
           yield* sql.unsafe("SELECT ?", [1]).raw
         }).pipe(Effect.provide(MysqlClient.layer({ disablePreparedStatements: true })))
 
-        assert.deepStrictEqual(calls, ["query", "query", "query"])
+        Assert.equals(calls, ["query", "query", "query"])
       }))
 
     it.live(
@@ -125,11 +125,11 @@ describe("MysqlClient", () => {
             // A kill that reaches the server while the queued statement runs
             // interrupts that statement instead.
             const kill = log.indexOf("kill 7")
-            assert.isTrue(
+            Assert.isTrue(
               kill === -1 || kill < log.indexOf("start SELECT 2 AS value"),
               `budget ${maxOpsBeforeYield}: ${log.join(", ")}`
             )
-            assert.notInclude(log, "connection destroyed", `budget ${maxOpsBeforeYield}`)
+            Assert.notContains(log, "connection destroyed", `budget ${maxOpsBeforeYield}`)
           }
         }),
       { timeout: 60_000 }
@@ -143,7 +143,7 @@ describe("MysqlClient", () => {
           const log = yield* interruptStreamSetup(maxOpsBeforeYield)
           // The connection is only reused once the streamed statement has ended.
           const end = log.indexOf("stream end")
-          assert.isTrue(
+          Assert.isTrue(
             end !== -1 && end < log.indexOf("start SELECT 2 AS value"),
             `budget ${maxOpsBeforeYield}: ${log.join(", ")}`
           )
@@ -184,7 +184,7 @@ describe("MysqlClient", () => {
             Effect.timeout("2 seconds")
           )
         })))
-        assert.isTrue(
+        Assert.isTrue(
           log.includes("start SELECT 2 AS value") || log.includes("connection destroyed"),
           log.join(", ")
         )

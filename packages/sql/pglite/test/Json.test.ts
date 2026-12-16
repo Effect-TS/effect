@@ -1,6 +1,7 @@
 import { PgliteClient } from "@effect/sql-pglite"
-import { assert, describe, layer } from "@effect/vitest"
+import { describe, layer } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 
 describe("PgliteClient JSON values", () => {
   layer(PgliteClient.layer(), { timeout: "30 seconds" })((it) => {
@@ -11,7 +12,7 @@ describe("PgliteClient JSON values", () => {
           Effect.gen(function*() {
             const sql = yield* PgliteClient.PgliteClient
             const rows = yield* sql<{ value: unknown }>`SELECT ${sql.json(input)}::${sql.literal(type)} AS value`
-            assert.deepStrictEqual(rows, [{ value: input }])
+            Assert.equals(rows, [{ value: input }])
           })
       )
     }

@@ -1,5 +1,5 @@
 import { PgClient } from "@effect/sql-pg"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Layer, Option, Redacted } from "effect"
 import * as SqlEventJournalSharedTest from "effect-test/eventlog/SqlEventJournalSharedTest"
 import * as Arr from "effect/Array"
@@ -8,6 +8,7 @@ import * as EventLogMessage from "effect/eventlog/EventLogMessage"
 import * as SqlEventJournal from "effect/eventlog/SqlEventJournal"
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
+import { Assert } from "effect/testing"
 import * as Crypto from "node:crypto"
 import { PgContainer, realSleep } from "./utils.ts"
 
@@ -68,12 +69,12 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
         effect: (entry) => Effect.succeed(entry)
       })
       const entries = yield* journal.entries
-      assert.strictEqual(entries.length, 1)
-      assert.strictEqual(entries[0].idString, written.idString)
-      assert.strictEqual(entries[0].event, "UserCreated")
-      assert.strictEqual(entries[0].primaryKey, "user-1")
-      assert.deepStrictEqual(entries[0].payload, new Uint8Array([1]))
-      assert.strictEqual(entries[0].createdAtMillis, written.createdAtMillis)
+      Assert.strictEquals(entries.length, 1)
+      Assert.strictEquals(entries[0].idString, written.idString)
+      Assert.strictEquals(entries[0].event, "UserCreated")
+      Assert.strictEquals(entries[0].primaryKey, "user-1")
+      Assert.equals(entries[0].payload, new Uint8Array([1]))
+      Assert.strictEquals(entries[0].createdAtMillis, written.createdAtMillis)
     }))
 
   it.effect("round-trips a remote entry and advances its sequence", () =>
@@ -89,7 +90,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
         primaryKey: "user-2",
         payload: new Uint8Array([2])
       }, { disableChecks: true })
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 0)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 0)
       yield* journal.writeFromRemote({
         remoteId,
         entries: [new EventJournal.RemoteEntry({ remoteSequence: 0, entry: remoteEntry })],
@@ -97,13 +98,13 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       })
 
       const entries = yield* journal.entries
-      assert.strictEqual(entries.length, 1)
-      assert.strictEqual(entries[0].idString, remoteEntry.idString)
-      assert.strictEqual(entries[0].event, "UserCreated")
-      assert.strictEqual(entries[0].primaryKey, "user-2")
-      assert.deepStrictEqual(entries[0].payload, new Uint8Array([2]))
-      assert.strictEqual(entries[0].createdAtMillis, 1_700_000_000_000)
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 1)
+      Assert.strictEquals(entries.length, 1)
+      Assert.strictEquals(entries[0].idString, remoteEntry.idString)
+      Assert.strictEquals(entries[0].event, "UserCreated")
+      Assert.strictEquals(entries[0].primaryKey, "user-2")
+      Assert.equals(entries[0].payload, new Uint8Array([2]))
+      Assert.strictEquals(entries[0].createdAtMillis, 1_700_000_000_000)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 1)
     }))
 
   it.effect("reopens a migrated journal read-only", () =>
@@ -117,7 +118,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       const journal = yield* SqlEventJournal.make(options)
       const written = yield* journal.write({ ...localEntry("a"), effect: Effect.succeed })
       const reopened = yield* SqlEventJournal.make(options).pipe(Effect.provideService(SqlClient.SqlClient, readonly))
-      assert.deepStrictEqual((yield* reopened.entries).map((entry) => entry.idString), [written.idString])
+      Assert.equals((yield* reopened.entries).map((entry) => entry.idString), [written.idString])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.effect("writes and finds conflicts for primary keys beyond the index tuple limit", () =>
@@ -132,7 +133,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
         entries: [remoteEntry(primaryKey, written.createdAtMillis - 1)],
         effect: (batch) => Effect.sync(() => conflicts.push(...batch[0].conflicts.map((entry) => entry.idString)))
       })
-      assert.deepStrictEqual(conflicts, [written.idString])
+      Assert.equals(conflicts, [written.idString])
     }))
 
   it.effect("concurrent opens migrate a legacy database once", () =>
@@ -189,8 +190,8 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
           SELECT to_regclass('concurrent_open_remotes')::text AS legacy,
                  to_regclass('concurrent_open_entries_sources')::text AS sources
         `
-        assert.strictEqual(before.legacy, "concurrent_open_remotes")
-        assert.isNull(before.sources)
+        Assert.strictEquals(before.legacy, "concurrent_open_remotes")
+        Assert.isNull(before.sources)
         yield* Deferred.succeed(warmed, undefined)
         yield* Deferred.await(startWaiting)
         return yield* SqlEventJournal.make(options)
@@ -208,9 +209,9 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       yield* Deferred.succeed(release, undefined)
       const journals = [yield* Fiber.join(first), yield* Fiber.join(waiting)]
       for (const journal of journals) {
-        assert.strictEqual(yield* journal.nextRemoteSequence(remoteA), 9)
-        assert.strictEqual(yield* journal.nextRemoteSequence(remoteB), 8)
-        assert.deepStrictEqual(
+        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteA), 9)
+        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteB), 8)
+        Assert.equals(
           (yield* journal.entries).map((entry) => entry.idString).sort(),
           entries.map((entry) => entry.idString).sort()
         )
@@ -218,12 +219,12 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       const upload = (remoteId: EventJournal.RemoteId) =>
         journals[0].withRemoteUncommited(remoteId, (entries) =>
           Effect.succeed(entries.map((entry) => entry.primaryKey).sort()))
-      assert.deepStrictEqual(yield* upload(remoteA), Option.some(["fromB", "pending"]))
-      assert.deepStrictEqual(yield* upload(remoteB), Option.some(["fromA", "pending"]))
+      Assert.equals(yield* upload(remoteA), Option.some(["fromB", "pending"]))
+      Assert.equals(yield* upload(remoteB), Option.some(["fromA", "pending"]))
       const [{ legacy }] = yield* sql<{ legacy: string | null }>`
         SELECT to_regclass('concurrent_open_remotes')::text AS legacy
       `
-      assert.isNull(legacy)
+      Assert.isNull(legacy)
     }))
 
   it.effect("withRemoteUncommited uploads entries whose commits finish out of order", () =>
@@ -249,7 +250,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       const ids = [(yield* Fiber.join(first)).idString, (yield* Fiber.join(second)).idString]
       const afterCommit = yield* upload
       const uploaded = [...Option.getOrElse(beforeCommit, () => []), ...Option.getOrElse(afterCommit, () => [])]
-      assert.deepStrictEqual(uploaded.sort(), ids.sort())
+      Assert.equals(uploaded.sort(), ids.sort())
     }))
 
   it.effect("an outer transaction can import an entry that another remote is importing", () =>
@@ -316,7 +317,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
       yield* Fiber.join(local)
       yield* Fiber.join(remote)
       const [{ count }] = yield* sql<{ count: number }>`SELECT count FROM callback_projection WHERE id = 'p'`
-      assert.strictEqual(count, 2)
+      Assert.strictEquals(count, 2)
     }))
 
   it.effect("a write waits for the journal lock held on another connection", () =>
@@ -348,7 +349,7 @@ it.layer(TestLayer, { timeout: "30 seconds" })("SqlEventJournal", (it) => {
         ...localEntry("failed"),
         effect: () => Effect.andThen(sql`INSERT INTO rollback_projection (id) VALUES ('failed')`, Effect.fail("failed"))
       }))
-      assert.deepStrictEqual(yield* sql`SELECT id FROM rollback_projection`, [])
+      Assert.equals(yield* sql`SELECT id FROM rollback_projection`, [])
     }))
 })
 

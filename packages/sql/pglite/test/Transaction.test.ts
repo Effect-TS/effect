@@ -1,8 +1,8 @@
 import { PgliteClient } from "@effect/sql-pglite"
-import { assert, describe, layer } from "@effect/vitest"
+import { describe, layer } from "@effect/vitest"
 import { Deferred, Effect } from "effect"
 import { SqlClient } from "effect/sql"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const ClientLayer = PgliteClient.layer({})
 
@@ -20,7 +20,7 @@ describe("PgliteClient transactions", () => {
         const sql = yield* setup("tx_commit")
         yield* sql.withTransaction(sql.unsafe(`INSERT INTO tx_commit (name) VALUES ('hello')`))
         const rows = yield* sql.unsafe<{ name: string }>(`SELECT name FROM tx_commit`)
-        assert.deepStrictEqual(rows, [{ name: "hello" }])
+        Assert.equals(rows, [{ name: "hello" }])
       }))
 
     it.effect("withTransaction rollback", () =>
@@ -32,20 +32,20 @@ describe("PgliteClient transactions", () => {
           Effect.ignore
         )
         const rows = yield* sql.unsafe(`SELECT * FROM tx_rollback`)
-        assert.deepStrictEqual(rows, [])
+        Assert.equals(rows, [])
       }))
 
     it.effect("withTransaction with BeginTransaction sets the isolation level", () =>
       Effect.gen(function*() {
         const sql = yield* PgliteClient.PgliteClient
         const level = sql`SHOW transaction_isolation`
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* sql.withTransaction(level).pipe(
             Effect.provideService(SqlClient.BeginTransaction, "BEGIN ISOLATION LEVEL SERIALIZABLE")
           ),
           [{ transaction_isolation: "serializable" }]
         )
-        assert.deepStrictEqual(yield* sql.withTransaction(level), [{ transaction_isolation: "read committed" }])
+        Assert.equals(yield* sql.withTransaction(level), [{ transaction_isolation: "read committed" }])
       }))
 
     it.effect("nested transaction commits both", () =>
@@ -56,7 +56,7 @@ describe("PgliteClient transactions", () => {
         const rows = yield* sql.unsafe<{ total: number }>(
           `SELECT count(*)::int AS total FROM tx_nested_commit`
         )
-        assert.strictEqual(rows.at(0)?.total, 2)
+        Assert.strictEquals(rows.at(0)?.total, 2)
       }))
 
     it.effect("nested transaction rollback via savepoint", () =>
@@ -70,7 +70,7 @@ describe("PgliteClient transactions", () => {
         const rows = yield* sql.unsafe<{ total: number }>(
           `SELECT count(*)::int AS total FROM tx_nested_rollback`
         )
-        assert.strictEqual(rows.at(0)?.total, 1)
+        Assert.strictEquals(rows.at(0)?.total, 1)
       }))
 
     it.effect("releases completed nested transaction locks", () =>
@@ -82,15 +82,15 @@ describe("PgliteClient transactions", () => {
           yield* sql`CREATE TEMP TABLE savepoint_locks (value INTEGER) ON COMMIT DROP`
 
           yield* sql.withTransaction(sql`INSERT INTO savepoint_locks VALUES (1)`)
-          assert.deepStrictEqual(yield* locks, [{ count: 1 }])
+          Assert.equals(yield* locks, [{ count: 1 }])
 
           const error = yield* sql.withTransaction(
             sql`INSERT INTO savepoint_locks VALUES (2)`.pipe(Effect.andThen(Effect.fail("rollback")))
           ).pipe(Effect.flip)
-          assert.strictEqual(error, "rollback")
-          assert.deepStrictEqual(yield* locks, [{ count: 1 }])
+          Assert.strictEquals(error, "rollback")
+          Assert.equals(yield* locks, [{ count: 1 }])
 
-          assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_locks`, [{ value: 1 }])
+          Assert.equals(yield* sql`SELECT value FROM savepoint_locks`, [{ value: 1 }])
         }))
       }))
 
@@ -121,7 +121,7 @@ describe("PgliteClient transactions", () => {
         )
 
         const rows = yield* sql.unsafe<{ name: string }>(`SELECT name FROM tx_nested_concurrent`)
-        assert.deepStrictEqual(rows, [{ name: "first" }])
+        Assert.equals(rows, [{ name: "first" }])
       }).pipe(TestClock.withLive))
   })
 })

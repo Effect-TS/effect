@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import * as esbuild from "esbuild"
 import { Miniflare } from "miniflare"
 import { fileURLToPath } from "node:url"
@@ -53,8 +54,8 @@ describe("storage transaction scheduling", () => {
           (miniflare) => Effect.promise(() => miniflare.dispose())
         )
         const response = yield* Effect.promise(() => miniflare.dispatchFetch(`http://localhost/${mode}`))
-        assert.strictEqual(response.status, 200, yield* Effect.promise(() => response.clone().text()))
-        assert.deepStrictEqual(yield* Effect.promise(() => response.json()), {
+        Assert.strictEquals(response.status, 200, yield* Effect.promise(() => response.clone().text()))
+        Assert.equals(yield* Effect.promise(() => response.json()), {
           success,
           outsideRows: [{ n: count }],
           rows: [{ n: count }]

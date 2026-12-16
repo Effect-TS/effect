@@ -4,6 +4,7 @@ import { Effect, FileSystem, Path, Redacted, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
+import { Assert } from "effect/testing"
 import * as Fs from "node:fs"
 import * as NodePath from "node:path"
 import { PassThrough } from "node:stream"
@@ -38,7 +39,7 @@ const makeMigrator = Effect.fnUntraced(function*(
       ...ChildProcessSpawner.make(() => Effect.die("unexpected spawn")),
       string: (command) =>
         Effect.sync(() => {
-          assert(ChildProcess.isStandardCommand(command))
+          Assert.ok(ChildProcess.isStandardCommand(command))
           commands.push(command)
           onSpawn?.(command)
           return "SELECT 1;"
@@ -59,7 +60,7 @@ const makeMigrator = Effect.fnUntraced(function*(
 // Parses the libpq conninfo passed as `pg_dump --dbname=<conninfo>`.
 const dumpConnection = (command: ChildProcess.StandardCommand) => {
   const dbname = command.args.find((arg): arg is string => typeof arg === "string" && arg.startsWith("--dbname="))
-  assert(dbname !== undefined, "pg_dump was not given --dbname")
+  Assert.ok(dbname !== undefined, "pg_dump was not given --dbname")
   const conninfo: Record<string, string> = {}
   for (const [, key, quoted, plain] of dbname.slice(9).matchAll(/(\w+)\s*=\s*(?:'((?:[^'\\]|\\.)*)'|(\S*))/g)) {
     conninfo[key] = quoted !== undefined ? quoted.replace(/\\(.)/g, "$1") : plain
@@ -77,20 +78,20 @@ describe("PgMigrator", () => {
 
       yield* run
 
-      assert.strictEqual(calls, 1)
-      assert.deepStrictEqual(commands.map((command) => command.command), ["pg_dump", "pg_dump"])
-      assert.deepStrictEqual(commands.map((command) => command.options.env?.PGPASSWORD), ["secret-1", "secret-1"])
+      Assert.strictEquals(calls, 1)
+      Assert.equals(commands.map((command) => command.command), ["pg_dump", "pg_dump"])
+      Assert.equals(commands.map((command) => command.options.env?.PGPASSWORD), ["secret-1", "secret-1"])
 
       yield* run
 
-      assert.strictEqual(calls, 2)
-      assert.deepStrictEqual(commands.map((command) => command.options.env?.PGPASSWORD), [
+      Assert.strictEquals(calls, 2)
+      Assert.equals(commands.map((command) => command.options.env?.PGPASSWORD), [
         "secret-1",
         "secret-1",
         "secret-2",
         "secret-2"
       ])
-      assert.deepStrictEqual(files, ["migrations/_schema.sql", "migrations/_schema.sql"])
+      Assert.equals(files, ["migrations/_schema.sql", "migrations/_schema.sql"])
     }))
 
   it.effect("passes a static password to both dump processes", () =>
@@ -98,8 +99,8 @@ describe("PgMigrator", () => {
       const { commands, files, run } = yield* makeMigrator({ password: Redacted.make("static") })
       yield* run
 
-      assert.deepStrictEqual(commands.map((command) => command.options.env?.PGPASSWORD), ["static", "static"])
-      assert.deepStrictEqual(files, ["migrations/_schema.sql"])
+      Assert.equals(commands.map((command) => command.options.env?.PGPASSWORD), ["static", "static"])
+      Assert.equals(files, ["migrations/_schema.sql"])
     }))
 
   it.effect("dumps through the connection resolved from the url and explicit fields", () =>
@@ -110,7 +111,7 @@ describe("PgMigrator", () => {
       })
       yield* run
 
-      assert.strictEqual(commands.length, 2)
+      Assert.strictEquals(commands.length, 2)
       for (const command of commands) {
         assert.containsSubset(dumpConnection(command), {
           host: "db.example.com",
@@ -120,11 +121,11 @@ describe("PgMigrator", () => {
           // The client verifies the certificate whenever the server accepts TLS
           sslmode: "verify-full"
         })
-        assert.isFalse(
+        Assert.isFalse(
           command.args.some((arg) => (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("s3cret"))
         )
-        assert.strictEqual(command.options.extendEnv, false)
-        assert.deepStrictEqual(command.options.env, { PATH: process.env.PATH, PGPASSWORD: "s3cret" })
+        Assert.strictEquals(command.options.extendEnv, false)
+        Assert.equals(command.options.env, { PATH: process.env.PATH, PGPASSWORD: "s3cret" })
       }
     }))
 
@@ -141,7 +142,7 @@ describe("PgMigrator", () => {
       for (const [config, expected] of cases) {
         const { commands, run } = yield* makeMigrator({ ...config, username: "alice" })
         yield* run
-        assert.strictEqual(commands.length, 2)
+        Assert.strictEquals(commands.length, 2)
         for (const command of commands) {
           assert.containsSubset(dumpConnection(command), expected)
         }
@@ -162,11 +163,11 @@ describe("PgMigrator", () => {
       })
       yield* run
 
-      assert.strictEqual(dumps.length, 2)
+      Assert.strictEquals(dumps.length, 2)
       for (const dump of dumps) {
-        assert.strictEqual(dump.sslmode, "verify-full")
-        assert.include(dump.rootcert, ca)
-        assert.isFalse(Fs.existsSync(dump.directory))
+        Assert.strictEquals(dump.sslmode, "verify-full")
+        Assert.includes(dump.rootcert, ca)
+        Assert.isFalse(Fs.existsSync(dump.directory))
       }
     }))
 
@@ -180,8 +181,8 @@ describe("PgMigrator", () => {
         const { commands, files, run } = yield* makeMigrator({ ...config, username: "alice" })
         yield* run
 
-        assert.deepStrictEqual(commands, [])
-        assert.deepStrictEqual(files, [])
+        Assert.equals(commands, [])
+        Assert.equals(files, [])
       }
     }))
 })

@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { Assert } from "effect/testing"
 import * as esbuild from "esbuild"
 import { Miniflare } from "miniflare"
 import { fileURLToPath } from "node:url"
@@ -49,7 +50,7 @@ describe("SqlEventJournal on Durable Object storage", () => {
           (miniflare) => Effect.promise(() => miniflare.dispose())
         )
         const response = yield* Effect.promise(() => miniflare.dispatchFetch("http://localhost/"))
-        assert.strictEqual(response.status, 200, yield* Effect.promise(() => response.clone().text()))
+        Assert.strictEquals(response.status, 200, yield* Effect.promise(() => response.clone().text()))
         const { entries, rolledBack, written } = yield* Effect.promise(() =>
           response.json() as Promise<{
             readonly rolledBack: string
@@ -57,9 +58,9 @@ describe("SqlEventJournal on Durable Object storage", () => {
             readonly entries: ReadonlyArray<string>
           }>
         )
-        assert.strictEqual(rolledBack, "Failure")
-        if (typeof written === "string") return assert.fail("the local write failed after the import was rolled back")
-        assert.deepStrictEqual(entries, written)
+        Assert.strictEquals(rolledBack, "Failure")
+        if (typeof written === "string") return Assert.fail("the local write failed after the import was rolled back")
+        Assert.equals(entries, written)
       }),
     { timeout: 40_000 }
   )

@@ -1,6 +1,7 @@
 import { PgProtocol, PgTypes as PgTypesResult } from "@effect/sql-pg"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import { bytes, rows } from "./fixtures/goldens.ts"
 
 const success = <A, E>(result: Result.Result<A, E>): A => {
@@ -34,24 +35,24 @@ const assertThrowsTagged = (tag: string, run: () => unknown) => {
   try {
     const value = run()
     if (Result.isResult(value) && Result.isFailure(value)) {
-      assert.strictEqual((value.failure as { readonly _tag?: string })._tag, tag)
+      Assert.strictEquals((value.failure as { readonly _tag?: string })._tag, tag)
       return
     }
   } catch (error) {
-    assert.strictEqual((error as { _tag?: string })._tag, tag)
+    Assert.strictEquals((error as { _tag?: string })._tag, tag)
     return
   }
-  assert.fail(`Expected ${tag} to be thrown`)
+  Assert.fail(`Expected ${tag} to be thrown`)
 }
 
 const thrownCodecError = (run: () => unknown): PgTypesResult.CodecError => {
   try {
     run()
   } catch (error) {
-    assert.instanceOf(error, PgTypesResult.CodecError)
+    Assert.instanceOf(error, PgTypesResult.CodecError)
     return error as PgTypesResult.CodecError
   }
-  return assert.fail("Expected PgTypesCodecError to be thrown")
+  return Assert.fail("Expected PgTypesCodecError to be thrown")
 }
 
 /** Every value below was produced by PostgreSQL for the encoded parameter. */
@@ -199,7 +200,7 @@ describe("PgTypes", () => {
         readField: PgTypes.makeFieldReader(binary([interval, interval, interval, interval, text, interval]))
       })
       const row = parser.push(dataRow([...wires.map(bytes), bytes("6f6b"), null]))[0] as PgProtocol.DataRow<unknown>
-      assert.deepStrictEqual(row.values, [...values, "ok", null])
+      Assert.equals(row.values, [...values, "ok", null])
     })
 
     it("encodes and decodes an interval array with a NULL element", () => {
@@ -210,8 +211,8 @@ describe("PgTypes", () => {
           "ffffffff" +
           "000000100000000000000000ffffffff00000000"
       )
-      assert.deepStrictEqual(PgTypes.encodeParameter(PgTypes.array(value, PgTypes.OID.interval)), wire)
-      assert.deepStrictEqual(PgTypes.decode(wire, PgTypes.OID.intervalArray, 1), value)
+      Assert.equals(PgTypes.encodeParameter(PgTypes.array(value, PgTypes.OID.interval)), wire)
+      Assert.equals(PgTypes.decode(wire, PgTypes.OID.intervalArray, 1), value)
     })
 
     it("preserves signed int32 and int64 boundaries without flattening calendar units", () => {
@@ -227,8 +228,8 @@ describe("PgTypes", () => {
           }
         ]
       ) {
-        assert.deepStrictEqual(PgTypes.decode(bytes(wire), PgTypes.OID.interval, 1), value)
-        assert.deepStrictEqual(PgTypes.encodeParameter(PgTypes.interval(value)), bytes(wire))
+        Assert.equals(PgTypes.decode(bytes(wire), PgTypes.OID.interval, 1), value)
+        Assert.equals(PgTypes.encodeParameter(PgTypes.interval(value)), bytes(wire))
       }
     })
 
@@ -257,14 +258,14 @@ describe("PgTypes", () => {
   describe("records", () => {
     it("uses the text fallback unless the registry has a field codec", () => {
       const wire = bytes("000000010000008e000000043c612f3e") // ROW('<a/>'::xml)
-      assert.deepStrictEqual(PgTypes.decode(wire, PgTypes.OID.record, 1), ["<a/>"])
+      Assert.equals(PgTypes.decode(wire, PgTypes.OID.record, 1), ["<a/>"])
       const registry = PgTypesResult.makeRegistry()
       registry.register<string>(142, {
         encode: (value) => Result.succeed(new TextEncoder().encode(value)),
         decode: (value) => Result.succeed(new TextDecoder().decode(value).toUpperCase())
       })
       const decoded = PgTypesResult.decode(wire, PgTypes.OID.record, 1, registry)
-      assert.deepStrictEqual(success(decoded), ["<A/>"])
+      Assert.equals(success(decoded), ["<A/>"])
     })
 
     it("rejects malformed records and encoding", () => {
@@ -297,12 +298,12 @@ describe("PgTypes", () => {
         empty: false
       }
       const int4Wire = bytes("0200000004000000010000000400000005")
-      assert.deepStrictEqual(PgTypes.encode(int4Range, PgTypes.OID.int4range), int4Wire)
-      assert.deepStrictEqual(PgTypes.decode(int4Wire, PgTypes.OID.int4range, 1), int4Range)
-      assert.deepStrictEqual(PgTypes.encode(emptyRange, PgTypes.OID.int4range), bytes("01"))
-      assert.deepStrictEqual(PgTypes.encode(unbounded, PgTypes.OID.daterange), bytes("18"))
-      assert.deepStrictEqual(PgTypes.decode(bytes("18"), PgTypes.OID.daterange, 1), unbounded)
-      assert.deepStrictEqual(PgTypes.decode(bytes("00000000"), PgTypes.OID.int4multirange, 1), [])
+      Assert.equals(PgTypes.encode(int4Range, PgTypes.OID.int4range), int4Wire)
+      Assert.equals(PgTypes.decode(int4Wire, PgTypes.OID.int4range, 1), int4Range)
+      Assert.equals(PgTypes.encode(emptyRange, PgTypes.OID.int4range), bytes("01"))
+      Assert.equals(PgTypes.encode(unbounded, PgTypes.OID.daterange), bytes("18"))
+      Assert.equals(PgTypes.decode(bytes("18"), PgTypes.OID.daterange, 1), unbounded)
+      Assert.equals(PgTypes.decode(bytes("00000000"), PgTypes.OID.int4multirange, 1), [])
 
       const encodeBind = PgProtocol.makeBindEncoder(PgTypes.writeParameter)
       const parameters = [
@@ -311,7 +312,7 @@ describe("PgTypes", () => {
         PgTypes.daterange(unbounded),
         PgTypes.int4multirange([int4Range])
       ]
-      assert.deepStrictEqual(
+      Assert.equals(
         encodeBind({ portal: "", statement: "", parameters }),
         PgProtocol.encodeBind({
           portal: "",
@@ -335,7 +336,7 @@ describe("PgTypes", () => {
         empty: false
       }], null]
       const wire = success(PgTypesResult.encode(value, PgTypes.OID.tstzmultirangeArray, registry))
-      assert.deepStrictEqual(success(PgTypesResult.decode(wire, PgTypes.OID.tstzmultirangeArray, 1, registry)), value)
+      Assert.equals(success(PgTypesResult.decode(wire, PgTypes.OID.tstzmultirangeArray, 1, registry)), value)
     })
 
     it("rejects malformed wire values and invalid range inputs", () => {
@@ -353,7 +354,7 @@ describe("PgTypes", () => {
         () => PgTypesResult.encode("not-a-multirange", PgTypes.OID.int4multirange)
       )
       const sparse = PgTypesResult.encode(new Array(1), PgTypes.OID.int4multirange)
-      assert.isTrue(Result.isFailure(sparse) && sparse.failure._tag === "PgTypesCodecError")
+      Assert.isTrue(Result.isFailure(sparse) && sparse.failure._tag === "PgTypesCodecError")
     })
   })
   it("returns codec failures as Result values", () => {
@@ -364,8 +365,8 @@ describe("PgTypes", () => {
         PgTypesResult.array([], 99999)
       ]
     ) {
-      assert.isTrue(Result.isFailure(result))
-      if (Result.isFailure(result)) assert.strictEqual(result.failure._tag, "PgTypesCodecError")
+      Assert.isFailure(result)
+      if (Result.isFailure(result)) Assert.strictEquals(result.failure._tag, "PgTypesCodecError")
     }
   })
 
@@ -374,22 +375,22 @@ describe("PgTypes", () => {
       it(name, () => {
         const golden = column(rows[name])
         const expected = decoded === undefined ? value : decoded
-        assert.deepStrictEqual(PgTypes.decode(golden, oid, 1), expected)
+        Assert.equals(PgTypes.decode(golden, oid, 1), expected)
         if (encoded !== false) {
-          assert.deepStrictEqual(PgTypes.encode(value, oid), golden)
+          Assert.equals(PgTypes.encode(value, oid), golden)
         }
-        assert.deepStrictEqual(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), expected)
+        Assert.equals(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), expected)
       })
     }
   })
 
   describe("arrays", () => {
     it("decodes a zero-dimension array as empty", () => {
-      assert.deepStrictEqual(PgTypes.decode(column(rows.textArrayEmpty), PgTypes.OID.textArray, 1), [])
+      Assert.equals(PgTypes.decode(column(rows.textArrayEmpty), PgTypes.OID.textArray, 1), [])
     })
 
     it("keeps nulls inside a 1-dimensional array", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         PgTypes.decode(column(rows.int4ArrayWithNulls), PgTypes.OID.int4Array, 1),
         [1, null, -3]
       )
@@ -426,7 +427,7 @@ describe("PgTypes", () => {
       for (const [elementOid, sample] of Object.entries(elementSamples)) {
         const arrayOid = PgTypes.arrayOidFor(Number(elementOid))!
         for (const value of [[], [sample], [null], [sample, null, sample]]) {
-          assert.deepStrictEqual(
+          Assert.equals(
             PgTypes.decode(PgTypes.encode(value, arrayOid), arrayOid, 1),
             value,
             `array of OID ${elementOid} with ${value.length} element(s)`
@@ -439,7 +440,7 @@ describe("PgTypes", () => {
       // The second element decodes from an offset, so a codec that ignored one
       // would hand back the first element's value.
       const value = ["2024-02-29", "1999-12-31", null, "0001-01-02"]
-      assert.deepStrictEqual(
+      Assert.equals(
         PgTypes.decode(PgTypes.encode(value, PgTypes.OID.dateArray), PgTypes.OID.dateArray, 1),
         value
       )
@@ -488,11 +489,11 @@ describe("PgTypes", () => {
 
   it("uses canonical PostgreSQL wire bytes for equivalent IPv6 CIDR text", () => {
     const expected = bytes("0320011020010db8000000000000000000000000")
-    assert.deepStrictEqual(
+    Assert.equals(
       PgTypes.encode("2001:0DB8:0000:0000:0000:0000:0000:0000/32", PgTypes.OID.cidr),
       expected
     )
-    assert.strictEqual(PgTypes.decode(expected, PgTypes.OID.cidr, 1), "2001:db8::/32")
+    Assert.strictEquals(PgTypes.decode(expected, PgTypes.OID.cidr, 1), "2001:db8::/32")
   })
 
   it("includes the input and column type in network encoding errors", () => {
@@ -506,29 +507,29 @@ describe("PgTypes", () => {
       ] as const
     ) {
       const result = PgTypesResult.encode(input, PgTypes.OID[type])
-      if (Result.isSuccess(result)) assert.fail("expected Failure")
-      assert.strictEqual(result.failure._tag, "PgTypesCodecError")
-      assert.strictEqual(result.failure.message, `Invalid ${type} value ${JSON.stringify(input)}: ${reason}`)
+      if (Result.isSuccess(result)) Assert.fail("expected Failure")
+      Assert.strictEquals(result.failure._tag, "PgTypesCodecError")
+      Assert.strictEquals(result.failure.message, `Invalid ${type} value ${JSON.stringify(input)}: ${reason}`)
     }
   })
 
   it("uses shared canonical parsing for inet and cidr", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       PgTypes.encode("10.1.2.3", PgTypes.OID.cidr),
       bytes("022001040a010203")
     )
     const inet = bytes("0380001020010db8000000000000000000000001")
-    assert.deepStrictEqual(
+    Assert.equals(
       PgTypes.encode("2001:0DB8:0000:0000:0000:0000:0000:0001", PgTypes.OID.inet),
       inet
     )
-    assert.strictEqual(PgTypes.decode(inet, PgTypes.OID.inet, 1), "2001:db8::1")
+    Assert.strictEquals(PgTypes.decode(inet, PgTypes.OID.inet, 1), "2001:db8::1")
     assertThrowsTagged("PgTypesCodecError", () => PgTypes.encode("010.1.2.3", PgTypes.OID.inet))
   })
 
   it("preserves inet host bits alongside the prefix", () => {
     for (const value of ["10.1.2.3/8", "2001:db8::1/32"]) {
-      assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.inet), PgTypes.OID.inet, 1), value)
+      Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.inet), PgTypes.OID.inet, 1), value)
     }
   })
 
@@ -699,7 +700,7 @@ describe("PgTypes", () => {
       ]
       for (const { accepted, oid, rejected } of cases) {
         for (const value of accepted) {
-          assert.deepStrictEqual(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), value)
+          Assert.equals(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), value)
         }
         for (const value of rejected) {
           assertThrowsTagged("PgTypesCodecError", () => PgTypes.encode(value, oid))
@@ -716,7 +717,7 @@ describe("PgTypes", () => {
           [PgTypes.OID.timeArray, [BigInt(0), null, BigInt("86400000000")]]
         ] as const
       ) {
-        assert.deepStrictEqual(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), value)
+        Assert.equals(PgTypes.decode(PgTypes.encode(value, oid), oid, 1), value)
       }
     })
 
@@ -726,9 +727,9 @@ describe("PgTypes", () => {
       for (let index = 0; index < 512; index++) {
         state = (Math.imul(state, 1664525) + 1013904223) | 0
         values.push(state)
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(state, PgTypes.OID.int4), PgTypes.OID.int4, 1), state)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(state, PgTypes.OID.int4), PgTypes.OID.int4, 1), state)
       }
-      assert.deepStrictEqual(
+      Assert.equals(
         PgTypes.decode(PgTypes.encode(values, PgTypes.OID.int4Array), PgTypes.OID.int4Array, 1),
         values
       )
@@ -738,7 +739,7 @@ describe("PgTypes", () => {
   describe("unknown OIDs", () => {
     it("decodes unregistered scalar OIDs as UTF-8 text", () => {
       for (const label of ["use_key", "gérer ☃", ""]) {
-        assert.strictEqual(PgTypes.decode(new TextEncoder().encode(label), 99999, 1), label)
+        Assert.strictEquals(PgTypes.decode(new TextEncoder().encode(label), 99999, 1), label)
       }
     })
 
@@ -746,11 +747,11 @@ describe("PgTypes", () => {
       // `0001000000000000` is pgvector's `'[0]'`: valid UTF-8, but binary data.
       for (const [wire, reason] of [["ff", "UTF-8"], ["c3", "UTF-8"], ["c328", "UTF-8"], ["0001000000000000", "NUL"]]) {
         const decoded = PgTypesResult.decode(bytes(wire), 99999, 1)
-        assert.isTrue(Result.isFailure(decoded))
+        Assert.isFailure(decoded)
         if (Result.isFailure(decoded)) {
-          assert.strictEqual(decoded.failure._tag, "PgTypesCodecError")
-          assert.include(decoded.failure.message, reason)
-          assert.include(decoded.failure.message, "99999")
+          Assert.strictEquals(decoded.failure._tag, "PgTypesCodecError")
+          Assert.includes(decoded.failure.message, reason)
+          Assert.includes(decoded.failure.message, "99999")
         }
       }
     })
@@ -758,8 +759,8 @@ describe("PgTypes", () => {
     it("keeps bytea binary even when its bytes are invalid UTF-8", () => {
       const payload = bytes("00ff")
       const value = PgTypes.decode(payload, PgTypes.OID.bytea, 1)
-      assert.instanceOf(value, Uint8Array)
-      assert.deepStrictEqual(value, payload)
+      Assert.instanceOf(value, Uint8Array)
+      Assert.equals(value, payload)
     })
 
     it("fails to encode until a codec is registered", () => {
@@ -769,8 +770,8 @@ describe("PgTypes", () => {
         decode: (value) => Result.succeed(new TextDecoder().decode(value).toLowerCase())
       })
       try {
-        assert.deepStrictEqual(PgTypes.encode("ab", 99999), bytes("4142"))
-        assert.strictEqual(PgTypes.decode(bytes("4142"), 99999, 1), "ab")
+        Assert.equals(PgTypes.encode("ab", 99999), bytes("4142"))
+        Assert.strictEquals(PgTypes.decode(bytes("4142"), 99999, 1), "ab")
       } finally {
         PgTypes.unregister(99999)
       }
@@ -783,12 +784,12 @@ describe("PgTypes", () => {
         decode: () => Result.succeed("overridden")
       })
       try {
-        assert.deepStrictEqual(PgTypes.encode("text", PgTypes.OID.text), bytes("ff"))
-        assert.strictEqual(PgTypes.decode(bytes("00"), PgTypes.OID.text, 1), "overridden")
+        Assert.equals(PgTypes.encode("text", PgTypes.OID.text), bytes("ff"))
+        Assert.strictEquals(PgTypes.decode(bytes("00"), PgTypes.OID.text, 1), "overridden")
       } finally {
         PgTypes.unregister(PgTypes.OID.text)
       }
-      assert.deepStrictEqual(PgTypes.encode("text", PgTypes.OID.text), bytes("74657874"))
+      Assert.equals(PgTypes.encode("text", PgTypes.OID.text), bytes("74657874"))
     })
   })
 
@@ -796,7 +797,7 @@ describe("PgTypes", () => {
     it("round trips values with only a fractional part", () => {
       for (const value of ["0", "0.00", "1", "-1", "0.5", "1000000", "0.000000001", "1e3", "12345678901234567890"]) {
         const expected = value === "1e3" ? "1000" : value
-        assert.strictEqual(
+        Assert.strictEquals(
           PgTypes.decode(PgTypes.encode(value, PgTypes.OID.numeric), PgTypes.OID.numeric, 1),
           expected
         )
@@ -817,7 +818,7 @@ describe("PgTypes", () => {
 
     it("round trips the special values", () => {
       for (const value of ["NaN", "Infinity", "-Infinity"]) {
-        assert.strictEqual(
+        Assert.strictEquals(
           PgTypes.decode(PgTypes.encode(value, PgTypes.OID.numeric), PgTypes.OID.numeric, 1),
           value
         )
@@ -851,9 +852,9 @@ describe("PgTypes", () => {
         for (const value of micros) {
           const expectedMs = Number(value / BigInt(1000) + epochMs)
           const decoded = PgTypes.decode(int64Bytes(value), oid, 1) as Date
-          assert.instanceOf(decoded, Date)
-          assert.isTrue(Number.isFinite(decoded.getTime()), `${value} microseconds, OID ${oid}`)
-          assert.strictEqual(decoded.getTime(), expectedMs, `${value} microseconds, OID ${oid}`)
+          Assert.instanceOf(decoded, Date)
+          Assert.isTrue(Number.isFinite(decoded.getTime()), `${value} microseconds, OID ${oid}`)
+          Assert.strictEquals(decoded.getTime(), expectedMs, `${value} microseconds, OID ${oid}`)
         }
       }
     })
@@ -870,8 +871,8 @@ describe("PgTypes", () => {
       for (const oid of [PgTypes.OID.timestamp, PgTypes.OID.timestamptz]) {
         for (const value of micros) {
           const decoded = PgTypes.decode(int64Bytes(value), oid, 1) as Date
-          assert.instanceOf(decoded, Date)
-          assert.isTrue(Number.isNaN(decoded.getTime()), `${value} microseconds, OID ${oid}`)
+          Assert.instanceOf(decoded, Date)
+          Assert.isTrue(Number.isNaN(decoded.getTime()), `${value} microseconds, OID ${oid}`)
         }
       }
     })
@@ -879,8 +880,8 @@ describe("PgTypes", () => {
     it("round trips milliseconds through both the float and the BigInt path", () => {
       for (const ms of [0, 1, -1, 946684800000, 1717171717123, -62135596800000, 253402300799000, 9007199254740]) {
         const encoded = PgTypes.encode(ms, PgTypes.OID.timestamp)
-        assert.deepStrictEqual(PgTypes.encode(new Date(ms), PgTypes.OID.timestamp), encoded)
-        assert.deepStrictEqual(PgTypes.decode(encoded, PgTypes.OID.timestamp, 1), new Date(ms))
+        Assert.equals(PgTypes.encode(new Date(ms), PgTypes.OID.timestamp), encoded)
+        Assert.equals(PgTypes.decode(encoded, PgTypes.OID.timestamp, 1), new Date(ms))
       }
     })
 
@@ -889,15 +890,15 @@ describe("PgTypes", () => {
       const after = new Uint8Array(8)
       new DataView(before.buffer).setBigInt64(0, BigInt(-1))
       new DataView(after.buffer).setBigInt64(0, BigInt(1))
-      assert.deepStrictEqual(PgTypes.decode(before, PgTypes.OID.timestamp, 1), new Date(946684800000))
-      assert.deepStrictEqual(PgTypes.decode(after, PgTypes.OID.timestamp, 1), new Date(946684800000))
+      Assert.equals(PgTypes.decode(before, PgTypes.OID.timestamp, 1), new Date(946684800000))
+      Assert.equals(PgTypes.decode(after, PgTypes.OID.timestamp, 1), new Date(946684800000))
     })
   })
 
   describe("dates", () => {
     it("round trips years of every width, negative ones included", () => {
       for (const value of ["0001-01-01", "0999-12-31", "2024-02-29", "2000-02-29", "10000-06-15", "-0044-03-15"]) {
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.date), PgTypes.OID.date, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.date), PgTypes.OID.date, 1), value)
       }
     })
 
@@ -924,17 +925,17 @@ describe("PgTypes", () => {
           "23:59:59.999999-05:30"
         ]
       ) {
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.timetz), PgTypes.OID.timetz, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.timetz), PgTypes.OID.timetz, 1), value)
       }
-      assert.strictEqual(
+      Assert.strictEquals(
         PgTypes.decode(PgTypes.encode("12:34:00Z", PgTypes.OID.timetz), PgTypes.OID.timetz, 1),
         "12:34:00+00:00"
       )
     })
 
     it("enforces PostgreSQL's wire time zone displacement range", () => {
-      assert.strictEqual(PgTypes.decode(bytes("00000000000000000000e0ff"), PgTypes.OID.timetz, 1), "00:00:00-15:59")
-      assert.strictEqual(PgTypes.decode(bytes("0000000000000000ffff1f01"), PgTypes.OID.timetz, 1), "00:00:00+15:59")
+      Assert.strictEquals(PgTypes.decode(bytes("00000000000000000000e0ff"), PgTypes.OID.timetz, 1), "00:00:00-15:59")
+      Assert.strictEquals(PgTypes.decode(bytes("0000000000000000ffff1f01"), PgTypes.OID.timetz, 1), "00:00:00+15:59")
       assertThrowsTagged(
         "PgTypesCodecError",
         () => PgTypes.decode(bytes("00000000000000000000e100"), PgTypes.OID.timetz, 1)
@@ -956,7 +957,7 @@ describe("PgTypes", () => {
 
   describe("uuid", () => {
     it("accepts either case and rejects anything else", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         PgTypes.encode("6BA7B810-9DAD-11D1-80B4-00C04FD430C8", PgTypes.OID.uuid),
         PgTypes.encode("6ba7b810-9dad-11d1-80b4-00c04fd430c8", PgTypes.OID.uuid)
       )
@@ -978,39 +979,39 @@ describe("PgTypes", () => {
     it("copies bytea values when encoding", () => {
       const source = bytes("010203")
       const encoded = PgTypes.encode(source, PgTypes.OID.bytea)
-      assert.notStrictEqual(encoded, source)
+      Assert.notStrictEquals(encoded, source)
       source[0] = 0xff
-      assert.deepStrictEqual(encoded, bytes("010203"))
+      Assert.equals(encoded, bytes("010203"))
     })
 
     it("carries the OID with the value", () => {
-      assert.deepStrictEqual(PgTypes.int4(1), makeParameter(PgTypes.OID.int4, 1))
-      assert.deepStrictEqual(PgTypes.timestamptz(0), makeParameter(PgTypes.OID.timestamptz, 0))
-      assert.deepStrictEqual(
+      Assert.equals(PgTypes.int4(1), makeParameter(PgTypes.OID.int4, 1))
+      Assert.equals(PgTypes.timestamptz(0), makeParameter(PgTypes.OID.timestamptz, 0))
+      Assert.equals(
         PgTypes.array([1, null], PgTypes.OID.int4),
         makeParameter(
           PgTypes.OID.int4Array,
           [1, null]
         )
       )
-      assert.isTrue(PgTypesResult.isParameter(PgTypes.int4(1)))
-      assert.isFalse(PgTypesResult.isParameter({ oid: PgTypes.OID.int4, value: 1 }))
+      Assert.isTrue(PgTypesResult.isParameter(PgTypes.int4(1)))
+      Assert.isFalse(PgTypesResult.isParameter({ oid: PgTypes.OID.int4, value: 1 }))
     })
 
     it("encodes SQL NULL as null", () => {
-      assert.strictEqual(PgTypes.encodeParameter(PgTypes.int4(null)), null)
-      assert.deepStrictEqual(PgTypes.encodeParameter(PgTypes.int4(1)), bytes("00000001"))
+      Assert.isNull(PgTypes.encodeParameter(PgTypes.int4(null)))
+      Assert.equals(PgTypes.encodeParameter(PgTypes.int4(1)), bytes("00000001"))
     })
 
     it("encodes strings past the ASCII fast path", () => {
       const encoder = new TextEncoder()
       // longer than the scratch buffer the encoder writes through
       for (const value of ["abc", "é", "x".repeat(200), "héllo ☃ 👋🏽", "y".repeat(70_000)]) {
-        assert.deepStrictEqual(PgTypes.encode(value, PgTypes.OID.text), encoder.encode(value))
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+        Assert.equals(PgTypes.encode(value, PgTypes.OID.text), encoder.encode(value))
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
         const jsonb = PgTypes.encode(value, PgTypes.OID.jsonb)
-        assert.strictEqual(jsonb[0], 1)
-        assert.deepStrictEqual(jsonb.subarray(1), encoder.encode(JSON.stringify(value)))
+        Assert.strictEquals(jsonb[0], 1)
+        Assert.equals(jsonb.subarray(1), encoder.encode(JSON.stringify(value)))
       }
     })
 
@@ -1020,7 +1021,7 @@ describe("PgTypes", () => {
       // tail after the last full one.
       for (let prefix = 0; prefix <= 48; prefix++) {
         const value = "a".repeat(prefix) + "é☃"
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
       }
     })
 
@@ -1028,13 +1029,13 @@ describe("PgTypes", () => {
       // The fast decoder signals invalid bytes with U+FFFD, so text that holds
       // a genuine one has to survive the strict re-decode that triggers.
       for (const value of ["\ufffd", "abc\ufffddef and some padding", "\ufffd".repeat(20)]) {
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
       }
     })
 
     it("keeps a leading U+FEFF when the string contains U+FFFD", () => {
       const value = "\ufeffnote\ufffd"
-      assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+      Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
     })
 
     it("rejects a stray high byte at every position of the fast path", () => {
@@ -1044,7 +1045,10 @@ describe("PgTypes", () => {
         for (let at = 0; at < length; at++) {
           const bytes = new Uint8Array(length).fill(0x61)
           bytes[at] = 0xc3
-          assert.throws(() => PgTypes.decode(bytes, PgTypes.OID.text, 1), /Invalid UTF-8 in text value/)
+          Assert.match(
+            Assert.throws(() => PgTypes.decode(bytes, PgTypes.OID.text, 1), Error).message,
+            /Invalid UTF-8 in text value/
+          )
         }
       }
     })
@@ -1052,14 +1056,14 @@ describe("PgTypes", () => {
     it("decodes a multi-byte character at every position of the fast path", () => {
       for (let prefix = 0; prefix <= 16; prefix++) {
         const value = "a".repeat(prefix) + "é☃"
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
       }
     })
 
     it("decodes ASCII text of every length across the fast path boundary", () => {
       for (let length = 0; length <= 16; length++) {
         const value = "abcdefgh".repeat(2).slice(0, length)
-        assert.strictEqual(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
+        Assert.strictEquals(PgTypes.decode(PgTypes.encode(value, PgTypes.OID.text), PgTypes.OID.text, 1), value)
       }
     })
 
@@ -1070,7 +1074,7 @@ describe("PgTypes", () => {
         makeParameter(PgTypes.OID.int4, null),
         makeParameter(PgTypes.OID.textArray, null)
       ]
-      assert.deepStrictEqual(
+      Assert.equals(
         encodeBind({ portal: "p1", statement: "s1", parameters }),
         PgProtocol.encodeBind({
           portal: "p1",
@@ -1105,8 +1109,8 @@ describe("PgTypes", () => {
           decode: (value) => Result.succeed(new TextDecoder().decode(value).toLowerCase())
         })
         try {
-          assert.deepStrictEqual(PgTypes.encode("ab", oid), bytes("4142"))
-          assert.strictEqual(PgTypes.decode(bytes("4142"), oid, 1), "ab")
+          Assert.equals(PgTypes.encode("ab", oid), bytes("4142"))
+          Assert.strictEquals(PgTypes.decode(bytes("4142"), oid, 1), "ab")
         } finally {
           PgTypes.unregister(oid)
         }
@@ -1123,27 +1127,27 @@ describe("PgTypes", () => {
         decode: (value) => Result.succeed(new TextDecoder().decode(value).toLowerCase())
       }, { arrayOid })
 
-      assert.strictEqual(PgTypesResult.arrayOidFor(oid), undefined)
-      assert.strictEqual(PgTypesResult.arrayOidFor(oid, registry), arrayOid)
+      Assert.isUndefined(PgTypesResult.arrayOidFor(oid))
+      Assert.strictEquals(PgTypesResult.arrayOidFor(oid, registry), arrayOid)
       assertThrowsTagged("PgTypesCodecError", () => PgTypesResult.encode("ab", oid))
 
       const scalar = success(PgTypesResult.encode("ab", oid, registry))
-      assert.deepStrictEqual(scalar, bytes("4142"))
-      assert.strictEqual(success(PgTypesResult.decode(scalar, oid, 1, registry)), "ab")
+      Assert.equals(scalar, bytes("4142"))
+      Assert.strictEquals(success(PgTypesResult.decode(scalar, oid, 1, registry)), "ab")
 
       const array = success(PgTypesResult.encode(["ab", null], arrayOid, registry))
-      assert.deepStrictEqual(success(PgTypesResult.decode(array, arrayOid, 1, registry)), ["ab", null])
-      assert.deepStrictEqual(success(PgTypesResult.array([], oid, registry)), makeParameter(arrayOid, []))
+      Assert.equals(success(PgTypesResult.decode(array, arrayOid, 1, registry)), ["ab", null])
+      Assert.equals(success(PgTypesResult.array([], oid, registry)), makeParameter(arrayOid, []))
     })
 
     it("writes every array OID as the bytes encode produces", () => {
       const encodeBind = PgProtocol.makeBindEncoder(PgTypes.writeParameter)
       for (const [elementOid, sample] of Object.entries(elementSamples)) {
         const arrayOid = PgTypes.arrayOidFor(Number(elementOid))!
-        assert.notStrictEqual(arrayOid, undefined)
+        Assert.notStrictEquals(arrayOid, undefined)
         for (const value of [[], [sample], [null], [sample, null, sample]]) {
           const parameters = [makeParameter(arrayOid, value)]
-          assert.deepStrictEqual(
+          Assert.equals(
             encodeBind({ portal: "", statement: "", parameters }),
             PgProtocol.encodeBind({
               portal: "",
@@ -1160,7 +1164,7 @@ describe("PgTypes", () => {
       const encodeBind = PgProtocol.makeBindEncoder(PgTypes.writeParameter)
       const value = ["a", "b".repeat(24 * 1024), null, "c"]
       const parameters = [makeParameter(PgTypes.OID.textArray, value), PgTypes.int4(7)]
-      assert.deepStrictEqual(
+      Assert.equals(
         encodeBind({ portal: "p", statement: "s", parameters }),
         PgProtocol.encodeBind({ portal: "p", statement: "s", parameters: parameters.map(PgTypes.encodeParameter) })
       )
@@ -1175,7 +1179,7 @@ describe("PgTypes", () => {
         decode: (value) => Result.succeed(new TextDecoder().decode(value).toLowerCase())
       })
       try {
-        assert.deepStrictEqual(
+        Assert.equals(
           encodeBind({ portal: "", statement: "", parameters }),
           PgProtocol.encodeBind({ portal: "", statement: "", parameters: parameters.map(PgTypes.encodeParameter) })
         )
@@ -1193,7 +1197,7 @@ describe("PgTypes", () => {
         () => encodeBind({ portal: "", statement: "s", parameters: [PgTypes.int4(1), PgTypes.uuid("not-a-uuid")] })
       )
       const parameters = [PgTypes.uuid("6ba7b810-9dad-11d1-80b4-00c04fd430c8")]
-      assert.deepStrictEqual(
+      Assert.equals(
         encodeBind({ portal: "", statement: "s", parameters }),
         PgProtocol.encodeBind({ portal: "", statement: "s", parameters: parameters.map(PgTypes.encodeParameter) })
       )
@@ -1205,13 +1209,13 @@ describe("PgTypes", () => {
       const encoded = success(encodeBind({ portal: "", statement: "", parameters: [PgTypes.bytea(source)] }))
       source[0] = 0xff
       // the frame ends with the four bytes of the result format code
-      assert.deepStrictEqual(encoded.slice(-7, -4), bytes("010203"))
+      Assert.equals(encoded.slice(-7, -4), bytes("010203"))
     })
 
     it("maps element OIDs to array OIDs", () => {
-      assert.strictEqual(PgTypes.arrayOidFor(PgTypes.OID.text), PgTypes.OID.textArray)
-      assert.strictEqual(PgTypes.arrayOidFor(PgTypes.OID.regclass), PgTypes.OID.regclassArray)
-      assert.strictEqual(PgTypes.arrayOidFor(99999), undefined)
+      Assert.strictEquals(PgTypes.arrayOidFor(PgTypes.OID.text), PgTypes.OID.textArray)
+      Assert.strictEquals(PgTypes.arrayOidFor(PgTypes.OID.regclass), PgTypes.OID.regclassArray)
+      Assert.isUndefined(PgTypes.arrayOidFor(99999))
       assertThrowsTagged("PgTypesCodecError", () => PgTypes.array([], 99999))
     })
   })
@@ -1222,9 +1226,9 @@ describe("PgTypes", () => {
       const fields = roundTrips.map(({ oid, value }) => PgTypes.encode(value, oid))
       const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(binary(columns)) })
       const messages = parser.push(dataRow(fields))
-      assert.strictEqual(messages.length, 1)
+      Assert.strictEquals(messages.length, 1)
       const row = messages[0] as PgProtocol.DataRow<unknown>
-      assert.deepStrictEqual(row.values, fields.map((field, index) => PgTypes.decode(field, columns[index], 1)))
+      Assert.equals(row.values, fields.map((field, index) => PgTypes.decode(field, columns[index], 1)))
     })
 
     it("reads SQL NULL as null", () => {
@@ -1232,7 +1236,7 @@ describe("PgTypes", () => {
         readField: PgTypes.makeFieldReader(binary([PgTypes.OID.int4, PgTypes.OID.text]))
       })
       const messages = parser.push(dataRow([null, PgTypes.encode("a", PgTypes.OID.text)]))
-      assert.deepStrictEqual((messages[0] as PgProtocol.DataRow<unknown>).values, [null, "a"])
+      Assert.equals((messages[0] as PgProtocol.DataRow<unknown>).values, [null, "a"])
     })
 
     it("reads unregistered scalar columns as UTF-8 text and preserves NULL", () => {
@@ -1246,7 +1250,7 @@ describe("PgTypes", () => {
         new Uint8Array(0),
         null
       ]))
-      assert.deepStrictEqual((messages[0] as PgProtocol.DataRow<unknown>).values, [7, "use_key", "gérer ☃", "", null])
+      Assert.equals((messages[0] as PgProtocol.DataRow<unknown>).values, [7, "use_key", "gérer ☃", "", null])
     })
 
     it("rejects an unregistered column that cannot be text with a codec error naming it", () => {
@@ -1257,8 +1261,8 @@ describe("PgTypes", () => {
       for (const wire of ["ff", "c3", "c328", "0001000000000000"]) {
         const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(columns) })
         const error = thrownCodecError(() => parser.push(dataRow([PgTypes.encode(7, PgTypes.OID.int4), bytes(wire)])))
-        assert.include(error.message, "embedding")
-        assert.include(error.message, "99999")
+        Assert.includes(error.message, "embedding")
+        Assert.includes(error.message, "99999")
       }
     })
 
@@ -1266,8 +1270,8 @@ describe("PgTypes", () => {
       const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(binary([PgTypes.OID.bytea])) })
       const payload = bytes("00ff")
       const value = (parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values[0]
-      assert.instanceOf(value, Uint8Array)
-      assert.deepStrictEqual(value, payload)
+      Assert.instanceOf(value, Uint8Array)
+      Assert.equals(value, payload)
     })
 
     it("hands a view to a registered codec that cannot read in place", () => {
@@ -1283,10 +1287,10 @@ describe("PgTypes", () => {
       try {
         const parser = PgProtocol.makeParser({ readField: PgTypes.makeFieldReader(binary([PgTypes.OID.int4, oid])) })
         const messages = parser.push(dataRow([PgTypes.encode(1, PgTypes.OID.int4), new Uint8Array([9, 8, 7])]))
-        assert.deepStrictEqual((messages[0] as PgProtocol.DataRow<unknown>).values, [1, "saw 3"])
+        Assert.equals((messages[0] as PgProtocol.DataRow<unknown>).values, [1, "saw 3"])
         // The view covers the field and nothing else, though the buffer behind
         // it holds the whole frame.
-        assert.deepStrictEqual(Array.from(sawWholeField!), [9, 8, 7])
+        Assert.equals(Array.from(sawWholeField!), [9, 8, 7])
       } finally {
         PgTypes.unregister(oid)
       }
@@ -1302,8 +1306,8 @@ describe("PgTypes", () => {
       try {
         const reader = success(PgTypesResult.makeFieldReader(binary([oid])))
         const direct = PgTypesResult.decode(new Uint8Array([1]), oid, 1)
-        assert.isTrue(Result.isFailure(direct))
-        if (Result.isFailure(direct)) assert.strictEqual(direct.failure, failure)
+        Assert.isFailure(direct)
+        if (Result.isFailure(direct)) Assert.strictEquals(direct.failure, failure)
 
         const parser = PgProtocol.makeParser({ readField: reader })
         let threw = false
@@ -1311,9 +1315,9 @@ describe("PgTypes", () => {
           parser.push(dataRow([new Uint8Array([1])]))
         } catch (error) {
           threw = true
-          assert.strictEqual(error, failure)
+          Assert.strictEquals(error, failure)
         }
-        assert.isTrue(threw)
+        Assert.isTrue(threw)
         assertThrowsTagged("PgProtocolParseError", () => parser.push(dataRow([new Uint8Array([1])])))
       } finally {
         PgTypes.unregister(oid)
@@ -1338,7 +1342,7 @@ describe("PgTypes", () => {
           decoded.push(...(message as PgProtocol.DataRow<unknown>).values)
         }
       }
-      assert.deepStrictEqual(decoded, values)
+      Assert.equals(decoded, values)
     })
 
     it("reads through a reader replaced mid-stream", () => {
@@ -1346,11 +1350,11 @@ describe("PgTypes", () => {
         readField: PgTypes.makeFieldReader(binary([PgTypes.OID.int4]))
       })
       const payload = PgTypes.encode(1, PgTypes.OID.int4)
-      assert.deepStrictEqual((parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values, [1])
+      Assert.equals((parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values, [1])
       parser.readField = PgTypes.makeFieldReader(binary([PgTypes.OID.oid]))
-      assert.deepStrictEqual((parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values, [1])
+      Assert.equals((parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values, [1])
       parser.readField = undefined
-      assert.deepStrictEqual(
+      Assert.equals(
         (parser.push(dataRow([payload]))[0] as PgProtocol.DataRow<unknown>).values,
         [payload]
       )

@@ -1,10 +1,11 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Fiber, FileSystem, Iterable, Schema } from "effect"
 import * as Arr from "effect/Array"
 import { Reactivity } from "effect/reactivity"
 import { SqlClient, SqlError, SqlResolver } from "effect/sql"
+import { Assert } from "effect/testing"
 
 const makeClient = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -18,7 +19,7 @@ const seededClient = Effect.gen(function*() {
   const sql = yield* makeClient
   yield* sql`CREATE TABLE test (id INTEGER PRIMARY KEY, name TEXT)`
   const rows = Array.from(Iterable.range(1, 100), (id) => ({ id, name: `name${id}` }))
-  assert(Arr.isArrayNonEmpty(rows))
+  Assert.ok(Arr.isArrayNonEmpty(rows))
   yield* sql`INSERT INTO test ${sql.insert(rows)}`
   return sql
 })
@@ -40,7 +41,7 @@ describe("Resolver", { concurrent: false }, () => {
           }
         })
         const execute = SqlResolver.request(Insert)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("one"),
             two: execute("two")
@@ -50,7 +51,7 @@ describe("Resolver", { concurrent: false }, () => {
             two: { id: 102, name: "two" }
           }
         )
-        assert.deepStrictEqual(batches, [["one", "two"]])
+        Assert.equals(batches, [["one", "two"]])
       }))
 
     it.effect("result length mismatch", () =>
@@ -73,10 +74,10 @@ describe("Resolver", { concurrent: false }, () => {
           execute(101)
         ], { concurrency: "unbounded" })
           .pipe(Effect.flip)
-        assert(error instanceof SqlError.ResultLengthMismatch)
-        assert.strictEqual(error.actual, 3)
-        assert.strictEqual(error.expected, 4)
-        assert.deepStrictEqual(batches, [[1, 2, 3, 101]])
+        Assert.ok(error instanceof SqlError.ResultLengthMismatch)
+        Assert.strictEquals(error.actual, 3)
+        Assert.strictEquals(error.expected, 4)
+        Assert.equals(batches, [[1, 2, 3, 101]])
       }))
   })
 
@@ -93,7 +94,7 @@ describe("Resolver", { concurrent: false }, () => {
         })
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
         const execute = SqlResolver.request(FindByName)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -119,7 +120,7 @@ describe("Resolver", { concurrent: false }, () => {
         })
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
         const execute = SqlResolver.request(FindByName)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -145,7 +146,7 @@ describe("Resolver", { concurrent: false }, () => {
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),
@@ -169,7 +170,7 @@ describe("Resolver", { concurrent: false }, () => {
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),
@@ -207,8 +208,8 @@ describe("Resolver", { concurrent: false }, () => {
           )),
           insert(2)
         ], { concurrency: "unbounded" }).pipe(Effect.provideService(SqlClient.SqlClient, other))
-        assert.deepStrictEqual(batches, [[1, 3], [2]])
-        assert.deepStrictEqual(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
+        Assert.equals(batches, [[1, 3], [2]])
+        Assert.equals(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
       }))
 
     it.effect("keeps requests in another client's transaction out of its batch", () =>
@@ -230,8 +231,8 @@ describe("Resolver", { concurrent: false }, () => {
           ),
           insert(2)
         ], { concurrency: "unbounded" }))
-        assert.deepStrictEqual(batches, [[1], [2]])
-        assert.deepStrictEqual(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
+        Assert.equals(batches, [[1], [2]])
+        Assert.equals(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
       }))
 
     it.effect("keeps requests without the transaction service out of its batch", () =>
@@ -257,8 +258,8 @@ describe("Resolver", { concurrent: false }, () => {
           return yield* Effect.fail("rollback")
         })))
         yield* Fiber.join(outside!)
-        assert.deepStrictEqual(batches, [[1], [2]])
-        assert.deepStrictEqual(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
+        Assert.equals(batches, [[1], [2]])
+        Assert.equals(yield* sql`SELECT * FROM writes`, [{ id: 2 }])
       }))
   })
 })

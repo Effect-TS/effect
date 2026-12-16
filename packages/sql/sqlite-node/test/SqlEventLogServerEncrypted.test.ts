@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Queue, Redacted, Stream } from "effect"
 import * as CompactionTest from "effect-test/eventlog/EventLogServerEncryptedCompactionTest"
 import * as EncryptedTest from "effect-test/eventlog/EventLogServerEncryptedTest"
@@ -17,6 +17,7 @@ import * as SqlEventLogServer from "effect/eventlog/SqlEventLogServerEncrypted"
 import { Reactivity } from "effect/reactivity"
 import * as RpcTest from "effect/rpc/RpcTest"
 import * as SqlClient from "effect/sql/SqlClient"
+import { Assert } from "effect/testing"
 
 EncryptedTest.suite(
   "SQLite",
@@ -117,8 +118,8 @@ const assertForbidden = Effect.fnUntraced(function*<A>(
   effect: Effect.Effect<A, EventLogMessage.EventLogProtocolError>
 ) {
   const error = yield* Effect.flip(effect)
-  assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-  assert.strictEqual(error.code, "Forbidden")
+  Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+  Assert.strictEquals(error.code, "Forbidden")
 })
 
 describe("SqlEventLogServer", () => {
@@ -144,8 +145,8 @@ describe("SqlEventLogServer", () => {
         Effect.flip
       )
 
-      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      assert.strictEqual(error.code, "Forbidden")
+      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      Assert.strictEquals(error.code, "Forbidden")
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("forbids writing entries for another identity", () =>
@@ -163,10 +164,10 @@ describe("SqlEventLogServer", () => {
 
       const error = yield* rpcClient["EventLog.WriteSingle"]({ data }).pipe(Effect.flip)
 
-      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      assert.strictEqual(error.code, "Forbidden")
+      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      Assert.strictEquals(error.code, "Forbidden")
       const written = yield* storage.write(identityB.publicKey, storeIdA, [makeBatch(2)])
-      assert.deepStrictEqual(written.map((entry) => entry.sequence), [1])
+      Assert.equals(written.map((entry) => entry.sequence), [1])
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("forbids writing chunked entries for another identity", () =>
@@ -190,10 +191,10 @@ describe("SqlEventLogServer", () => {
       yield* rpcClient["EventLog.WriteChunked"](parts[0])
       const error = yield* rpcClient["EventLog.WriteChunked"](parts[1]).pipe(Effect.flip)
 
-      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      assert.strictEqual(error.code, "Forbidden")
+      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      Assert.strictEquals(error.code, "Forbidden")
       const written = yield* storage.write(identityB.publicKey, storeIdA, [makeBatch(2)])
-      assert.deepStrictEqual(written.map((entry) => entry.sequence), [1])
+      Assert.equals(written.map((entry) => entry.sequence), [1])
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("isolates authenticated identities between connections", () =>
@@ -280,8 +281,8 @@ describe("SqlEventLogServer", () => {
         startSequence: 0
       }).pipe(Stream.take(1), Stream.runCollect)
 
-      assert.strictEqual(changesA.length, 1)
-      assert.strictEqual(changesB.length, 1)
+      Assert.strictEquals(changesA.length, 1)
+      Assert.strictEquals(changesB.length, 1)
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("persists remote id across storage instances", () =>
@@ -295,7 +296,7 @@ describe("SqlEventLogServer", () => {
       )
       const idA = yield* storageA.getId
       const idB = yield* storageB.getId
-      assert.deepStrictEqual(idA, idB)
+      Assert.equals(idA, idB)
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("rejects session-auth rebinding for an existing publicKey", () =>
@@ -324,7 +325,7 @@ describe("SqlEventLogServer", () => {
       const sameSigningPublicKey =
         firstMaterial.signingPublicKey.byteLength === secondMaterial.signingPublicKey.byteLength &&
         firstMaterial.signingPublicKey.every((byte, index) => byte === secondMaterial.signingPublicKey[index])
-      assert.strictEqual(sameSigningPublicKey, false)
+      Assert.strictEquals(sameSigningPublicKey, false)
 
       const firstHello = yield* rpcClient["EventLog.Hello"]()
       yield* rpcClient["EventLog.Authenticate"](
@@ -344,9 +345,9 @@ describe("SqlEventLogServer", () => {
         })
       ).pipe(Effect.flip)
 
-      assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
-      assert.strictEqual(error.code, "Forbidden")
-      assert.strictEqual(error.message, "Session auth signature verification failed")
+      Assert.instanceOf(error, EventLogMessage.EventLogProtocolError)
+      Assert.strictEquals(error.code, "Forbidden")
+      Assert.strictEquals(error.message, "Session auth signature verification failed")
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("writes entries and streams changes", () =>
@@ -360,8 +361,8 @@ describe("SqlEventLogServer", () => {
       const entries = [makeEntry(1), makeEntry(2)]
       const persisted = yield* encryption.encrypt(identity, storeIdA, entries)
       const written = yield* storage.write(identity.publicKey, storeIdA, persisted)
-      assert.deepStrictEqual(written.map((batch) => batch.sequence), [1])
-      assert.deepStrictEqual(
+      Assert.equals(written.map((batch) => batch.sequence), [1])
+      Assert.equals(
         (yield* encryption.decrypt(identity, storeIdA, written)).map((entry) => entry.remoteSequence),
         [1, 2]
       )
@@ -370,7 +371,7 @@ describe("SqlEventLogServer", () => {
         Stream.toQueue({ capacity: "unbounded" })
       )
       const taken = yield* Queue.takeAll(changes)
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* encryption.decrypt(identity, storeIdA, taken)).map((entry) => entry.remoteSequence),
         [1, 2]
       )
@@ -378,10 +379,10 @@ describe("SqlEventLogServer", () => {
       const nextEntry = makeEntry(3)
       const nextPersisted = yield* encryption.encrypt(identity, storeIdA, [nextEntry])
       const updated = yield* storage.write(identity.publicKey, storeIdA, nextPersisted)
-      assert.deepStrictEqual(updated.map((entry) => entry.sequence), [3])
+      Assert.equals(updated.map((entry) => entry.sequence), [3])
 
       const next = yield* Queue.take(changes)
-      assert.strictEqual(next.sequence, 3)
+      Assert.strictEquals(next.sequence, 3)
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("publishes each entry only once when the same batch is written twice", () =>
@@ -392,15 +393,15 @@ describe("SqlEventLogServer", () => {
       )
       const entries = [makeBatch(1), makeBatch(2)]
       const written = yield* storage.write("client-1", storeIdA, entries)
-      assert.deepStrictEqual(written.map((entry) => entry.sequence), [1, 2])
+      Assert.equals(written.map((entry) => entry.sequence), [1, 2])
 
       const changes = yield* storage.changes("client-1", storeIdA, 0).pipe(
         Stream.toQueue({ capacity: "unbounded" })
       )
-      assert.deepStrictEqual([yield* Queue.take(changes), yield* Queue.take(changes)], written)
+      Assert.equals([yield* Queue.take(changes), yield* Queue.take(changes)], written)
 
       yield* storage.write("client-1", storeIdA, entries)
-      assert.sameDeepMembers(
+      Assert.sameMembers(
         [...yield* storage.entrySequences("client-1", storeIdA, [entries[1].entryIds[0], entries[0].entryIds[0]])],
         [
           { entryId: entries[1].entryIds[0], sequence: 2 },
@@ -417,8 +418,8 @@ describe("SqlEventLogServer", () => {
         Stream.take(3),
         Stream.runCollect
       )
-      assert.deepStrictEqual(backlog, [...written, ...next])
-      assert.deepStrictEqual(published, next)
+      Assert.equals(backlog, [...written, ...next])
+      Assert.equals(published, next)
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("isolates same publicKey across storeIds", () =>
@@ -440,8 +441,8 @@ describe("SqlEventLogServer", () => {
         Stream.runCollect
       )
 
-      assert.deepStrictEqual(storeAEntries.map((entry) => entry.sequence), [1])
-      assert.deepStrictEqual(storeBEntries.map((entry) => entry.sequence), [1])
+      Assert.equals(storeAEntries.map((entry) => entry.sequence), [1])
+      Assert.equals(storeBEntries.map((entry) => entry.sequence), [1])
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("isolates same storeId across publicKeys", () =>
@@ -463,8 +464,8 @@ describe("SqlEventLogServer", () => {
         Stream.runCollect
       )
 
-      assert.deepStrictEqual(clientOneEntries.map((entry) => entry.sequence), [1])
-      assert.deepStrictEqual(clientTwoEntries.map((entry) => entry.sequence), [1])
+      Assert.equals(clientOneEntries.map((entry) => entry.sequence), [1])
+      Assert.equals(clientTwoEntries.map((entry) => entry.sequence), [1])
     }).pipe(Effect.provide([Reactivity.layer, EventLogEncryption.layerSubtle, Digest.layerWebCrypto])))
 
   it.effect("keeps deduplication isolated per encrypted scope", () =>
@@ -480,21 +481,21 @@ describe("SqlEventLogServer", () => {
       yield* storage.write("client-1", storeIdB, [makeBatch(3, sharedEntryId)])
       yield* storage.write("client-2", storeIdA, [makeBatch(4, sharedEntryId)])
 
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* storage.changes("client-1", storeIdA, 0).pipe(
           Stream.take(1),
           Stream.runCollect
         )).map((entry) => entry.sequence),
         [1]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* storage.changes("client-1", storeIdB, 0).pipe(
           Stream.take(1),
           Stream.runCollect
         )).map((entry) => entry.sequence),
         [1]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* storage.changes("client-2", storeIdA, 0).pipe(
           Stream.take(1),
           Stream.runCollect

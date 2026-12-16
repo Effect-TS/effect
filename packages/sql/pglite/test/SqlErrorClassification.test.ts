@@ -1,8 +1,9 @@
 import { PgliteClient } from "@effect/sql-pglite"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as SqlError from "effect/sql/SqlError"
+import { Assert } from "effect/testing"
 
 const queryFailureReason = Effect.fnUntraced(
   function*(cause: unknown) {
@@ -19,9 +20,9 @@ const queryFailureReason = Effect.fnUntraced(
 const queryFailureReasonTag = (cause: unknown) => Effect.map(queryFailureReason(cause), (reason) => reason._tag)
 
 const assertUniqueViolation = (reason: SqlError.SqlErrorReason, constraint: string) => {
-  assert.strictEqual(reason._tag, "UniqueViolation")
+  Assert.strictEquals(reason._tag, "UniqueViolation")
   if (reason._tag === "UniqueViolation") {
-    assert.strictEqual(reason.constraint, constraint)
+    Assert.strictEquals(reason.constraint, constraint)
   }
 }
 
@@ -51,6 +52,6 @@ describe("PgliteClient SqlError classification", () => {
   it.effect("keeps non-unique integrity constraints classified as ConstraintError", () =>
     Effect.gen(function*() {
       const tag = yield* queryFailureReasonTag({ code: "23503", constraint: "orders_user_id_fkey" })
-      assert.strictEqual(tag, "ConstraintError")
+      Assert.strictEquals(tag, "ConstraintError")
     }))
 })

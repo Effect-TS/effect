@@ -1,5 +1,5 @@
 import { MssqlClient, Procedure } from "@effect/sql-mssql"
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { Model } from "effect/schema"
@@ -7,6 +7,7 @@ import { SqlClient, SqlModel } from "effect/sql"
 import type * as SqlConnection from "effect/sql/SqlConnection"
 import { SqlError } from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
+import { Assert } from "effect/testing"
 import type { EventEmitter } from "node:events"
 import type * as Tedious from "tedious"
 import { vi } from "vitest"
@@ -155,30 +156,26 @@ describe("mssql", () => {
   it("preserves fractional JavaScript numbers with the default parameter mapping", () => {
     const value = MssqlClient.defaultParameterTypes.number.validate(1.5, undefined)
 
-    expect(value).toBe(1.5)
+    Assert.strictEquals(value, 1.5)
   })
 
   it("preserves Unicode JavaScript strings with the default parameter mapping", () => {
     const value = MssqlClient.defaultParameterTypes.string.validate("lambda: \u03bb", undefined)
 
-    expect(value).toBe("lambda: \u03bb")
+    Assert.strictEquals(value, "lambda: \u03bb")
   })
 
   it("insert helper", () => {
     const [query, params] = sql`INSERT INTO ${sql("people")} ${sql.insert({ name: "Tim", age: 10 })}`.compile()
-    expect(query).toEqual(
-      `INSERT INTO [people] ([name],[age]) VALUES (@1,@2)`
-    )
-    expect(params).toEqual(["Tim", 10])
+    Assert.equals(query, `INSERT INTO [people] ([name],[age]) VALUES (@1,@2)`)
+    Assert.equals(params, ["Tim", 10])
   })
 
   it("insert helper returning", () => {
     const [query, params] = sql`INSERT INTO ${sql("people")} ${sql.insert({ name: "Tim", age: 10 }).returning("*")}`
       .compile()
-    expect(query).toEqual(
-      `INSERT INTO [people] ([name],[age]) OUTPUT INSERTED.* VALUES (@1,@2)`
-    )
-    expect(params).toEqual(["Tim", 10])
+    Assert.equals(query, `INSERT INTO [people] ([name],[age]) OUTPUT INSERTED.* VALUES (@1,@2)`)
+    Assert.equals(params, ["Tim", 10])
   })
 
   it("update helper", () => {
@@ -188,10 +185,8 @@ describe("mssql", () => {
         "data"
       )
     }`.compile()
-    expect(query).toEqual(
-      `UPDATE people SET name = data.name FROM (values (@1),(@2)) AS [data]([name])`
-    )
-    expect(params).toEqual(["Tim", "John"])
+    Assert.equals(query, `UPDATE people SET name = data.name FROM (values (@1),(@2)) AS [data]([name])`)
+    Assert.equals(params, ["Tim", "John"])
   })
 
   it("update helper returning", () => {
@@ -201,10 +196,11 @@ describe("mssql", () => {
         "data"
       ).returning("*")
     }`.compile()
-    expect(query).toEqual(
+    Assert.equals(
+      query,
       `UPDATE people SET name = data.name OUTPUT INSERTED.* FROM (values (@1),(@2)) AS [data]([name])`
     )
-    expect(params).toEqual(["Tim", "John"])
+    Assert.equals(params, ["Tim", "John"])
   })
 
   it.effect("repository update places OUTPUT before WHERE", () =>
@@ -238,16 +234,14 @@ describe("mssql", () => {
 
       yield* repo.update(User.update.make({ id: 1, name: "Grace" }))
 
-      assert.deepStrictEqual(queries, ["update [users] set [name] = @1 OUTPUT INSERTED.* where [id] = @2"])
+      Assert.equals(queries, ["update [users] set [name] = @1 OUTPUT INSERTED.* where [id] = @2"])
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it("update single helper returning", () => {
     const [query, params] = sql`UPDATE people SET ${sql.update({ name: "Tim" }).returning("*")}`
       .compile()
-    expect(query).toEqual(
-      `UPDATE people SET [name] = @1 OUTPUT INSERTED.*`
-    )
-    expect(params).toEqual(["Tim"])
+    Assert.equals(query, `UPDATE people SET [name] = @1 OUTPUT INSERTED.*`)
+    Assert.equals(params, ["Tim"])
   })
 
   for (
@@ -260,7 +254,7 @@ describe("mssql", () => {
       const result = sql`INSERT INTO ${sql("people")} ${sql.insert({ name: "Rowan", age: 10 }).returning(returning)}`
         .compile()
 
-      assert.deepStrictEqual(result, [
+      Assert.equals(result, [
         `INSERT INTO [people] ([name],[age]) OUTPUT [INSERTED].[name] VALUES (@1,@2)`,
         ["Rowan", 10]
       ])
@@ -269,7 +263,7 @@ describe("mssql", () => {
     it(`update helper returning ${name}`, () => {
       const result = sql`UPDATE people SET ${sql.update({ name: "Rowan" }).returning(returning)}`.compile()
 
-      assert.deepStrictEqual(result, [
+      Assert.equals(result, [
         `UPDATE people SET [name] = @1 OUTPUT [INSERTED].[name]`,
         ["Rowan"]
       ])
@@ -280,7 +274,7 @@ describe("mssql", () => {
         sql.updateValues([{ name: "Rowan" }, { name: "Mira" }], "data").returning(returning)
       }`.compile()
 
-      assert.deepStrictEqual(result, [
+      Assert.equals(result, [
         `UPDATE people SET name = data.name OUTPUT [INSERTED].[name] FROM (values (@1),(@2)) AS [data]([name])`,
         ["Rowan", "Mira"]
       ])
@@ -289,11 +283,11 @@ describe("mssql", () => {
 
   it("insert and updateValues helpers bind returning parameters after row values", () => {
     const returning = sql`INSERTED.id, ${"audit"} AS source`
-    assert.deepStrictEqual(
+    Assert.equals(
       sql`INSERT INTO ${sql("people")} ${sql.insert({ name: "Ada", age: 36 }).returning(returning)}`.compile(),
       [`INSERT INTO [people] ([name],[age]) OUTPUT INSERTED.id, @3 AS source VALUES (@1,@2)`, ["Ada", 36, "audit"]]
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       sql`UPDATE people SET name = data.name ${
         sql.updateValues([{ name: "Ada" }, { name: "Mira" }], "data").returning(returning)
       }`.compile(),
@@ -306,8 +300,8 @@ describe("mssql", () => {
 
   it("array helper", () => {
     const [query, params] = sql`SELECT * FROM ${sql("people")} WHERE id IN ${sql.in([1, 2, "string"])}`.compile()
-    expect(query).toEqual(`SELECT * FROM [people] WHERE id IN (@1,@2,@3)`)
-    expect(params).toEqual([1, 2, "string"])
+    Assert.equals(query, `SELECT * FROM [people] WHERE id IN (@1,@2,@3)`)
+    Assert.equals(params, [1, 2, "string"])
   })
 
   // it("param types", () => {
@@ -332,7 +326,7 @@ describe("mssql", () => {
 
   it("escape [", () => {
     const [query] = sql`SELECT * FROM ${sql("peo[]ple.te[st]ing")}`.compile()
-    expect(query).toEqual(`SELECT * FROM [peo[]]ple].[te[st]]ing]`)
+    Assert.equals(query, `SELECT * FROM [peo[]]ple].[te[st]]ing]`)
   })
 
   it.effect("returns stored procedure output parameters under output", () =>
@@ -341,7 +335,7 @@ describe("mssql", () => {
       const definition = Procedure.outputParam<number>()("answer", state.type as any)(Procedure.make("get_answer"))
       const result = yield* client.call(Procedure.compile(definition)({}))
 
-      assert.deepStrictEqual(result, { output: { answer: 42 }, rows: [] })
+      Assert.equals(result, { output: { answer: 42 }, rows: [] })
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -358,7 +352,7 @@ describe("mssql", () => {
       const callsBeforeInterrupt = state.cancelCalls
       yield* Fiber.interrupt(fiber)
 
-      assert.strictEqual(state.cancelCalls, callsBeforeInterrupt + 1)
+      Assert.strictEquals(state.cancelCalls, callsBeforeInterrupt + 1)
     }).pipe(
       Effect.scoped,
       Effect.provide(Reactivity.layer)
@@ -397,7 +391,7 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
         ] as const
       ) {
         yield* MssqlClient.make({ server: "localhost", ...config })
-        assert.strictEqual(state.connections.at(-1)!.config.options?.requestTimeout, expected)
+        Assert.strictEquals(state.connections.at(-1)!.config.options?.requestTimeout, expected)
       }
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 
@@ -415,10 +409,10 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
         yield* bounded(client.withTransaction(Effect.gen(function*() {
           if (operation === "withoutTransforms") {
             const rows = yield* client.withoutTransforms()`SELECT value`
-            assert.deepStrictEqual(rows, [{ value: 42 }])
+            Assert.equals(rows, [{ value: 42 }])
           } else {
             const result = yield* client.call(Procedure.compile(definition)({}))
-            assert.deepStrictEqual(result, { output: { answer: 42 }, rows: [] })
+            Assert.equals(result, { output: { answer: 42 }, rows: [] })
           }
         })))
       }).pipe(Effect.provide(Reactivity.layer)))
@@ -439,11 +433,11 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
       ))))
       yield* Deferred.succeed(go, undefined)
       for (const error of yield* bounded(Fiber.join(stale))) {
-        assert.instanceOf(error, SqlError)
-        assert.strictEqual(error.reason.message, "SqlClient: the transaction has already ended")
+        Assert.instanceOf(error, SqlError)
+        Assert.strictEquals(error.reason.message, "SqlClient: the transaction has already ended")
       }
       const queries = state.connections.flatMap((connection) => connection.queries)
-      assert.isFalse(queries.some((query) => query.includes("get_answer") || query === "SELECT 'stale'"))
+      Assert.isFalse(queries.some((query) => query.includes("get_answer") || query === "SELECT 'stale'"))
     }).pipe(Effect.provide(Reactivity.layer)))
 
   it.live("handles a late error after an ended connection is discarded and recovers", () =>
@@ -457,12 +451,12 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
       connection.closed = true
       connection.emit("end")
       yield* bounded(Deferred.await(connection.closedSignal))
-      assert.doesNotThrow(() =>
+      Assert.doesNotThrow(() =>
         connection.emit("error", Object.assign(new Error("Connection lost - read ECONNRESET"), { code: "ESOCKET" }))
       )
 
       const rows = yield* bounded(client.unsafe("SELECT recovered"))
-      assert.deepStrictEqual(rows, [{ value: 42 }])
+      Assert.equals(rows, [{ value: 42 }])
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 
   it.live("replaces a connection that ends without error after query cancellation", () =>
@@ -475,17 +469,17 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
       state.acknowledgeCancel = false
       const interrupted = yield* Effect.forkScoped(Fiber.interrupt(query))
       yield* Effect.yieldNow
-      assert.strictEqual(connection.cancellations, 1)
-      assert.isUndefined(interrupted.pollUnsafe())
+      Assert.strictEquals(connection.cancellations, 1)
+      Assert.isUndefined(interrupted.pollUnsafe())
 
       // Model tedious' cancel timeout: Final state and end, with no error event.
       connection.close()
       yield* bounded(Fiber.join(interrupted))
       const rows = yield* bounded(client.unsafe("SELECT recovered"))
-      assert.deepStrictEqual(rows, [{ value: 42 }])
-      assert.strictEqual(state.connections.length, 2)
-      assert.isFalse(connection.queries.includes("SELECT recovered"))
-      assert.isTrue(state.connections[1].queries.includes("SELECT recovered"))
+      Assert.equals(rows, [{ value: 42 }])
+      Assert.strictEquals(state.connections.length, 2)
+      Assert.isFalse(connection.queries.includes("SELECT recovered"))
+      Assert.isTrue(state.connections[1].queries.includes("SELECT recovered"))
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 
   it.live("handles an error immediately after the connect callback and does not reuse the failed connection", () =>
@@ -501,13 +495,13 @@ describe("MssqlClient connection lifecycle", { concurrent: false }, () => {
       original.emit("error", new Error("Connection lost"))
       yield* bounded(Deferred.await(original.closedSignal))
       yield* bounded(Effect.result(client.unsafe("SELECT during_race")))
-      assert.isUndefined(state.emissionError, "the driver's error emission must not throw")
+      Assert.isUndefined(state.emissionError, "the driver's error emission must not throw")
 
       const failed = state.connections[1]
-      assert.isTrue(failed.closed)
+      Assert.isTrue(failed.closed)
       const rows = yield* bounded(client.unsafe("SELECT recovered"))
-      assert.deepStrictEqual(rows, [{ value: 42 }])
-      assert.isFalse(failed.queries.includes("SELECT recovered"))
-      assert.isTrue(state.connections.slice(2).some((connection) => connection.queries.includes("SELECT recovered")))
+      Assert.equals(rows, [{ value: 42 }])
+      Assert.isFalse(failed.queries.includes("SELECT recovered"))
+      Assert.isTrue(state.connections.slice(2).some((connection) => connection.queries.includes("SELECT recovered")))
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 })

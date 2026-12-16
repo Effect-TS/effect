@@ -1,5 +1,5 @@
 import { MssqlClient } from "@effect/sql-mssql"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Latch, Layer, Pool, Schedule, Schema, Stream } from "effect"
 import * as PersistedCacheTest from "effect-test/persistence/PersistedCacheTest"
 import * as PersistedQueueSqlTest from "effect-test/persistence/PersistedQueueSqlTest"
@@ -7,7 +7,7 @@ import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import { PersistedQueue, Persistence } from "effect/persistence"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient, SqlError, Statement } from "effect/sql"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as Tedious from "tedious"
 import { MssqlContainer } from "./utils.ts"
 
@@ -237,11 +237,11 @@ it.layer(MssqlContainer.layerClient, { timeout: "90 seconds" })("PersistedQueue 
 
       // a lock resource names the table as objectname="<database>.<schema>.<table>"
       const deadlocks = (yield* readDeadlocks).filter((graph) => graph.includes(`.${tableName}"`))
-      assert.deepStrictEqual(deadlocks.map(summarizeDeadlock), [], "deadlocks")
-      assert.isTrue(Exit.isSuccess(offered), String(offered))
-      assert.strictEqual(succeeded.size, total)
+      Assert.equals(deadlocks.map(summarizeDeadlock), [], "deadlocks")
+      Assert.isExitSuccess(offered, String(offered))
+      Assert.strictEquals(succeeded.size, total)
       for (const [n, count] of deliveries) {
-        assert.strictEqual(count, n % 3 === 0 ? 2 : 1, `deliveries for element ${n}`)
+        Assert.strictEquals(count, n % 3 === 0 ? 2 : 1, `deliveries for element ${n}`)
       }
     }).pipe(TestClock.withLive), { timeout: 30000 })
 })
@@ -285,17 +285,17 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
             const [{ xactAbort }] = yield* sql<{ readonly xactAbort: number }>`
           SELECT @@OPTIONS & 16384 AS xactAbort
         `
-            assert.strictEqual(xactAbort, 16384, "XACT_ABORT is on for the duplicate offer")
+            Assert.strictEquals(xactAbort, 16384, "XACT_ABORT is on for the duplicate offer")
             yield* queue.offer("duplicate", { id: "job" })
             yield* queue.offer("other", { id: "other" })
           }).pipe(sql.withTransaction, Effect.exit)
           yield* Fiber.join(first)
 
-          assert.isTrue(Exit.isSuccess(second), String(second))
+          Assert.isExitSuccess(second, String(second))
           const rows = yield* sql<{ readonly id: string; readonly element: string }>`
         SELECT id, element FROM ${sql(tableName)} ORDER BY id
       `
-          assert.deepStrictEqual(rows, [
+          Assert.equals(rows, [
             { id: "job", element: JSON.stringify("first") },
             { id: "other", element: JSON.stringify("other") }
           ])
@@ -345,7 +345,7 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
             const [{ xactAbort }] = yield* xa<{ readonly xactAbort: number }>`
           SELECT @@OPTIONS & 16384 AS xactAbort
         `
-            assert.strictEqual(xactAbort, 16384, "XACT_ABORT is on for the offer")
+            Assert.strictEquals(xactAbort, 16384, "XACT_ABORT is on for the offer")
             yield* queue.offer("new", { id: "job" })
             yield* queue.offer("other", { id: "other" })
           }).pipe(xa.withTransaction, Effect.exit, Effect.forkScoped)
@@ -363,11 +363,11 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
           yield* Fiber.join(legacy)
 
           const exit = yield* Fiber.join(offer)
-          assert.isTrue(Exit.isSuccess(exit), String(exit))
+          Assert.isExitSuccess(exit, String(exit))
           const rows = yield* sql<{ readonly id: string; readonly element: string }>`
         SELECT id, element FROM ${sql(tableName)} ORDER BY id
       `
-          assert.deepStrictEqual(rows, [
+          Assert.equals(rows, [
             { id: "earlier", element: JSON.stringify("earlier") },
             { id: "job", element: JSON.stringify("legacy") },
             { id: "other", element: JSON.stringify("other") }
@@ -424,7 +424,7 @@ it.layer(MssqlContainer.layerClient, { concurrent: false, timeout: "90 seconds" 
           const [state] = yield* raw<{ readonly spid: number; readonly tranCount: number; readonly xactAbort: number }>`
           SELECT @@SPID AS spid, @@TRANCOUNT AS tranCount, @@OPTIONS & 16384 AS xactAbort
         `
-          assert.deepStrictEqual(state, { spid: session, tranCount: 0, xactAbort: 16384 })
+          Assert.equals(state, { spid: session, tranCount: 0, xactAbort: 16384 })
         }).pipe(TestClock.withLive),
       { timeout: 30000 }
     )

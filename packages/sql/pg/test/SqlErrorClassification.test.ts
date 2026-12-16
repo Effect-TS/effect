@@ -1,6 +1,7 @@
 import { classifySqlState } from "@effect/sql-pg/internal/sqlError"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import type * as SqlError from "effect/sql/SqlError"
+import { Assert } from "effect/testing"
 
 const queryFailureReason = (cause: unknown) => {
   const code = typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string"
@@ -17,20 +18,20 @@ const queryFailureReason = (cause: unknown) => {
 }
 
 const assertUniqueViolation = (reason: SqlError.SqlErrorReason, constraint: string) => {
-  assert.strictEqual(reason._tag, "UniqueViolation")
+  Assert.strictEquals(reason._tag, "UniqueViolation")
   if (reason._tag === "UniqueViolation") {
-    assert.strictEqual(reason.constraint, constraint)
+    Assert.strictEquals(reason.constraint, constraint)
   }
 }
 
 describe("PostgreSQL SQLSTATE classification", () => {
   it("checks 42501 before generic 42*", () => {
-    assert.strictEqual(queryFailureReason({ code: "42501" })._tag, "AuthorizationError")
-    assert.strictEqual(queryFailureReason({ code: "42P01" })._tag, "SqlSyntaxError")
+    Assert.strictEquals(queryFailureReason({ code: "42501" })._tag, "AuthorizationError")
+    Assert.strictEquals(queryFailureReason({ code: "42P01" })._tag, "SqlSyntaxError")
   })
 
   it("falls back to UnknownError for unmapped SQLSTATE", () => {
-    assert.strictEqual(queryFailureReason({ code: "ZZZZZ" })._tag, "UnknownError")
+    Assert.strictEquals(queryFailureReason({ code: "ZZZZZ" })._tag, "UnknownError")
   })
 
   it("classifies 23505 as UniqueViolation and trims the constraint name", () => {
@@ -44,7 +45,7 @@ describe("PostgreSQL SQLSTATE classification", () => {
   })
 
   it("keeps non-unique integrity constraints classified as ConstraintError", () => {
-    assert.strictEqual(
+    Assert.strictEquals(
       queryFailureReason({ code: "23503", constraint: "orders_user_id_fkey" })._tag,
       "ConstraintError"
     )

@@ -1,6 +1,7 @@
 import { PgConnection, PgPool } from "@effect/sql-pg"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Latch, Queue, Redacted, Scope, Stream } from "effect"
+import { Assert } from "effect/testing"
 import * as Net from "node:net"
 import { Duplex } from "node:stream"
 import { PgContainer, realSleep, waitUntilActive, waitUntilAdvisoryLock } from "./utils.ts"
@@ -127,12 +128,12 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const checkout = Effect.scoped(Effect.gen(function*() {
         const connection = yield* pool.get
         const result = yield* connection.query("SELECT $1::int4 AS one", [1])
-        assert.deepStrictEqual(result.rows, [{ one: 1 }])
+        Assert.equals(result.rows, [{ one: 1 }])
         return connection.processId
       }))
       const first = yield* checkout
       const second = yield* checkout
-      assert.strictEqual(first, second)
+      Assert.strictEquals(first, second)
     }))
 
   it.effect("uses a connection once when its TTL is zero", () =>
@@ -143,7 +144,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       )
       const first = yield* checkout
       const second = yield* checkout
-      assert.notStrictEqual(first, second)
+      Assert.notStrictEquals(first, second)
     }))
 
   it.effect("acquires a multiplexed listener after registration", () =>
@@ -152,12 +153,12 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const listener = yield* pool.reserve
       const notifications = yield* listener.listen("test_channel")
       const notifier = yield* pool.get
-      assert.notStrictEqual(listener.processId, notifier.processId)
+      Assert.notStrictEquals(listener.processId, notifier.processId)
       yield* notifier.query("SELECT pg_notify($1, $2)", ["test_channel", "hello"])
       const notification = yield* Queue.take(notifications)
-      assert.strictEqual(notification.channel, "test_channel")
-      assert.strictEqual(notification.payload, "hello")
-      assert.strictEqual(notification.processId, notifier.processId)
+      Assert.strictEquals(notification.channel, "test_channel")
+      Assert.strictEquals(notification.payload, "hello")
+      Assert.strictEquals(notification.processId, notifier.processId)
     }))
 
   it.effect("does not hand on a listener registered through a released pin", () =>
@@ -173,7 +174,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const channels = yield* Effect.scoped(
         Effect.flatMap(pool.reserve, (connection) => connection.query("SELECT pg_listening_channels() AS channel"))
       )
-      assert.deepStrictEqual(channels.rows, [])
+      Assert.equals(channels.rows, [])
     }))
 
   it.effect("reports listener registration failure during acquisition", () =>
@@ -184,12 +185,12 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       yield* Effect.flip(connection.query("SELECT * FROM effect_missing_relation"))
 
       const error = yield* Effect.flip(connection.listen("test_channel"))
-      assert.strictEqual(error._tag, "SqlError")
+      Assert.strictEquals(error._tag, "SqlError")
 
       // A failed acquisition must release the connection pin.
       yield* connection.query("ROLLBACK")
       const result = yield* connection.query("SELECT 1 AS one")
-      assert.deepStrictEqual(result.rows, [{ one: 1 }])
+      Assert.equals(result.rows, [{ one: 1 }])
     }))
 
   it.effect("preserves the server error when a listener backend is terminated", () =>
@@ -203,9 +204,9 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
 
       yield* terminator.query("SELECT pg_terminate_backend($1)", [listener.processId])
       const error = yield* Effect.flip(Fiber.join(consumer))
-      assert.strictEqual(error._tag, "SqlError")
-      assert.propertyVal(error.reason.cause, "code", "57P01")
-      assert.strictEqual(yield* Effect.flip(listener.query("SELECT 1")), error)
+      Assert.strictEquals(error._tag, "SqlError")
+      Assert.propertyEquals(error.reason.cause, "code", "57P01")
+      Assert.strictEquals(yield* Effect.flip(listener.query("SELECT 1")), error)
     }))
 
   it.effect("returns a multiplexed reservation to shared circulation", () =>
@@ -215,9 +216,9 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const get = Effect.scoped(Effect.map(pool.get, (connection) => connection.processId))
 
       const first = yield* reserve
-      assert.strictEqual(yield* get, first)
-      assert.strictEqual(yield* reserve, first)
-      assert.strictEqual(yield* get, first)
+      Assert.strictEquals(yield* get, first)
+      Assert.strictEquals(yield* reserve, first)
+      Assert.strictEquals(yield* get, first)
     }))
 
   it.effect("interrupt cancels an in-flight query", () =>
@@ -238,14 +239,14 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
           yield* waitUntilAdvisoryLock(observer, connection.processId)
           yield* connection.interrupt
           const error = yield* Effect.flip(Fiber.join(fiber))
-          assert.strictEqual(error._tag, "SqlError")
-          assert.strictEqual(error.reason._tag, "StatementTimeoutError")
+          Assert.strictEquals(error._tag, "SqlError")
+          Assert.strictEquals(error.reason._tag, "StatementTimeoutError")
           return connection.processId
         }).pipe(Effect.ensuring(Effect.ignore(blocker.query("ROLLBACK"))))
       )
 
       const second = yield* Effect.scoped(Effect.map(pool.get, (connection) => connection.processId))
-      assert.strictEqual(second, first)
+      Assert.strictEquals(second, first)
     }), cancellationTestTimeout)
 
   it.effect("replaces a session whose pin is released with a statement in flight", () =>
@@ -267,7 +268,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         yield* Scope.close(scope, Exit.void)
         // Freeing the lock lets the leaked statement finish if it still has a session.
         yield* blocker.query("ROLLBACK")
-        assert.isTrue(Exit.isFailure(yield* Fiber.await(leaked)))
+        Assert.isExitFailure(yield* Fiber.await(leaked))
       }).pipe(Effect.ensuring(Effect.ignore(blocker.query("ROLLBACK"))))
 
       const next = yield* Effect.scoped(Effect.gen(function*() {
@@ -275,8 +276,8 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         const result = yield* connection.query("SELECT 1 AS ok")
         return { processId: connection.processId, rows: result.rows }
       }))
-      assert.notStrictEqual(next.processId, pinned.processId)
-      assert.deepStrictEqual(next.rows, [{ ok: 1 }])
+      Assert.notStrictEquals(next.processId, pinned.processId)
+      Assert.equals(next.rows, [{ ok: 1 }])
     }), cancellationTestTimeout)
 
   it.effect("replaces a pooled session after an unconfirmed query cancel", () =>
@@ -306,7 +307,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         )
 
         const second = yield* Effect.scoped(Effect.map(pool.get, (connection) => connection.processId))
-        assert.notStrictEqual(second, first)
+        Assert.notStrictEquals(second, first)
         gate.release()
         yield* gate.delivered
       }).pipe(Effect.ensuring(Effect.sync(() => gate.release())))
@@ -339,7 +340,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         )
 
         const second = yield* pool.use((connection) => Effect.succeed(connection.processId))
-        assert.notStrictEqual(second, first)
+        Assert.notStrictEquals(second, first)
         gate.release()
         yield* gate.delivered
       }).pipe(Effect.ensuring(Effect.sync(() => gate.release())))
@@ -393,7 +394,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         yield* gate.delivered
         yield* blocker.query("COMMIT")
         const result = yield* Fiber.join(followUp)
-        assert.deepStrictEqual(result.rows, [{ after: 1 }])
+        Assert.equals(result.rows, [{ after: 1 }])
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => gate.release()).pipe(
@@ -429,12 +430,12 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
           )
         )
         const followUpPid = yield* Queue.take(started)
-        assert.notStrictEqual(followUpPid, first)
+        Assert.notStrictEquals(followUpPid, first)
         yield* waitUntilActive(observer, followUpPid)
         gate.release()
         yield* gate.delivered
         const result = yield* Fiber.join(followUp)
-        assert.deepStrictEqual(result.rows, [{ after: 1 }])
+        Assert.equals(result.rows, [{ after: 1 }])
       }).pipe(Effect.ensuring(Effect.sync(() => gate.release())))
     }), cancellationTestTimeout)
 
@@ -457,22 +458,22 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
             yield* gate.intercepted
             yield* blocker.query("COMMIT")
             const rows = yield* Fiber.join(stream)
-            assert.deepStrictEqual(rows, [{ n: 1 }])
+            Assert.equals(rows, [{ n: 1 }])
             const error = yield* Effect.flip(connection.query("SELECT pg_backend_pid()::int4 AS pid"))
-            assert.strictEqual(error.reason._tag, "ConnectionError")
+            Assert.strictEquals(error.reason._tag, "ConnectionError")
             return connection.processId
           }).pipe(Effect.ensuring(Effect.ignore(blocker.query("ROLLBACK"))))
         )
 
         yield* Effect.scoped(Effect.gen(function*() {
           const replacement = yield* pool.get
-          assert.notStrictEqual(replacement.processId, first)
+          Assert.notStrictEquals(replacement.processId, first)
           const query = yield* Effect.forkScoped(replacement.query("SELECT 1 AS after FROM pg_sleep(1)"))
           yield* waitUntilActive(blocker, replacement.processId)
           gate.release()
           yield* gate.delivered
           const result = yield* Fiber.join(query)
-          assert.deepStrictEqual(result.rows, [{ after: 1 }])
+          Assert.equals(result.rows, [{ after: 1 }])
         }))
       }).pipe(Effect.ensuring(Effect.sync(() => gate.release())))
     }), cancellationTestTimeout)
@@ -490,9 +491,9 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         Stream.runCollect,
         Effect.timeout("5 seconds")
       )
-      assert.deepStrictEqual(rows, [{ n: 1 }])
+      Assert.equals(rows, [{ n: 1 }])
       const result = yield* connection.query("SELECT pg_backend_pid()::int4 AS pid")
-      assert.deepStrictEqual(result.rows, [{ pid: connection.processId }])
+      Assert.equals(result.rows, [{ pid: connection.processId }])
       yield* blocker.query("ROLLBACK")
     }), cancellationTestTimeout)
 
@@ -518,11 +519,11 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         yield* Fiber.join(interruption)
 
         const error = yield* Effect.flip(connection.query("SELECT pg_backend_pid()::int4 AS pid"))
-        assert.strictEqual(error.reason._tag, "ConnectionError")
+        Assert.strictEquals(error.reason._tag, "ConnectionError")
         gate.release()
         yield* gate.delivered
         const replacement = yield* pool.use((next) => next.query("SELECT pg_backend_pid()::int4 AS pid"))
-        assert.notStrictEqual(replacement.rows[0].pid, connection.processId)
+        Assert.notStrictEquals(replacement.rows[0].pid, connection.processId)
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => gate.release()).pipe(
@@ -549,7 +550,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
           return alive && connection.processId !== first ? connection.processId : undefined
         }))
         if (replaced !== undefined) {
-          assert.notStrictEqual(replaced, first)
+          Assert.notStrictEquals(replaced, first)
           break
         }
         yield* realSleep
@@ -567,7 +568,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
             )))),
         { concurrency: "unbounded" }
       )
-      assert.strictEqual(new Set(processIds).size, 1)
+      Assert.strictEquals(new Set(processIds).size, 1)
     }))
   it.effect("invalidates a reserved connection", () =>
     Effect.gen(function*() {
@@ -575,7 +576,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const reserved = yield* pool.reserve
       yield* pool.invalidate(reserved)
       const replacement = yield* pool.get
-      assert.notStrictEqual(replacement.processId, reserved.processId)
+      Assert.notStrictEquals(replacement.processId, reserved.processId)
     }))
 
   it.effect("keeps a multiplexed stream's connection to itself", () =>
@@ -591,7 +592,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
         Stream.map((result) => (result.rows[0] as any).d),
         Stream.runCollect
       )
-      assert.deepStrictEqual(Array.from(doubled), [2, 4, 6, 8, 10])
+      Assert.equals(Array.from(doubled), [2, 4, 6, 8, 10])
     }))
   it.effect("admits a waiting checkout when a reserved connection dies", () =>
     Effect.gen(function*() {
@@ -608,7 +609,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       yield* Effect.ignore(reserved.query("SELECT pg_terminate_backend(pg_backend_pid())"))
 
       const result = yield* Fiber.join(waiter)
-      assert.deepStrictEqual(result.rows, [{ ok: 1 }])
+      Assert.equals(result.rows, [{ ok: 1 }])
     }))
   it.effect("returns a borrowed session on success, failure, and interruption", () =>
     Effect.gen(function*() {
@@ -616,19 +617,19 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const pool = yield* PgPool.make({ ...(yield* poolConfig), maxConnections: 1 })
       const borrow = <A, E>(effect: (connection: PgConnection.PgConnection) => Effect.Effect<A, E>) => pool.use(effect)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* borrow((connection) => connection.query("SELECT 1 AS ok"))).rows,
         [{ ok: 1 }]
       )
 
       const failed = yield* Effect.result(borrow((connection) => connection.query("SELECT * FROM nope")))
-      assert.strictEqual(failed._tag, "Failure")
+      Assert.strictEquals(failed._tag, "Failure")
 
       const running = yield* Effect.forkScoped(borrow((connection) => connection.query("SELECT pg_sleep(30)")))
       yield* realSleep
       yield* Fiber.interrupt(running)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         (yield* borrow((connection) => connection.query("SELECT 2 AS ok"))).rows,
         [{ ok: 2 }]
       )
@@ -642,16 +643,16 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       // A row over maxMessageSize fails to frame in the connection's data handler.
       // The next borrow must not see the dead session, even in the same fiber.
       const error = yield* Effect.flip(pool.use((connection) => connection.query("SELECT repeat('x', 2048) AS v")))
-      assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason.message, "PgConnection: Failed to parse server messages")
+      Assert.strictEquals(error._tag, "SqlError")
+      Assert.strictEquals(error.reason.message, "PgConnection: Failed to parse server messages")
       const next = yield* pool.use((connection) =>
         Effect.map(connection.query("SELECT 1::int4 AS one"), (result) => ({
           pid: connection.processId,
           rows: result.rows
         }))
       )
-      assert.notStrictEqual(next.pid, first)
-      assert.deepStrictEqual(next.rows, [{ one: 1 }])
+      Assert.notStrictEquals(next.pid, first)
+      Assert.equals(next.rows, [{ one: 1 }])
     }))
 
   it.effect("borrows around a connection that has to be replaced", () =>
@@ -669,7 +670,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
       const second = yield* pool.use((connection) =>
         Effect.as(connection.query("SELECT 2 AS ok"), connection.processId)
       )
-      assert.notStrictEqual(second, first)
+      Assert.notStrictEquals(second, first)
     }), 20_000)
   it.effect("honours a configured multiplex concurrency", () =>
     Effect.gen(function*() {
@@ -698,6 +699,6 @@ it.layer(PgContainer.layer, { timeout: "30 seconds", concurrent: false })("PgPoo
           }))),
         { concurrency: "unbounded" }
       )
-      assert.strictEqual(new Set(processIds).size, 4)
+      Assert.strictEquals(new Set(processIds).size, 4)
     }))
 })

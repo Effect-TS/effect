@@ -1,9 +1,10 @@
 import { D1Client } from "@effect/sql-d1"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect } from "effect"
 import * as Arr from "effect/Array"
 import * as Schema from "effect/Schema"
 import { SqlError, SqlResolver } from "effect/sql"
+import { Assert } from "effect/testing"
 import { D1Miniflare } from "./utils.ts"
 
 const seededClient = Effect.gen(function*() {
@@ -37,7 +38,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
           }
         })
         const execute = SqlResolver.request(Insert)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("one"),
             two: SqlResolver.request("two", Insert)
@@ -47,7 +48,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
             two: { id: 102, name: "two" }
           }
         )
-        assert.deepStrictEqual(batches, [["one", "two"]])
+        Assert.equals(batches, [["one", "two"]])
       }).pipe(Effect.provide(D1Miniflare.layerClient)))
 
     it.effect("result length mismatch", () =>
@@ -71,10 +72,10 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
         ], { concurrency: "unbounded" }).pipe(
           Effect.flip
         )
-        assert(error instanceof SqlError.ResultLengthMismatch)
-        assert.strictEqual(error.actual, 3)
-        assert.strictEqual(error.expected, 4)
-        assert.deepStrictEqual(batches, [[1, 2, 3, 101]])
+        Assert.ok(error instanceof SqlError.ResultLengthMismatch)
+        Assert.strictEquals(error.actual, 3)
+        Assert.strictEquals(error.expected, 4)
+        Assert.equals(batches, [[1, 2, 3, 101]])
       }).pipe(Effect.provide(D1Miniflare.layerClient)))
   })
 
@@ -91,7 +92,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
         })
         const execute = SqlResolver.request(FindByName)
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -117,7 +118,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
         })
         const execute = SqlResolver.request(FindByName)
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -143,7 +144,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),
@@ -167,7 +168,7 @@ describe("Resolver", { concurrent: false, timeout: 30_000 }, () => {
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),

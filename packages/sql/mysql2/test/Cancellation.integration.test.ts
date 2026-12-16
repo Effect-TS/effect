@@ -1,6 +1,7 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Fiber, Stream } from "effect"
 import { SqlClient } from "effect/sql"
+import { Assert } from "effect/testing"
 import { MysqlDatabase } from "./utils.ts"
 
 // Every test uses a pool of one connection, so a statement or lease left
@@ -20,7 +21,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
         `),
         Effect.timeout("2 seconds")
       )
-      assert.deepStrictEqual(rows, [{ running: 0 }])
+      Assert.equals(rows, [{ running: 0 }])
     }).pipe(Effect.provide(singleConnection)), { timeout: 30_000 })
 
   it.effect(
@@ -35,7 +36,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
 
         yield* Fiber.join(busy)
         const rows = yield* sql<{ value: number }>`SELECT 1 AS value`.pipe(Effect.timeout("2 seconds"))
-        assert.deepStrictEqual(rows, [{ value: 1 }])
+        Assert.equals(rows, [{ value: 1 }])
       }).pipe(Effect.provide(singleConnection)),
     { timeout: 30_000 }
   )
@@ -52,8 +53,8 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
         `.stream.pipe(Stream.take(5), Stream.runCollect),
         sql<{ value: number }>`SELECT 1 AS value`
       ]).pipe(Effect.timeout("2 seconds"))
-      assert.strictEqual(rows.length, 5)
-      assert.deepStrictEqual(next, [{ value: 1 }])
+      Assert.strictEquals(rows.length, 5)
+      Assert.equals(next, [{ value: 1 }])
     }).pipe(Effect.provide(singleConnection)), { timeout: 30_000 })
 
   it.effect(
@@ -80,7 +81,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
             Effect.map(([before, _, after]) => [before, after] as const),
             Effect.timeout("2 seconds")
           )
-          assert.deepStrictEqual(after, before)
+          Assert.equals(after, before)
         }
       }).pipe(Effect.provide(singleConnection)),
     { timeout: 30_000 }
@@ -97,7 +98,7 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
             Stream.runCollect
           )
         ).pipe(Effect.timeout("2 seconds"))
-        assert.deepStrictEqual(rows, [[{ value: 2 }]])
+        Assert.equals(rows, [[{ value: 2 }]])
       }).pipe(Effect.provide(singleConnection)),
     { timeout: 30_000 }
   )
@@ -121,8 +122,8 @@ it.layer(MysqlDatabase.layer, { timeout: "90 seconds", excludeTestServices: true
           return yield* Fiber.join(running)
         }))
         // SLEEP returns 1 when it is killed and 0 when it runs to completion.
-        assert.deepStrictEqual(first, [{ first: 0 }])
-        assert.deepStrictEqual(yield* sql`SELECT id FROM cancel_queued`, [])
+        Assert.equals(first, [{ first: 0 }])
+        Assert.equals(yield* sql`SELECT id FROM cancel_queued`, [])
       }).pipe(Effect.provide(singleConnection)),
     { timeout: 30_000 }
   )

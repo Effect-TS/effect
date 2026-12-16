@@ -1,11 +1,12 @@
 import type { DurableObjectStorage, SqlStorage } from "@cloudflare/workers-types"
 import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-do"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Schema, Stream } from "effect"
 import * as Arr from "effect/Array"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlResolver from "effect/sql/SqlResolver"
+import { Assert } from "effect/testing"
 
 class FakeCursor {
   readonly columnNames: ReadonlyArray<string>
@@ -148,7 +149,7 @@ class FakeDurableObjectStorage {
         throw error
       }
     ).finally(() => {
-      assert.strictEqual(this.snapshots.pop(), snapshot)
+      Assert.strictEquals(this.snapshots.pop(), snapshot)
     })
   }
 }
@@ -198,8 +199,8 @@ describe("Client", () => {
 
       const client = yield* makeClient({ db: failingDb })
       const error = yield* Effect.flip(client`SELECT broken`)
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.deepStrictEqual(yield* client`SELECT 1`, [{ value: 1 }])
+      Assert.strictEquals(error.reason._tag, "UnknownError")
+      Assert.equals(yield* client`SELECT 1`, [{ value: 1 }])
     }))
 
   it.effect("classifies streaming native errors without stable sqlite codes as UnknownError", () =>
@@ -213,9 +214,9 @@ describe("Client", () => {
 
       const client = yield* makeClient({ db: failingDb })
       const error = yield* client`SELECT 1`.stream.pipe(Stream.runCollect, Effect.flip)
-      assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.strictEqual(error.reason.cause, driverError)
+      Assert.strictEquals(error._tag, "SqlError")
+      Assert.strictEquals(error.reason._tag, "UnknownError")
+      Assert.strictEquals(error.reason.cause, driverError)
     }))
 
   it.effect("db-only clients support normal queries", () =>
@@ -227,7 +228,7 @@ describe("Client", () => {
       yield* sql`INSERT INTO test (name) VALUES (${"hello"})`
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
+      Assert.equals(rows, [{ id: 1, name: "hello" }])
     }))
 
   it.effect("statements wait for reservations and interrupted waiters do not leak the permit", () =>
@@ -247,16 +248,16 @@ describe("Client", () => {
       yield* Deferred.await(reserved)
 
       const interrupted = yield* sql`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
-      assert.isUndefined(interrupted.pollUnsafe())
+      Assert.isUndefined(interrupted.pollUnsafe())
       yield* Fiber.interrupt(interrupted)
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(interrupted)))
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(interrupted)))
 
       const query = yield* sql`SELECT * FROM test`.pipe(Effect.forkChild({ startImmediately: true }))
-      assert.isUndefined(query.pollUnsafe())
+      Assert.isUndefined(query.pollUnsafe())
       yield* Deferred.succeed(release, void 0)
       yield* Fiber.join(reservation)
-      assert.deepStrictEqual(yield* Fiber.join(query), [{ id: 1, name: "hello" }])
-      assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [{ id: 1, name: "hello" }])
+      Assert.equals(yield* Fiber.join(query), [{ id: 1, name: "hello" }])
+      Assert.equals(yield* sql`SELECT * FROM test`, [{ id: 1, name: "hello" }])
     }))
 
   it.effect("db-only transactions fail clearly without transaction SQL", () =>
@@ -268,10 +269,10 @@ describe("Client", () => {
       const error = yield* Effect.flip(sql.withTransaction(sql`INSERT INTO test (name) VALUES ('hello')`))
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.match(error.message, /Transactions require Durable Object storage/)
-      assert.deepStrictEqual(rows, [])
-      assert.strictEqual(hasForbiddenTransactionSql(db), false)
+      Assert.strictEquals(error.reason._tag, "UnknownError")
+      Assert.match(error.message, /Transactions require Durable Object storage/)
+      Assert.equals(rows, [])
+      Assert.isFalse(hasForbiddenTransactionSql(db))
     }))
 
   it.effect("storage-backed transactions use DurableObjectStorage.transaction", () =>
@@ -283,9 +284,9 @@ describe("Client", () => {
       yield* sql.withTransaction(sql`INSERT INTO test (name) VALUES ('hello')`)
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.strictEqual(storage.transactionCalls, 1)
-      assert.deepStrictEqual(rows, [{ id: 1, name: "hello" }])
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.strictEquals(storage.transactionCalls, 1)
+      Assert.equals(rows, [{ id: 1, name: "hello" }])
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 
   it.effect("storage-backed failed transactions roll back and re-emit the original failure", () =>
@@ -301,9 +302,9 @@ describe("Client", () => {
       )
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.strictEqual(error, "boom")
-      assert.deepStrictEqual(rows, [])
-      assert.strictEqual(storage.rollbackCalls, 1)
+      Assert.strictEquals(error, "boom")
+      Assert.equals(rows, [])
+      Assert.strictEquals(storage.rollbackCalls, 1)
     }))
 
   it.effect("propagates native rejection after the body succeeds before releasing the connection", () =>
@@ -342,13 +343,13 @@ describe("Client", () => {
 
       const error = yield* Fiber.join(transaction)
       const rows = yield* Fiber.join(query)
-      assert.isUndefined(transactionBeforeCompletion)
-      assert.isUndefined(queryBeforeCompletion)
-      assert.strictEqual(error._tag, "SqlError")
-      assert.strictEqual(error.reason.cause, commitError)
-      assert.strictEqual(storage.rollbackCalls, 0)
-      assert.strictEqual(storage.transactionCalls, 1)
-      assert.deepStrictEqual(rows, [])
+      Assert.isUndefined(transactionBeforeCompletion)
+      Assert.isUndefined(queryBeforeCompletion)
+      Assert.strictEquals(error._tag, "SqlError")
+      Assert.strictEquals(error.reason.cause, commitError)
+      Assert.strictEquals(storage.rollbackCalls, 0)
+      Assert.strictEquals(storage.transactionCalls, 1)
+      Assert.equals(rows, [])
     }))
 
   it.effect("storage-backed interrupted transactions roll back before release", () =>
@@ -368,8 +369,8 @@ describe("Client", () => {
       yield* Fiber.interrupt(fiber)
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(rows, [])
-      assert.strictEqual(storage.rollbackCalls, 1)
+      Assert.equals(rows, [])
+      Assert.strictEquals(storage.rollbackCalls, 1)
     }))
 
   it.effect("nested transactions commit inner and outer writes without transaction SQL", () =>
@@ -387,15 +388,15 @@ describe("Client", () => {
       )
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(rows, [
+      Assert.equals(rows, [
         { id: 1, name: "outer" },
         { id: 2, name: "inner" },
         { id: 3, name: "after" }
       ])
-      assert.strictEqual(storage.transactionCalls, 2)
-      assert.strictEqual(storage.rollbackCalls, 0)
-      assert.deepStrictEqual(storage.snapshots, [])
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.strictEquals(storage.transactionCalls, 2)
+      Assert.strictEquals(storage.rollbackCalls, 0)
+      Assert.equals(storage.snapshots, [])
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 
   it.effect("cross-client nested transactions fail before opening storage or running the body", () =>
@@ -412,12 +413,12 @@ describe("Client", () => {
         }))
       ).pipe(Effect.exit)
 
-      assert.strictEqual(storageA.transactionCalls, 1)
-      assert.strictEqual(storageB.transactionCalls, 0)
-      assert.strictEqual(bodyRan, false)
+      Assert.strictEquals(storageA.transactionCalls, 1)
+      Assert.strictEquals(storageB.transactionCalls, 0)
+      Assert.strictEquals(bodyRan, false)
       const error = yield* Effect.flip(exit)
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.match(error.message, /Transactions cannot use a connection from a different SQLite client/)
+      Assert.strictEquals(error.reason._tag, "UnknownError")
+      Assert.match(error.message, /Transactions cannot use a connection from a different SQLite client/)
     }))
 
   it.effect("caught nested failure rolls back only inner writes and lets the outer transaction commit", () =>
@@ -434,18 +435,18 @@ describe("Client", () => {
             sql.withTransaction,
             Effect.flip
           )
-          assert.strictEqual(error, "inner failure")
-          assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [{ id: 1, name: "outer" }])
+          Assert.strictEquals(error, "inner failure")
+          Assert.equals(yield* sql`SELECT * FROM test`, [{ id: 1, name: "outer" }])
           yield* sql`INSERT INTO test (name) VALUES ('after')`
         })
       )
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(rows, [{ id: 1, name: "outer" }, { id: 2, name: "after" }])
-      assert.strictEqual(storage.transactionCalls, 2)
-      assert.strictEqual(storage.rollbackCalls, 1)
-      assert.deepStrictEqual(storage.snapshots, [])
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.equals(rows, [{ id: 1, name: "outer" }, { id: 2, name: "after" }])
+      Assert.strictEquals(storage.transactionCalls, 2)
+      Assert.strictEquals(storage.rollbackCalls, 1)
+      Assert.equals(storage.snapshots, [])
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 
   it.effect("uncaught nested failure rolls back the whole transaction", () =>
@@ -465,12 +466,12 @@ describe("Client", () => {
       ).pipe(Effect.flip)
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.strictEqual(error, "inner failure")
-      assert.deepStrictEqual(rows, [])
-      assert.strictEqual(storage.transactionCalls, 2)
-      assert.strictEqual(storage.rollbackCalls, 2)
-      assert.deepStrictEqual(storage.snapshots, [])
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.strictEquals(error, "inner failure")
+      Assert.equals(rows, [])
+      Assert.strictEquals(storage.transactionCalls, 2)
+      Assert.strictEquals(storage.rollbackCalls, 2)
+      Assert.equals(storage.snapshots, [])
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 
   it.effect("interrupted nested transactions roll back only the child before the outer transaction continues", () =>
@@ -492,19 +493,19 @@ describe("Client", () => {
           // Surface an early transaction failure rather than waiting for an insert that never happens.
           yield* Effect.raceFirst(Deferred.await(inserted), Fiber.join(fiber))
           yield* Fiber.interrupt(fiber)
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-          assert.strictEqual(storage.rollbackCalls, 1)
-          assert.deepStrictEqual(yield* sql`SELECT * FROM test`, [{ id: 1, name: "outer" }])
+          Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+          Assert.strictEquals(storage.rollbackCalls, 1)
+          Assert.equals(yield* sql`SELECT * FROM test`, [{ id: 1, name: "outer" }])
           yield* sql`INSERT INTO test (name) VALUES ('after')`
         })
       )
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(rows, [{ id: 1, name: "outer" }, { id: 2, name: "after" }])
-      assert.strictEqual(storage.transactionCalls, 2)
-      assert.strictEqual(storage.rollbackCalls, 1)
-      assert.deepStrictEqual(storage.snapshots, [])
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.equals(rows, [{ id: 1, name: "outer" }, { id: 2, name: "after" }])
+      Assert.strictEquals(storage.transactionCalls, 2)
+      Assert.strictEquals(storage.rollbackCalls, 1)
+      Assert.equals(storage.snapshots, [])
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 
   it.effect("SqlResolver keeps requests outside a storage-backed transaction out of its batch", () =>
@@ -527,8 +528,8 @@ describe("Client", () => {
       ], { concurrency: "unbounded" })
       const rows = yield* sql`SELECT * FROM test`
 
-      assert.deepStrictEqual(batches, [[2], [1]])
-      assert.deepStrictEqual(rows, [{ id: 2 }])
+      Assert.equals(batches, [[2], [1]])
+      Assert.equals(rows, [{ id: 2 }])
     }))
 
   it.effect("SqliteMigrator.run works with storage-backed transactions", () =>
@@ -548,10 +549,10 @@ describe("Client", () => {
       const rows = yield* sql`SELECT * FROM migrated`
       const migrations = yield* sql`SELECT * FROM effect_sql_migrations`
 
-      assert.deepStrictEqual(completed, [[1, "create"]])
-      assert.deepStrictEqual(rows, [{ id: 1, name: "ok" }])
-      assert.deepStrictEqual(migrations, [{ migration_id: 1, name: "create", created_at: "current_timestamp" }])
-      assert.strictEqual(storage.transactionCalls, 1)
-      assert.strictEqual(hasForbiddenTransactionSql(storage.sql), false)
+      Assert.equals(completed, [[1, "create"]])
+      Assert.equals(rows, [{ id: 1, name: "ok" }])
+      Assert.equals(migrations, [{ migration_id: 1, name: "create", created_at: "current_timestamp" }])
+      Assert.strictEquals(storage.transactionCalls, 1)
+      Assert.isFalse(hasForbiddenTransactionSql(storage.sql))
     }))
 })

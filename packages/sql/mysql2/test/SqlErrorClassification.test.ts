@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import type * as SqlError from "effect/sql/SqlError"
+import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 const state: {
@@ -32,9 +33,9 @@ const connectFailureReason = Effect.fnUntraced(
 const connectFailureReasonTag = (errno: number) => Effect.map(connectFailureReason({ errno }), (reason) => reason._tag)
 
 const assertUniqueViolation = (reason: SqlError.SqlErrorReason, constraint: string) => {
-  assert.strictEqual(reason._tag, "UniqueViolation")
+  Assert.strictEquals(reason._tag, "UniqueViolation")
   if (reason._tag === "UniqueViolation") {
-    assert.strictEqual(reason.constraint, constraint)
+    Assert.strictEquals(reason.constraint, constraint)
   }
 }
 
@@ -55,14 +56,14 @@ describe("MysqlClient SqlError classification", { concurrent: false }, () => {
 
       for (const [errno, expectedTag] of cases) {
         const tag = yield* connectFailureReasonTag(errno)
-        assert.strictEqual(tag, expectedTag)
+        Assert.strictEquals(tag, expectedTag)
       }
     }))
 
   it.effect("falls back to UnknownError for unmapped errno", () =>
     Effect.gen(function*() {
       const tag = yield* connectFailureReasonTag(9999)
-      assert.strictEqual(tag, "UnknownError")
+      Assert.strictEquals(tag, "UnknownError")
     }))
 
   it.effect("classifies duplicate-entry errno 1062 as UniqueViolation", () =>
@@ -128,6 +129,6 @@ describe("MysqlClient SqlError classification", { concurrent: false }, () => {
   it.effect("keeps non-unique constraint errno values classified as ConstraintError", () =>
     Effect.gen(function*() {
       const tag = yield* connectFailureReasonTag(1452)
-      assert.strictEqual(tag, "ConstraintError")
+      Assert.strictEquals(tag, "ConstraintError")
     }))
 })

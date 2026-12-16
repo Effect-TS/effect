@@ -1,11 +1,11 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Clock, Effect, Fiber, FileSystem, Latch, Layer, Schema } from "effect"
 import * as PersistedQueueTest from "effect-test/persistence/PersistedQueueTest"
 import { PersistedQueue } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const ClientLayer = Effect.gen(function*() {
   const fs = yield* FileSystem.FileSystem
@@ -72,7 +72,7 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     const liveLocks = sql`SELECT id FROM effect_queue WHERE acquired_at > '2000-01-01 00:00:00'`
 
     yield* TestClock.adjust("1 day")
-    assert.strictEqual(sleeps, 0)
+    Assert.strictEquals(sleeps, 0)
 
     yield* queue.offer("job")
     const taken = Latch.makeUnsafe()
@@ -85,17 +85,17 @@ it.effect("does not schedule periodic sleeps while idle and resumes lease refres
     yield* expireLock
     slowNextRefresh = true
     yield* TestClock.adjust("30 seconds")
-    assert.strictEqual((yield* liveLocks).length, 1)
+    Assert.strictEquals((yield* liveLocks).length, 1)
 
     // The 8-second delay must not shift the next refresh past 60 seconds.
     yield* expireLock
     yield* TestClock.adjust("30 seconds")
-    assert.strictEqual((yield* liveLocks).length, 1)
+    Assert.strictEquals((yield* liveLocks).length, 1)
 
     yield* release.open
     yield* Fiber.join(worker)
     yield* TestClock.adjust("1 minute")
     sleeps = 0
     yield* TestClock.adjust("1 day")
-    assert.strictEqual(sleeps, 0)
+    Assert.strictEquals(sleeps, 0)
   }).pipe(Effect.scoped, Effect.provide(ClientLayer)))

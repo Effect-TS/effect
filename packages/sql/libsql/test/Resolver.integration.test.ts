@@ -1,9 +1,10 @@
 import { LibsqlClient } from "@effect/sql-libsql"
-import { assert, describe, layer } from "@effect/vitest"
+import { describe, layer } from "@effect/vitest"
 import { Cause, Effect } from "effect"
 import * as Arr from "effect/Array"
 import * as Schema from "effect/Schema"
 import { SqlError, SqlResolver } from "effect/sql"
+import { Assert } from "effect/testing"
 import { LibsqlContainer } from "./util.ts"
 
 const seededClient = Effect.gen(function*() {
@@ -36,7 +37,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
           }
         })
         const execute = SqlResolver.request(Insert)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("one"),
             two: execute("two")
@@ -46,7 +47,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
             two: { id: 102, name: "two" }
           }
         )
-        assert.deepStrictEqual(batches, [["one", "two"]])
+        Assert.equals(batches, [["one", "two"]])
       }))
 
     it.effect("result length mismatch", () =>
@@ -70,10 +71,10 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
         ], { concurrency: "unbounded" }).pipe(
           Effect.flip
         )
-        assert(error instanceof SqlError.ResultLengthMismatch)
-        assert.strictEqual(error.actual, 3)
-        assert.strictEqual(error.expected, 4)
-        assert.deepStrictEqual(batches, [[1, 2, 3, 101]])
+        Assert.ok(error instanceof SqlError.ResultLengthMismatch)
+        Assert.strictEquals(error.actual, 3)
+        Assert.strictEquals(error.expected, 4)
+        Assert.equals(batches, [[1, 2, 3, 101]])
       }))
   })
 
@@ -90,7 +91,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
         })
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
         const execute = SqlResolver.request(FindByName)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -116,7 +117,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
         })
         yield* sql`INSERT INTO test ${sql.insert({ name: "name1" })}`
         const execute = SqlResolver.request(FindByName)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute("name1"),
             two: execute("name2"),
@@ -142,7 +143,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),
@@ -166,7 +167,7 @@ layer(LibsqlContainer.layerClient, { timeout: "30 seconds" })("Resolver", (it) =
           execute: (ids) => sql`SELECT * FROM test WHERE id IN ${sql.in(ids)}`
         })
         const execute = SqlResolver.request(FindById)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             two: execute(2),

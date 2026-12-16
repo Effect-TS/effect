@@ -1,5 +1,5 @@
 import { PgClient, type PgConnection, PgTypes } from "@effect/sql-pg"
-import { assert, expect, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -21,7 +21,7 @@ import * as Reactivity from "effect/reactivity/Reactivity"
 import { Model } from "effect/schema"
 import { SqlClient, SqlError, SqlModel } from "effect/sql"
 import * as Statement from "effect/sql/Statement"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { PgContainer } from "./utils.ts"
 
 const compilerTransform = PgClient.makeCompiler(String.camelToSnake)
@@ -49,10 +49,10 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         const inserted = yield* repo.insert(
           Entry.insert.make({ created_at: Model.Override(DateTime.makeUnsafe(instant)) })
         )
-        assert.strictEqual(DateTime.toEpochMillis(inserted.created_at), instant.getTime())
+        Assert.strictEquals(DateTime.toEpochMillis(inserted.created_at), instant.getTime())
         const selected = yield* repo.findById(inserted.id)
-        assert.deepStrictEqual(selected, inserted)
-        assert.strictEqual(DateTime.toEpochMillis(selected.created_at), instant.getTime())
+        Assert.equals(selected, inserted)
+        Assert.strictEquals(DateTime.toEpochMillis(selected.created_at), instant.getTime())
       }))
     }))
 
@@ -60,8 +60,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const [query, params] = sql`INSERT INTO people ${sql.insert({ name: "Tim", age: 10 })}`.compile()
-      expect(query).toEqual(`INSERT INTO people ("name","age") VALUES ($1,$2)`)
-      expect(params).toEqual(["Tim", 10])
+      Assert.equals(query, `INSERT INTO people ("name","age") VALUES ($1,$2)`)
+      Assert.equals(params, ["Tim", 10])
     }))
 
   it.effect("updateValues helper", () =>
@@ -73,10 +73,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           "data"
         )
       }`.compile()
-      expect(query).toEqual(
-        `UPDATE people SET name = data.name FROM (values ($1),($2)) AS "data"("name")`
-      )
-      expect(params).toEqual(["Tim", "John"])
+      Assert.equals(query, `UPDATE people SET name = data.name FROM (values ($1),($2)) AS "data"("name")`)
+      Assert.equals(params, ["Tim", "John"])
     }))
 
   it.effect("updateValues helper returning", () =>
@@ -88,61 +86,59 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           "data"
         ).returning("*")
       }`.compile()
-      expect(query).toEqual(
-        `UPDATE people SET name = data.name FROM (values ($1),($2)) AS "data"("name") RETURNING *`
-      )
-      expect(params).toEqual(["Tim", "John"])
+      Assert.equals(query, `UPDATE people SET name = data.name FROM (values ($1),($2)) AS "data"("name") RETURNING *`)
+      Assert.equals(params, ["Tim", "John"])
     }))
 
   it.effect("update helper", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       let result = sql`UPDATE people SET ${sql.update({ name: "Tim" })}`.compile()
-      expect(result[0]).toEqual(`UPDATE people SET "name" = $1`)
-      expect(result[1]).toEqual(["Tim"])
+      Assert.equals(result[0], `UPDATE people SET "name" = $1`)
+      Assert.equals(result[1], ["Tim"])
 
       result = sql`UPDATE people SET ${sql.update({ name: "Tim", age: 10 }, ["age"])}`.compile()
-      expect(result[0]).toEqual(`UPDATE people SET "name" = $1`)
-      expect(result[1]).toEqual(["Tim"])
+      Assert.equals(result[0], `UPDATE people SET "name" = $1`)
+      Assert.equals(result[1], ["Tim"])
     }))
 
   it.effect("update helper returning", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const result = sql`UPDATE people SET ${sql.update({ name: "Tim" }).returning("*")}`.compile()
-      expect(result[0]).toEqual(`UPDATE people SET "name" = $1 RETURNING *`)
-      expect(result[1]).toEqual(["Tim"])
+      Assert.equals(result[0], `UPDATE people SET "name" = $1 RETURNING *`)
+      Assert.equals(result[1], ["Tim"])
     }))
 
   it.effect("binds string and empty arrays using the type inferred by PostgreSQL", () =>
     Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       const id = "6f1c1b7e-8a37-4b8e-9d4c-1b2a3c4d5e6f"
-      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
-      assert.deepStrictEqual(yield* sql`SELECT ${id}::uuid = ANY(${[]}) AS matches`, [{ matches: false }])
+      Assert.equals(yield* sql`SELECT ${id}::uuid = ANY(${[id]}) AS matches`, [{ matches: true }])
+      Assert.equals(yield* sql`SELECT ${id}::uuid = ANY(${[]}) AS matches`, [{ matches: false }])
       const values = ["a\"b\\c", "NULL", null, "", "{x,y}", " padded "]
-      assert.deepStrictEqual(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
-      assert.deepStrictEqual(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
+      Assert.equals(yield* sql`SELECT ${values}::text[] AS values`, [{ values }])
+      Assert.equals(yield* sql`SELECT ${["a", PgTypes.text("b")]} AS items`, [{ items: ["a", "b"] }])
     }))
 
   it.effect("array helper", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const [query, params] = sql`SELECT * FROM ${sql("people")} WHERE id IN ${sql.in([1, 2, "string"])}`.compile()
-      expect(query).toEqual(`SELECT * FROM "people" WHERE id IN ($1,$2,$3)`)
-      expect(params).toEqual([1, 2, "string"])
+      Assert.equals(query, `SELECT * FROM "people" WHERE id IN ($1,$2,$3)`)
+      Assert.equals(params, [1, 2, "string"])
     }))
 
   it.effect("array helper with column", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       let result = sql`SELECT * FROM ${sql("people")} WHERE ${sql.in("id", [1, 2, "string"])}`.compile()
-      expect(result[0]).toEqual(`SELECT * FROM "people" WHERE "id" IN ($1,$2,$3)`)
-      expect(result[1]).toEqual([1, 2, "string"])
+      Assert.equals(result[0], `SELECT * FROM "people" WHERE "id" IN ($1,$2,$3)`)
+      Assert.equals(result[1], [1, 2, "string"])
 
       result = sql`SELECT * FROM ${sql("people")} WHERE ${sql.in("id", [])}`.compile()
-      expect(result[0]).toEqual(`SELECT * FROM "people" WHERE 1=0`)
-      expect(result[1]).toEqual([])
+      Assert.equals(result[0], `SELECT * FROM "people" WHERE 1=0`)
+      Assert.equals(result[1], [])
     }))
 
   it.effect("and", () =>
@@ -155,12 +151,12 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           sql`created_at < ${now}`
         ])
       }`.compile()
-      expect(result[0]).toEqual(`SELECT * FROM "people" WHERE ("name" IN ($1,$2) AND created_at < $3)`)
-      expect(result[1]).toEqual(["Tim", "John", now])
+      Assert.equals(result[0], `SELECT * FROM "people" WHERE ("name" IN ($1,$2) AND created_at < $3)`)
+      Assert.equals(result[1], ["Tim", "John", now])
     }))
 
   it("transform nested", () => {
-    assert.deepEqual(
+    Assert.equals(
       transformsNested.array([
         {
           a_key: 1,
@@ -179,7 +175,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
   })
 
   it("transform non nested", () => {
-    assert.deepEqual(
+    Assert.equals(
       transforms.array([
         {
           a_key: 1,
@@ -196,7 +192,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       ]
     )
 
-    assert.deepEqual(
+    Assert.equals(
       transforms.array([
         {
           json_field: {
@@ -230,11 +226,11 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           json: sql.json({ a: 1 })
         })
       }`.compile()
-      assert.strictEqual(
+      Assert.strictEquals(
         query,
         "INSERT INTO people (\"name\",\"age\",\"json\") VALUES ($1,$2,$3)"
       )
-      assert.lengthOf(params, 3)
+      Assert.strictEquals(params.length, 3)
     }))
 
   it.effect("update fragments", () =>
@@ -247,17 +243,17 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           "data"
         )
       } WHERE created_at > ${now}`.compile()
-      assert.strictEqual(
+      Assert.strictEquals(
         query,
         `UPDATE people SET json = data.json FROM (values ($1),($2)) AS "data"("json") WHERE created_at > $3`
       )
-      assert.lengthOf(params, 3)
+      Assert.strictEquals(params.length, 3)
     }))
 
   it.effect("onDialect", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
-      assert.strictEqual(
+      Assert.strictEquals(
         sql.onDialect({
           sqlite: () => "A",
           pg: () => "B",
@@ -267,7 +263,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         }),
         "B"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         sql.onDialectOrElse({
           orElse: () => "A",
           pg: () => "B"
@@ -283,14 +279,14 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         sql`SELECT * from ${sql("peopleTest")}`,
         false
       )
-      expect(query).toEqual(`SELECT * from "people_test"`)
+      Assert.equals(query, `SELECT * from "people_test"`)
     }))
 
   it.effect("jsonb", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const rows = yield* sql<{ json: unknown }>`select ${sql.json({ testValue: 123 })}::jsonb as json`
-      expect(rows[0].json).toEqual({ testValue: 123 })
+      Assert.equals(rows[0].json, { testValue: 123 })
     }))
 
   it.effect("reads scalar enums as strings without registering their OIDs", () =>
@@ -304,7 +300,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
                  NULL::capability_scalar AS nullable
         `
         yield* sql`DROP TYPE capability_scalar`
-        assert.deepStrictEqual(rows, [{ capability: "use_key", bound: "gérer", nullable: null }])
+        Assert.equals(rows, [{ capability: "use_key", bound: "gérer", nullable: null }])
       }))
     }))
 
@@ -315,7 +311,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         SELECT ROW(1, 'a', NULL::int4, ROW(true, ARRAY[1, 2])) AS record,
                ARRAY[ROW(1, 'a'), ROW(2, 'b')] AS records
       `
-      assert.deepStrictEqual(rows, [{ record: [1, "a", null, [true, [1, 2]]], records: [[1, "a"], [2, "b"]] }])
+      Assert.equals(rows, [{ record: [1, "a", null, [true, [1, 2]]], records: [[1, "a"], [2, "b"]] }])
     }))
 
   it.effect("reads and binds built-in ranges and multiranges", () =>
@@ -348,7 +344,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
                ${PgTypes.daterange(boundDateRange)} AS param_r,
                ${PgTypes.int4multirange(boundMultirange)} AS param_mr
       `
-      assert.deepStrictEqual(rows, [{
+      Assert.equals(rows, [{
         r: boundDateRange,
         int4_r: { lower: 1, upper: 6, lowerInclusive: true, upperInclusive: false, empty: false },
         int8_r: { lower: 11n, upper: 21n, lowerInclusive: true, upperInclusive: false, empty: false },
@@ -375,8 +371,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       const sql = yield* PgClient.PgClient
       const payload = new Uint8Array([0, 1, 254, 255])
       const rows = yield* sql`SELECT ${payload}::bytea AS payload`
-      assert.instanceOf(rows[0].payload, Uint8Array)
-      assert.deepStrictEqual(rows, [{ payload }])
+      Assert.instanceOf(rows[0].payload, Uint8Array)
+      Assert.equals(rows, [{ payload }])
     }))
 
   it.effect("stream", () =>
@@ -385,7 +381,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       const rows = yield* sql`SELECT generate_series(1, 3)`.stream.pipe(
         Stream.runCollect
       )
-      expect(rows).toEqual([
+      Assert.equals(rows, [
         { "generate_series": 1 },
         { "generate_series": 2 },
         { "generate_series": 3 }
@@ -401,15 +397,15 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         yield* sql`CREATE TEMP TABLE savepoint_locks (value INTEGER) ON COMMIT DROP`
 
         yield* sql.withTransaction(sql`INSERT INTO savepoint_locks VALUES (1)`)
-        assert.deepStrictEqual(yield* locks, [{ count: 1 }])
+        Assert.equals(yield* locks, [{ count: 1 }])
 
         const error = yield* sql.withTransaction(
           sql`INSERT INTO savepoint_locks VALUES (2)`.pipe(Effect.andThen(Effect.fail("rollback")))
         ).pipe(Effect.flip)
-        assert.strictEqual(error, "rollback")
-        assert.deepStrictEqual(yield* locks, [{ count: 1 }])
+        Assert.strictEquals(error, "rollback")
+        Assert.equals(yield* locks, [{ count: 1 }])
 
-        assert.deepStrictEqual(yield* sql`SELECT value FROM savepoint_locks`, [{ value: 1 }])
+        Assert.equals(yield* sql`SELECT value FROM savepoint_locks`, [{ value: 1 }])
       }))
     }))
 
@@ -443,7 +439,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         })
       )
 
-      assert.deepStrictEqual(rows, [{ value: "first" }])
+      Assert.equals(rows, [{ value: "first" }])
     }).pipe(TestClock.withLive))
 
   it.effect("fails a transaction whose COMMIT rolls back after a caught error", () =>
@@ -453,12 +449,12 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         yield* Effect.ignore(sql`SELECT 1 / 0`)
       })).pipe(Effect.sandbox, Effect.flip)
 
-      assert.isFalse(Cause.hasDies(cause))
-      assert.isTrue(Cause.hasFails(cause))
+      Assert.isFalse(Cause.hasDies(cause))
+      Assert.isTrue(Cause.hasFails(cause))
       const error = Cause.squash(cause)
-      assert.instanceOf(error, SqlError.SqlError)
-      assert.strictEqual(error.reason._tag, "UnknownError")
-      assert.strictEqual(error.reason.operation, "commit")
+      Assert.instanceOf(error, SqlError.SqlError)
+      Assert.strictEquals(error.reason._tag, "UnknownError")
+      Assert.strictEquals(error.reason.operation, "commit")
     }))
 
   it.effect("keeps the typed error when the server ends the session in a nested transaction", () =>
@@ -468,8 +464,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         sql.withTransaction(sql`SELECT pg_terminate_backend(pg_backend_pid())`)
       ).pipe(Effect.sandbox, Effect.flip)
 
-      assert.isFalse(Cause.hasDies(cause))
-      assert.instanceOf(Cause.squash(cause), SqlError.SqlError)
+      Assert.isFalse(Cause.hasDies(cause))
+      Assert.instanceOf(Cause.squash(cause), SqlError.SqlError)
     }))
 
   it.effect("afterCommit runs once other connections see the transaction's rows", () =>
@@ -490,7 +486,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
         )
       }))
 
-      assert.deepStrictEqual(seen, [{ count: 1 }])
+      Assert.equals(seen, [{ count: 1 }])
     }))
 
   it.effect("batch applies the current statement transformer to each statement", () =>
@@ -502,7 +498,7 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
           (statement, sql) => Effect.succeed(sql.unsafe(statement.compile()[0].replace(" AS", " + 1 AS")))
         )
       )
-      assert.deepStrictEqual(results, [[{ value: 2 }], [{ value: 4 }]])
+      Assert.equals(results, [[{ value: 2 }], [{ value: 4 }]])
     }))
 
   it.effect("raw reports the affected row count without RETURNING", () =>
@@ -512,8 +508,8 @@ it.layer(PgContainer.layerClient, { timeout: "30 seconds" })("PgClient", (it) =>
       yield* sql`INSERT INTO raw_row_count VALUES (1), (2), (3)`
       const none = (yield* sql`UPDATE raw_row_count SET id = id WHERE id > 3`.raw) as PgConnection.Result
       const some = (yield* sql`UPDATE raw_row_count SET id = id WHERE id < 3`.raw) as PgConnection.Result
-      assert.deepStrictEqual([none.command, none.rowCount, none.rows], ["UPDATE", 0, []])
-      assert.deepStrictEqual([some.command, some.rowCount, some.rows], ["UPDATE", 2, []])
+      Assert.equals([none.command, none.rowCount, none.rows], ["UPDATE", 0, []])
+      Assert.equals([some.command, some.rowCount, some.rows], ["UPDATE", 2, []])
     }))
 })
 
@@ -527,15 +523,15 @@ it.layer(PgContainer.layerMakeClientUnprepared, { timeout: "30 seconds" })(
           yield* Effect.ignore(sql`SELECT 1 / 0`)
         })).pipe(Effect.sandbox, Effect.flip)
 
-        assert.isFalse(Cause.hasDies(cause))
-        assert.isTrue(Cause.hasFails(cause))
+        Assert.isFalse(Cause.hasDies(cause))
+        Assert.isTrue(Cause.hasFails(cause))
         const error = Cause.squash(cause)
-        assert.instanceOf(error, SqlError.SqlError)
-        assert.strictEqual(error.reason._tag, "UnknownError")
-        assert.strictEqual(error.reason.operation, "commit")
+        Assert.instanceOf(error, SqlError.SqlError)
+        Assert.strictEquals(error.reason._tag, "UnknownError")
+        Assert.strictEquals(error.reason.operation, "commit")
 
         const rows = yield* sql.withTransaction(sql<{ value: number }>`SELECT 1 AS value`)
-        assert.deepStrictEqual(rows, [{ value: 1 }])
+        Assert.equals(rows, [{ value: 1 }])
       }))
   }
 )
@@ -545,7 +541,7 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const rows = yield* sql<{ value: number }>`SELECT 1 AS value`
-      assert.deepStrictEqual(rows, [{ value: 1 }])
+      Assert.equals(rows, [{ value: 1 }])
     }))
 
   it.effect("skips prepared statements for unprepared executions only", () =>
@@ -562,13 +558,13 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
         ORDER BY statement
       `
 
-      assert.deepStrictEqual(yield* rows.unprepared, [{ unprepared_row: 1 }])
-      assert.deepStrictEqual(yield* values.valuesUnprepared, [[2]])
-      assert.deepStrictEqual(yield* preparedStatements, [])
+      Assert.equals(yield* rows.unprepared, [{ unprepared_row: 1 }])
+      Assert.equals(yield* values.valuesUnprepared, [[2]])
+      Assert.equals(yield* preparedStatements, [])
 
-      assert.deepStrictEqual(yield* rows, [{ unprepared_row: 1 }])
-      assert.deepStrictEqual(yield* values.values, [[2]])
-      assert.deepStrictEqual(yield* preparedStatements, [
+      Assert.equals(yield* rows, [{ unprepared_row: 1 }])
+      Assert.equals(yield* values.values, [[2]])
+      Assert.equals(yield* preparedStatements, [
         { statement: "SELECT $1::int4 AS unprepared_row" },
         { statement: "SELECT $1::int4 AS unprepared_values" }
       ])
@@ -597,7 +593,7 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
       yield* Deferred.succeed(releaseStream, undefined)
       yield* Fiber.join(streamFiber)
 
-      assert.isTrue(Option.isNone(rows))
+      Assert.isNone(rows)
     }).pipe(TestClock.withLive))
 
   it.effect("times out a queued stream before the transaction connection is released", () =>
@@ -616,9 +612,9 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
         const completedWhileQueued = queued.pollUnsafe() !== undefined
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(holder)
-        assert.isTrue(Option.isNone(yield* Fiber.join(queued)))
-        assert.isTrue(completedWhileQueued, "stream timeout waited for the connection")
-        assert.deepStrictEqual(yield* sql`SELECT 3 AS value`, [{ value: 3 }])
+        Assert.isNone(yield* Fiber.join(queued))
+        Assert.isTrue(completedWhileQueued, "stream timeout waited for the connection")
+        Assert.equals(yield* sql`SELECT 3 AS value`, [{ value: 3 }])
       }))
     }))
 
@@ -646,7 +642,7 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
       yield* Fiber.join(first)
       yield* Fiber.join(second)
 
-      assert.isTrue(Option.isNone(overlap))
+      Assert.isNone(overlap)
     }))
 
   // A transaction pooler moves the session to another server between
@@ -657,10 +653,10 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
       const sql = yield* PgClient.makeClient((yield* PgClient.PgClient).config)
       const select = sql<{ value: number }>`SELECT ${1}::int4 AS value`
       const assertSqlFailure = (cause: Cause.Cause<unknown>) => {
-        assert.isFalse(Cause.hasDies(cause))
+        Assert.isFalse(Cause.hasDies(cause))
         const error = Cause.squash(cause)
-        assert.instanceOf(error, SqlError.SqlError)
-        assert.propertyVal(error.reason.cause, "code", "26000")
+        Assert.instanceOf(error, SqlError.SqlError)
+        Assert.propertyEquals(error.reason.cause, "code", "26000")
       }
       // Prepares BEGIN, the body, ROLLBACK and COMMIT.
       yield* sql.withTransaction(Effect.andThen(select, Effect.fail("rollback"))).pipe(Effect.flip)
@@ -674,7 +670,7 @@ it.layer(PgContainer.layerMakeClient, { timeout: "30 seconds" })("PgClient.makeC
         yield* sql.withTransaction(sql`SELECT ${2}::int4 AS fresh`).pipe(Effect.sandbox, Effect.flip)
       )
 
-      assert.deepStrictEqual(yield* sql.withTransaction(select), [{ value: 1 }])
+      Assert.equals(yield* sql.withTransaction(select), [{ value: 1 }])
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 })
 
@@ -707,7 +703,7 @@ it.layer(PgContainer.layerMakeClientAcquireForStream, { timeout: "30 seconds" })
         yield* Deferred.succeed(releaseStream, undefined)
         yield* Fiber.join(streamFiber)
 
-        assert.deepStrictEqual(rows, [{ value: 1 }])
+        Assert.equals(rows, [{ value: 1 }])
       }).pipe(TestClock.withLive))
 
     it.effect("uses a new session for streams", () =>
@@ -719,7 +715,7 @@ it.layer(PgContainer.layerMakeClientAcquireForStream, { timeout: "30 seconds" })
           SELECT current_setting('application_name') AS "applicationName"
         `.stream.pipe(Stream.runCollect)
 
-        assert.deepStrictEqual(Array.from(rows), [{ applicationName: "side-default" }])
+        Assert.equals(Array.from(rows), [{ applicationName: "side-default" }])
       }))
   }
 )
@@ -733,8 +729,8 @@ it.effect("PgClient.makeClient surfaces transport creation failures", () =>
       }
     }))
 
-    assert.strictEqual(error.reason._tag, "ConnectionError")
-    assert.strictEqual(error.reason.operation, "connect")
+    Assert.strictEquals(error.reason._tag, "ConnectionError")
+    Assert.strictEquals(error.reason.operation, "connect")
   }).pipe(
     Effect.scoped,
     Effect.provide(Reactivity.layer)
@@ -745,16 +741,16 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
       const [query, params] = sql`INSERT INTO people ${sql.insert({ firstName: "Tim", age: 10 })}`.compile()
-      expect(query).toEqual(`INSERT INTO people ("first_name","age") VALUES ($1,$2)`)
-      expect(params).toEqual(["Tim", 10])
+      Assert.equals(query, `INSERT INTO people ("first_name","age") VALUES ($1,$2)`)
+      Assert.equals(params, ["Tim", 10])
     }))
 
   it.effect("insert helper withoutTransforms", () =>
     Effect.gen(function*() {
       const sql = (yield* PgClient.PgClient).withoutTransforms()
       const [query, params] = sql`INSERT INTO people ${sql.insert({ first_name: "Tim", age: 10 })}`.compile()
-      expect(query).toEqual(`INSERT INTO people ("first_name","age") VALUES ($1,$2)`)
-      expect(params).toEqual(["Tim", 10])
+      Assert.equals(query, `INSERT INTO people ("first_name","age") VALUES ($1,$2)`)
+      Assert.equals(params, ["Tim", 10])
     }))
 
   it.effect("queryTextValues uses the active transaction and preserves column names", () =>
@@ -767,11 +763,11 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
         inside = yield* sql.queryTextValues("SELECT recorded_at FROM query_text")
         return yield* Effect.fail("rollback" as const)
       })))
-      assert.strictEqual(rollback, "rollback")
+      Assert.strictEquals(rollback, "rollback")
       const outside = yield* sql.queryTextValues("SELECT recorded_at FROM query_text")
-      assert.deepStrictEqual(inside?.fields, [{ name: "recorded_at", dataTypeId: PgTypes.OID.timestamptz }])
-      assert.deepStrictEqual(inside?.values, [["infinity"]])
-      assert.deepStrictEqual(outside.values, [])
+      Assert.equals(inside?.fields, [{ name: "recorded_at", dataTypeId: PgTypes.OID.timestamptz }])
+      Assert.equals(inside?.values, [["infinity"]])
+      Assert.equals(outside.values, [])
     }))
 
   it.effect("rejects multi-statement queries", () =>
@@ -783,7 +779,7 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
         SELECT 1;
       `)
 
-      assert.strictEqual(error.reason._tag, "SqlSyntaxError")
+      Assert.strictEquals(error.reason._tag, "SqlSyntaxError")
     }))
 
   it.effect("interruption", () =>
@@ -795,7 +791,7 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
         TestClock.withLive
       )
       const value = yield* conn.executeValues("select 1", [])
-      expect(value).toEqual([[1]])
+      Assert.equals(value, [[1]])
     }))
 
   it.effect("batch runs on the transaction connection and transforms rows", () =>
@@ -805,12 +801,12 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
       const query = sql<{ readonly orgName: string }>`SELECT current_setting('app.org', true) AS org_name`
 
       const [, rows] = yield* sql.batch([setOrg("acme"), query])
-      assert.deepStrictEqual(rows, [{ orgName: "acme" }])
+      Assert.equals(rows, [{ orgName: "acme" }])
       const inTransaction = yield* sql.withTransaction(Effect.gen(function*() {
         yield* sql.batch([setOrg("globex")])
         return yield* query
       }))
-      assert.deepStrictEqual(inTransaction, [{ orgName: "globex" }])
+      Assert.equals(inTransaction, [{ orgName: "globex" }])
     }))
 
   it.effect("batch compiles and transforms each statement with its own client", () =>
@@ -823,16 +819,16 @@ it.layer(PgContainer.layerClientWithTransforms, { timeout: "30 seconds" })("PgCl
         raw`SELECT ${raw("mixedCase")} AS org_name FROM batch_untransformed`,
         sql`SELECT ${sql("mixedCase")} AS org_name FROM (SELECT 2 AS mixed_case) AS t`
       ])
-      assert.deepStrictEqual(results, [[], [{ org_name: 1 }], [{ orgName: 2 }]])
+      Assert.equals(results, [[], [{ org_name: 1 }], [{ orgName: 2 }]])
     }))
 
   it.effect("retains the supplied config", () =>
     Effect.gen(function*() {
       const sql = yield* PgClient.PgClient
 
-      assert.isDefined(sql.config.url)
-      expect(sql.config.transformResultNames).toEqual(String.snakeToCamel)
-      expect(sql.config.transformQueryNames).toEqual(String.camelToSnake)
+      Assert.defined(sql.config.url)
+      Assert.equals(sql.config.transformResultNames, String.snakeToCamel)
+      Assert.equals(sql.config.transformQueryNames, String.camelToSnake)
     }))
 })
 
@@ -851,7 +847,7 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
           orElse: () => Effect.fail(new Error("query timed out while listener was active"))
         })
       )
-      expect(rows).toEqual([{ value: 1 }])
+      Assert.equals(rows, [{ value: 1 }])
 
       yield* sql.notify(channel, "payload")
       const payload = yield* Queue.take(payloads).pipe(
@@ -860,7 +856,7 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
           orElse: () => Effect.fail(new Error("listener did not receive notification in time"))
         })
       )
-      expect(payload.payload).toEqual("payload")
+      Assert.equals(payload.payload, "payload")
     }).pipe(TestClock.withLive), { timeout: 20_000 })
 
   it.effect("notify sends payload", () =>
@@ -877,7 +873,7 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
           orElse: () => Effect.fail(new Error("listener did not receive notification in time"))
         })
       )
-      expect(payload.payload).toEqual("payload")
+      Assert.equals(payload.payload, "payload")
     }).pipe(TestClock.withLive), { timeout: 20_000 })
 
   it.effect("retries a failed listener and receives notifications on a new connection", () =>
@@ -899,7 +895,7 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
       const [listener] = yield* sql<{ pid: number }>`
         SELECT pid FROM pg_stat_activity WHERE query = ${`LISTEN "${channel}"`}
       `
-      assert.isDefined(listener)
+      Assert.defined(listener)
       yield* sql`SELECT pg_terminate_backend(${listener.pid})`
 
       // Wait for registration; PostgreSQL does not replay missed notifications.
@@ -908,11 +904,11 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
         SELECT pid FROM pg_stat_activity
         WHERE query = ${`LISTEN "${channel}"`} AND pid <> ${listener.pid}
       `
-      assert.isDefined(replacement)
+      Assert.defined(replacement)
       yield* sql.notify(channel, "after reconnect")
       const notification = Option.getOrThrow(yield* Fiber.join(consumer))
-      assert.strictEqual(notification.channel, channel)
-      assert.strictEqual(notification.payload, "after reconnect")
+      Assert.strictEquals(notification.channel, channel)
+      Assert.strictEquals(notification.payload, "after reconnect")
     }), { timeout: 20_000 })
 
   it.effect("listen rejects channel names longer than 63 UTF-8 bytes", () =>
@@ -920,8 +916,8 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
       const sql = yield* PgClient.PgClient
       const error = yield* Effect.flip(sql.listen("é".repeat(32)))
 
-      assert.strictEqual(error.message, "PostgreSQL channel names must not exceed 63 UTF-8 bytes")
-      assert.strictEqual(error.reason.operation, "listen")
+      Assert.strictEquals(error.message, "PostgreSQL channel names must not exceed 63 UTF-8 bytes")
+      Assert.strictEquals(error.reason.operation, "listen")
     }))
 
   it.effect("notify rejects channel names longer than 63 UTF-8 bytes", () =>
@@ -929,8 +925,8 @@ it.layer(PgContainer.layerClientForListen, { timeout: "30 seconds", concurrent: 
       const sql = yield* PgClient.PgClient
       const error = yield* Effect.flip(sql.notify("é".repeat(32), "payload"))
 
-      assert.strictEqual(error.message, "PostgreSQL channel names must not exceed 63 UTF-8 bytes")
-      assert.strictEqual(error.reason.operation, "notify")
+      Assert.strictEquals(error.message, "PostgreSQL channel names must not exceed 63 UTF-8 bytes")
+      Assert.strictEquals(error.reason.operation, "notify")
     }))
 })
 
@@ -958,7 +954,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgClient onAcquire", (it
         Effect.provideService(RequestId, "transaction")
       )
 
-      assert.deepStrictEqual(calls, ["pool:statement", "pool:transaction"])
+      Assert.equals(calls, ["pool:statement", "pool:transaction"])
     }).pipe(Effect.scoped))
 
   it.effect("closes the hook's scope after each statement", () =>
@@ -977,7 +973,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgClient onAcquire", (it
       yield* sql`SELECT 1`
       yield* sql`SELECT 1`
 
-      assert.strictEqual(finalized, 2)
+      Assert.strictEquals(finalized, 2)
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer)))
 
   it.effect("batch propagates its span like a statement", () =>
@@ -1007,7 +1003,7 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PgClient onAcquire", (it
       for (const propagate of [false, true]) {
         const traced = <A, E>(effect: Effect.Effect<A, E>) =>
           effect.pipe(Effect.withTracer(tracer), Effect.provideService(Statement.SpanPropagationEnabled, propagate))
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* traced(hookParent(sql.batch([sql`SELECT 1`]))),
           yield* traced(hookParent(sql`SELECT 1`)),
           `propagate: ${propagate}`

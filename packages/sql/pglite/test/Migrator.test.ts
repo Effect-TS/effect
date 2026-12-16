@@ -1,9 +1,10 @@
 import { PgliteClient, PgliteMigrator } from "@effect/sql-pglite"
-import { assert, describe, layer } from "@effect/vitest"
+import { describe, layer } from "@effect/vitest"
 import { Effect, Layer, Option, Tracer } from "effect"
 import * as Migrator from "effect/sql/Migrator"
 import { SqlClient } from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
+import { Assert } from "effect/testing"
 
 const ClientLayer = PgliteClient.layer({})
 
@@ -34,11 +35,11 @@ describe("PgliteMigrator", () => {
       Effect.gen(function*() {
         const sql = yield* PgliteClient.PgliteClient
         const rows = yield* sql<{ value: string }>`SELECT value FROM migrator_test`
-        assert.deepStrictEqual(rows, [{ value: "hello" }])
+        Assert.equals(rows, [{ value: "hello" }])
         const migrations = yield* sql<
           { migration_id: number; name: string }
         >`SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id`
-        assert.deepStrictEqual(
+        Assert.equals(
           migrations.map((m) => [m.migration_id, m.name]),
           [[1, "init"], [2, "insert"]]
         )
@@ -62,9 +63,9 @@ describe("Migrator.make", () => {
         yield* PgliteMigrator.run({ loader: Migrator.fromRecord({}), table }).pipe(Effect.withTracer(tracer))
 
         const run = spans.find((span) => span.name === "Migrator.run")
-        assert.strictEqual(run?.attributes.get("effect.sql.migrator.table"), table)
-        assert.strictEqual(run?.status._tag, "Ended")
-        assert.deepStrictEqual(
+        Assert.strictEquals(run?.attributes.get("effect.sql.migrator.table"), table)
+        Assert.strictEquals(run?.status._tag, "Ended")
+        Assert.equals(
           spans.filter((span) => Option.isNone(span.parent)).map((span) => span.name),
           ["Migrator.run"]
         )
@@ -78,7 +79,7 @@ describe("Migrator.make", () => {
 
         const completed = yield* PgliteMigrator.run({ loader, table })
 
-        assert.deepStrictEqual(completed, [])
+        Assert.equals(completed, [])
       }))
 
     it.effect("transforms only the migrations table writes", () =>
@@ -95,7 +96,7 @@ describe("Migrator.make", () => {
 
         yield* run({ loader: Migrator.fromRecord({ "1_first": Effect.void }), table: "transformed_make_migrations" })
 
-        assert.deepStrictEqual(transformed.map((sql) => sql.split(" ")[0]), ["CREATE", "INSERT"])
+        Assert.equals(transformed.map((sql) => sql.split(" ")[0]), ["CREATE", "INSERT"])
       }))
   })
 })

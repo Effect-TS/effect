@@ -1,6 +1,7 @@
 import { PgPool } from "@effect/sql-pg"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
+import { Assert } from "effect/testing"
 import { PgContainer } from "./utils.ts"
 
 it.layer(PgContainer.layer, { timeout: "30 seconds" })("PostgreSQL startup defaults", (it) => {
@@ -18,21 +19,21 @@ it.layer(PgContainer.layer, { timeout: "30 seconds" })("PostgreSQL startup defau
       const defaults = [{ timeout: "1234ms", lock: "2345ms" }]
       const firstPid = yield* Effect.scoped(Effect.gen(function*() {
         const connection = yield* pool.get
-        assert.deepStrictEqual((yield* connection.query(query)).rows, defaults)
+        Assert.equals((yield* connection.query(query)).rows, defaults)
         yield* pool.invalidate(connection)
         return connection.processId
       }))
       const replacement = yield* pool.get
-      assert.notStrictEqual(replacement.processId, firstPid)
-      assert.deepStrictEqual((yield* replacement.query(query)).rows, defaults)
+      Assert.notStrictEquals(replacement.processId, firstPid)
+      Assert.equals((yield* replacement.query(query)).rows, defaults)
 
       yield* replacement.query("SET statement_timeout = '5678ms'")
       yield* replacement.query("SET lock_timeout = '6789ms'")
-      assert.deepStrictEqual((yield* replacement.query(query)).rows, [{
+      Assert.equals((yield* replacement.query(query)).rows, [{
         timeout: "5678ms",
         lock: "6789ms"
       }])
       yield* replacement.query("RESET ALL")
-      assert.deepStrictEqual((yield* replacement.query(query)).rows, defaults)
+      Assert.equals((yield* replacement.query(query)).rows, defaults)
     }))
 })
