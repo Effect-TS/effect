@@ -478,6 +478,17 @@ describe("Equal.equals", () => {
       assert.isTrue(Equal.equals(a, [1]))
       assert.strictEqual(Hash.array(a), Hash.array([...a]))
     })
+
+    it("distinguishes sparse array holes from explicit undefined elements", () => {
+      const sparse = () => {
+        const arr = [1, 2, 3]
+        delete arr[1]
+        return arr
+      }
+      assert.isFalse(Equal.equals(sparse(), [1, undefined, 3]))
+      assert.isTrue(Equal.equals(sparse(), sparse()))
+      assert.strictEqual(Hash.hash(sparse()), Hash.hash(sparse()))
+    })
   })
 
   describe("primitives", () => {
@@ -1761,6 +1772,61 @@ describe("Equal.equals", () => {
     } finally {
       await window.happyDOM.close()
       await other.happyDOM.close()
+    }
+  })
+
+  it("compares Headers and FormData by reference and URLSearchParams by serialization", () => {
+    const form = (key: string, value: string) => {
+      const fd = new FormData()
+      fd.append(key, value)
+      return fd
+    }
+    for (
+      const [a, b] of [
+        [form("a", "1"), form("b", "2")],
+        [new URLSearchParams("a=1"), new URLSearchParams("b=2")],
+        [new Headers({ a: "1" }), new Headers({ b: "2" })]
+      ]
+    ) {
+      assert.isFalse(Equal.equals(a, b))
+      assert.isFalse(Equal.equals({ value: a }, { value: b }))
+    }
+    assert.isFalse(Equal.equals(form("a", "1"), form("a", "1")))
+
+    const params = new URLSearchParams("x=1")
+    assert.isTrue(Equal.equals(params, new URLSearchParams("x=1")))
+    assert.strictEqual(Hash.hash(params), Hash.hash(new URLSearchParams("x=1")))
+    assert.isTrue(Equal.equals(new URL("https://example.com/?a=1"), new URL("https://example.com/?a=1")))
+
+    // Only the prototype's own serializer counts: not RegExp's, an instance override, or an accessor.
+    const regex = Object.assign(/x/, { toString: () => "x=1" })
+    assert.strictEqual(HashMap.size(HashMap.make([regex, 1], [params, 2])), 2)
+    const headers = new Headers()
+    assert.isFalse(Equal.equals(Object.assign(new URLSearchParams("x=1"), { toString: () => headers }), headers))
+    class AccessorParams extends URLSearchParams {
+      // @ts-expect-error an accessor in place of the method
+      get toString() {
+        throw new Error("read")
+      }
+    }
+    Object.defineProperty(AccessorParams.prototype, Symbol.toStringTag, { value: "URLSearchParams" })
+    assert.isTrue(Equal.equals(new AccessorParams("x=1"), new AccessorParams("x=1")))
+    assert.strictEqual(Hash.hash(new AccessorParams("x=1")), Hash.hash(params))
+
+    // byReference and custom Equal / Hash take precedence.
+    const ref = Equal.byReference(new URLSearchParams("x=1"))
+    assert.strictEqual(Hash.hash(ref), Hash.hash(ref))
+    const custom = (query: string) =>
+      Object.assign(new URLSearchParams(query), { [Equal.symbol]: () => true, [Hash.symbol]: () => 0 })
+    assert.isTrue(Equal.equals(custom("a=1"), custom("b=2")))
+  })
+
+  it("compares Maps without a global URLSearchParams", () => {
+    vi.stubGlobal("URLSearchParams", undefined)
+    try {
+      assert.isTrue(Equal.equals(new Map(), new Map()))
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

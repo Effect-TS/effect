@@ -14,12 +14,8 @@ import { click, container, tick } from "./utils/document.ts"
 
 const itemSize = 20
 
-const padding = (element: Element, side: "start" | "end") =>
-  Number(
-    new RegExp("padding-block-" + side + ":([\\d.]+)px").exec(
-      element.getAttribute("style") ?? ""
-    )?.[1] ?? 0
-  )
+const padding = (element: HTMLElement, side: "start" | "end") =>
+  parseFloat(element.style.getPropertyValue("padding-block-" + side)) || 0
 
 const rect = (top: number, height: number, width = 300) => DOMRect.fromRect({ x: 0, y: top, width, height })
 
@@ -147,11 +143,7 @@ const sideways = (rtl: boolean) =>
       const viewport = () => document.querySelector<HTMLElement>(".viewport")!
       const list = () => document.querySelector<HTMLElement>(".list")!
       const inlinePadding = (side: "start" | "end") =>
-        Number(
-          new RegExp("padding-inline-" + side + ":([\\d.]+)px").exec(
-            list().getAttribute("style") ?? ""
-          )?.[1] ?? 0
-        )
+        parseFloat(list().style.getPropertyValue("padding-inline-" + side)) || 0
       const listWidth = () =>
         inlinePadding("start") +
         list().querySelectorAll(".item").length * itemSize +

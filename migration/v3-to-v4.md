@@ -4,7 +4,7 @@
 
 Base: `cab7f2e3493e4a3dceda27cb1b6d28c4599cb939` (`cab7f2e3493e4a3dceda27cb1b6d28c4599cb939`)
 
-Head: `fc8c54436e6cc7ceb7dfa7ff44de81100c2953c5` (`fc8c54436e6cc7ceb7dfa7ff44de81100c2953c5`)
+Head: `0029d511f3135e7c5f35d574de0b8efd325fcb48` (`0029d511f3135e7c5f35d574de0b8efd325fcb48`)
 
 This file is generated from the API diff and `migration/annotations/*.yaml`.
 
@@ -5818,7 +5818,7 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `ValidationError.UnclusteredFlag` -> `none`: The public cluster error was removed.
 
-- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError.
+- `ValidationError.ValidationError` -> `CliError.CliError`: The validation union was redesigned and renamed to CliError; parse and validation errors reported through CliError.ShowHelp now exit with code 2 instead of 1.
 
 - `ValidationError.ValidationError.Proto` -> `none`: V4 errors are schema-backed classes and expose no shared public prototype type.
 
@@ -8158,6 +8158,8 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.layerProtocolHttpRouter` -> `effect/rpc/RpcServer#layerProtocolHttp`: The separate layer-router variant was unified with layerProtocolHttp.
 
+- `RpcServer.layerProtocolSocketServer` -> `RpcServer.layerProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.layerProtocolStdio` -> `RpcServer.layerProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.layerProtocolWebsocketRouter` -> `effect/rpc/RpcServer#layerProtocolWebsocket`: Renamed after the HTTP router services were unified.
@@ -8168,13 +8170,15 @@ effect/rpc/Utils (barrel: effect/rpc)
 
 - `RpcServer.makeProtocolHttpRouter` -> `effect/rpc/RpcServer#makeProtocolHttp`: The separate router constructor was unified with makeProtocolHttp.
 
+- `RpcServer.makeProtocolSocketServer` -> `RpcServer.makeProtocolSocketServer`: Now a function: call it with no arguments, or pass `{ idleTimeout }`.
+
 - `RpcServer.makeProtocolStdio` -> `RpcServer.makeProtocolStdio`: Stdin and stdout now come from the Stdio service, such as NodeStdio.layer, instead of options. Call it with no arguments, or pass onStdinEnd.
 
 - `RpcServer.makeProtocolWebsocketRouter` -> `effect/rpc/RpcServer#makeProtocolWebsocket`: Renamed after the HTTP router services were unified.
 
 - `RpcServer.makeProtocolWithHttpApp` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffect`: HttpApp became HttpEffect; the result contains protocol and httpEffect.
 
-- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect; the result contains the WebSocket protocol and upgrade effect.
+- `RpcServer.makeProtocolWithHttpAppWebsocket` -> `effect/rpc/RpcServer#makeProtocolWithHttpEffectWebsocket`: HttpApp became HttpEffect, and it is now a function: call it with no arguments, or pass `{ idleTimeout }`. The result contains the WebSocket protocol and upgrade effect.
 
 - `RpcServer.toHttpApp` -> `effect/rpc/RpcServer#toHttpEffect`: Renamed for the v4 HTTP effect model; it starts the RPC server and returns the request effect.
 

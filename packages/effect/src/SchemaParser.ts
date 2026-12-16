@@ -136,7 +136,8 @@ export function is<S extends Schema.Constraint>(schema: S): <I>(input: I) => inp
   return _is<S["Type"]>(schema.ast)
 }
 
-function makeIs<T>(ast: SchemaAST.AST): <I>(input: I) => input is I & T {
+/** @internal */
+export function makeIs<T>(ast: SchemaAST.AST): <I>(input: I) => input is I & T {
   if (!CompilerRegistry.compilerAdaptersEnabled) {
     const parser = asExit(run<T, never>(ast))
     return <I>(input: I): input is I & T => {

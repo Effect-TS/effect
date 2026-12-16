@@ -16,6 +16,14 @@ function makeAsserts<T, E>(getter: SchemaGetter.Getter<T, E>) {
   }
 }
 
+// Node's deepStrictEqual ignores FormData / URLSearchParams entries.
+const entries = (data: FormData | URLSearchParams) => [data.constructor, ...data.entries()]
+
+function makeEntriesAsserts<E>(getter: SchemaGetter.Getter<FormData | URLSearchParams, E>) {
+  const asserts = makeAsserts(getter.pipe(SchemaGetter.map(entries)))
+  return (input: E, expected: FormData | URLSearchParams) => asserts(input, entries(expected))
+}
+
 describe("SchemaGetter", () => {
   it("collectBracketPathEntries rejects cycles with the field path", () => {
     const collect = SchemaGetter.collectBracketPathEntries(Predicate.isString)
@@ -343,7 +351,7 @@ describe("SchemaGetter", () => {
 
   describe("decodeFormData / encodeFormData", () => {
     const decoding = makeAsserts(SchemaGetter.decodeFormData())
-    const encoding = makeAsserts(SchemaGetter.encodeFormData())
+    const encoding = makeEntriesAsserts(SchemaGetter.encodeFormData())
 
     it("should support multiple values for the same key", async () => {
       const formData = new FormData()
@@ -556,7 +564,7 @@ describe("SchemaGetter", () => {
 
   describe("decodeURLSearchParams / encodeURLSearchParams", () => {
     const decoding = makeAsserts(SchemaGetter.decodeURLSearchParams())
-    const encoding = makeAsserts(SchemaGetter.encodeURLSearchParams())
+    const encoding = makeEntriesAsserts(SchemaGetter.encodeURLSearchParams())
 
     it("should support multiple values for the same key", async () => {
       const urlSearchParams = new URLSearchParams("a=1&a=2")

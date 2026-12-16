@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, FileSystem, Layer, Logger, Option, Path, Stdio } from "effect"
+import { Context, Effect, FileSystem, Layer, Logger, Option, Path } from "effect"
 import { CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestTerminal } from "effect/testing"
 
 interface Log {
@@ -43,10 +42,6 @@ const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
 const TerminalLayer = TestTerminal.layer()
 const CliOutputLayer = CliOutput.layer(CliOutput.defaultFormatter({ colors: false }))
-const SpawnerLayer = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-)
 const LoggerLayer = Layer.effectContext(makeMockLogger)
 
 const TestLayer = Layer.mergeAll(
@@ -54,9 +49,7 @@ const TestLayer = Layer.mergeAll(
   PathLayer,
   TerminalLayer,
   CliOutputLayer,
-  SpawnerLayer,
-  LoggerLayer,
-  Stdio.layerTest({})
+  LoggerLayer
 )
 
 describe("LogLevel", () => {

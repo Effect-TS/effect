@@ -493,7 +493,7 @@ export const scoped = <S extends Cursor>(
   make: Function,
   begin: () => S
 ): Effect.Effect<S, never, Scope.Scope> => {
-  const site = callSite(make)
+  const site = callSite(make, scoped)
   return Effect.acquireRelease(
     Effect.sync(begin),
     (steps, exit) =>
@@ -504,10 +504,16 @@ export const scoped = <S extends Cursor>(
 }
 
 /** @internal */
-export const callSite = (fn: Function): Error => {
+export const callSite = (boundary: Function, fallback?: Function): Error => {
   const site = new Error()
-  ;(Error as { captureStackTrace?: (target: object, fn: Function) => void })
-    .captureStackTrace?.(site, fn)
+  const { captureStackTrace } = Error as { captureStackTrace?: (target: object, fn: Function) => void }
+  if (captureStackTrace !== undefined) {
+    captureStackTrace(site, boundary)
+    // Bun can tail-call through a host method, leaving only the error header.
+    if (fallback !== undefined && (!site.stack || site.stack === "Error" || site.stack === "Error: ")) {
+      captureStackTrace(site, fallback)
+    }
+  }
   return site
 }
 
