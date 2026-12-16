@@ -1,9 +1,8 @@
 import { describe, it } from "@effect/vitest"
-import { assertInstanceOf, assertTrue, deepStrictEqual } from "@effect/vitest/utils"
 import { Effect, Schema, Stream } from "effect"
 import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai"
 import { SchemaBinary } from "effect/encoding"
-import { TestSchema } from "effect/testing"
+import { Assert, TestSchema } from "effect/testing"
 
 describe("Response", () => {
   for (
@@ -34,7 +33,7 @@ describe("Response", () => {
         })))
         const results = yield* handlers.handle(tool.name, {}).pipe(Effect.flatMap(Stream.runCollect))
 
-        deepStrictEqual(results, [{
+        Assert.equals(results, [{
           result: failure,
           encodedResult: failure,
           isFailure: true,
@@ -51,14 +50,14 @@ describe("Response", () => {
           result: failure
         })
 
-        assertTrue(decoded.type === "tool-result")
-        assertTrue(decoded.isFailure)
-        deepStrictEqual(decoded.result, failure, "decoded user failure")
-        deepStrictEqual(decoded.encodedResult, failure, "decoded encodedResult")
+        Assert.isTrue(decoded.type === "tool-result")
+        Assert.isTrue(decoded.isFailure)
+        Assert.equals(decoded.result, failure, "decoded user failure")
+        Assert.equals(decoded.encodedResult, failure, "decoded encodedResult")
 
         const encoded = yield* Schema.encodeEffect(schema)(decoded)
-        assertTrue(encoded.type === "tool-result")
-        deepStrictEqual(encoded.result, failure, "re-encoded user failure")
+        Assert.isTrue(encoded.type === "tool-result")
+        Assert.equals(encoded.result, failure, "re-encoded user failure")
       }))
   }
 
@@ -81,7 +80,7 @@ describe("Response", () => {
       const results = yield* handlers.handle(tool.name, {}).pipe(Effect.flatMap(Stream.runCollect))
       const encodedFailure = yield* Schema.encodeEffect(AiError.AiError)(failure)
 
-      deepStrictEqual(results, [{
+      Assert.equals(results, [{
         result: failure,
         encodedResult: encodedFailure,
         isFailure: true,
@@ -99,13 +98,13 @@ describe("Response", () => {
       const encoded = yield* Schema.encodeEffect(schema)(part)
       const decoded = yield* Schema.decodeUnknownEffect(schema)(JSON.parse(JSON.stringify(encoded)))
 
-      assertTrue(decoded.type === "tool-result")
-      assertTrue(decoded.isFailure)
-      assertInstanceOf(decoded.result, AiError.AiError)
-      assertInstanceOf(decoded.result.reason, AiError.RateLimitError)
-      deepStrictEqual(decoded.result.module, failure.module)
-      deepStrictEqual(decoded.result.method, failure.method)
-      deepStrictEqual(decoded.encodedResult, encodedFailure, "round-tripped encoded AiError")
+      Assert.isTrue(decoded.type === "tool-result")
+      Assert.isTrue(decoded.isFailure)
+      Assert.instanceOf(decoded.result, AiError.AiError)
+      Assert.instanceOf(decoded.result.reason, AiError.RateLimitError)
+      Assert.equals(decoded.result.module, failure.module)
+      Assert.equals(decoded.result.method, failure.method)
+      Assert.equals(decoded.encodedResult, encodedFailure, "round-tripped encoded AiError")
     }))
 
   it.effect("round trips a Toolkit result with a non-JSON encoding through AllParts JSON", () =>
@@ -127,9 +126,9 @@ describe("Response", () => {
       const encoded = yield* Schema.encodeEffect(schema)(part)
       const decoded = yield* Schema.decodeUnknownEffect(schema)(JSON.parse(JSON.stringify(encoded)))
 
-      assertTrue(encoded.type === "tool-result")
-      deepStrictEqual(encoded.result, { at: "2026-01-01T00:00:00.000Z" })
-      deepStrictEqual(decoded, part)
+      Assert.isTrue(encoded.type === "tool-result")
+      Assert.equals(encoded.result, { at: "2026-01-01T00:00:00.000Z" })
+      Assert.equals(decoded, part)
     }))
 
   it.effect("keeps the raw encoding for provider-executed tool results", () =>
@@ -152,7 +151,7 @@ describe("Response", () => {
       const encoded = yield* Schema.encodeUnknownEffect(Response.AllParts(Toolkit.make(tool)))(part)
 
       // The JSON encoding would hold `null` for the omitted optional
-      deepStrictEqual((encoded as Response.ToolResultPartEncoded).result, { cursor: undefined })
+      Assert.equals((encoded as Response.ToolResultPartEncoded).result, { cursor: undefined })
     }))
 
   describe("provider-defined tool execution failures", () => {
@@ -188,7 +187,7 @@ describe("Response", () => {
           const encoded = yield* Schema.encodeUnknownEffect(schema)(part)
           const decoded = yield* Schema.decodeUnknownEffect(schema)(JSON.parse(JSON.stringify(encoded)))
 
-          deepStrictEqual<unknown>(decoded, part, "decoded execution failure")
+          Assert.equals<unknown>(decoded, part, "decoded execution failure")
         }))
     }
   })
@@ -219,7 +218,7 @@ describe("Response", () => {
         Effect.gen(function*() {
           const encoded = yield* Schema.encodeEffect(schema)(part)
 
-          deepStrictEqual(encoded, {
+          Assert.equals(encoded, {
             type: "tool-result",
             id: "tool-123",
             name: "ResultEncoding",
@@ -242,7 +241,7 @@ describe("Response", () => {
           const encoded = yield* Schema.encodeEffect(allParts)(part)
           const decoded = yield* Schema.decodeUnknownEffect(allParts)(JSON.parse(JSON.stringify(encoded)))
 
-          deepStrictEqual(decoded, part, "decoded tool result")
+          Assert.equals(decoded, part, "decoded tool result")
         }))
     }
   })
@@ -280,7 +279,7 @@ describe("Response", () => {
             const encoded = yield* Schema.encodeUnknownEffect(schema)(part)
             const decoded = yield* Schema.decodeUnknownEffect(schema)(JSON.parse(JSON.stringify(encoded)))
 
-            deepStrictEqual<unknown>(decoded, part, `decoded ${part.type}`)
+            Assert.equals<unknown>(decoded, part, `decoded ${part.type}`)
           }
         }))
     }
@@ -321,7 +320,7 @@ describe("Response", () => {
       it(`${name} round trips a ${part.type} part`, () => {
         const codec = SchemaBinary.toCodec(makeSchema())
 
-        deepStrictEqual(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(part)), part)
+        Assert.equals(Schema.decodeUnknownSync(codec)(Schema.encodeUnknownSync(codec)(part)), part)
       })
     }
   })
@@ -334,7 +333,7 @@ describe("Response", () => {
 
       const decoded = yield* Schema.decodeUnknownEffect(Response.ResponseMetadataPart)(encoded)
 
-      deepStrictEqual(decoded, Response.makePart("response-metadata", {}))
+      Assert.equals(decoded, Response.makePart("response-metadata", {}))
     }))
 
   it.effect("round trips response metadata with undefined optional fields through JSON", () =>
@@ -349,11 +348,11 @@ describe("Response", () => {
       const json = JSON.parse(JSON.stringify(encoded))
       const decoded = yield* Schema.decodeUnknownEffect(Response.ResponseMetadataPart)(json)
 
-      deepStrictEqual(json, {
+      Assert.equals(json, {
         metadata: {},
         type: "response-metadata"
       }, "encoded JSON")
-      deepStrictEqual(decoded, Response.makePart("response-metadata", {}), "decoded part")
+      Assert.equals(decoded, Response.makePart("response-metadata", {}), "decoded part")
     }))
 
   it.effect("round trips a finish part with undefined optional fields through JSON", () =>
@@ -380,7 +379,7 @@ describe("Response", () => {
       const json = JSON.parse(JSON.stringify(encoded))
       const decoded = yield* Schema.decodeUnknownEffect(Response.FinishPart)(json)
 
-      deepStrictEqual(json, {
+      Assert.equals(json, {
         metadata: {},
         type: "finish",
         reason: "stop",
@@ -389,7 +388,7 @@ describe("Response", () => {
           outputTokens: {}
         }
       }, "encoded JSON")
-      deepStrictEqual(
+      Assert.equals(
         decoded,
         Response.makePart("finish", {
           reason: "stop",

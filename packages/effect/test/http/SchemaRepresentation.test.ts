@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema, SchemaRepresentation } from "effect"
 import * as Multipart from "effect/http/Multipart"
+import { Assert } from "effect/testing"
 import { assertSchemas, makeModule } from "../utils/schemaCodegen.ts"
 
 describe("HTTP schema representations", () => {
@@ -13,7 +14,7 @@ describe("HTTP schema representations", () => {
       Multipart.PersistedFileSchema.ast
     ])
 
-    assert.deepStrictEqual(
+    Assert.equals(
       document.representations.map((representation) =>
         representation._tag === "Declaration" ? representation.representation : undefined
       ),

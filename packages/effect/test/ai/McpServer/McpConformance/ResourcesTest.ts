@@ -4,6 +4,7 @@ import * as McpSchema from "effect/ai/McpSchema"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { makeMcpStdioHarness } from "../TestUtils/McpStdioHarness.ts"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
@@ -31,7 +32,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const test = yield* McpConformance
             const initialized = yield* test.initialize({ server: "features" })
 
-            assert.property(initialized.message.result.capabilities, "resources")
+            Assert.hasProperty(initialized.message.result.capabilities, "resources")
           }))
 
         it.effect("MUST NOT advertise resources when resources are not supported", () =>
@@ -39,7 +40,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const test = yield* McpConformance
             const initialized = yield* test.initialize()
 
-            assert.notProperty(initialized.message.result.capabilities, "resources")
+            Assert.notHasProperty(initialized.message.result.capabilities, "resources")
           }))
       })
 
@@ -59,7 +60,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeResources(message.result))
             )
 
-            assert.deepStrictEqual(result.resources.map((resource) => resource.uri).sort(), [
+            Assert.equals(result.resources.map((resource) => resource.uri).sort(), [
               "file:///binary",
               "file:///multiple",
               "file:///test"
@@ -82,7 +83,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             )
 
             const resource = result.resources.find((resource) => resource.uri === "file:///test")
-            assert.isDefined(resource)
+            Assert.defined(resource)
             assert.deepInclude(resource, {
               uri: "file:///test",
               name: "TestResource",
@@ -108,7 +109,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeReadResource(message.result))
             )
 
-            assert.deepStrictEqual(result.contents, [{
+            Assert.equals(result.contents, [{
               uri: "file:///test",
               mimeType: "text/plain",
               text: "test"
@@ -136,7 +137,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               })
             }))(body)
 
-            assert.deepStrictEqual(message.result.contents, [{
+            Assert.equals(message.result.contents, [{
               uri: "file:///binary",
               mimeType: "application/octet-stream",
               blob: "AQID"
@@ -157,8 +158,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeReadResource(message.result))
             )
 
-            assert.strictEqual(result.contents[0]?.uri, "file:///test")
-            assert.strictEqual(result.contents[0]?.mimeType, "text/plain")
+            Assert.strictEquals(result.contents[0]?.uri, "file:///test")
+            Assert.strictEquals(result.contents[0]?.mimeType, "text/plain")
           }))
         it.effect("MUST return multiple resource contents in order", () =>
           Effect.gen(function*() {
@@ -175,7 +176,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeReadResource(message.result))
             )
 
-            assert.deepStrictEqual(result.contents.map((content) => content.uri), [
+            Assert.equals(result.contents.map((content) => content.uri), [
               "file:///multiple#first",
               "file:///multiple#second"
             ])
@@ -194,7 +195,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const error = yield* test.decodeError(response)
 
-            assert.strictEqual(
+            Assert.strictEquals(
               error.error.code,
               protocol.protocolVersion === "2026-07-28" ? -32602 : -32002
             )
@@ -220,7 +221,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const template = result.resourceTemplates.find(
               (template) => template.name === "TestResourceTemplate"
             )
-            assert.deepStrictEqual(
+            Assert.equals(
               template && {
                 uriTemplate: template.uriTemplate,
                 name: template.name,
@@ -251,7 +252,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               Effect.flatMap((message) => decodeReadResource(message.result))
             )
 
-            assert.strictEqual(
+            Assert.strictEquals(
               result.contents[0] && "text" in result.contents[0] ? result.contents[0].text : undefined,
               "file:///template/encoded%20path:encoded path"
             )
@@ -270,8 +271,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
             const error = yield* test.decodeError(response)
 
-            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-            assert.strictEqual((yield* test.observations).resourceTemplateInvocations, 0)
+            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            Assert.strictEquals((yield* test.observations).resourceTemplateInvocations, 0)
           }))
       })
     })
@@ -289,7 +290,7 @@ export const statefulLegacySuite = (
           const test = yield* McpConformance
           const initialized = yield* test.initialize({ server: "features" })
 
-          assert.strictEqual(initialized.message.result.capabilities.resources?.listChanged, true)
+          Assert.strictEquals(initialized.message.result.capabilities.resources?.listChanged, true)
         }))
 
       it.effect("should send a resource list-change notification when the advertised list changes", () =>
@@ -305,13 +306,13 @@ export const statefulLegacySuite = (
           yield* fixture.flushListChanged
 
           const notification = yield* fixture.awaitOutboundMethod("notifications/resources/list_changed")
-          assert.strictEqual(notification.jsonrpc, "2.0")
-          assert.strictEqual(notification.method, "notifications/resources/list_changed")
-          assert.notProperty(notification, "id")
+          Assert.strictEquals(notification.jsonrpc, "2.0")
+          Assert.strictEquals(notification.method, "notifications/resources/list_changed")
+          Assert.notHasProperty(notification, "id")
 
           const response = yield* fixture.sendRequest("resources/list", {})
           const result = yield* decodeResources(response.result)
-          assert.isTrue(result.resources.some((resource) => resource.uri === "file:///dynamic-list-changed"))
+          Assert.isTrue(result.resources.some((resource) => resource.uri === "file:///dynamic-list-changed"))
         }))
     })
 
@@ -322,23 +323,23 @@ export const statefulLegacySuite = (
           yield* fixture.server.addResource(makeResource("file:///subscription-target", "subscription-target"))
           const initialized = yield* fixture.initialize()
           const initializeResult = yield* Schema.decodeUnknownEffect(McpSchema.InitializeResult)(initialized.result)
-          assert.strictEqual(initializeResult.capabilities.resources?.subscribe, true)
+          Assert.strictEquals(initializeResult.capabilities.resources?.subscribe, true)
 
           const response = yield* fixture.sendRequest("resources/subscribe", {
             uri: "file:///subscription-target"
           })
-          assert.notProperty(response, "error")
-          assert.deepStrictEqual(response.result, {})
+          Assert.notHasProperty(response, "error")
+          Assert.equals(response.result, {})
 
           yield* fixture.server.notifications["notifications/resources/updated"]({
             uri: "file:///subscription-target"
           })
           const notification = yield* fixture.awaitOutboundMethod("notifications/resources/updated")
-          assert.strictEqual(notification.jsonrpc, "2.0")
-          assert.strictEqual(notification.method, "notifications/resources/updated")
-          assert.notProperty(notification, "id")
+          Assert.strictEquals(notification.jsonrpc, "2.0")
+          Assert.strictEquals(notification.method, "notifications/resources/updated")
+          Assert.notHasProperty(notification, "id")
           const payload = yield* decodeResourceUpdated(notification.params)
-          assert.strictEqual(payload.uri, "file:///subscription-target")
+          Assert.strictEquals(payload.uri, "file:///subscription-target")
         }))
 
       it.effect("should deliver updates only for subscribed resource URIs", () =>
@@ -354,7 +355,7 @@ export const statefulLegacySuite = (
           })
           const notification = yield* fixture.awaitOutboundMethod("notifications/resources/updated")
           const payload = yield* decodeResourceUpdated(notification.params)
-          assert.strictEqual(payload.uri, "file:///subscription-target")
+          Assert.strictEquals(payload.uri, "file:///subscription-target")
         }))
 
       it.effect("should stop delivering updates after a resource is unsubscribed", () =>
@@ -369,8 +370,8 @@ export const statefulLegacySuite = (
           const response = yield* fixture.sendRequest("resources/unsubscribe", {
             uri: "file:///subscription-target"
           })
-          assert.notProperty(response, "error")
-          assert.deepStrictEqual(response.result, {})
+          Assert.notHasProperty(response, "error")
+          Assert.equals(response.result, {})
 
           yield* fixture.server.notifications["notifications/resources/updated"]({
             uri: "file:///subscription-target"
@@ -380,7 +381,7 @@ export const statefulLegacySuite = (
           })
           const notification = yield* fixture.awaitOutboundMethod("notifications/resources/updated")
           const payload = yield* decodeResourceUpdated(notification.params)
-          assert.strictEqual(payload.uri, "file:///subscription-sentinel")
+          Assert.strictEquals(payload.uri, "file:///subscription-sentinel")
         }))
     })
   })

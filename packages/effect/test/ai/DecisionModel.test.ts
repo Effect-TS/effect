@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Effect, Layer, Result, Schema, SchemaGetter } from "effect"
 import { Decision, DecisionModel, Model } from "effect/ai"
 import * as AiError from "effect/ai/AiError"
+import { Assert } from "effect/testing"
 
 const Ticket = Schema.Struct({
   subject: Schema.String,
@@ -77,7 +78,7 @@ const failureOf = <A, E>(effect: Effect.Effect<A, E, DecisionModel.DecisionModel
   effect.pipe(Effect.match({ onFailure: (error) => error, onSuccess: () => undefined }))
 
 const unanswered = (outcome: Result.Result<unknown, Decision.Unanswered>) => {
-  assert.isTrue(Result.isFailure(outcome))
+  Assert.isFailure(outcome)
   return Result.isFailure(outcome) ? outcome.failure : undefined
 }
 
@@ -131,26 +132,26 @@ const RedactedString = Schema.String.pipe(
 
 describe("Decision", () => {
   it("make keeps the input schema and decisions", () => {
-    assert.strictEqual(TicketTriage.input, Ticket)
-    assert.deepStrictEqual(Object.keys(TicketTriage.decisions), ["department", "frustration", "urgent"])
-    assert.strictEqual(TicketTriage.decisions.department._tag, "Classify")
-    assert.strictEqual(TicketTriage.decisions.frustration._tag, "Rate")
-    assert.strictEqual(TicketTriage.decisions.urgent._tag, "Probability")
+    Assert.strictEquals(TicketTriage.input, Ticket)
+    Assert.equals(Object.keys(TicketTriage.decisions), ["department", "frustration", "urgent"])
+    Assert.strictEquals(TicketTriage.decisions.department._tag, "Classify")
+    Assert.strictEquals(TicketTriage.decisions.frustration._tag, "Rate")
+    Assert.strictEquals(TicketTriage.decisions.urgent._tag, "Probability")
   })
 
   it("constructors keep instructions and criteria", () => {
-    assert.strictEqual(TicketTriage.decisions.department.instructions, "Which team should handle this")
-    assert.deepStrictEqual(TicketTriage.decisions.department.criteria, {
+    Assert.strictEquals(TicketTriage.decisions.department.instructions, "Which team should handle this")
+    Assert.equals(TicketTriage.decisions.department.criteria, {
       billing: "payments",
       technical: "bugs",
       sales: "pricing"
     })
-    assert.deepStrictEqual(TicketTriage.decisions.frustration.criteria, [
+    Assert.equals(TicketTriage.decisions.frustration.criteria, [
       { label: "calm", description: "calm" },
       { label: "frustrated", description: "frustrated" },
       { label: "angry", description: "angry" }
     ])
-    assert.deepStrictEqual(TicketTriage.decisions.urgent.criteria, {
+    Assert.equals(TicketTriage.decisions.urgent.criteria, {
       false: "No time pressure",
       true: "Needs action now"
     })
@@ -159,25 +160,25 @@ describe("Decision", () => {
   it("probability accepts omitted criteria", () => {
     const decision = Decision.probability({ instructions: "Needs action now" })
 
-    assert.strictEqual(decision._tag, "Probability")
-    assert.strictEqual(decision.instructions, "Needs action now")
-    assert.strictEqual(decision.criteria, undefined)
+    Assert.strictEquals(decision._tag, "Probability")
+    Assert.strictEquals(decision.instructions, "Needs action now")
+    Assert.strictEquals(decision.criteria, undefined)
   })
 
   it("probability preserves explicit criteria, including empty descriptions", () => {
     const criteria = { false: "", true: "Needs action now" }
     const decision = Decision.probability({ instructions: "Is urgent", criteria })
 
-    assert.strictEqual(decision.instructions, "Is urgent")
-    assert.strictEqual(decision.criteria, criteria)
+    Assert.strictEquals(decision.instructions, "Is urgent")
+    Assert.strictEquals(decision.criteria, criteria)
   })
 
   it("make fails on empty decisions", () => {
-    assert.throws(() => Decision.make({ input: Schema.String, decisions: {} }))
+    Assert.throws(() => Decision.make({ input: Schema.String, decisions: {} }))
   })
 
   it("rate fails with fewer than two criteria", () => {
-    assert.throws(() => Decision.rate({ instructions: "How much", criteria: ["only"] as any }))
+    Assert.throws(() => Decision.rate({ instructions: "How much", criteria: ["only"] as any }))
   })
 })
 
@@ -194,11 +195,11 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(definition, { input: "Help now" })
 
-      assert.strictEqual(calls.length, 1)
-      assert.strictEqual(calls[0].state, "Help now")
-      assert.strictEqual(calls[0].decisions, definition.decisions)
-      assert.strictEqual((calls[0].decisions.urgent as Decision.Probability).criteria, undefined)
-      assert.deepStrictEqual(answers, { urgent: { probability: 0.9 } })
+      Assert.strictEquals(calls.length, 1)
+      Assert.strictEquals(calls[0].state, "Help now")
+      Assert.strictEquals(calls[0].decisions, definition.decisions)
+      Assert.strictEquals((calls[0].decisions.urgent as Decision.Probability).criteria, undefined)
+      Assert.equals(answers, { urgent: { probability: 0.9 } })
     }).pipe(
       Effect.provide(makeLayer((options) => {
         calls.push(options)
@@ -226,13 +227,13 @@ describe("DecisionModel", () => {
         const { answers } = yield* DecisionModel.decide(definition, { input: "Help" })
         const { label, probabilities, rating } = answers.intensity
 
-        assert.isTrue(Object.hasOwn(probabilities, key))
-        assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
-        assert.deepStrictEqual(Object.keys(probabilities), ["low", key, "high"])
-        assert.deepStrictEqual(probabilities, { low: 0.1, [key]: 0.7, high: 0.2 })
-        assert.strictEqual(label, key)
-        assert.strictEqual(rating, 1.1)
-        assert.strictEqual(Object.getPrototypeOf(probabilities), null)
+        Assert.isTrue(Object.hasOwn(probabilities, key))
+        Assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
+        Assert.equals(Object.keys(probabilities), ["low", key, "high"])
+        Assert.equals(probabilities, { low: 0.1, [key]: 0.7, high: 0.2 })
+        Assert.strictEquals(label, key)
+        Assert.strictEquals(rating, 1.1)
+        Assert.isNull(Object.getPrototypeOf(probabilities))
       }).pipe(Effect.provide(succeedWith({
         intensity: { _tag: "Rate", rating: 1.1, probabilities: { low: 0.1, [key]: 0.7, high: 0.2 } }
       })))
@@ -252,11 +253,11 @@ describe("DecisionModel", () => {
       return Effect.gen(function*() {
         const { answers } = yield* DecisionModel.decide(definition, { input: "Help" })
 
-        assert.strictEqual(Object.getPrototypeOf(answers), null)
-        assert.isTrue(Object.hasOwn(answers, key))
-        assert.isTrue(Object.getOwnPropertyDescriptor(answers, key)?.enumerable)
-        assert.deepStrictEqual(Object.keys(answers), [key])
-        assert.deepStrictEqual(answers[key], { probability: 0.75 })
+        Assert.isNull(Object.getPrototypeOf(answers))
+        Assert.isTrue(Object.hasOwn(answers, key))
+        Assert.isTrue(Object.getOwnPropertyDescriptor(answers, key)?.enumerable)
+        Assert.equals(Object.keys(answers), [key])
+        Assert.equals(answers[key], { probability: 0.75 })
       }).pipe(Effect.provide(succeedWith({ [key]: { _tag: "Probability", probability: 0.75 } })))
     })
 
@@ -275,13 +276,13 @@ describe("DecisionModel", () => {
         const { answers } = yield* DecisionModel.decide(definition, { input: "Help" })
         const probabilities = answers.category.probabilities
 
-        assert.strictEqual(Object.getPrototypeOf(probabilities), null)
-        assert.isTrue(Object.hasOwn(probabilities, key))
-        assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
-        assert.deepStrictEqual(Object.keys(probabilities), [key, "ordinary"])
-        assert.strictEqual(probabilities[key], 0.75)
-        assert.strictEqual(probabilities.ordinary, 0.25)
-        assert.strictEqual(answers.category.label, key)
+        Assert.isNull(Object.getPrototypeOf(probabilities))
+        Assert.isTrue(Object.hasOwn(probabilities, key))
+        Assert.isTrue(Object.getOwnPropertyDescriptor(probabilities, key)?.enumerable)
+        Assert.equals(Object.keys(probabilities), [key, "ordinary"])
+        Assert.strictEquals(probabilities[key], 0.75)
+        Assert.strictEquals(probabilities.ordinary, 0.25)
+        Assert.strictEquals(answers.category.label, key)
       }).pipe(Effect.provide(succeedWith({
         category: { _tag: "Classify", label: key, probabilities: { [key]: 0.75, ordinary: 0.25 } }
       })))
@@ -296,32 +297,32 @@ describe("DecisionModel", () => {
       const json = JSON.parse(JSON.stringify(encoded))
       const decoded = yield* Schema.decodeUnknownEffect(DecisionModel.DecisionUsage)(json)
 
-      assert.deepStrictEqual(json, {}, "encoded JSON")
-      assert.deepStrictEqual(decoded, new DecisionModel.DecisionUsage({}), "decoded usage")
+      Assert.equals(json, {}, "encoded JSON")
+      Assert.equals(decoded, new DecisionModel.DecisionUsage({}), "decoded usage")
     }))
 
   it.effect("decide returns answers keyed by decision with usage", () =>
     Effect.gen(function*() {
       const { answers, metadata, usage } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.deepStrictEqual(Object.keys(answers).sort(), ["department", "frustration", "urgent"])
+      Assert.equals(Object.keys(answers).sort(), ["department", "frustration", "urgent"])
 
-      assert.strictEqual(answers.department.label, "billing")
-      assert.deepStrictEqual(answers.department.probabilities, { billing: 0.8, technical: 0.15, sales: 0.05 })
-      assert.strictEqual(answers.department.confidence, 0.8)
+      Assert.strictEquals(answers.department.label, "billing")
+      Assert.equals(answers.department.probabilities, { billing: 0.8, technical: 0.15, sales: 0.05 })
+      Assert.strictEquals(answers.department.confidence, 0.8)
 
-      assert.strictEqual(answers.frustration.rating, 1.4)
-      assert.strictEqual(answers.frustration.label, "frustrated")
-      assert.deepStrictEqual(answers.frustration.probabilities, { calm: 0.1, frustrated: 0.5, angry: 0.4 })
-      assert.strictEqual(answers.frustration.confidence, 0.5)
+      Assert.strictEquals(answers.frustration.rating, 1.4)
+      Assert.strictEquals(answers.frustration.label, "frustrated")
+      Assert.equals(answers.frustration.probabilities, { calm: 0.1, frustrated: 0.5, angry: 0.4 })
+      Assert.strictEquals(answers.frustration.confidence, 0.5)
 
-      assert.strictEqual(answers.urgent.probability, 0.9)
-      assert.isFalse("confidence" in answers.urgent)
-      assert.isFalse("probabilities" in answers.urgent)
+      Assert.strictEquals(answers.urgent.probability, 0.9)
+      Assert.isFalse("confidence" in answers.urgent)
+      Assert.isFalse("probabilities" in answers.urgent)
 
-      assert.strictEqual(usage.inputTokens, 12)
-      assert.strictEqual(usage.outputTokens, undefined)
-      assert.deepStrictEqual(metadata, {})
+      Assert.strictEquals(usage.inputTokens, 12)
+      Assert.strictEquals(usage.outputTokens, undefined)
+      Assert.equals(metadata, {})
     }).pipe(
       Effect.provide(succeedWith(triageAnswers, { inputTokens: 12, outputTokens: undefined }))
     ))
@@ -330,9 +331,9 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const response = yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.strictEqual(response.id, "decision-1")
-      assert.strictEqual(response.modelId, "provider/model-2026")
-      assert.deepStrictEqual(response.metadata, { provider: { cost: 0.002 } })
+      Assert.strictEquals(response.id, "decision-1")
+      Assert.strictEquals(response.modelId, "provider/model-2026")
+      Assert.equals(response.metadata, { provider: { cost: 0.002 } })
     }).pipe(
       Effect.provide(makeLayer(() =>
         Effect.succeed({
@@ -349,18 +350,18 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.deepStrictEqual(answers.department, {
+      Assert.equals(answers.department, {
         label: "billing",
         probabilities: { billing: 0.8, technical: 0.15, sales: 0.05 }
       })
-      assert.isFalse("confidence" in answers.department)
+      Assert.isFalse("confidence" in answers.department)
 
-      assert.deepStrictEqual(answers.frustration, {
+      Assert.equals(answers.frustration, {
         rating: 1.4,
         label: "frustrated",
         probabilities: { calm: 0.1, frustrated: 0.5, angry: 0.4 }
       })
-      assert.isFalse("confidence" in answers.frustration)
+      Assert.isFalse("confidence" in answers.frustration)
     }).pipe(
       Effect.provide(succeedWith({
         department: {
@@ -382,8 +383,8 @@ describe("DecisionModel", () => {
       const model = yield* DecisionModel.DecisionModel
       const { answers } = yield* model.decide(TicketTriage, { input: ticket })
 
-      assert.strictEqual(answers.department.label, "billing")
-      assert.strictEqual(answers.urgent.probability, 0.9)
+      Assert.strictEquals(answers.department.label, "billing")
+      Assert.strictEquals(answers.urgent.probability, 0.9)
     }).pipe(
       Effect.provide(succeedWith(triageAnswers))
     ))
@@ -394,9 +395,9 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.strictEqual(calls.length, 1)
-      assert.deepStrictEqual(calls[0].state, { subject: "Card was charged twice", priority: "3" })
-      assert.strictEqual(calls[0].decisions, TicketTriage.decisions)
+      Assert.strictEquals(calls.length, 1)
+      Assert.equals(calls[0].state, { subject: "Card was charged twice", priority: "3" })
+      Assert.strictEquals(calls[0].decisions, TicketTriage.decisions)
     }).pipe(
       Effect.provide(
         makeLayer((options) => {
@@ -423,12 +424,12 @@ describe("DecisionModel", () => {
       yield* DecisionModel.decide(Describe, { input: { photo: bytes, frames: [{ frame: bytes }, { frame: remote }] } })
 
       const [first, second] = calls[0].images ?? []
-      assert.deepStrictEqual(calls[0].state, {
+      Assert.equals(calls[0].state, {
         photo: first.reference,
         frames: [{ frame: first.reference }, { frame: second.reference }]
       })
-      assert.notStrictEqual(first.reference, second.reference)
-      assert.deepStrictEqual(calls[0].images, [
+      Assert.notStrictEquals(first.reference, second.reference)
+      Assert.equals(calls[0].images, [
         { reference: first.reference, path: ["photo"], image: { mediaType: "image/png", data: "iVBORw==" } },
         {
           reference: second.reference,
@@ -460,8 +461,8 @@ describe("DecisionModel", () => {
         Effect.gen(function*() {
           const error = yield* failureOf(DecisionModel.decide(FindMug, { input: scene }))
 
-          assert.isTrue(AiError.isAiError(error))
-          assert.strictEqual(error?.reason._tag, "InvalidUserInputError")
+          Assert.isTrue(AiError.isAiError(error))
+          Assert.strictEquals(error?.reason._tag, "InvalidUserInputError")
         }).pipe(Effect.provide(Layer.effect(
           DecisionModel.DecisionModel,
           DecisionModel.make({
@@ -476,9 +477,9 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.strictEqual(answers.urgent.probability, 0.9)
+      Assert.strictEquals(answers.urgent.probability, 0.9)
     }).pipe(Effect.provide(makeLayer((options) => {
-      assert.isFalse("images" in options)
+      Assert.isFalse("images" in options)
       return Effect.succeed({ answers: triageAnswers, usage: { inputTokens: undefined, outputTokens: undefined } })
     }))))
 
@@ -489,8 +490,8 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(FindMug, { input: scene })
 
-      assert.strictEqual(calls[0].decisions, FindMug.decisions)
-      assert.deepStrictEqual(answers, { mug: { box, confidence: 0.92 } })
+      Assert.strictEquals(calls[0].decisions, FindMug.decisions)
+      Assert.equals(answers, { mug: { box, confidence: 0.92 } })
     }).pipe(Effect.provide(locateWith(
       { _tag: "Locate", box: { ...box, extra: 1 }, confidence: 0.92, extra: "discard" },
       (options) => calls.push(options)
@@ -516,7 +517,7 @@ describe("DecisionModel", () => {
           DecisionModel.decide<typeof Scene, { mug: Decision.Locate }>(definition, { input: scene })
         )
 
-        assert.strictEqual(error?.reason._tag, "InvalidUserInputError")
+        Assert.strictEquals(error?.reason._tag, "InvalidUserInputError")
       }).pipe(Effect.provide(Layer.effect(
         DecisionModel.DecisionModel,
         DecisionModel.make({
@@ -531,8 +532,8 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decideSettled(FindMug, { input: scene }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidUserInputError")
-      assert.strictEqual(error?.method, "decideSettled")
+      Assert.strictEquals(error?.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(error?.method, "decideSettled")
     }).pipe(Effect.provide(Layer.effect(
       DecisionModel.DecisionModel,
       DecisionModel.make({
@@ -556,8 +557,8 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(Sentiment, { input: "I love this" })
 
-      assert.deepStrictEqual(states, ["I love this"])
-      assert.strictEqual(answers.tone.label, "positive")
+      Assert.equals(states, ["I love this"])
+      Assert.strictEquals(answers.tone.label, "positive")
     }).pipe(
       Effect.provide(
         makeLayer(({ state }) => {
@@ -595,7 +596,7 @@ describe("DecisionModel", () => {
         input: { amount: 42n, createdAt: new Date("2026-01-01T00:00:00.000Z"), priority: 3, values: [1n, 2n] }
       })
 
-      assert.deepStrictEqual(states, [{
+      Assert.equals(states, [{
         amount: "42",
         createdAt: "2026-01-01T00:00:00.000Z",
         priority: "3",
@@ -618,7 +619,7 @@ describe("DecisionModel", () => {
       yield* DecisionModel.decide(definition, { input: {} })
       yield* DecisionModel.decide(definition, { input: { note: undefined } })
 
-      assert.deepStrictEqual(states, [{}, { note: null }])
+      Assert.equals(states, [{}, { note: null }])
     }).pipe(Effect.provide(makeLayer(({ state }) => {
       states.push(state)
       return Effect.succeed({ answers: triageAnswers, usage: { inputTokens: undefined, outputTokens: undefined } })
@@ -635,9 +636,9 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(definition, { input: new Date("2026-01-01") }))
 
-      assert.strictEqual(calls, 0)
-      assert.isTrue(AiError.isAiError(error))
-      assert.strictEqual(error?.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(calls, 0)
+      Assert.isTrue(AiError.isAiError(error))
+      Assert.strictEquals(error?.reason._tag, "InvalidUserInputError")
     }).pipe(Effect.provide(makeLayer(() => {
       calls++
       return Effect.succeed({ answers: triageAnswers, usage: { inputTokens: undefined, outputTokens: undefined } })
@@ -659,7 +660,7 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       yield* DecisionModel.decide(Redacted, { input: { body: "call me at 555-0100" } })
 
-      assert.deepStrictEqual(states, [{ body: "call me at [redacted]" }])
+      Assert.equals(states, [{ body: "call me at [redacted]" }])
     }).pipe(
       Effect.provide(
         makeLayer(({ state }) => {
@@ -691,9 +692,9 @@ describe("DecisionModel", () => {
     return Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(Strict, { input: "hi" }))
 
-      assert.strictEqual(calls, 0)
-      assert.isTrue(AiError.isAiError(error))
-      assert.strictEqual(error?.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(calls, 0)
+      Assert.isTrue(AiError.isAiError(error))
+      Assert.strictEquals(error?.reason._tag, "InvalidUserInputError")
     }).pipe(
       Effect.provide(
         makeLayer(() => {
@@ -712,8 +713,8 @@ describe("DecisionModel", () => {
     })
 
     return Effect.gen(function*() {
-      assert.strictEqual(yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket })), error)
-      assert.strictEqual(yield* failureOf(DecisionModel.decideSettled(TicketTriage, { input: ticket })), error)
+      Assert.strictEquals(yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket })), error)
+      Assert.strictEquals(yield* failureOf(DecisionModel.decideSettled(TicketTriage, { input: ticket })), error)
     }).pipe(
       Effect.provide(makeLayer(() => Effect.fail(error)))
     )
@@ -723,7 +724,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
     }).pipe(
       Effect.provide(succeedWith({
         department: triageAnswers.department,
@@ -735,7 +736,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
     }).pipe(
       Effect.provide(succeedWith({
         ...triageAnswers,
@@ -747,7 +748,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
     }).pipe(
       Effect.provide(succeedWith({
         ...triageAnswers,
@@ -759,7 +760,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
     }).pipe(
       Effect.provide(succeedWith({
         ...triageAnswers,
@@ -771,7 +772,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+      Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
     }).pipe(
       Effect.provide(succeedWith({
         ...triageAnswers,
@@ -783,15 +784,15 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const { outcomes, usage } = yield* DecisionModel.decideSettled(TicketTriage, { input: ticket })
 
-      assert.deepStrictEqual(Object.keys(outcomes).sort(), ["department", "frustration", "urgent"])
-      assert.deepStrictEqual(outcomes.frustration, Result.succeed(expectedAnswers.frustration))
-      assert.strictEqual(unanswered(outcomes.department)?.reason, "Refused")
-      assert.deepStrictEqual(unanswered(outcomes.urgent), {
+      Assert.equals(Object.keys(outcomes).sort(), ["department", "frustration", "urgent"])
+      Assert.equals(outcomes.frustration, Result.succeed(expectedAnswers.frustration))
+      Assert.strictEquals(unanswered(outcomes.department)?.reason, "Refused")
+      Assert.equals(unanswered(outcomes.urgent), {
         _tag: "Unanswered",
         reason: "Missing",
         description: "Provider returned no answer for decision \"urgent\""
       })
-      assert.strictEqual(usage.inputTokens, 12)
+      Assert.strictEquals(usage.inputTokens, 12)
     }).pipe(
       Effect.provide(succeedWith({
         department: { _tag: "Refusal" },
@@ -836,8 +837,8 @@ describe("DecisionModel", () => {
         const { outcomes } = yield* DecisionModel.decideSettled(TicketTriage, { input: ticket })
         const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-        assert.deepStrictEqual(unanswered(outcomes[key]), { _tag: "Unanswered", reason, description })
-        assert.strictEqual(error?.reason._tag === "InvalidOutputError" && error.reason.description, description)
+        Assert.equals(unanswered(outcomes[key]), { _tag: "Unanswered", reason, description })
+        Assert.strictEquals(error?.reason._tag === "InvalidOutputError" && error.reason.description, description)
       }).pipe(
         Effect.provide(succeedWith({ ...triageAnswers, [key]: answer }))
       ))
@@ -847,7 +848,7 @@ describe("DecisionModel", () => {
     Effect.gen(function*() {
       const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
 
-      assert.strictEqual(error?.reason._tag, "ContentPolicyError")
+      Assert.strictEquals(error?.reason._tag, "ContentPolicyError")
     }).pipe(
       Effect.provide(succeedWith({
         ...triageAnswers,
@@ -862,9 +863,9 @@ describe("DecisionModel", () => {
       const modelName = yield* Model.ModelName
       const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
 
-      assert.strictEqual(provider, "fake")
-      assert.strictEqual(modelName, "fake-decisions")
-      assert.strictEqual(answers.department.label, "billing")
+      Assert.strictEquals(provider, "fake")
+      Assert.strictEquals(modelName, "fake-decisions")
+      Assert.strictEquals(answers.department.label, "billing")
     }).pipe(
       Effect.provide(Model.make("fake", "fake-decisions", succeedWith(triageAnswers)))
     ))
@@ -873,13 +874,13 @@ describe("DecisionModel", () => {
 describe("Decision validation contracts", () => {
   for (const criteria of [{}, { only: "Only label" }] as Array<Record<string, string>>) {
     it(`classify rejects ${Object.keys(criteria).length} labels`, () => {
-      assert.throws(() => Decision.classify({ instructions: "Choose", criteria }))
+      Assert.throws(() => Decision.classify({ instructions: "Choose", criteria }))
     })
   }
 
   it("rate rejects duplicate levels", () => {
-    assert.throws(() => Decision.rate({ instructions: "Rate", criteria: ["low", "high", "low"] }))
-    assert.throws(() =>
+    Assert.throws(() => Decision.rate({ instructions: "Rate", criteria: ["low", "high", "low"] }))
+    Assert.throws(() =>
       Decision.rate({ instructions: "Rate", criteria: ["low", { label: "low", description: { what: "Also low" } }] })
     )
   })
@@ -898,8 +899,8 @@ describe("Decision validation contracts", () => {
     return Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(definition, { input: "Export fails" })
 
-      assert.strictEqual(answers.severity.label, "high")
-      assert.deepStrictEqual(answers.severity.probabilities, { low: 0.1, high: 0.9 })
+      Assert.strictEquals(answers.severity.label, "high")
+      Assert.equals(answers.severity.probabilities, { low: 0.1, high: 0.9 })
     }).pipe(Effect.provide(succeedWith({
       severity: { _tag: "Rate", rating: 0.9, probabilities: { low: 0.1, high: 0.9 } }
     })))
@@ -914,7 +915,7 @@ describe("Decision validation contracts", () => {
           succeedWith({ ...triageAnswers, frustration } as unknown as DecisionModel.ProviderResponse["answers"])
         )
       )
-      assert.strictEqual(answers.frustration.label, "frustrated")
+      Assert.strictEquals(answers.frustration.label, "frustrated")
     }))
 
   for (
@@ -927,7 +928,7 @@ describe("Decision validation contracts", () => {
     it.effect(`rate ${name}`, () =>
       Effect.gen(function*() {
         const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
-        assert.strictEqual(answers.frustration.label, expected)
+        Assert.strictEquals(answers.frustration.label, expected)
       }).pipe(Effect.provide(succeedWith(
         {
           ...triageAnswers,
@@ -939,7 +940,7 @@ describe("Decision validation contracts", () => {
   it.effect("classify retains the provider label even when it is not the argmax", () =>
     Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
-      assert.strictEqual(answers.department.label, "sales")
+      Assert.strictEquals(answers.department.label, "sales")
     }).pipe(Effect.provide(succeedWith({
       ...triageAnswers,
       department: { ...triageAnswers.department, label: "sales" }
@@ -950,7 +951,7 @@ describe("Decision validation contracts", () => {
       it.effect(`${key} rejects confidence ${confidence}`, () =>
         Effect.gen(function*() {
           const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
-          assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+          Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
         }).pipe(Effect.provide(succeedWith({
           ...triageAnswers,
           [key]: { ...triageAnswers[key], confidence }
@@ -960,7 +961,7 @@ describe("Decision validation contracts", () => {
       it.effect(`${key} accepts confidence boundary ${confidence}`, () =>
         Effect.gen(function*() {
           const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
-          assert.strictEqual(answers[key].confidence, confidence)
+          Assert.strictEquals(answers[key].confidence, confidence)
         }).pipe(Effect.provide(succeedWith({
           ...triageAnswers,
           [key]: { ...triageAnswers[key], confidence }
@@ -991,14 +992,14 @@ describe("Decision validation contracts", () => {
             Effect.match({ onFailure: (error) => error, onSuccess: (response) => response })
           )
           if (accepted) {
-            assert.isFalse(AiError.isAiError(result))
+            Assert.isFalse(AiError.isAiError(result))
             if (!AiError.isAiError(result)) {
-              assert.deepStrictEqual(result.answers[key].probabilities, probabilities)
+              Assert.equals(result.answers[key].probabilities, probabilities)
             }
           } else {
-            assert.isTrue(AiError.isAiError(result))
+            Assert.isTrue(AiError.isAiError(result))
             if (AiError.isAiError(result)) {
-              assert.strictEqual(result.reason._tag, "InvalidOutputError")
+              Assert.strictEquals(result.reason._tag, "InvalidOutputError")
             }
           }
         }).pipe(Effect.provide(succeedWith({
@@ -1013,7 +1014,7 @@ describe("Decision validation contracts", () => {
     it.effect(`rate rejects rating ${rating}`, () =>
       Effect.gen(function*() {
         const error = yield* failureOf(DecisionModel.decide(TicketTriage, { input: ticket }))
-        assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
       }).pipe(Effect.provide(succeedWith({
         ...triageAnswers,
         frustration: { ...triageAnswers.frustration, rating }
@@ -1023,7 +1024,7 @@ describe("Decision validation contracts", () => {
     it.effect(`rate accepts rating ${rating}`, () =>
       Effect.gen(function*() {
         const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
-        assert.strictEqual(answers.frustration.rating, rating)
+        Assert.strictEquals(answers.frustration.rating, rating)
       }).pipe(Effect.provide(succeedWith({
         ...triageAnswers,
         frustration: { ...triageAnswers.frustration, rating }
@@ -1048,7 +1049,7 @@ describe("Decision validation contracts", () => {
     }
     return Effect.gen(function*() {
       const { answers } = yield* DecisionModel.decide(TicketTriage, { input: ticket })
-      assert.deepStrictEqual(answers, expectedAnswers)
+      Assert.equals(answers, expectedAnswers)
     }).pipe(Effect.provide(succeedWith(raw)))
   })
 
@@ -1062,7 +1063,7 @@ describe("Decision validation contracts", () => {
       Effect.gen(function*() {
         const { answers } = yield* DecisionModel.decide(FindMug, { input: scene })
 
-        assert.deepStrictEqual(answers.mug, { box })
+        Assert.equals(answers.mug, { box })
       }).pipe(Effect.provide(locateWith({ _tag: "Locate", box }))))
   }
 
@@ -1080,7 +1081,7 @@ describe("Decision validation contracts", () => {
       Effect.gen(function*() {
         const error = yield* failureOf(DecisionModel.decide(FindMug, { input: scene }))
 
-        assert.strictEqual(error?.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error?.reason._tag, "InvalidOutputError")
       }).pipe(Effect.provide(locateWith(answer))))
   }
 
@@ -1095,8 +1096,8 @@ describe("Decision validation contracts", () => {
       })
       const { outcomes } = yield* DecisionModel.decideSettled(FindTwo, { input: scene })
 
-      assert.deepStrictEqual(outcomes.mug, Result.succeed({ box }))
-      assert.deepStrictEqual(unanswered(outcomes.spoon), {
+      Assert.equals(outcomes.mug, Result.succeed({ box }))
+      Assert.equals(unanswered(outcomes.spoon), {
         _tag: "Unanswered",
         reason: "Invalid",
         description: "Provider returned a box with crossed edges for decision \"spoon\""

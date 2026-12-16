@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Layer, Option, PubSub, Queue, Schema, Scope, Stream } from "effect"
 import {
   ClusterSchema,
@@ -19,7 +19,7 @@ import {
 } from "effect/cluster"
 import { Headers } from "effect/http"
 import { Rpc, RpcMessage, type RpcSerialization, RpcServer, RpcTest } from "effect/rpc"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const ReproEntity = Entity.make("ReproRunnerServer", [
   Rpc.make("ReproStream", { success: Schema.Int, payload: { id: Schema.Number }, stream: true })
@@ -139,8 +139,8 @@ it.effect("completes a successful runner stream", () =>
     const client = yield* RpcTest.makeClient(Runners.Rpcs)
     const queue = yield* client.Stream({ request, persisted: false }, { asQueue: true })
     const first = yield* Queue.take(queue).pipe(Effect.timeout("1 second"), TestClock.withLive)
-    if (first._tag !== "Chunk") return assert.fail("expected the stream value before the terminal reply")
-    assert.deepStrictEqual(first.values, [1])
+    if (first._tag !== "Chunk") return Assert.fail("expected the stream value before the terminal reply")
+    Assert.equals(first.values, [1])
     yield* client.Envelope({
       envelope: new Envelope.AckChunk({
         id: snowflake.nextUnsafe(),
@@ -155,7 +155,7 @@ it.effect("completes a successful runner stream", () =>
       yield* Queue.take(queue).pipe(Effect.catchTag("Done", () => Effect.void))
       return last
     }).pipe(Effect.timeout("1 second"), TestClock.withLive)
-    assert.strictEqual(completion._tag, "WithExit")
+    Assert.strictEquals(completion._tag, "WithExit")
   }).pipe(Effect.provide(makeHandlers(
     ReproEntity.toLayer({ ReproStream: () => Stream.make(1) })
   ))))
@@ -170,11 +170,11 @@ it.effect("releases a non-persisted Effect handler when the runner caller discon
       const server = yield* makeServer
       yield* writeRequest(server, "Effect", request)
       yield* TestClock.adjust(1)
-      assert.isTrue(yield* Deferred.isDone(started))
-      assert.isFalse(yield* Deferred.isDone(stopped))
+      Assert.isTrue(yield* Deferred.isDone(started))
+      Assert.isFalse(yield* Deferred.isDone(stopped))
       yield* server.disconnect(0)
       yield* TestClock.adjust(1)
-      assert.isTrue(yield* Deferred.isDone(stopped))
+      Assert.isTrue(yield* Deferred.isDone(stopped))
     }).pipe(Effect.provide(makeHandlers(
       HoleCodecEntity.toLayer({
         Double: () =>
@@ -219,28 +219,28 @@ it.effect("forgets departed callers during rebuild without replaying or retainin
         Effect.flatMap(request(id), (request) => writeRequest(server, "Stream", request, { clientId }))
       yield* send(0, 1)
       yield* TestClock.adjust("5 seconds")
-      assert.isTrue(yield* Deferred.isDone(rebuilding))
+      Assert.isTrue(yield* Deferred.isDone(rebuilding))
       yield* send(1, 2)
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(starts, [1])
+      Assert.equals(starts, [1])
 
       const probe = (id: number) => Effect.flatMap(request(id), (request) => sharding.send(incomingRequest(request)))
       // A and B fill both slots, proving B was admitted before its disconnect.
       const full = yield* probe(3).pipe(Effect.flip)
-      assert.strictEqual(full._tag, "MailboxFull")
+      Assert.strictEquals(full._tag, "MailboxFull")
       yield* server.disconnect(0).pipe(Effect.timeout("1 second"), TestClock.withLive)
       yield* server.disconnect(1).pipe(Effect.timeout("1 second"), TestClock.withLive)
-      assert.isFalse(yield* Deferred.isDone(releaseBuild))
+      Assert.isFalse(yield* Deferred.isDone(releaseBuild))
       yield* Deferred.succeed(releaseBuild, undefined)
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(starts, [1])
+      Assert.equals(starts, [1])
 
       // Both the interrupted handler and the never-delivered request release
       // their slots. Neither may run again when the rebuild finishes.
       yield* probe(3)
       yield* probe(4)
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(starts, [1, 3, 4])
+      Assert.equals(starts, [1, 3, 4])
     }).pipe(Effect.provide(makeHandlers(entityLayer)))
   }))
 
@@ -280,8 +280,8 @@ it.effect("releases a replayed handler when its caller disconnects during acquis
       yield* sharding.send(incomingRequest(yield* request(1), callerScope))
       yield* sharding.send(incomingRequest(yield* request(2)))
       yield* TestClock.adjust(1)
-      assert.strictEqual(starts, 1)
-      assert.strictEqual(stops, 0)
+      Assert.strictEquals(starts, 1)
+      Assert.strictEquals(stops, 0)
 
       // Close from another fiber as soon as the replacement handler starts,
       // while the entity is still acquiring and replaying its requests.
@@ -292,10 +292,10 @@ it.effect("releases a replayed handler when its caller disconnects during acquis
       )
       yield* Deferred.succeed(crash, undefined)
       yield* TestClock.adjust("5 seconds")
-      assert.strictEqual(starts, 2)
-      assert.isTrue(yield* Deferred.isDone(disconnected))
+      Assert.strictEquals(starts, 2)
+      Assert.isTrue(yield* Deferred.isDone(disconnected))
       // Both the original handler and its replacement must release resources.
-      assert.strictEqual(stops, 2)
+      Assert.strictEquals(stops, 2)
     }).pipe(Effect.provide(makeHandlers(entityLayer)))
   }))
 
@@ -310,13 +310,13 @@ it.effect("does not admit a request with an already-closed caller scope", () =>
       const closed = incomingRequest(yield* makeRequest(ReproEntity, "closed-scope"), callerScope)
       yield* Effect.exit(sharding.send(closed))
       yield* TestClock.adjust(1)
-      assert.strictEqual(starts, 0)
+      Assert.strictEquals(starts, 0)
       // A live request must still fit in the only mailbox slot.
       const live = incomingRequest(yield* makeRequest(ReproEntity, "closed-scope"))
       const admitted = yield* Effect.exit(sharding.send(live))
-      assert.strictEqual(admitted._tag, "Success")
+      Assert.strictEquals(admitted._tag, "Success")
       yield* TestClock.adjust(1)
-      assert.strictEqual(starts, 1)
+      Assert.strictEquals(starts, 1)
     }).pipe(Effect.provide(makeHandlers(
       ReproEntity.toLayer({
         ReproStream: () => {
@@ -348,10 +348,10 @@ for (const persisted of [false, true]) {
         const server = yield* makeServer
         yield* writeRequest(server, "Stream", request, { persisted })
         yield* TestClock.adjust(1)
-        assert.strictEqual(pubsub.subscribers.size, 1)
+        Assert.strictEquals(pubsub.subscribers.size, 1)
         yield* server.disconnect(0)
         yield* TestClock.adjust(1)
-        assert.strictEqual(pubsub.subscribers.size, 1)
+        Assert.strictEquals(pubsub.subscribers.size, 1)
 
         if (!persisted) {
           // An exemption from caller cleanup must not block explicit interrupts.
@@ -367,7 +367,7 @@ for (const persisted of [false, true]) {
             })
           )
           yield* TestClock.adjust(1)
-          assert.strictEqual(pubsub.subscribers.size, 0)
+          Assert.strictEquals(pubsub.subscribers.size, 0)
         }
       }).pipe(Effect.provide(makeHandlers(
         entity.toLayer({ ReproStream: () => Rpc.fork(Stream.fromPubSub(pubsub)) })
@@ -387,8 +387,8 @@ it.effect("fills the entity payload and reply holes with the serialization's cod
       TestClock.withLive
     )
 
-    assert.strictEqual(typeof reply, "string", "the reply hole must carry the codec's output")
+    Assert.strictEquals(typeof reply, "string", "the reply hole must carry the codec's output")
     const decoded = JSON.parse(reply as any)
-    assert.strictEqual(decoded._tag, "WithExit")
-    assert.deepStrictEqual(decoded.exit, { _tag: "Success", value: 42 })
+    Assert.strictEquals(decoded._tag, "WithExit")
+    Assert.equals(decoded.exit, { _tag: "Success", value: 42 })
   }).pipe(Effect.provide(holeCodecHandlers)))

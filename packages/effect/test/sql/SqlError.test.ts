@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as SqlError from "effect/sql/SqlError"
+import { Assert } from "effect/testing"
 
 type ReasonCase = {
   readonly tag: SqlError.SqlErrorReason["_tag"]
@@ -15,9 +16,9 @@ type ReasonCase = {
 const uniqueViolationConstraint = "users_email_key"
 
 const assertUniqueViolation = (reason: SqlError.SqlErrorReason, constraint: string) => {
-  assert.strictEqual(reason._tag, "UniqueViolation")
+  Assert.strictEquals(reason._tag, "UniqueViolation")
   if (reason._tag === "UniqueViolation") {
-    assert.strictEqual(reason.constraint, constraint)
+    Assert.strictEquals(reason.constraint, constraint)
   }
 }
 
@@ -48,11 +49,11 @@ describe("SqlError", () => {
         operation: "execute"
       })
 
-      assert.strictEqual(reason._tag, reasonCase.tag)
-      assert.strictEqual(reason.isRetryable, reasonCase.isRetryable)
-      assert.strictEqual(reason.message, `${reasonCase.tag} message`)
-      assert.strictEqual(reason.operation, "execute")
-      assert.deepStrictEqual(reason.cause, { tag: reasonCase.tag })
+      Assert.strictEquals(reason._tag, reasonCase.tag)
+      Assert.strictEquals(reason.isRetryable, reasonCase.isRetryable)
+      Assert.strictEquals(reason.message, `${reasonCase.tag} message`)
+      Assert.strictEquals(reason.operation, "execute")
+      Assert.equals(reason.cause, { tag: reasonCase.tag })
     }
   })
 
@@ -74,17 +75,17 @@ describe("SqlError", () => {
       const explicitMessageError = new SqlError.SqlError({ reason: withMessage })
       const emptyMessageError = new SqlError.SqlError({ reason: withEmptyMessage })
 
-      assert.strictEqual(fallbackError.message, reasonCase.tag)
-      assert.strictEqual(fallbackError.cause, withoutMessage)
-      assert.strictEqual(fallbackError.isRetryable, reasonCase.isRetryable)
+      Assert.strictEquals(fallbackError.message, reasonCase.tag)
+      Assert.strictEquals(fallbackError.cause, withoutMessage)
+      Assert.strictEquals(fallbackError.isRetryable, reasonCase.isRetryable)
 
-      assert.strictEqual(explicitMessageError.message, `${reasonCase.tag} custom`)
-      assert.strictEqual(explicitMessageError.cause, withMessage)
-      assert.strictEqual(explicitMessageError.isRetryable, reasonCase.isRetryable)
+      Assert.strictEquals(explicitMessageError.message, `${reasonCase.tag} custom`)
+      Assert.strictEquals(explicitMessageError.cause, withMessage)
+      Assert.strictEquals(explicitMessageError.isRetryable, reasonCase.isRetryable)
 
-      assert.strictEqual(emptyMessageError.message, reasonCase.tag)
-      assert.strictEqual(emptyMessageError.cause, withEmptyMessage)
-      assert.strictEqual(emptyMessageError.isRetryable, reasonCase.isRetryable)
+      Assert.strictEquals(emptyMessageError.message, reasonCase.tag)
+      Assert.strictEquals(emptyMessageError.cause, withEmptyMessage)
+      Assert.strictEquals(emptyMessageError.isRetryable, reasonCase.isRetryable)
     }
   })
 
@@ -95,9 +96,9 @@ describe("SqlError", () => {
     const error = new SqlError.SqlError({ reason })
     const mismatch = new SqlError.ResultLengthMismatch({ expected: 1, actual: 0 })
 
-    assert.strictEqual(SqlError.isSqlError(error), true)
-    assert.strictEqual(SqlError.isSqlError(reason), false)
-    assert.strictEqual(SqlError.isSqlError(mismatch), false)
+    Assert.isTrue(SqlError.isSqlError(error))
+    Assert.isFalse(SqlError.isSqlError(reason))
+    Assert.isFalse(SqlError.isSqlError(mismatch))
   })
 
   it("isSqlErrorReason only matches reason values", () => {
@@ -106,8 +107,8 @@ describe("SqlError", () => {
     })
     const error = new SqlError.SqlError({ reason })
 
-    assert.strictEqual(SqlError.isSqlErrorReason(reason), true)
-    assert.strictEqual(SqlError.isSqlErrorReason(error), false)
+    Assert.isTrue(SqlError.isSqlErrorReason(reason))
+    Assert.isFalse(SqlError.isSqlErrorReason(error))
   })
 
   it("constructs and recognizes UniqueViolation reasons", () => {
@@ -118,10 +119,10 @@ describe("SqlError", () => {
       constraint: uniqueViolationConstraint
     })
 
-    assert.strictEqual(SqlError.isSqlErrorReason(reason), true)
-    assert.strictEqual(reason._tag, "UniqueViolation")
-    assert.strictEqual(reason.isRetryable, false)
-    assert.strictEqual(reason.constraint, uniqueViolationConstraint)
+    Assert.isTrue(SqlError.isSqlErrorReason(reason))
+    Assert.strictEquals(reason._tag, "UniqueViolation")
+    Assert.strictEquals(reason.isRetryable, false)
+    Assert.strictEquals(reason.constraint, uniqueViolationConstraint)
   })
 
   it("classifySqliteError maps sqlite unique constraint codes to UniqueViolation", () => {
@@ -142,7 +143,7 @@ describe("SqlError", () => {
     assertUniqueViolation(byNumericCode, uniqueViolationConstraint)
     assertUniqueViolation(byErrno, uniqueViolationConstraint)
     assertUniqueViolation(byExtendedErrno, uniqueViolationConstraint)
-    assert.strictEqual(unknown._tag, "UnknownError")
+    Assert.strictEquals(unknown._tag, "UnknownError")
   })
 
   it("classifySqliteError extracts sqlite unique descriptors from messages", () => {
@@ -190,11 +191,11 @@ describe("SqlError", () => {
     const primaryKeyString = SqlError.classifySqliteError({ code: "SQLITE_CONSTRAINT_PRIMARYKEY" })
     const primaryKeyNumber = SqlError.classifySqliteError({ code: 1555 })
 
-    assert.strictEqual(byString._tag, "ConstraintError")
-    assert.strictEqual(byNumericCode._tag, "ConstraintError")
-    assert.strictEqual(byErrno._tag, "ConstraintError")
-    assert.strictEqual(primaryKeyString._tag, "ConstraintError")
-    assert.strictEqual(primaryKeyNumber._tag, "ConstraintError")
+    Assert.strictEquals(byString._tag, "ConstraintError")
+    Assert.strictEquals(byNumericCode._tag, "ConstraintError")
+    Assert.strictEquals(byErrno._tag, "ConstraintError")
+    Assert.strictEquals(primaryKeyString._tag, "ConstraintError")
+    Assert.strictEquals(primaryKeyNumber._tag, "ConstraintError")
   })
 
   for (const reasonCase of reasonCases) {
@@ -212,16 +213,16 @@ describe("SqlError", () => {
         const encoded = yield* Schema.encodeEffect(SqlError.SqlError)(error)
         const decoded = yield* Schema.decodeEffect(SqlError.SqlError)(encoded)
 
-        assert.strictEqual(decoded._tag, "SqlError")
-        assert.strictEqual(decoded.reason._tag, reasonCase.tag)
-        assert.strictEqual(decoded.reason.message, `${reasonCase.tag} message`)
-        assert.strictEqual(decoded.reason.operation, "execute")
-        assert.deepStrictEqual(decoded.reason.cause, cause)
-        assert.strictEqual(decoded.message, `${reasonCase.tag} message`)
-        assert.strictEqual(decoded.isRetryable, reasonCase.isRetryable)
-        assert.strictEqual(decoded.cause, decoded.reason)
+        Assert.strictEquals(decoded._tag, "SqlError")
+        Assert.strictEquals(decoded.reason._tag, reasonCase.tag)
+        Assert.strictEquals(decoded.reason.message, `${reasonCase.tag} message`)
+        Assert.strictEquals(decoded.reason.operation, "execute")
+        Assert.equals(decoded.reason.cause, cause)
+        Assert.strictEquals(decoded.message, `${reasonCase.tag} message`)
+        Assert.strictEquals(decoded.isRetryable, reasonCase.isRetryable)
+        Assert.strictEquals(decoded.cause, decoded.reason)
         if (decoded.reason._tag === "UniqueViolation") {
-          assert.strictEqual(decoded.reason.constraint, uniqueViolationConstraint)
+          Assert.strictEquals(decoded.reason.constraint, uniqueViolationConstraint)
         }
       }))
   }

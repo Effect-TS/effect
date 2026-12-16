@@ -1,6 +1,7 @@
-import { assert, it } from "@effect/vitest"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, type Layer, Result, Schedule, Stream } from "effect"
+import { it } from "@effect/vitest"
+import { Cause, Deferred, Duration, Effect, type Exit, Fiber, type Layer, Result, Schedule, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
+import { Assert } from "effect/testing"
 
 /**
  * Moves the store's notion of "now" forward. Memory stores pass
@@ -12,11 +13,11 @@ export const rejection = Effect.fnUntraced(function*<A, E, R>(
   effect: Effect.Effect<A, E | CircuitBreaker.CircuitBreakerError, R>
 ) {
   const error = yield* Effect.flip(effect).pipe(
-    Effect.catch(() => Effect.sync(() => assert.fail("Expected a rejection, but the call was admitted")))
+    Effect.catch(() => Effect.sync(() => Assert.fail("Expected a rejection, but the call was admitted")))
   )
   return error instanceof CircuitBreaker.CircuitBreakerError
     ? error.reason
-    : assert.fail("Expected CircuitBreakerError")
+    : Assert.fail("Expected CircuitBreakerError")
 })
 
 /**
@@ -88,7 +89,7 @@ export const suite = (
           breaker.execute({ key, classify: () => CircuitBreaker.ignored }),
           Effect.ignore
         )
-        assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
 
         yield* fail(breaker, key)
         let ran = false
@@ -98,8 +99,8 @@ export const suite = (
           }).pipe(breaker.execute({ key }))
         )
 
-        assert.isFalse(ran)
-        assert.strictEqual(reason._tag === "CircuitOpen" && reason.key, key)
+        Assert.isFalse(ran)
+        Assert.strictEquals(reason._tag === "CircuitOpen" && reason.key, key)
       })))
 
     it.effect("rate: Ignored outcomes never count, and a Success can trip once minimumCalls are recorded", () =>
@@ -112,12 +113,12 @@ export const suite = (
         yield* fail(breaker, key)
         yield* Effect.fail("boom").pipe(breaker.execute({ key, classify: () => CircuitBreaker.ignored }), Effect.ignore)
         yield* fail(breaker, key)
-        assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
 
         // 2 failures in 3 calls. The opening lasts openDuration, so the next
         // call is rejected rather than admitted as a probe.
         yield* Effect.void.pipe(breaker.execute({ key }))
-        assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
+        Assert.strictEquals((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
       })))
 
     it.effect("half-open admits one probe, rejects the rest, and a success closes", () =>
@@ -135,25 +136,25 @@ export const suite = (
         yield* fail(breaker, key)
         yield* advance("300 millis")
         const lazy = yield* breaker.state(key)
-        assert.strictEqual(lazy._tag, "Open")
-        assert.deepStrictEqual(lazy._tag === "Open" && lazy.retryAfter, Duration.zero)
+        Assert.strictEquals(lazy._tag, "Open")
+        Assert.equals(lazy._tag === "Open" && lazy.retryAfter, Duration.zero)
 
         const probe = yield* held(breaker, key, Effect.void)
-        assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitHalfOpen")
-        assert.deepStrictEqual(yield* breaker.state(key), {
+        Assert.strictEquals((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitHalfOpen")
+        Assert.equals(yield* breaker.state(key), {
           _tag: "HalfOpen",
           key,
           probing: true,
           consecutiveOpenings: 1
         })
 
-        assert.isTrue(Exit.isSuccess(yield* probe.release))
-        assert.deepStrictEqual(yield* breaker.state(key), { _tag: "Closed", key })
+        Assert.isExitSuccess(yield* probe.release)
+        Assert.equals(yield* breaker.state(key), { _tag: "Closed", key })
         const [opened, ...rest] = yield* Fiber.join(transitions)
-        assert.strictEqual(opened.from, "Closed")
-        assert.strictEqual(opened.to, "Open")
-        assert.strictEqual(opened.to === "Open" && opened.consecutiveOpenings, 1)
-        assert.deepStrictEqual(rest, [
+        Assert.strictEquals(opened.from, "Closed")
+        Assert.strictEquals(opened.to, "Open")
+        Assert.strictEquals(opened.to === "Open" && opened.consecutiveOpenings, 1)
+        Assert.equals(rest, [
           { key, from: "Open", to: "HalfOpen" },
           { key, from: "HalfOpen", to: "Closed" }
         ])
@@ -175,13 +176,13 @@ export const suite = (
           // A failed probe reopens without consulting the trip policy.
           yield* fail(breaker, key)
           const reopened = yield* breaker.state(key)
-          assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
+          Assert.strictEquals(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
           yield* advance("300 millis")
-          assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
+          Assert.strictEquals((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
           yield* advance("200 millis")
           yield* Effect.void.pipe(breaker.execute({ key }))
-          assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+          Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
 
           // Closed for less than the last 400 millis opening.
           yield* fail(breaker, key)
@@ -193,7 +194,7 @@ export const suite = (
           yield* fail(breaker, key)
           yield* fail(breaker, key)
 
-          assert.deepStrictEqual(yield* Fiber.join(collected), [[200, 1], [400, 2], [800, 3], [200, 1]])
+          Assert.equals(yield* Fiber.join(collected), [[200, 1], [400, 2], [800, 3], [200, 1]])
         }))
     )
 
@@ -215,7 +216,7 @@ export const suite = (
 
         // The stale call computed its openFor from a count of 2, while the
         // store restarted its count at 1.
-        assert.deepStrictEqual((yield* Fiber.join(collected))[1], [400, 1])
+        Assert.equals((yield* Fiber.join(collected))[1], [400, 1])
       })))
 
     it.effect("a Schedule openDuration replays from the recording time and repeats its last delay once it ends", () =>
@@ -234,7 +235,7 @@ export const suite = (
           yield* fail(breaker, key)
         }
 
-        assert.deepStrictEqual((yield* Fiber.join(collected)).map(([millis]) => millis), [100, 200, 200, 200])
+        Assert.equals((yield* Fiber.join(collected)).map(([millis]) => millis), [100, 200, 200, 200])
       })))
 
     it.effect("a Retry-After hint lengthens only the opening it causes and its reset window, capped at maxOpenDuration", () =>
@@ -250,7 +251,7 @@ export const suite = (
           Effect.ignore
         )
         yield* advance("300 millis")
-        assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
+        Assert.strictEquals((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
         yield* advance("400 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
 
@@ -259,12 +260,12 @@ export const suite = (
         yield* advance("300 millis")
         yield* fail(breaker, key)
         const reopened = yield* breaker.state(key)
-        assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
+        Assert.strictEquals(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
         // Without a hint, the opening lasts openDuration.
         yield* advance("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key }))
-        assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
       })))
 
     it.effect("an interrupt-only exit records Ignored and an interrupted probe frees its slot", () =>
@@ -276,13 +277,13 @@ export const suite = (
         })
         const classify = () => CircuitBreaker.failure()
         yield* Effect.failCause(Cause.interrupt()).pipe(breaker.execute({ key, classify }), Effect.exit)
-        assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
 
         yield* fail(breaker, key)
         yield* advance("300 millis")
         const probe = yield* held(breaker, key, Effect.void, { classify })
         yield* Fiber.interrupt(probe.fiber)
-        assert.deepStrictEqual(yield* breaker.state(key), {
+        Assert.equals(yield* breaker.state(key), {
           _tag: "HalfOpen",
           key,
           probing: false,
@@ -301,10 +302,10 @@ export const suite = (
         yield* Deferred.await(classifying)
         yield* Fiber.interrupt(classifyingProbe)
         const released = yield* breaker.state(key)
-        assert.strictEqual(released._tag === "HalfOpen" && released.probing, false)
+        Assert.strictEquals(released._tag === "HalfOpen" && released.probing, false)
 
         yield* Effect.void.pipe(breaker.execute({ key }))
-        assert.strictEqual((yield* breaker.state(key))._tag, "Closed")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Closed")
       })))
 
     it.effect("a stale outcome changes nothing, while another key's current permit still counts", () =>
@@ -322,15 +323,15 @@ export const suite = (
         yield* advance("300 millis")
         const probe = yield* held(breaker, a, Effect.fail("boom"))
 
-        assert.isTrue(Exit.isSuccess(yield* staleA.release))
-        assert.isTrue(Exit.isFailure(yield* currentB.release))
+        Assert.isExitSuccess(yield* staleA.release)
+        Assert.isExitFailure(yield* currentB.release)
         const halfOpen = yield* breaker.state(a)
-        assert.strictEqual(halfOpen._tag === "HalfOpen" && halfOpen.probing, true)
-        assert.strictEqual((yield* breaker.state(b))._tag, "Open")
+        Assert.strictEquals(halfOpen._tag === "HalfOpen" && halfOpen.probing, true)
+        Assert.strictEquals((yield* breaker.state(b))._tag, "Open")
 
         yield* probe.release
         const reopened = yield* breaker.state(a)
-        assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
+        Assert.strictEquals(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
       })))
 
     it.effect("onRejection allow runs a refused call unrecorded, while an admitted call records and can take the probe", () =>
@@ -340,42 +341,42 @@ export const suite = (
           tripPolicy: CircuitBreaker.consecutive(1),
           openDuration: "200 millis"
         })
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* Effect.flip(Effect.fail("boom").pipe(breaker.execute({ key, onRejection: "allow" }))),
           "boom"
         )
-        assert.strictEqual((yield* breaker.state(key))._tag, "Open")
+        Assert.strictEquals((yield* breaker.state(key))._tag, "Open")
 
-        assert.strictEqual((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
+        Assert.strictEquals((yield* rejection(Effect.void.pipe(breaker.execute({ key }))))._tag, "CircuitOpen")
         let ran = false
         const value = yield* Effect.sync(() => {
           ran = true
           return 1
         }).pipe(breaker.execute({ key, onRejection: "allow" }))
-        assert.isTrue(ran)
-        assert.strictEqual(value, 1)
+        Assert.isTrue(ran)
+        Assert.strictEquals(value, 1)
 
         // Another call owns the probe, so the allowed failure cannot reopen.
         yield* advance("300 millis")
         const probe = yield* held(breaker, key, Effect.void)
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* Effect.flip(Effect.fail("boom").pipe(breaker.execute({ key, onRejection: "allow" }))),
           "boom"
         )
-        assert.deepStrictEqual(yield* breaker.state(key), {
+        Assert.equals(yield* breaker.state(key), {
           _tag: "HalfOpen",
           key,
           probing: true,
           consecutiveOpenings: 1
         })
-        assert.isTrue(Exit.isSuccess(yield* probe.release))
-        assert.deepStrictEqual(yield* breaker.state(key), { _tag: "Closed", key })
+        Assert.isExitSuccess(yield* probe.release)
+        Assert.equals(yield* breaker.state(key), { _tag: "Closed", key })
 
         // With the probe slot free, the allowed call is the probe.
         yield* fail(breaker, key)
         yield* advance("300 millis")
         yield* Effect.void.pipe(breaker.execute({ key, onRejection: "allow" }))
-        assert.deepStrictEqual(yield* breaker.state(key), { _tag: "Closed", key })
+        Assert.equals(yield* breaker.state(key), { _tag: "Closed", key })
       })))
 
     // Short enough for live-time stores to run.
@@ -397,7 +398,7 @@ export const suite = (
           yield* fail(breaker, key)
 
           const state = yield* breaker.state(key)
-          assert.strictEqual(state._tag === "Open" && state.consecutiveOpenings, 1)
+          Assert.strictEquals(state._tag === "Open" && state.consecutiveOpenings, 1)
         })))
 
       it.effect("an Open key outlives idleTimeToLive until its open time ends, so the backoff count survives", () =>
@@ -410,13 +411,13 @@ export const suite = (
           yield* fail(breaker, key)
           yield* advance("600 millis")
           const open = yield* breaker.state(key)
-          assert.strictEqual(open._tag === "Open" && open.consecutiveOpenings, 1)
+          Assert.strictEquals(open._tag === "Open" && open.consecutiveOpenings, 1)
 
           // Past the open time, so the failed probe is the second opening.
           yield* advance("300 millis")
           yield* fail(breaker, key)
           const reopened = yield* breaker.state(key)
-          assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
+          Assert.strictEquals(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
         })))
     })
   })

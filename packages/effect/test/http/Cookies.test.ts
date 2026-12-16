@@ -1,23 +1,20 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertNone, assertSome, deepStrictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Result, Schema } from "effect"
 import { Cookies } from "effect/http"
-import * as Option from "effect/Option"
-import { TestSchema } from "effect/testing"
-import { assertFailure, assertSuccess } from "../utils/assert.ts"
+import { Assert, TestSchema } from "effect/testing"
 
 describe("Cookies", () => {
   describe("makeCookie", () => {
     it("rejects cookie attribute delimiters in names, domains, and paths", () => {
-      assertFailure(
+      Assert.failure(
         Cookies.makeCookie("a; Domain=evil.com; b", "token"),
         Cookies.CookiesError.fromReason("InvalidCookieName")
       )
-      assertFailure(
+      Assert.failure(
         Cookies.makeCookie("session", "token", { domain: "legit.com; Domain=.parent.tld" }),
         Cookies.CookiesError.fromReason("InvalidCookieDomain")
       )
-      assertFailure(
+      Assert.failure(
         Cookies.makeCookie("session", "token", { path: "/; HttpOnly" }),
         Cookies.CookiesError.fromReason("InvalidCookiePath")
       )
@@ -32,7 +29,7 @@ describe("Cookies", () => {
           })
         )
 
-        assert.strictEqual(
+        Assert.strictEquals(
           Cookies.serializeCookie(cookie),
           `!#$%&'*+-.^_\`|~=token; Domain=${domain}; Path=/some-path_with~chars/%20`
         )
@@ -48,13 +45,13 @@ describe("Cookies", () => {
         "encoded = %20abc%20"
       ])
 
-      assertNone(Cookies.get(cookies, "bad name"))
-      assertSome(Cookies.getValue(cookies, "session"), "abc")
-      assertSome(Cookies.getValue(cookies, "encoded"), " abc ")
+      Assert.isNone(Cookies.get(cookies, "bad name"))
+      Assert.some(Cookies.getValue(cookies, "session"), "abc")
+      Assert.some(Cookies.getValue(cookies, "encoded"), " abc ")
     })
 
     it("ignores invalid Max-Age attributes", () => {
-      deepStrictEqual(
+      Assert.equals(
         Cookies.toSetCookieHeaders(Cookies.fromSetCookie([
           "session=abc; Max-Age=0oops",
           "theme=dark; Max-Age=60; Max-Age=1.5"
@@ -78,7 +75,7 @@ describe("Cookies", () => {
         "session=g; Path=/"
       ])
 
-      deepStrictEqual(Cookies.toSetCookieHeaders(cookies), [
+      Assert.equals(Cookies.toSetCookieHeaders(cookies), [
         "session=a",
         "session=d; Path=/API",
         "session=h; Path=/api",
@@ -87,11 +84,11 @@ describe("Cookies", () => {
         "session=f; Domain=EXAMPLE.com",
         "session=g; Path=/"
       ])
-      assertSome(Cookies.get(cookies, "session"), Cookies.makeCookieUnsafe("session", "g", { path: "/" }))
-      assertSome(Cookies.getValue(cookies, "session"), "g")
-      deepStrictEqual(Cookies.toRecord(cookies), { session: "g", Session: "e", "0": "zero" })
-      assert.strictEqual(Cookies.toCookieHeader(cookies), "session=g; 0=zero; Session=e")
-      deepStrictEqual(Cookies.toSetCookieHeaders(Cookies.remove(cookies, "session")), ["0=zero", "Session=e"])
+      Assert.some(Cookies.get(cookies, "session"), Cookies.makeCookieUnsafe("session", "g", { path: "/" }))
+      Assert.some(Cookies.getValue(cookies, "session"), "g")
+      Assert.equals(Cookies.toRecord(cookies), { session: "g", Session: "e", "0": "zero" })
+      Assert.strictEquals(Cookies.toCookieHeader(cookies), "session=g; 0=zero; Session=e")
+      Assert.equals(Cookies.toSetCookieHeaders(Cookies.remove(cookies, "session")), ["0=zero", "Session=e"])
     })
 
     it("set, expireCookie and merge replace only the cookie with the same domain and path", () => {
@@ -102,7 +99,7 @@ describe("Cookies", () => {
         Cookies.merge(Cookies.fromSetCookie(["theme=blue; Path=/", "theme=red; Path=/docs"]))
       )
 
-      deepStrictEqual(Cookies.toSetCookieHeaders(cookies), [
+      Assert.equals(Cookies.toSetCookieHeaders(cookies), [
         "session=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
         "session=; Max-Age=0; Domain=example.com; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
         "theme=blue; Path=/",
@@ -113,7 +110,7 @@ describe("Cookies", () => {
 
   describe("parseHeader", () => {
     it("unquotes values surrounded by whitespace", () => {
-      deepStrictEqual(Cookies.parseHeader("a=\"1\" ; b= \"2\""), { a: "1", b: "2" })
+      Assert.equals(Cookies.parseHeader("a=\"1\" ; b= \"2\""), { a: "1", b: "2" })
     })
   })
 
@@ -128,18 +125,18 @@ describe("Cookies", () => {
     it("rejects invalid cookies supplied through fromIterable", () => {
       const cookies = Cookies.fromIterable([invalidCookie])
 
-      assert.throws(() => Cookies.toSetCookieHeaders(cookies), /InvalidCookieDomain/)
+      Assert.match(Assert.throws(() => Cookies.toSetCookieHeaders(cookies), Error).message, /InvalidCookieDomain/)
     })
 
     it("rejects invalid cookies supplied through setCookie", () => {
       const cookies = Cookies.setCookie(Cookies.empty, invalidCookie)
 
-      assert.throws(() => Cookies.toSetCookieHeaders(cookies), /InvalidCookieDomain/)
+      Assert.match(Assert.throws(() => Cookies.toSetCookieHeaders(cookies), Error).message, /InvalidCookieDomain/)
     })
   })
 
   it("expireCookie returns a Result with an expired Set-Cookie value", () => {
-    assertSuccess(
+    Assert.success(
       Cookies.expireCookie(Cookies.empty, "session", { path: "/", secure: true }),
       Cookies.fromReadonlyRecord({
         session: Cookies.makeCookieUnsafe("session", "", {
@@ -153,7 +150,7 @@ describe("Cookies", () => {
   })
 
   it("expireCookieUnsafe adds an expired Set-Cookie value", () => {
-    deepStrictEqual(
+    Assert.equals(
       Cookies.expireCookieUnsafe(Cookies.empty, "session", { path: "/", secure: true }),
       Cookies.fromReadonlyRecord({
         session: Cookies.makeCookieUnsafe("session", "", {
@@ -175,9 +172,9 @@ describe("Cookies", () => {
         Cookies.makeCookieUnsafe("session", "api", { path: "/api" })
       ]
       const cookies = Cookies.fromIterable(values)
-      deepStrictEqual(cookies.cookies, values)
-      deepStrictEqual(iso.get(cookies), values)
-      deepStrictEqual(Cookies.toSetCookieHeaders(iso.set(values)), [
+      Assert.equals(cookies.cookies, values)
+      Assert.equals(iso.get(cookies), values)
+      Assert.equals(Cookies.toSetCookieHeaders(iso.set(values)), [
         "session=root; Path=/",
         "0=zero",
         "session=api; Path=/api"
@@ -208,11 +205,11 @@ describe("Cookies", () => {
   it("RecordFromCookies converts cookies to decoded string values", () => {
     const cookies = Cookies.fromSetCookie(["session=abc", "theme=dark"])
 
-    deepStrictEqual(Schema.decodeSync(Schema.RecordFromCookies)(cookies), {
+    Assert.equals(Schema.decodeSync(Schema.RecordFromCookies)(cookies), {
       session: "abc",
       theme: "dark"
     })
-    deepStrictEqual(
+    Assert.equals(
       Cookies.toSetCookieHeaders(
         Schema.encodeSync(Schema.RecordFromCookies)({ session: "abc", theme: "dark" })
       ),
@@ -222,17 +219,17 @@ describe("Cookies", () => {
 
   it("get and getValue return Option", () => {
     const cookies = Cookies.fromSetCookie("session=abc; Path=/")
-    assert.isTrue(Option.isSome(Cookies.get(cookies, "session")))
-    assertSome(Cookies.getValue(cookies, "session"), "abc")
-    assertNone(Cookies.get(cookies, "missing"))
-    assertNone(Cookies.getValue(cookies, "missing"))
-    assertNone(Cookies.get(Cookies.empty, "constructor"))
+    Assert.isSome(Cookies.get(cookies, "session"))
+    Assert.some(Cookies.getValue(cookies, "session"), "abc")
+    Assert.isNone(Cookies.get(cookies, "missing"))
+    Assert.isNone(Cookies.getValue(cookies, "missing"))
+    Assert.isNone(Cookies.get(Cookies.empty, "constructor"))
   })
 
   it("identifies cookies errors", () => {
-    assert.isTrue(Cookies.isCookiesError(Cookies.CookiesError.fromReason("InvalidCookieName")))
-    assert.isFalse(Cookies.isCookiesError({ _tag: "CookiesError" }))
-    assert.isFalse(Cookies.isCookiesError(null))
+    Assert.isTrue(Cookies.isCookiesError(Cookies.CookiesError.fromReason("InvalidCookieName")))
+    Assert.isFalse(Cookies.isCookiesError({ _tag: "CookiesError" }))
+    Assert.isFalse(Cookies.isCookiesError(null))
   })
 
   describe("scoped storage", () => {
@@ -246,7 +243,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=secret"),
         now
       )
-      assert.strictEqual(header(api, "https://evil.example/hook"), undefined)
+      Assert.strictEquals(header(api, "https://evil.example/hook"), undefined)
 
       const both = Cookies.mergeIntoArray(
         api,
@@ -254,9 +251,9 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=attacker"),
         now
       )
-      assert.strictEqual(header(both, "https://api.example.com/account"), "session=secret")
-      assert.strictEqual(header(both, "https://evil.example/hook"), "session=attacker")
-      assert.strictEqual(header(both, "https://sub.api.example.com/account"), undefined)
+      Assert.strictEquals(header(both, "https://api.example.com/account"), "session=secret")
+      Assert.strictEquals(header(both, "https://evil.example/hook"), "session=attacker")
+      Assert.strictEquals(header(both, "https://sub.api.example.com/account"), undefined)
     })
 
     it("accepts matching Domain cookies but rejects foreign, single-label and IP domains", () => {
@@ -266,9 +263,9 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=secret; Domain=example.com; Path=/"),
         now
       )
-      assert.strictEqual(header(jar, "https://api.example.com/"), "session=secret")
-      assert.strictEqual(header(jar, "https://example.com/"), "session=secret")
-      assert.strictEqual(header(jar, "https://notexample.com/"), undefined)
+      Assert.strictEquals(header(jar, "https://api.example.com/"), "session=secret")
+      Assert.strictEquals(header(jar, "https://example.com/"), "session=secret")
+      Assert.strictEquals(header(jar, "https://notexample.com/"), undefined)
 
       for (
         const [url, domain] of [
@@ -284,8 +281,8 @@ describe("Cookies", () => {
           Cookies.fromSetCookie("session=secret; Domain=" + domain),
           now
         )
-        assert.isUndefined(header(rejected, url))
-        assert.strictEqual(header(rejected, "https://bank.example/"), undefined)
+        Assert.isUndefined(header(rejected, url))
+        Assert.strictEquals(header(rejected, "https://bank.example/"), undefined)
       }
     })
 
@@ -297,7 +294,7 @@ describe("Cookies", () => {
           Cookies.mergeIntoArray([], "https://api.example.com/", Cookies.fromIterable(seeded), now)
         ]
       ) {
-        assert.deepStrictEqual(
+        Assert.equals(
           [
             Cookies.toRequestCookieHeader(jar, "https://example.com/", now),
             Cookies.toRequestCookieHeader(jar, "https://www.example.com/", now),
@@ -316,10 +313,10 @@ describe("Cookies", () => {
           Cookies.fromSetCookie(cookie),
           now
         )
-        assert.strictEqual(header(jar, "https://api.example.com/account"), "session=secret")
-        assert.strictEqual(header(jar, "https://api.example.com/account/other"), "session=secret")
-        assert.strictEqual(header(jar, "https://api.example.com/"), undefined)
-        assert.strictEqual(header(jar, "https://api.example.com/account2"), undefined)
+        Assert.strictEquals(header(jar, "https://api.example.com/account"), "session=secret")
+        Assert.strictEquals(header(jar, "https://api.example.com/account/other"), "session=secret")
+        Assert.strictEquals(header(jar, "https://api.example.com/"), undefined)
+        Assert.strictEquals(header(jar, "https://api.example.com/account2"), undefined)
       }
     })
 
@@ -330,7 +327,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=domain; Domain=example.com; Path=/"),
         now
       )
-      assert.strictEqual(Cookies.toRequestCookieHeader(domain, "https://sub.example.com/", now), "session=domain")
+      Assert.strictEquals(Cookies.toRequestCookieHeader(domain, "https://sub.example.com/", now), "session=domain")
 
       const replaced = Cookies.mergeIntoArray(
         domain,
@@ -338,9 +335,9 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=host; Path=/"),
         now
       )
-      assert.strictEqual(Cookies.toRequestCookieHeader(replaced, "https://example.com/", now), "session=host")
-      assert.isUndefined(Cookies.toRequestCookieHeader(replaced, "https://sub.example.com/", now))
-      assert.strictEqual(Cookies.serializeCookie(replaced[0]), "session=host; Path=/")
+      Assert.strictEquals(Cookies.toRequestCookieHeader(replaced, "https://example.com/", now), "session=host")
+      Assert.isUndefined(Cookies.toRequestCookieHeader(replaced, "https://sub.example.com/", now))
+      Assert.strictEquals(Cookies.serializeCookie(replaced[0]), "session=host; Path=/")
     })
 
     it("serializes same-name cookies longest path first", () => {
@@ -356,7 +353,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=account; Path=/account"),
         now
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Cookies.toRequestCookieHeader(jar, "https://example.com/account/settings", now),
         "session=account; session=root"
       )
@@ -369,14 +366,14 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=secret; Secure"),
         now
       )
-      assert.strictEqual(header(jar, "https://api.example.com/"), "session=secret")
-      assert.strictEqual(header(jar, "http://api.example.com/"), undefined)
+      Assert.strictEquals(header(jar, "https://api.example.com/"), "session=secret")
+      Assert.strictEquals(header(jar, "http://api.example.com/"), undefined)
     })
 
     it("resolves default paths before replacing cookies in last-set order", () => {
       const cookies = Cookies.fromSetCookie(["session=1; Path=/a", "session=2", "session=3; Path=/a"])
       const jar = Cookies.mergeIntoArray([], "https://example.com/a/b", cookies, now)
-      assert.strictEqual(header(jar, "https://example.com/a/x"), "session=3")
+      Assert.strictEquals(header(jar, "https://example.com/a/x"), "session=3")
 
       const withExpiry = Cookies.mergeIntoArray(
         [],
@@ -384,7 +381,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie(["session=1; Path=/a", "session=; Max-Age=0", "session=3; Path=/a"]),
         now
       )
-      assert.strictEqual(header(withExpiry, "https://example.com/a/x"), "session=3")
+      Assert.strictEquals(header(withExpiry, "https://example.com/a/x"), "session=3")
     })
 
     it("deletes every scope of a cookie cleared in one response", () => {
@@ -395,7 +392,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie(["session=host; Path=/", "session=domain; Domain=example.com; Path=/"]),
         now
       )
-      assert.strictEqual(header(jar, url), "session=host; session=domain")
+      Assert.strictEquals(header(jar, url), "session=host; session=domain")
 
       const cleared = Cookies.mergeIntoArray(
         jar,
@@ -406,7 +403,7 @@ describe("Cookies", () => {
         ]),
         now
       )
-      assert.deepStrictEqual(cleared, [])
+      Assert.equals(cleared, [])
     })
 
     it("deletes cookies with Max-Age=0 and does not send expired cookies", () => {
@@ -416,7 +413,7 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=secret; Path=/"),
         now
       )
-      assert.strictEqual(header(stored, "https://api.example.com/"), "session=secret")
+      Assert.strictEquals(header(stored, "https://api.example.com/"), "session=secret")
       const removed = Cookies.mergeIntoArray(
         stored,
         "https://api.example.com/",
@@ -429,8 +426,8 @@ describe("Cookies", () => {
         Cookies.fromSetCookie("session=secret; Expires=Mon, 01 Jan 2024 00:00:00 GMT"),
         now
       )
-      assert.strictEqual(header(removed, "https://api.example.com/"), undefined)
-      assert.strictEqual(header(expired, "https://api.example.com/"), undefined)
+      Assert.strictEquals(header(removed, "https://api.example.com/"), undefined)
+      Assert.strictEquals(header(expired, "https://api.example.com/"), undefined)
     })
   })
 })

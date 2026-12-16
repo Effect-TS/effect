@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
+import { Assert } from "effect/testing"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
 const rootsHandler = (roots: ReadonlyArray<{ readonly uri: string; readonly name?: string }>) => () =>
@@ -24,7 +25,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             yield* peer.reverseClient.listRoots()
 
-            assert.strictEqual((yield* peer.takeRequest).method, "roots/list")
+            Assert.strictEquals((yield* peer.takeRequest).method, "roots/list")
           }))
 
         it.effect("MUST accept roots requests when the client advertises list changes", () =>
@@ -39,7 +40,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             yield* peer.reverseClient.listRoots()
 
-            assert.strictEqual((yield* peer.takeRequest).method, "roots/list")
+            Assert.strictEquals((yield* peer.takeRequest).method, "roots/list")
           }))
       })
 
@@ -59,7 +60,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const result = yield* peer.reverseClient.listRoots()
 
-            assert.deepStrictEqual(
+            Assert.equals(
               result.roots.map((root) => ({
                 uri: root.uri,
                 name: root.name
@@ -83,7 +84,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const result = yield* peer.reverseClient.listRoots()
 
-            assert.deepStrictEqual(result.roots, [])
+            Assert.equals(result.roots, [])
           }))
 
         it.effect("MUST surface client errors returned by roots/list", () =>
@@ -103,8 +104,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const error = yield* peer.reverseClient.listRoots().pipe(Effect.flip)
 
-            assert.instanceOf(error, McpSchema.McpReverseOperationError)
-            assert.strictEqual(error.operation, "roots/list")
+            Assert.instanceOf(error, McpSchema.McpReverseOperationError)
+            Assert.strictEquals(error.operation, "roots/list")
             assert.deepInclude(error.cause, { code: McpSchema.INTERNAL_ERROR_CODE, message: "Roots unavailable" })
           }))
       })

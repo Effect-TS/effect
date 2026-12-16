@@ -1,8 +1,8 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import type { Vitest } from "@effect/vitest"
 import { Duration, Effect, Fiber, Latch, Layer, Schedule, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const Item = Schema.Struct({
   n: Schema.BigInt
@@ -51,7 +51,7 @@ export const suiteWith = <R>(
   ) {
     yield* TestClock.adjust(1000)
     yield* liveSleep(wait)
-    assert.isUndefined(fiber.pollUnsafe())
+    Assert.isUndefined(fiber.pollUnsafe())
   })
 
   // advance both clocks until the forked take completes, including acknowledgement.
@@ -63,7 +63,7 @@ export const suiteWith = <R>(
       yield* TestClock.adjust(1000)
       yield* Effect.raceFirst(Fiber.await(fiber), liveSleep(700))
     }
-    assert.isDefined(fiber.pollUnsafe())
+    Assert.defined(fiber.pollUnsafe())
     return yield* Fiber.join(fiber)
   })
 
@@ -90,8 +90,8 @@ export const suiteWith = <R>(
 
         yield* queue.offer({ n: 42n })
         yield* queue.take(Effect.fnUntraced(function*(value, metadata) {
-          assert.strictEqual(value.n, 42n)
-          assert.strictEqual(metadata.attempts, 1)
+          Assert.strictEquals(value.n, 42n)
+          Assert.strictEquals(metadata.attempts, 1)
         }))
       }), testOptions)
 
@@ -110,7 +110,7 @@ export const suiteWith = <R>(
         }).pipe(Effect.forkScoped)
 
         const values = yield* awaitDelivery(fiber)
-        assert.deepStrictEqual(values.map(({ s }) => s).sort(), [surrogate, "ok"].sort())
+        Assert.equals(values.map(({ s }) => s).sort(), [surrogate, "ok"].sort())
       }), testOptions)
 
     it.effect("delivers elements with lone-surrogate custom ids", () =>
@@ -122,7 +122,7 @@ export const suiteWith = <R>(
         yield* queue.offer({ n: 42n }, { id: "😀".slice(0, 1) })
 
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
-        assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 42n })
+        Assert.equals(yield* awaitDelivery(fiber), { n: 42n })
       }), testOptions)
 
     it.effect("interrupt", () =>
@@ -151,7 +151,7 @@ export const suiteWith = <R>(
 
         yield* TestClock.adjust(1000)
 
-        assert.strictEqual((yield* Fiber.join(fiber2)).n, 42n)
+        Assert.strictEquals((yield* Fiber.join(fiber2)).n, 42n)
       }), testOptions)
 
     it.effect("delays retries with the retry schedule", () =>
@@ -165,7 +165,7 @@ export const suiteWith = <R>(
         yield* queue.offer({ n: 42n })
 
         const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
-        assert.strictEqual(error, "boom")
+        Assert.strictEquals(error, "boom")
 
         const fiber = yield* queue.take((_val, { attempts }) => Effect.succeed(attempts)).pipe(
           Effect.forkScoped
@@ -174,9 +174,9 @@ export const suiteWith = <R>(
         // not redelivered before the retry delay elapses
         yield* TestClock.adjust(100)
         yield* liveSleep(100)
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.isUndefined(fiber.pollUnsafe())
 
-        assert.strictEqual(yield* awaitDelivery(fiber), 2)
+        Assert.strictEquals(yield* awaitDelivery(fiber), 2)
       }), testOptions)
 
     it.effect("delays first delivery with the offer delay", () =>
@@ -197,7 +197,7 @@ export const suiteWith = <R>(
         yield* assertNotDelivered(fiber, 1000)
 
         // the delay does not consume an attempt
-        assert.deepStrictEqual(yield* awaitDelivery(fiber), { value: { n: 42n }, attempts: 1 })
+        Assert.equals(yield* awaitDelivery(fiber), { value: { n: 42n }, attempts: 1 })
       }), testOptions)
 
     it.effect("delivers zero and negative offer delays immediately", () =>
@@ -212,7 +212,7 @@ export const suiteWith = <R>(
 
         const first = yield* queue.take(Effect.succeed)
         const second = yield* queue.take(Effect.succeed)
-        assert.deepStrictEqual([first.n, second.n].sort(), [1n, 2n])
+        Assert.equals([first.n, second.n].sort(), [1n, 2n])
       }), testOptions)
 
     it.effect("an infinite offer delay writes nothing", () =>
@@ -223,13 +223,13 @@ export const suiteWith = <R>(
         })
 
         const id = yield* queue.offer({ n: 1n }, { id: "infinite-delay-id", delay: Duration.infinity })
-        assert.strictEqual(id, "infinite-delay-id")
+        Assert.strictEquals(id, "infinite-delay-id")
         const generatedId = yield* queue.offer({ n: 2n }, { delay: Duration.infinity })
-        assert.isNotEmpty(generatedId)
+        Assert.greaterThan(generatedId.length, 0)
 
         // no dedupe record was written, so the id can be offered again
         yield* queue.offer({ n: 3n }, { id: "infinite-delay-id" })
-        assert.deepStrictEqual(yield* queue.take(Effect.succeed), { n: 3n })
+        Assert.equals(yield* queue.take(Effect.succeed), { n: 3n })
 
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
         yield* assertNotDelivered(fiber)
@@ -248,7 +248,7 @@ export const suiteWith = <R>(
         // the undelayed duplicate does not make the element available early
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
         yield* assertNotDelivered(fiber, 1000)
-        assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 1n })
+        Assert.equals(yield* awaitDelivery(fiber), { n: 1n })
 
         const fiber2 = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
         yield* assertNotDelivered(fiber2)
@@ -269,7 +269,7 @@ export const suiteWith = <R>(
           return Effect.andThen(taken.open, Effect.never)
         }).pipe(Effect.forkScoped)
         yield* taken.await
-        assert.deepStrictEqual(invoice, { n: 2n })
+        Assert.equals(invoice, { n: 2n })
 
         yield* emails.take(Effect.succeed)
         const duplicate = yield* invoices.take(Effect.succeed).pipe(Effect.forkScoped)
@@ -323,7 +323,7 @@ export const suiteWith = <R>(
 
         // the poison element is marked as failed and skipped
         const value = yield* queue.take(Effect.succeed)
-        assert.deepStrictEqual(value, { n: 42n })
+        Assert.equals(value, { n: 42n })
 
         // the poison element is not delivered again
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
@@ -339,8 +339,8 @@ export const suiteWith = <R>(
               timeToLive: Duration.seconds(1),
               failedTimeToLive
             }).pipe(Effect.flip)
-            assert.instanceOf(error, PersistedQueue.PersistedQueueError)
-            assert.match(error.message, /unsupported|not supported/i)
+            Assert.instanceOf(error, PersistedQueue.PersistedQueueError)
+            Assert.match(error.message, /unsupported|not supported/i)
           }
         }), testOptions)
     } else {
@@ -365,7 +365,7 @@ export const suiteWith = <R>(
           yield* advancePastTtl
           yield* store.cleanup({ timeToLive: Duration.seconds(1), failedTimeToLive: undefined })
           yield* queue.offer({ n: 3n }, { id: "cleanup-id" })
-          assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 3n })
+          Assert.equals(yield* awaitDelivery(fiber), { n: 3n })
         }), testOptions)
 
       it.effect("cleanup removes failed elements only with failedTimeToLive", () =>
@@ -380,7 +380,7 @@ export const suiteWith = <R>(
 
           yield* queue.offer({ n: 1n }, { id: "failed-cleanup-id" })
           const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
-          assert.strictEqual(error, "boom")
+          Assert.strictEquals(error, "boom")
 
           // without failedTimeToLive the failed element is the dead-letter
           // record and is kept, so its id stays deduplicated
@@ -393,7 +393,7 @@ export const suiteWith = <R>(
           // with failedTimeToLive the failed element and its dedupe entry go away
           yield* store.cleanup({ timeToLive: Duration.days(30), failedTimeToLive: Duration.seconds(1) })
           yield* queue.offer({ n: 3n }, { id: "failed-cleanup-id" })
-          assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 3n })
+          Assert.equals(yield* awaitDelivery(fiber), { n: 3n })
         }), testOptions)
 
       it.effect("cleanup keeps dedupe entries for unprocessed elements", () =>
@@ -413,7 +413,7 @@ export const suiteWith = <R>(
           yield* queue.offer({ n: 2n }, { id: "pending-cleanup-id" })
 
           const value = yield* queue.take(Effect.succeed)
-          assert.deepStrictEqual(value, { n: 1n })
+          Assert.equals(value, { n: 1n })
 
           const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
           yield* assertNotDelivered(fiber)
@@ -432,7 +432,7 @@ export const suiteWith = <R>(
             const id = "lone-surrogate-failed-custom-id"
             yield* queue.offer({ s: "😀".slice(0, 1) }, { id })
             const failed = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip, Effect.forkScoped)
-            assert.strictEqual(yield* awaitDelivery(failed), "boom")
+            Assert.strictEquals(yield* awaitDelivery(failed), "boom")
 
             // An unexpired dead letter must keep its custom id deduplicated.
             yield* store.cleanup({ timeToLive: Duration.seconds(1), failedTimeToLive: Duration.days(30) })
@@ -444,7 +444,7 @@ export const suiteWith = <R>(
             yield* advancePastTtl
             yield* store.cleanup({ timeToLive: Duration.days(30), failedTimeToLive: Duration.seconds(1) })
             yield* queue.offer({ s: "reoffered" }, { id })
-            assert.deepStrictEqual(yield* awaitDelivery(fiber), { s: "reoffered" })
+            Assert.equals(yield* awaitDelivery(fiber), { s: "reoffered" })
           }),
         testOptions
       )
@@ -470,7 +470,7 @@ export const suiteWith = <R>(
         yield* taken.await
         yield* queue.offer({ n: 3n }, offerOptions)
         yield* release.open
-        assert.deepStrictEqual(yield* Fiber.join(first), { n: 1n })
+        Assert.equals(yield* Fiber.join(first), { n: 1n })
         const next = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
         yield* assertNotDelivered(next)
 
@@ -478,9 +478,9 @@ export const suiteWith = <R>(
         // work offered before it
         yield* queue.offer({ n: 4n })
         yield* queue.offer({ n: 5n }, offerOptions)
-        assert.deepStrictEqual(yield* awaitDelivery(next), { n: 4n })
+        Assert.equals(yield* awaitDelivery(next), { n: 4n })
         const reoffered = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
-        assert.deepStrictEqual(yield* awaitDelivery(reoffered), { n: 5n })
+        Assert.equals(yield* awaitDelivery(reoffered), { n: 5n })
       }), testOptions)
 
     it.effect("untilExecuted releases the id of a failed element", () =>
@@ -495,13 +495,13 @@ export const suiteWith = <R>(
 
         yield* queue.offer({ n: 1n }, offerOptions)
         const error = yield* queue.take(() => Effect.fail("boom")).pipe(Effect.flip)
-        assert.strictEqual(error, "boom")
+        Assert.strictEquals(error, "boom")
 
         // the re-offer is new work and honours its own delay
         yield* queue.offer({ n: 2n }, { ...offerOptions, delay: "3 seconds" })
         const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
         yield* assertNotDelivered(fiber, 1000)
-        assert.deepStrictEqual(yield* awaitDelivery(fiber), { n: 2n })
+        Assert.equals(yield* awaitDelivery(fiber), { n: 2n })
       }), testOptions)
 
     // relies on cleanup to expire failures
@@ -546,7 +546,7 @@ export const suiteWith = <R>(
             yield* cleanupFailed
             yield* queue.offer({ n: 4n }, offerOptions)
 
-            assert.deepStrictEqual(yield* queue.take(Effect.succeed), { n: 3n })
+            Assert.equals(yield* queue.take(Effect.succeed), { n: 3n })
             const duplicate = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
             yield* assertNotDelivered(duplicate)
           }),
@@ -598,9 +598,9 @@ export const suiteWith = <R>(
           yield* liveSleep(250)
         }
 
-        assert.strictEqual(succeeded.size, total)
+        Assert.strictEquals(succeeded.size, total)
         for (const [n, count] of deliveries) {
-          assert.strictEqual(count, n % 3n === 0n ? 2 : 1, `deliveries for element ${n}`)
+          Assert.strictEquals(count, n % 3n === 0n ? 2 : 1, `deliveries for element ${n}`)
         }
       }), testOptions)
   })

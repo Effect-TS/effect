@@ -1,4 +1,4 @@
-import { afterAll, assert, describe, it } from "@effect/vitest"
+import { afterAll, describe, it } from "@effect/vitest"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Cookies from "effect/http/Cookies"
@@ -11,6 +11,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Latch from "effect/Latch"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 const bigText = "All work and no play makes Jack a dull boy. ".repeat(100)
 const bigJson = JSON.stringify({ text: bigText })
@@ -99,13 +100,13 @@ describe("HttpCompression", () => {
   ) {
     it(`preserves a Content-Type header override when compressing web ${name} responses`, async () => {
       const original = HttpServerResponse.setHeader(makeResponse(), "content-type", "application/json")
-      assert.strictEqual(original.headers["content-type"], "application/json")
+      Assert.strictEquals(original.headers["content-type"], "application/json")
       const handler = makeHandler(Effect.succeed(original))
 
       const compressed = await get(handler, { "accept-encoding": "gzip" })
-      assert.strictEqual(compressed.headers.get("content-encoding"), "gzip")
-      assert.strictEqual(await decompress(await compressed.arrayBuffer(), "gzip"), bigJson)
-      assert.strictEqual(compressed.headers.get("content-type"), original.headers["content-type"])
+      Assert.strictEquals(compressed.headers.get("content-encoding"), "gzip")
+      Assert.strictEquals(await decompress(await compressed.arrayBuffer(), "gzip"), bigJson)
+      Assert.strictEquals(compressed.headers.get("content-type"), original.headers["content-type"])
     })
   }
 
@@ -116,30 +117,30 @@ describe("HttpCompression", () => {
       )
     )
     const uncompressed = await get(handler, { "accept-encoding": "identity" })
-    assert.strictEqual(uncompressed.headers.get("content-type"), "application/json")
-    assert.strictEqual(await uncompressed.text(), bigJson)
+    Assert.strictEquals(uncompressed.headers.get("content-type"), "application/json")
+    Assert.strictEquals(await uncompressed.text(), bigJson)
 
     const compressed = await get(handler, { "accept-encoding": "gzip" })
-    assert.strictEqual(compressed.headers.get("content-encoding"), "gzip")
-    assert.strictEqual(await decompress(await compressed.arrayBuffer(), "gzip"), bigJson)
-    assert.strictEqual(compressed.headers.get("content-type"), uncompressed.headers.get("content-type"))
+    Assert.strictEquals(compressed.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(await decompress(await compressed.arrayBuffer(), "gzip"), bigJson)
+    Assert.strictEquals(compressed.headers.get("content-type"), uncompressed.headers.get("content-type"))
   })
 
   it("compresses a compressible response with gzip", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.status, 200)
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(response.headers.get("content-length"), null)
+    Assert.strictEquals(response.status, 200)
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.isNull(response.headers.get("content-length"))
     const text = await decompress(await response.arrayBuffer(), "gzip")
-    assert.strictEqual(text, bigJson)
+    Assert.strictEquals(text, bigJson)
   })
 
   it("compresses with deflate when requested", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "deflate" })
-    assert.strictEqual(response.headers.get("content-encoding"), "deflate")
+    Assert.strictEquals(response.headers.get("content-encoding"), "deflate")
     const text = await decompress(await response.arrayBuffer(), "deflate")
-    assert.strictEqual(text, bigJson)
+    Assert.strictEquals(text, bigJson)
   })
 
   it("server preference order picks br over gzip when supported", async () => {
@@ -147,7 +148,7 @@ describe("HttpCompression", () => {
       makeHandler(bigJsonApp, undefined, negotiationPlatformContext(["gzip", "deflate", "br", "zstd"])),
       { "accept-encoding": "gzip, br" }
     )
-    assert.strictEqual(response.headers.get("content-encoding"), "br")
+    Assert.strictEquals(response.headers.get("content-encoding"), "br")
   })
 
   it("client q-values decide acceptability only, server order decides ranking", async () => {
@@ -155,78 +156,78 @@ describe("HttpCompression", () => {
       makeHandler(bigJsonApp, undefined, negotiationPlatformContext(["gzip", "deflate", "br", "zstd"])),
       { "accept-encoding": "gzip;q=1, br;q=0.5" }
     )
-    assert.strictEqual(response.headers.get("content-encoding"), "br")
+    Assert.strictEquals(response.headers.get("content-encoding"), "br")
   })
 
   it("q=0 makes a coding unacceptable", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip;q=0" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("falls through server order past q=0 codings", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip;q=0, deflate" })
-    assert.strictEqual(response.headers.get("content-encoding"), "deflate")
+    Assert.strictEquals(response.headers.get("content-encoding"), "deflate")
   })
 
   it("wildcard matches unlisted codings", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "*" })
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
   })
 
   it("wildcard with q=0 disables unlisted codings", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "*;q=0" })
-    assert.strictEqual(response.status, 200)
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.strictEquals(response.status, 200)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("sends identity with 200 when nothing is acceptable, never 406", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "br, identity;q=0" })
-    assert.strictEqual(response.status, 200)
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.strictEquals(response.status, 200)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("ignores empty Accept-Encoding members", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": " , gzip, , " })
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
   })
 
   it("treats a malformed Accept-Encoding as absent", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip;q=oops" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("treats an out-of-range q-value as absent", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip;q=1.5" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("does not compress without an Accept-Encoding header", async () => {
     const response = await get(makeHandler(bigJsonApp))
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("skips bodies below minSize but still sets Vary", async () => {
     const app = Effect.succeed(HttpServerResponse.text("{}", { contentType: "application/json" }))
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(response.headers.get("content-length"), "2")
-    assert.strictEqual(await response.text(), "{}")
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.strictEquals(response.headers.get("content-length"), "2")
+    Assert.strictEquals(await response.text(), "{}")
   })
 
   it("respects a custom minSize", async () => {
     const app = Effect.succeed(HttpServerResponse.text("{}", { contentType: "application/json" }))
     const response = await get(makeHandler(app, { minSize: 1 }), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
   })
 
   it("ignores malformed content lengths when checking minSize", async () => {
@@ -238,7 +239,7 @@ describe("HttpCompression", () => {
         })
       )
       const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-      assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+      Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
     }
   })
 
@@ -247,8 +248,8 @@ describe("HttpCompression", () => {
       HttpServerResponse.uint8Array(randomBytes(2048), { contentType: "image/png" })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), null)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.isNull(response.headers.get("vary"))
   })
 
   it("supports a custom compressible predicate", async () => {
@@ -259,7 +260,7 @@ describe("HttpCompression", () => {
       makeHandler(app, { compressible: (contentType) => contentType === "image/png" }),
       { "accept-encoding": "gzip" }
     )
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
   })
 
   it("leaves already-encoded responses untouched", async () => {
@@ -270,9 +271,9 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), "br")
-    assert.strictEqual(response.headers.get("vary"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.strictEquals(response.headers.get("content-encoding"), "br")
+    Assert.isNull(response.headers.get("vary"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("does not stamp headers when a Raw body cannot be transformed", async () => {
@@ -283,10 +284,10 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(response.headers.get("vary"), null)
-    assert.strictEqual(response.headers.get("etag"), "\"abc\"")
-    assert.strictEqual(await response.text(), "")
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.isNull(response.headers.get("vary"))
+    Assert.strictEquals(response.headers.get("etag"), "\"abc\"")
+    Assert.strictEquals(await response.text(), "")
   })
 
   it("strips a Content-Encoding: identity opt-out before sending", async () => {
@@ -297,8 +298,8 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("honors Cache-Control: no-transform", async () => {
@@ -309,8 +310,8 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), null)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.isNull(response.headers.get("content-encoding"))
+    Assert.strictEquals(await response.text(), bigJson)
   })
 
   it("leaves 204, 304, and 206 responses untouched", async () => {
@@ -319,9 +320,9 @@ describe("HttpCompression", () => {
         makeHandler(Effect.succeed(HttpServerResponse.empty({ status }))),
         { "accept-encoding": "gzip" }
       )
-      assert.strictEqual(response.status, status)
-      assert.strictEqual(response.headers.get("content-encoding"), null)
-      assert.strictEqual(response.headers.get("vary"), null)
+      Assert.strictEquals(response.status, status)
+      Assert.isNull(response.headers.get("content-encoding"))
+      Assert.isNull(response.headers.get("vary"))
     }
     const partial = await get(
       makeHandler(Effect.succeed(HttpServerResponse.text(bigJson, {
@@ -330,16 +331,16 @@ describe("HttpCompression", () => {
       }))),
       { "accept-encoding": "gzip" }
     )
-    assert.strictEqual(partial.status, 206)
-    assert.strictEqual(partial.headers.get("content-encoding"), null)
-    assert.strictEqual(await partial.text(), bigJson)
+    Assert.strictEquals(partial.status, 206)
+    Assert.isNull(partial.headers.get("content-encoding"))
+    Assert.strictEquals(await partial.text(), bigJson)
   })
 
   it("mirrors GET headers for HEAD requests without a body", async () => {
     const response = await get(makeHandler(bigJsonApp), { "accept-encoding": "gzip" }, "HEAD")
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-    assert.strictEqual(response.headers.get("vary"), "Accept-Encoding")
-    assert.strictEqual(await response.text(), "")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("vary"), "Accept-Encoding")
+    Assert.strictEquals(await response.text(), "")
   })
 
   it("compresses unknown-length streams incrementally", async () => {
@@ -354,14 +355,14 @@ describe("HttpCompression", () => {
       { contentType: "text/event-stream" }
     ))
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-    assert.strictEqual(response.headers.get("content-length"), null)
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+    Assert.isNull(response.headers.get("content-length"))
     const reader = response.body!.getReader()
     const chunks: Array<Uint8Array> = []
     // the first compressed chunk must arrive while the source stream is
     // still open, i.e. before the latch is released
     const initial = await reader.read()
-    assert.isFalse(initial.done)
+    Assert.isFalse(initial.done)
     chunks.push(initial.value!)
     latch.openUnsafe()
     let result = await reader.read()
@@ -374,9 +375,9 @@ describe("HttpCompression", () => {
         new Blob(chunks as Array<BlobPart>).stream().pipeThrough(new DecompressionStream("gzip"))
       ).arrayBuffer()
     )
-    assert.strictEqual(decompressed.length, first.length + second.length)
-    assert.deepStrictEqual(decompressed.slice(0, first.length), first)
-    assert.deepStrictEqual(decompressed.slice(first.length), second)
+    Assert.strictEquals(decompressed.length, first.length + second.length)
+    Assert.equals(decompressed.slice(0, first.length), first)
+    Assert.equals(decompressed.slice(first.length), second)
   })
 
   it("weakens a strong ETag on compressed responses", async () => {
@@ -387,7 +388,7 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("etag"), "W/\"abc\"")
+    Assert.strictEquals(response.headers.get("etag"), "W/\"abc\"")
   })
 
   it("leaves a weak ETag unchanged on compressed responses", async () => {
@@ -398,7 +399,7 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("etag"), "W/\"abc\"")
+    Assert.strictEquals(response.headers.get("etag"), "W/\"abc\"")
   })
 
   it("leaves the ETag of skipped responses unchanged", async () => {
@@ -409,7 +410,7 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "identity" })
-    assert.strictEqual(response.headers.get("etag"), "\"abc\"")
+    Assert.strictEquals(response.headers.get("etag"), "\"abc\"")
   })
 
   it("falls through to a supported algorithm when the preferred one is unavailable", async () => {
@@ -417,7 +418,7 @@ describe("HttpCompression", () => {
       makeHandler(bigJsonApp, { algorithms: ["zstd", "br", "gzip"] }),
       { "accept-encoding": "zstd, br, gzip" }
     )
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
   })
 
   it("appends Accept-Encoding to an existing Vary header", async () => {
@@ -428,7 +429,7 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("vary"), "Origin, Accept-Encoding")
+    Assert.strictEquals(response.headers.get("vary"), "Origin, Accept-Encoding")
   })
 
   it("does not duplicate Accept-Encoding in Vary and leaves Vary: * alone", async () => {
@@ -441,7 +442,7 @@ describe("HttpCompression", () => {
       )),
       { "accept-encoding": "gzip" }
     )
-    assert.strictEqual(existing.headers.get("vary"), "accept-encoding")
+    Assert.strictEquals(existing.headers.get("vary"), "accept-encoding")
 
     const star = await get(
       makeHandler(Effect.succeed(
@@ -452,7 +453,7 @@ describe("HttpCompression", () => {
       )),
       { "accept-encoding": "gzip" }
     )
-    assert.strictEqual(star.headers.get("vary"), "*")
+    Assert.strictEquals(star.headers.get("vary"), "*")
   })
 
   it("preserves cookies on compressed responses", async () => {
@@ -463,7 +464,7 @@ describe("HttpCompression", () => {
       })
     )
     const response = await get(makeHandler(app), { "accept-encoding": "gzip" })
-    assert.strictEqual(response.headers.get("content-encoding"), "gzip")
-    assert.deepStrictEqual(response.headers.getSetCookie(), ["session=abc"])
+    Assert.strictEquals(response.headers.get("content-encoding"), "gzip")
+    Assert.equals(response.headers.getSetCookie(), ["session=abc"])
   })
 })

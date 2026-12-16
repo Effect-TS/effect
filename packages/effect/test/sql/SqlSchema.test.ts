@@ -1,9 +1,10 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SqlSchema from "effect/sql/SqlSchema"
+import { Assert } from "effect/testing"
 
 describe("SqlSchema", () => {
   describe("findAll", () => {
@@ -16,7 +17,7 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query(1)
-        assert.deepStrictEqual(result, [{ value: "id:1" }])
+        Assert.equals(result, [{ value: "id:1" }])
       }))
 
     it.effect("returns empty array when no rows", () =>
@@ -28,7 +29,7 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query("test")
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("fails when a row cannot be decoded", () =>
@@ -40,7 +41,7 @@ describe("SqlSchema", () => {
         })
 
         const error = yield* Effect.flip(query("ignored"))
-        assert.isTrue(Schema.isSchemaError(error))
+        Assert.isTrue(Schema.isSchemaError(error))
       }))
   })
 
@@ -54,7 +55,7 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query(1)
-        assert.deepStrictEqual(result, [{ value: "id:1" }])
+        Assert.equals(result, [{ value: "id:1" }])
       }))
 
     it.effect("fails with NoSuchElementError when no rows", () =>
@@ -66,7 +67,7 @@ describe("SqlSchema", () => {
         })
 
         const error = yield* Effect.flip(query("test"))
-        assert.isTrue(Cause.isNoSuchElementError(error))
+        Assert.isTrue(Cause.isNoSuchElementError(error))
       }))
   })
 
@@ -83,7 +84,7 @@ describe("SqlSchema", () => {
         })
 
         yield* query(42)
-        assert.strictEqual(captured, "42")
+        Assert.strictEquals(captured, "42")
       }))
   })
 
@@ -97,7 +98,7 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query("ignored")
-        assert.strictEqual(result, 1)
+        Assert.strictEquals(result, 1)
       }))
 
     it.effect("fails with NoSuchElementError when no rows are returned", () =>
@@ -109,7 +110,7 @@ describe("SqlSchema", () => {
         })
 
         const error = yield* Effect.flip(query("ignored"))
-        assert.isTrue(Cause.isNoSuchElementError(error))
+        Assert.isTrue(Cause.isNoSuchElementError(error))
       }))
 
     it.effect("fails when the first row cannot be decoded", () =>
@@ -121,7 +122,7 @@ describe("SqlSchema", () => {
         })
 
         const error = yield* Effect.flip(query("ignored"))
-        assert.isTrue(Schema.isSchemaError(error))
+        Assert.isTrue(Schema.isSchemaError(error))
       }))
   })
 
@@ -135,9 +136,9 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query(1)
-        assert.isTrue(Option.isSome(result))
+        Assert.isSome(result)
         if (Option.isSome(result)) {
-          assert.deepStrictEqual(result.value, { value: "id:1" })
+          Assert.equals(result.value, { value: "id:1" })
         }
       }))
 
@@ -150,7 +151,7 @@ describe("SqlSchema", () => {
         })
 
         const result = yield* query(1)
-        assert.isTrue(Option.isNone(result))
+        Assert.isNone(result)
       }))
 
     it.effect("fails when the first row cannot be decoded", () =>
@@ -162,7 +163,7 @@ describe("SqlSchema", () => {
         })
 
         const error = yield* Effect.flip(query("ignored"))
-        assert.isTrue(Schema.isSchemaError(error))
+        Assert.isTrue(Schema.isSchemaError(error))
       }))
   })
 })

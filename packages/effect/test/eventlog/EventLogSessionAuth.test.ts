@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as WebCrypto from "effect/crypto/WebCrypto"
 import * as EventLogSessionAuth from "effect/eventlog/EventLogSessionAuth"
+import { Assert } from "effect/testing"
 
 const makeSigningKeyPair = Effect.promise(async () => {
   const keyPair = await globalThis.crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])
@@ -35,13 +36,13 @@ describe("EventLogSessionAuth", () => {
       const encodedA = yield* EventLogSessionAuth.encodeSessionAuthPayload(payload)
       const encodedB = yield* EventLogSessionAuth.encodeSessionAuthPayload(payload)
 
-      assert.deepStrictEqual(encodedA, encodedB)
+      Assert.equals(encodedA, encodedB)
 
       const decoded = yield* EventLogSessionAuth.decodeSessionAuthPayload(encodedA)
-      assert.strictEqual(decoded.remoteId, payload.remoteId)
-      assert.strictEqual(decoded.publicKey, payload.publicKey)
-      assert.deepStrictEqual(decoded.challenge, payload.challenge)
-      assert.deepStrictEqual(decoded.signingPublicKey, payload.signingPublicKey)
+      Assert.strictEquals(decoded.remoteId, payload.remoteId)
+      Assert.strictEquals(decoded.publicKey, payload.publicKey)
+      Assert.equals(decoded.challenge, payload.challenge)
+      Assert.equals(decoded.signingPublicKey, payload.signingPublicKey)
     }))
 
   it.effect("signs and verifies canonical auth payload with Ed25519", () =>
@@ -54,14 +55,14 @@ describe("EventLogSessionAuth", () => {
         signingPrivateKey: keyPair.signingPrivateKey
       })
 
-      assert.strictEqual(signature.byteLength, EventLogSessionAuth.Ed25519SignatureLength)
+      Assert.strictEquals(signature.byteLength, EventLogSessionAuth.Ed25519SignatureLength)
 
       const verified = yield* EventLogSessionAuth.verifySessionAuthPayload({
         ...payload,
         signature
       })
 
-      assert.strictEqual(verified, true)
+      Assert.strictEquals(verified, true)
     }))
 
   it.effect("returns false for mismatched payload/signature", () =>
@@ -83,7 +84,7 @@ describe("EventLogSessionAuth", () => {
         signature
       })
 
-      assert.strictEqual(verified, false)
+      Assert.strictEquals(verified, false)
     }))
 
   it.effect("rejects malformed signature length", () =>
@@ -96,8 +97,8 @@ describe("EventLogSessionAuth", () => {
         signature: new Uint8Array(EventLogSessionAuth.Ed25519SignatureLength - 1)
       }).pipe(Effect.flip)
 
-      assert.strictEqual(error._tag, "EventLogSessionAuthError")
-      assert.strictEqual(error.reason, "InvalidSignatureLength")
+      Assert.strictEquals(error._tag, "EventLogSessionAuthError")
+      Assert.strictEquals(error.reason, "InvalidSignatureLength")
     }))
 
   it.effect("rejects malformed signing public key length", () =>
@@ -108,8 +109,8 @@ describe("EventLogSessionAuth", () => {
         publicKey: "client-public-key",
         signingPublicKey: new Uint8Array(EventLogSessionAuth.Ed25519PublicKeyLength - 1)
       }).pipe(Effect.flip)
-      assert.strictEqual(error._tag, "EventLogSessionAuthError")
-      assert.strictEqual(error.reason, "InvalidSigningPublicKeyLength")
+      Assert.strictEquals(error._tag, "EventLogSessionAuthError")
+      Assert.strictEquals(error.reason, "InvalidSigningPublicKeyLength")
     }))
 
   it.effect("rejects invalid canonical payload bytes", () =>
@@ -125,8 +126,8 @@ describe("EventLogSessionAuth", () => {
         signature: new Uint8Array(EventLogSessionAuth.Ed25519SignatureLength)
       }).pipe(Effect.flip)
 
-      assert.strictEqual(error._tag, "EventLogSessionAuthError")
-      assert.strictEqual(error.reason, "InvalidPayload")
+      Assert.strictEquals(error._tag, "EventLogSessionAuthError")
+      Assert.strictEquals(error.reason, "InvalidPayload")
     }))
 
   it.effect("fails with CryptoUnavailable when the WebCrypto object has no subtle", () =>
@@ -140,7 +141,7 @@ describe("EventLogSessionAuth", () => {
         Effect.flip
       )
 
-      assert.strictEqual(error._tag, "EventLogSessionAuthError")
-      assert.strictEqual(error.reason, "CryptoUnavailable")
+      Assert.strictEquals(error._tag, "EventLogSessionAuthError")
+      Assert.strictEquals(error.reason, "CryptoUnavailable")
     }))
 })

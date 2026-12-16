@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Metric } from "effect"
 import { PrometheusMetrics } from "effect/observability"
+import { Assert } from "effect/testing"
 
 describe("PrometheusMetrics", () => {
   describe("format", () => {
@@ -15,9 +16,9 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP test_counter A test counter")
-          assert.include(output, "# TYPE test_counter counter")
-          assert.include(output, "test_counter 42")
+          Assert.includes(output, "# HELP test_counter A test counter")
+          Assert.includes(output, "# TYPE test_counter counter")
+          Assert.includes(output, "test_counter 42")
         }))
 
       it.effect("formats a counter with bigint value", () =>
@@ -31,8 +32,8 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# TYPE bigint_counter counter")
-          assert.include(output, "bigint_counter 9007199254740993")
+          Assert.includes(output, "# TYPE bigint_counter counter")
+          Assert.includes(output, "bigint_counter 9007199254740993")
         }))
 
       it.effect("formats a counter with attributes", () =>
@@ -46,8 +47,8 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# TYPE labeled_counter counter")
-          assert.include(output, "labeled_counter{method=\"GET\",endpoint=\"/api/users\"} 10")
+          Assert.includes(output, "# TYPE labeled_counter counter")
+          Assert.includes(output, "labeled_counter{method=\"GET\",endpoint=\"/api/users\"} 10")
         }))
 
       it.effect("formats a counter without description", () =>
@@ -58,9 +59,9 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.notInclude(output, "# HELP no_desc_counter")
-          assert.include(output, "# TYPE no_desc_counter counter")
-          assert.include(output, "no_desc_counter 5")
+          Assert.notIncludes(output, "# HELP no_desc_counter")
+          Assert.includes(output, "# TYPE no_desc_counter counter")
+          Assert.includes(output, "no_desc_counter 5")
         }))
     })
 
@@ -75,9 +76,9 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP test_gauge A test gauge")
-          assert.include(output, "# TYPE test_gauge gauge")
-          assert.include(output, "test_gauge 123.45")
+          Assert.includes(output, "# HELP test_gauge A test gauge")
+          Assert.includes(output, "# TYPE test_gauge gauge")
+          Assert.includes(output, "test_gauge 123.45")
         }))
 
       it.effect("formats a gauge with negative value", () =>
@@ -90,7 +91,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "negative_gauge -50")
+          Assert.includes(output, "negative_gauge -50")
         }))
 
       it.effect("formats a gauge with bigint value", () =>
@@ -104,7 +105,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "bigint_gauge 1000000000000")
+          Assert.includes(output, "bigint_gauge 1000000000000")
         }))
     })
 
@@ -124,15 +125,15 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP test_histogram A test histogram")
-          assert.include(output, "# TYPE test_histogram histogram")
-          assert.include(output, "test_histogram_bucket{le=\"10\"} 1")
-          assert.include(output, "test_histogram_bucket{le=\"50\"} 2")
-          assert.include(output, "test_histogram_bucket{le=\"100\"} 3")
-          assert.include(output, "test_histogram_bucket{le=\"500\"} 4")
-          assert.include(output, "test_histogram_bucket{le=\"+Inf\"} 5")
-          assert.include(output, "test_histogram_sum 1305")
-          assert.include(output, "test_histogram_count 5")
+          Assert.includes(output, "# HELP test_histogram A test histogram")
+          Assert.includes(output, "# TYPE test_histogram histogram")
+          Assert.includes(output, "test_histogram_bucket{le=\"10\"} 1")
+          Assert.includes(output, "test_histogram_bucket{le=\"50\"} 2")
+          Assert.includes(output, "test_histogram_bucket{le=\"100\"} 3")
+          Assert.includes(output, "test_histogram_bucket{le=\"500\"} 4")
+          Assert.includes(output, "test_histogram_bucket{le=\"+Inf\"} 5")
+          Assert.includes(output, "test_histogram_sum 1305")
+          Assert.includes(output, "test_histogram_count 5")
         }))
 
       it.effect("formats a histogram with attributes", () =>
@@ -147,11 +148,11 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "labeled_histogram_bucket{service=\"api\",le=\"100\"} 0")
-          assert.include(output, "labeled_histogram_bucket{service=\"api\",le=\"500\"} 1")
-          assert.include(output, "labeled_histogram_bucket{service=\"api\",le=\"+Inf\"} 1")
-          assert.include(output, "labeled_histogram_sum{service=\"api\"} 250")
-          assert.include(output, "labeled_histogram_count{service=\"api\"} 1")
+          Assert.includes(output, "labeled_histogram_bucket{service=\"api\",le=\"100\"} 0")
+          Assert.includes(output, "labeled_histogram_bucket{service=\"api\",le=\"500\"} 1")
+          Assert.includes(output, "labeled_histogram_bucket{service=\"api\",le=\"+Inf\"} 1")
+          Assert.includes(output, "labeled_histogram_sum{service=\"api\"} 250")
+          Assert.includes(output, "labeled_histogram_count{service=\"api\"} 1")
         }))
 
       it.effect("writes a single +Inf bucket when the boundaries end with Infinity", () =>
@@ -166,7 +167,7 @@ describe("PrometheusMetrics", () => {
           const output = yield* PrometheusMetrics.format()
           const buckets = output.split("\n").filter((line) => line.startsWith("linear_histogram_bucket"))
 
-          assert.deepStrictEqual(buckets, [
+          Assert.equals(buckets, [
             "linear_histogram_bucket{le=\"100\"} 1",
             "linear_histogram_bucket{le=\"200\"} 1",
             "linear_histogram_bucket{le=\"+Inf\"} 2"
@@ -191,13 +192,13 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP test_summary A test summary")
-          assert.include(output, "# TYPE test_summary summary")
-          assert.include(output, "test_summary{quantile=\"0.5\"}")
-          assert.include(output, "test_summary{quantile=\"0.9\"}")
-          assert.include(output, "test_summary{quantile=\"0.99\"}")
-          assert.include(output, "test_summary_sum 5050")
-          assert.include(output, "test_summary_count 100")
+          Assert.includes(output, "# HELP test_summary A test summary")
+          Assert.includes(output, "# TYPE test_summary summary")
+          Assert.includes(output, "test_summary{quantile=\"0.5\"}")
+          Assert.includes(output, "test_summary{quantile=\"0.9\"}")
+          Assert.includes(output, "test_summary{quantile=\"0.99\"}")
+          Assert.includes(output, "test_summary_sum 5050")
+          Assert.includes(output, "test_summary_count 100")
         }))
     })
 
@@ -215,10 +216,10 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP test_frequency A test frequency")
-          assert.include(output, "# TYPE test_frequency counter")
-          assert.include(output, "test_frequency{key=\"success\"} 3")
-          assert.include(output, "test_frequency{key=\"failure\"} 1")
+          Assert.includes(output, "# HELP test_frequency A test frequency")
+          Assert.includes(output, "# TYPE test_frequency counter")
+          Assert.includes(output, "test_frequency{key=\"success\"} 3")
+          Assert.includes(output, "test_frequency{key=\"failure\"} 1")
         }))
 
       it.effect("formats a frequency metric with attributes", () =>
@@ -233,8 +234,8 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "labeled_frequency{service=\"api\",key=\"200\"} 1")
-          assert.include(output, "labeled_frequency{service=\"api\",key=\"404\"} 1")
+          Assert.includes(output, "labeled_frequency{service=\"api\",key=\"200\"} 1")
+          Assert.includes(output, "labeled_frequency{service=\"api\",key=\"404\"} 1")
         }))
     })
 
@@ -249,9 +250,9 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format({ prefix: "myapp" })
 
-          assert.include(output, "# HELP myapp_requests_total Total requests")
-          assert.include(output, "# TYPE myapp_requests_total counter")
-          assert.include(output, "myapp_requests_total 100")
+          Assert.includes(output, "# HELP myapp_requests_total Total requests")
+          Assert.includes(output, "# TYPE myapp_requests_total counter")
+          Assert.includes(output, "myapp_requests_total 100")
         }))
 
       it.effect("applies custom metric name mapper", () =>
@@ -267,9 +268,9 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format({ metricNameMapper: mapper })
 
-          assert.include(output, "# HELP request_count Request count")
-          assert.include(output, "# TYPE request_count counter")
-          assert.include(output, "request_count 50")
+          Assert.includes(output, "# HELP request_count Request count")
+          Assert.includes(output, "# TYPE request_count counter")
+          Assert.includes(output, "request_count 50")
         }))
 
       it.effect("combines prefix and mapper", () =>
@@ -287,7 +288,7 @@ describe("PrometheusMetrics", () => {
             metricNameMapper: mapper
           })
 
-          assert.include(output, "app_http_requests 25")
+          Assert.includes(output, "app_http_requests 25")
         }))
     })
 
@@ -302,7 +303,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "metric_with_dashes_and_dots 1")
+          Assert.includes(output, "metric_with_dashes_and_dots 1")
         }))
 
       it.effect("handles metric names starting with digits", () =>
@@ -315,7 +316,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "_123_metric 1")
+          Assert.includes(output, "_123_metric 1")
         }))
 
       it.effect("escapes special characters in label values", () =>
@@ -332,8 +333,8 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "path=\"/api/users\\\"quoted\\\"\"")
-          assert.include(output, "message=\"line1\\nline2\"")
+          Assert.includes(output, "path=\"/api/users\\\"quoted\\\"\"")
+          Assert.includes(output, "message=\"line1\\nline2\"")
         }))
 
       it.effect("escapes backslashes in label values", () =>
@@ -347,7 +348,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "path=\"C:\\\\Users\\\\test\"")
+          Assert.includes(output, "path=\"C:\\\\Users\\\\test\"")
         }))
 
       it.effect("escapes special characters in HELP text", () =>
@@ -360,7 +361,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "# HELP help_escape Line 1\\nLine 2 with\\\\backslash")
+          Assert.includes(output, "# HELP help_escape Line 1\\nLine 2 with\\\\backslash")
         }))
     })
 
@@ -375,7 +376,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "nan_gauge NaN")
+          Assert.includes(output, "nan_gauge NaN")
         }))
 
       it.effect("formats Infinity values", () =>
@@ -388,7 +389,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "inf_gauge +Inf")
+          Assert.includes(output, "inf_gauge +Inf")
         }))
 
       it.effect("formats negative Infinity values", () =>
@@ -401,7 +402,7 @@ describe("PrometheusMetrics", () => {
 
           const output = yield* PrometheusMetrics.format()
 
-          assert.include(output, "neg_inf_gauge -Inf")
+          Assert.includes(output, "neg_inf_gauge -Inf")
         }))
     })
 
@@ -412,7 +413,7 @@ describe("PrometheusMetrics", () => {
 
           // Output may contain other metrics from the test environment,
           // but at minimum it should be a valid string
-          assert.isString(output)
+          Assert.isString(output)
         }))
     })
 
@@ -428,7 +429,7 @@ describe("PrometheusMetrics", () => {
           const output = yield* PrometheusMetrics.format()
 
           if (output.length > 0) {
-            assert.isTrue(output.endsWith("\n"))
+            Assert.isTrue(output.endsWith("\n"))
           }
         }))
     })

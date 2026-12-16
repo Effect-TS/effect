@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Skill from "effect/ai/Skill"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -12,17 +13,17 @@ describe("Skill", () => {
       frontmatter: { name: "refunds", description: "Process customer refunds" },
       instructions: "Read references/policy.md before issuing a refund."
     })
-    assert.instanceOf(skill, Skill.Skill)
-    assert.deepStrictEqual(skill.files, {})
+    Assert.instanceOf(skill, Skill.Skill)
+    Assert.equals(skill.files, {})
 
-    assert.throws(() =>
+    Assert.throws(() =>
       Skill.make({
         frontmatter: { name: "Bad_Name", description: "Process customer refunds" },
         instructions: ""
       })
     )
 
-    assert.throws(() =>
+    Assert.throws(() =>
       Skill.make({
         frontmatter: { name: "refunds", description: "Process customer refunds", revision: 1n as any },
         instructions: ""
@@ -30,7 +31,7 @@ describe("Skill", () => {
     )
 
     for (const path of ["../secret.txt", "C:/notes.txt", "SKILL.md"]) {
-      assert.throws(() =>
+      Assert.throws(() =>
         Skill.make({
           frontmatter: { name: "refunds", description: "Process customer refunds" },
           instructions: "",
@@ -64,21 +65,21 @@ describe("Skill", () => {
       })
 
       const roundTripped = yield* Skill.fromFiles(Skill.toFiles(skill))
-      assert.deepStrictEqual(roundTripped, skill)
-      assert.isTrue(Object.hasOwn(roundTripped.files, "__proto__"))
+      Assert.equals(roundTripped, skill)
+      Assert.isTrue(Object.hasOwn(roundTripped.files, "__proto__"))
 
       const missingSkillMd = yield* Effect.flip(Skill.fromFiles({ "references/policy.md": "orphan" }))
-      assert.isTrue(Cause.isIllegalArgumentError(missingSkillMd))
+      Assert.isTrue(Cause.isIllegalArgumentError(missingSkillMd))
 
       const badFrontmatter = yield* Effect.flip(
         Skill.fromFiles({ "SKILL.md": "---\nname: Bad_Name\ndescription: bad\n---\n\nBody" })
       )
-      assert.isTrue(Cause.isIllegalArgumentError(badFrontmatter))
+      Assert.isTrue(Cause.isIllegalArgumentError(badFrontmatter))
 
       const malformedYaml = yield* Effect.flip(
         Skill.fromFiles({ "SKILL.md": "---\nname: [unclosed\n---\n\nBody" })
       )
-      assert.strictEqual(malformedYaml.message, "SKILL.md is missing valid YAML frontmatter")
+      Assert.strictEquals(malformedYaml.message, "SKILL.md is missing valid YAML frontmatter")
     }))
 
   it.effect("round-trips text and binary files through JSON", () =>
@@ -96,8 +97,8 @@ describe("Skill", () => {
       const encoded = yield* Schema.encodeEffect(codec)(skill)
       const decoded = yield* Schema.decodeUnknownEffect(codec)(encoded)
 
-      assert.instanceOf(decoded, Skill.Skill)
-      assert.instanceOf(decoded.files["assets/logo.png"], Uint8Array)
-      assert.deepStrictEqual(decoded, skill)
+      Assert.instanceOf(decoded, Skill.Skill)
+      Assert.instanceOf(decoded.files["assets/logo.png"], Uint8Array)
+      Assert.equals(decoded, skill)
     }))
 })

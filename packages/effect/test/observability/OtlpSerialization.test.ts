@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as Hex from "effect/encoding/Hex"
 import { OtlpResource, OtlpSerialization } from "effect/observability"
+import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 
 describe("OtlpSerialization", () => {
@@ -48,14 +49,14 @@ describe("OtlpSerialization", () => {
               scopeLogs: []
             }]
           })
-          assert.strictEqual(body._tag, "Uint8Array")
+          Assert.strictEquals(body._tag, "Uint8Array")
           if (body._tag !== "Uint8Array") return
           if (format === "json") {
             const json = new TextDecoder().decode(body.body)
             const intValue = json.match(/"intValue":\s*(?:"(-?\d+)"|(-?\d+))(?=\s*[,}])/)
-            assert.strictEqual(intValue?.[1] ?? intValue?.[2], decimal)
+            Assert.strictEquals(intValue?.[1] ?? intValue?.[2], decimal)
           } else {
-            assert.deepStrictEqual(Array.from(body.body), [
+            Assert.equals(Array.from(body.body), [
               0x0a,
               varint.length + 10,
               0x0a,
@@ -98,10 +99,10 @@ describe("OtlpSerialization", () => {
           }]
         }]
       })
-      assert.strictEqual(body._tag, "Uint8Array")
+      Assert.strictEquals(body._tag, "Uint8Array")
       const time = [0x19, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00] // time_unix_nano: 2
       const one = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
-      assert.deepStrictEqual(
+      Assert.equals(
         Array.from(body._tag === "Uint8Array" ? body.body : []),
         [
           [0x0a, 0x6e], // resource_metrics
@@ -146,8 +147,8 @@ describe("OtlpSerialization", () => {
           }]
         }]
       })
-      assert.strictEqual(body._tag, "Uint8Array")
-      assert.deepStrictEqual(
+      Assert.strictEquals(body._tag, "Uint8Array")
+      Assert.equals(
         Array.from(body._tag === "Uint8Array" ? body.body : []),
         [
           [0x0a, 0x4a], // resource_metrics
@@ -231,7 +232,7 @@ describe("OtlpSerialization", () => {
         }]
       })
       const hex = (body: typeof traces) => body._tag === "Uint8Array" ? Hex.encode(body.body) : body._tag
-      assert.strictEqual(
+      Assert.strictEquals(
         hex(traces),
         [
           "0ab101", // resource_spans
@@ -264,7 +265,7 @@ describe("OtlpSerialization", () => {
           "1802" //   code: 2 }
         ].join("")
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         hex(logs),
         [
           "0a60", // resource_logs
@@ -308,7 +309,7 @@ describe("OtlpSerialization", () => {
         })
         return body._tag === "Uint8Array" ? Hex.encode(body.body) : body._tag
       }
-      assert.strictEqual(
+      Assert.strictEquals(
         encode(
           Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
           Uint8Array.of(17, 18, 19, 20, 21, 22, 23, 24)
@@ -338,11 +339,11 @@ describe("OtlpSerialization", () => {
           ["resourceLogs", serialization.logs({ resourceLogs: [{ resource, scopeLogs: [] }] })]
         ] as const
       ) {
-        assert.strictEqual(body._tag, "Uint8Array")
+        Assert.strictEquals(body._tag, "Uint8Array")
         if (body._tag !== "Uint8Array") throw new Error("Expected a byte body")
-        assert.strictEqual(body.contentType, "application/json")
+        Assert.strictEquals(body.contentType, "application/json")
         const data = JSON.parse(new TextDecoder().decode(body.body))
-        assert.deepStrictEqual(data[key][0].resource.attributes, [{
+        Assert.equals(data[key][0].resource.attributes, [{
           key: "values",
           value: {
             arrayValue: {
@@ -369,7 +370,7 @@ describe("OtlpSerialization", () => {
         }]
       })
       if (body._tag !== "Uint8Array") throw new Error("Expected a byte body")
-      assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(body.body)).resourceSpans[0].resource.attributes, [
+      Assert.equals(JSON.parse(new TextDecoder().decode(body.body)).resourceSpans[0].resource.attributes, [
         { key: "slice", value: { bytesValue: "AP8B" } },
         { key: "buffer", value: { bytesValue: "AP8B" } }
       ])

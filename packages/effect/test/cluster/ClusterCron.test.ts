@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Cron, DateTime, Duration, Effect, Layer, PrimaryKey, Schema } from "effect"
 import {
   ClusterCron,
@@ -14,7 +14,7 @@ import {
   ShardingConfig
 } from "effect/cluster"
 import { Rpc } from "effect/rpc"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 // Each deploy is a fresh Sharding instance over the same message storage
 const deploy = Effect.fnUntraced(function*(entities: Layer.Layer<never, never, Sharding.Sharding>, millis: number) {
@@ -77,12 +77,12 @@ describe("ClusterCron", { concurrent: false }, () => {
         ).pipe(Layer.provide(recording))
       )
       const weekdays = schedules.get("ClusterCron/weekdays")
-      assert.strictEqual(weekdays?.cron, cron)
-      assert.strictEqual(weekdays?.calculateNextRunFromPrevious, false)
-      assert.deepStrictEqual(weekdays?.skipIfOlderThan, Duration.days(1))
+      Assert.strictEquals(weekdays?.cron, cron)
+      Assert.strictEquals(weekdays?.calculateNextRunFromPrevious, false)
+      Assert.equals(weekdays?.skipIfOlderThan, Duration.days(1))
       const chained = schedules.get("ClusterCron/chained")
-      assert.strictEqual(chained?.calculateNextRunFromPrevious, true)
-      assert.deepStrictEqual(chained?.skipIfOlderThan, Duration.hours(1))
+      Assert.strictEquals(chained?.calculateNextRunFromPrevious, true)
+      Assert.equals(chained?.skipIfOlderThan, Duration.hours(1))
     }))
 
   it.effect("recovers from a transient failure to schedule the initial run", () => {
@@ -116,8 +116,8 @@ describe("ClusterCron", { concurrent: false }, () => {
       for (let i = 0; i < 20; i++) {
         yield* TestClock.adjust(100)
       }
-      assert.isTrue(failed)
-      assert.strictEqual(runs, 2)
+      Assert.isTrue(failed)
+      Assert.strictEquals(runs, 2)
     }).pipe(Effect.provide(layer))
   })
 
@@ -155,9 +155,9 @@ describe("ClusterCron", { concurrent: false }, () => {
       for (let i = 0; i < 25; i++) {
         yield* TestClock.adjust(100)
       }
-      assert.isTrue(recovered)
-      assert.isAbove(attempts.length, 1)
-      assert.deepStrictEqual(attempts, attempts.map(() => "1970-01-01T00:00:01.000Z"))
+      Assert.isTrue(recovered)
+      Assert.greaterThan(attempts.length, 1)
+      Assert.equals(attempts, attempts.map(() => "1970-01-01T00:00:01.000Z"))
     }).pipe(Effect.provide(layer))
   })
 
@@ -177,14 +177,14 @@ describe("ClusterCron", { concurrent: false }, () => {
 
       yield* deploy(Layer.merge(cron, OtherLayer), 3500)
       const beforeRemoval = runs
-      assert.isAbove(beforeRemoval, 0)
+      Assert.greaterThan(beforeRemoval, 0)
 
       // the pending run fails once the cron entity misses its registration timeout
       yield* deploy(OtherLayer, 3000)
-      assert.strictEqual(runs, beforeRemoval)
+      Assert.strictEquals(runs, beforeRemoval)
 
       yield* deploy(Layer.merge(cron, OtherLayer), 3500)
-      assert.isAbove(runs, beforeRemoval)
+      Assert.greaterThan(runs, beforeRemoval)
     }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
   it.effect("catches up in order with calculateNextRunFromPrevious after a restart", () =>
@@ -212,9 +212,9 @@ describe("ClusterCron", { concurrent: false }, () => {
       scheduled.length = 0
       yield* deploy(cron, 6000)
 
-      assert.isAbove(scheduled.length, 1)
-      assert.isFalse(overlapped)
-      assert.deepStrictEqual(scheduled, [...scheduled].sort())
+      Assert.greaterThan(scheduled.length, 1)
+      Assert.isFalse(overlapped)
+      Assert.equals(scheduled, [...scheduled].sort())
     }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
   it.effect.each([false, true])(
@@ -240,10 +240,10 @@ describe("ClusterCron", { concurrent: false }, () => {
 
         yield* deploy(cron, 3500)
 
-        assert.isAbove(attempts.length, 1)
-        assert.deepStrictEqual(attempts, [...new Set(attempts)].sort())
+        Assert.greaterThan(attempts.length, 1)
+        Assert.equals(attempts, [...new Set(attempts)].sort())
         // child fibers stop before the run's resources are released
-        assert.deepStrictEqual(events, attempts.flatMap(() => ["child interrupted", "Failure"]))
+        Assert.equals(events, attempts.flatMap(() => ["child interrupted", "Failure"]))
       }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer))
   )
 
@@ -264,8 +264,8 @@ describe("ClusterCron", { concurrent: false }, () => {
 
       yield* deploy(cron, 3500)
 
-      assert.isAbove(attempts.length, 2)
-      assert.strictEqual(attempts[1], attempts[0])
+      Assert.greaterThan(attempts.length, 2)
+      Assert.strictEquals(attempts[1], attempts[0])
     }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 
   it.effect("runs each instant once across a legacy pending run and a redeploy", () =>
@@ -283,10 +283,10 @@ describe("ClusterCron", { concurrent: false }, () => {
         })
       })
       const assertEachInstantOnce = (first: string) => {
-        assert.isAbove(scheduled.length, 1)
-        assert.strictEqual(scheduled[0], first)
+        Assert.greaterThan(scheduled.length, 1)
+        Assert.strictEquals(scheduled[0], first)
         for (let i = 1; i < scheduled.length; i++) {
-          assert.strictEqual(
+          Assert.strictEquals(
             scheduled[i],
             DateTime.formatIso(DateTime.fromDateUnsafe(Cron.next(everySecond, scheduled[i - 1])))
           )
@@ -309,8 +309,8 @@ describe("ClusterCron", { concurrent: false }, () => {
       // redeploy while the chain has a healthy pending run
       yield* deploy(cron, 2500)
       assertEachInstantOnce(DateTime.formatIso(legacy))
-      assert.strictEqual(observedSchedule?.cron, everySecond)
-      assert.strictEqual(observedSchedule?.calculateNextRunFromPrevious, true)
-      assert.deepStrictEqual(observedSchedule?.skipIfOlderThan, Duration.days(1))
+      Assert.strictEquals(observedSchedule?.cron, everySecond)
+      Assert.strictEquals(observedSchedule?.calculateNextRunFromPrevious, true)
+      Assert.equals(observedSchedule?.skipIfOlderThan, Duration.days(1))
     }).pipe(Effect.provide(MessageStorage.MemoryDriver.layer)))
 })

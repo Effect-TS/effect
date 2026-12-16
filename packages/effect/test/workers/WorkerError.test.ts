@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Schema } from "effect"
+import { Assert } from "effect/testing"
 import * as Worker from "effect/workers/Worker"
 import {
   isWorkerError,
@@ -20,8 +21,8 @@ describe("WorkerError", () => {
         })
       })
 
-      assert.strictEqual(error.message, "Failed to send message to worker")
-      assert.strictEqual(error.reason._tag, "WorkerSendError")
+      Assert.strictEquals(error.message, "Failed to send message to worker")
+      Assert.strictEquals(error.reason._tag, "WorkerSendError")
     })
 
     it("WorkerError delegates message and cause from reason", () => {
@@ -31,8 +32,8 @@ describe("WorkerError", () => {
         cause
       })
 
-      assert.strictEqual(reason.message, "Failed to spawn worker")
-      assert.strictEqual(reason.cause, cause)
+      Assert.strictEquals(reason.message, "Failed to spawn worker")
+      Assert.strictEquals(reason.cause, cause)
     })
   })
 
@@ -44,10 +45,10 @@ describe("WorkerError", () => {
         })
       })
 
-      assert.isTrue(isWorkerError(wrapper))
-      assert.isFalse(isWorkerError(new WorkerReceiveError({ message: "Failed to receive message" })))
-      assert.isFalse(isWorkerError(new Error("regular error")))
-      assert.isFalse(isWorkerError({ _tag: "WorkerError" }))
+      Assert.isTrue(isWorkerError(wrapper))
+      Assert.isFalse(isWorkerError(new WorkerReceiveError({ message: "Failed to receive message" })))
+      Assert.isFalse(isWorkerError(new Error("regular error")))
+      Assert.isFalse(isWorkerError({ _tag: "WorkerError" }))
     })
   })
 
@@ -59,8 +60,8 @@ describe("WorkerError", () => {
         })
         const encoded = yield* Schema.encodeEffect(WorkerSpawnError)(reason)
         const decoded = yield* Schema.decodeEffect(WorkerSpawnError)(encoded)
-        assert.strictEqual(decoded._tag, "WorkerSpawnError")
-        assert.strictEqual(decoded.message, "Failed to spawn worker")
+        Assert.strictEquals(decoded._tag, "WorkerSpawnError")
+        Assert.strictEquals(decoded.message, "Failed to spawn worker")
       }))
 
     it.effect("WorkerErrorReason union roundtrip", () =>
@@ -70,8 +71,8 @@ describe("WorkerError", () => {
         })
         const encoded = yield* Schema.encodeEffect(WorkerErrorReason)(reason)
         const decoded = yield* Schema.decodeEffect(WorkerErrorReason)(encoded)
-        assert.strictEqual(decoded._tag, "WorkerUnknownError")
-        assert.strictEqual(decoded.message, "Worker crashed unexpectedly")
+        Assert.strictEquals(decoded._tag, "WorkerUnknownError")
+        Assert.strictEquals(decoded.message, "Worker crashed unexpectedly")
       }))
 
     it.effect("WorkerError roundtrip", () =>
@@ -83,9 +84,9 @@ describe("WorkerError", () => {
         })
         const encoded = yield* Schema.encodeEffect(WorkerError)(error)
         const decoded = yield* Schema.decodeEffect(WorkerError)(encoded)
-        assert.strictEqual(decoded._tag, "WorkerError")
-        assert.strictEqual(decoded.reason._tag, "WorkerSendError")
-        assert.strictEqual(decoded.message, "Failed to send message")
+        Assert.strictEquals(decoded._tag, "WorkerError")
+        Assert.strictEquals(decoded.reason._tag, "WorkerSendError")
+        Assert.strictEquals(decoded.message, "Failed to send message")
       }))
   })
 
@@ -116,13 +117,13 @@ describe("WorkerError", () => {
         yield* Effect.sync(() => emit([0]))
         const exit = yield* Fiber.await(run)
 
-        assert(Exit.isFailure(exit))
+        Assert.ok(Exit.isFailure(exit))
         if (Exit.isFailure(exit)) {
-          assert.isFalse(Cause.hasDies(exit.cause))
+          Assert.isFalse(Cause.hasDies(exit.cause))
           const error = Cause.squash(exit.cause)
-          assert.isTrue(isWorkerError(error))
+          Assert.isTrue(isWorkerError(error))
           if (isWorkerError(error)) {
-            assert.strictEqual(error.reason._tag, "WorkerSendError")
+            Assert.strictEquals(error.reason._tag, "WorkerSendError")
           }
         }
       }))

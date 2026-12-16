@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Fiber, Layer, Queue, Schedule, Stream } from "effect"
 import { AiError, TranscriptionModel } from "effect/ai"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const format: TranscriptionModel.AudioFormat = { encoding: "mulaw", sampleRate: 1, channels: 1 }
 
@@ -51,9 +51,9 @@ describe("TranscriptionModel", () => {
       const response = yield* TranscriptionModel.transcribe({
         audio: { mediaType: "audio/wav", data: new Uint8Array([1]) }
       })
-      assert.strictEqual(response.text, "hello")
-      assert.strictEqual(response.usage.audioDuration, undefined)
-      assert.deepStrictEqual(response.metadata, {})
+      Assert.strictEquals(response.text, "hello")
+      Assert.strictEquals(response.usage.audioDuration, undefined)
+      Assert.equals(response.metadata, {})
     }).pipe(Effect.provide(makeFake(() => Effect.succeed([])).layer)))
 
   it.effect("transcribeLive fails when the provider only transcribes recordings", () =>
@@ -62,7 +62,7 @@ describe("TranscriptionModel", () => {
         Stream.runDrain,
         Effect.flip
       )
-      assert.strictEqual(error.reason._tag, "InvalidUserInputError")
+      Assert.strictEquals(error.reason._tag, "InvalidUserInputError")
     }).pipe(
       Effect.provide(Layer.effect(
         TranscriptionModel.TranscriptionModel,
@@ -98,21 +98,21 @@ describe("TranscriptionModel", () => {
         }).pipe(Stream.toQueue({ capacity: "unbounded" }))
 
         yield* Queue.offer(audio, new Uint8Array([1, 2]))
-        assert.deepStrictEqual(yield* Queue.take(output), update("0", "one", true))
+        Assert.equals(yield* Queue.take(output), update("0", "one", true))
 
         yield* Queue.offer(audio, new Uint8Array([3, 4]))
-        assert.deepStrictEqual(yield* Queue.take(output), update("1", "tw", false))
+        Assert.equals(yield* Queue.take(output), update("1", "tw", false))
 
         yield* Queue.offer(audio, new Uint8Array([5, 6]))
         yield* Queue.end(audio)
-        assert.deepStrictEqual(yield* Queue.takeN(output, 3), [
+        Assert.equals(yield* Queue.takeN(output, 3), [
           // The segment that never became final is cleared before its audio is replayed.
           update("1", "", true),
           update("2", "chunk 3", true, { start: Duration.seconds(2), end: Duration.seconds(4) }),
           update("3", "chunk 5", true, { start: Duration.seconds(2), end: Duration.seconds(4) })
         ])
-        assert.deepStrictEqual(fake.sessions, [[1, 2, 3, 4, 5, 6], [3, 4, 5, 6]])
-        assert.isTrue(Cause.isDone(yield* Effect.flip(Queue.take(output))))
+        Assert.equals(fake.sessions, [[1, 2, 3, 4, 5, 6], [3, 4, 5, 6]])
+        Assert.isTrue(Cause.isDone(yield* Effect.flip(Queue.take(output))))
       }).pipe(Effect.provide(fake.layer))
     })
 
@@ -126,8 +126,8 @@ describe("TranscriptionModel", () => {
           strategy: "sliding",
           schedule: Schedule.recurs(1)
         }).pipe(Stream.runCollect)
-        assert.deepStrictEqual(output, [{ _tag: "AudioDiscarded", duration: Duration.seconds(1) }])
-        assert.deepStrictEqual(fake.sessions[1], [3])
+        Assert.equals(output, [{ _tag: "AudioDiscarded", duration: Duration.seconds(1) }])
+        Assert.equals(fake.sessions[1], [3])
       }).pipe(Effect.provide(fake.layer))
     })
 
@@ -147,11 +147,11 @@ describe("TranscriptionModel", () => {
         }).pipe(Stream.runDrain, Effect.provide(fake.layer), Effect.forkChild)
 
         yield* TestClock.adjust(0)
-        assert.isBelow(pulled, 10)
+        Assert.lessThan(pulled, 10)
 
         yield* Deferred.succeed(stalled, undefined)
         yield* Fiber.join(fiber)
-        assert.deepStrictEqual(fake.sessions, [Array.from({ length: 100 }, (_, i) => i + 1)])
+        Assert.equals(fake.sessions, [Array.from({ length: 100 }, (_, i) => i + 1)])
       }))
 
     it.effect("error fails when the buffer is full", () => {
@@ -164,7 +164,7 @@ describe("TranscriptionModel", () => {
           strategy: "error",
           schedule: Schedule.recurs(1)
         }).pipe(Stream.runDrain, Effect.flip)
-        assert.strictEqual(error.method, "transcribeLiveBuffered")
+        Assert.strictEquals(error.method, "transcribeLiveBuffered")
       }).pipe(Effect.provide(fake.layer))
     })
 
@@ -195,9 +195,9 @@ describe("TranscriptionModel", () => {
 
         yield* TestClock.adjust(0)
         yield* TestClock.adjust("2 seconds")
-        assert.strictEqual(sessions, 2)
-        assert.isDefined(fiber.pollUnsafe())
-        assert.strictEqual((yield* Fiber.join(fiber)).method, "retry")
+        Assert.strictEquals(sessions, 2)
+        Assert.defined(fiber.pollUnsafe())
+        Assert.strictEquals((yield* Fiber.join(fiber)).method, "retry")
       }).pipe(Effect.provide(layer))
     })
   })

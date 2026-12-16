@@ -1,10 +1,10 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Context, Effect, Fiber, Layer, Ref, RequestResolver, Schema } from "effect"
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLMiddleware, GraphQLResolver } from "effect/graphql"
 import { GraphQLClientError, type ResponseError } from "effect/graphql/GraphQLClientError"
 import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol"
 import * as Headers from "effect/http/Headers"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { graphqlResponse, httpClientLayer, protocolLayer } from "./fixtures.ts"
 
 const Repository = Schema.Struct({ __typename: Schema.Literal("Repository"), nameWithOwner: Schema.String })
@@ -163,12 +163,12 @@ describe("GraphQLResolver", () => {
         const results = yield* resolveAll(["R_1", "R_2", "U_1", "R_1"], byId(client))
 
         const sent = yield* Ref.get(requests)
-        assert.strictEqual(sent.length, 1)
-        assert.deepStrictEqual([...(sent[0].variables as { ids: Array<string> }).ids].sort(), ["R_1", "R_2", "U_1"])
-        assert.deepStrictEqual(results[0], repo("Effect-TS/effect"))
-        assert.deepStrictEqual(results[3], repo("Effect-TS/effect"))
-        assert.instanceOf(results[1], Cause.NoSuchElementError)
-        assert.instanceOf(results[2], Cause.NoSuchElementError)
+        Assert.strictEquals(sent.length, 1)
+        Assert.equals([...(sent[0].variables as { ids: Array<string> }).ids].sort(), ["R_1", "R_2", "U_1"])
+        Assert.equals(results[0], repo("Effect-TS/effect"))
+        Assert.equals(results[3], repo("Effect-TS/effect"))
+        Assert.instanceOf(results[1], Cause.NoSuchElementError)
+        Assert.instanceOf(results[2], Cause.NoSuchElementError)
       }))
 
     it.effect("an error at [...path, i] fails only entry i, keeping the response status and headers", () =>
@@ -183,14 +183,14 @@ describe("GraphQLResolver", () => {
 
         const [ok, failed] = yield* resolveAll(["R_1", "R_2"], byId(client))
 
-        assert.deepStrictEqual(ok, repo("R_1"))
-        assert.instanceOf(failed, GraphQLClientError)
-        assert.strictEqual(failed.reason._tag, "ResponseError")
+        Assert.equals(ok, repo("R_1"))
+        Assert.instanceOf(failed, GraphQLClientError)
+        Assert.strictEquals(failed.reason._tag, "ResponseError")
         const reason = failed.reason as ResponseError
-        assert.deepStrictEqual(reason.errors.map((error) => error.message), ["Could not resolve"])
-        assert.strictEqual(reason.status, 200)
-        assert.strictEqual(reason.headers?.["retry-after"], "60")
-        assert.isTrue(failed.isRetryable)
+        Assert.equals(reason.errors.map((error) => error.message), ["Could not resolve"])
+        Assert.strictEquals(reason.status, 200)
+        Assert.strictEquals(reason.headers?.["retry-after"], "60")
+        Assert.isTrue(failed.isRetryable)
       }))
 
     it.effect("an error at any other path fails the batch", () =>
@@ -203,8 +203,8 @@ describe("GraphQLResolver", () => {
         const results = yield* resolveAll(["R_1", "R_2"], byId(client))
 
         for (const result of results) {
-          assert.instanceOf(result, GraphQLClientError)
-          assert.strictEqual(result.reason._tag, "ResponseError")
+          Assert.instanceOf(result, GraphQLClientError)
+          Assert.strictEquals(result.reason._tag, "ResponseError")
         }
       }))
 
@@ -229,8 +229,8 @@ describe("GraphQLResolver", () => {
           Effect.withSpan("caller")
         )
 
-        assert.deepStrictEqual(results, [repo("R_1"), repo("R_2")])
-        assert.deepStrictEqual(spans, ["resolver"])
+        Assert.equals(results, [repo("R_1"), repo("R_2")])
+        Assert.equals(spans, ["resolver"])
       }))
 
     it.effect("a batch whose first caller was interrupted is sent under the remaining caller's span", () =>
@@ -258,8 +258,8 @@ describe("GraphQLResolver", () => {
         yield* Fiber.interrupt(first)
         yield* TestClock.adjust("100 millis")
 
-        assert.deepStrictEqual(yield* Fiber.join(second), repo("R_2"))
-        assert.deepStrictEqual(spans, ["second"])
+        Assert.equals(yield* Fiber.join(second), repo("R_2"))
+        Assert.equals(spans, ["second"])
       }))
   })
 
@@ -286,8 +286,8 @@ describe("GraphQLResolver", () => {
           path: ["nodes"]
         }))
         for (const failed of yield* resolveAll(["R_1", "R_2"], get)) {
-          assert.instanceOf(failed, GraphQLClientError)
-          assert.strictEqual(failed.reason._tag, "ResponseError")
+          Assert.instanceOf(failed, GraphQLClientError)
+          Assert.strictEquals(failed.reason._tag, "ResponseError")
         }
       }))
   })
@@ -301,9 +301,9 @@ describe("GraphQLResolver", () => {
 
         const results = yield* resolveAll(["Effect-TS/effect", "a/missing", "Effect-TS/website"], byName(client))
 
-        assert.deepStrictEqual(results[0], repo("Effect-TS/effect"))
-        assert.instanceOf(results[1], Cause.NoSuchElementError)
-        assert.deepStrictEqual(results[2], repo("Effect-TS/website"))
+        Assert.equals(results[0], repo("Effect-TS/effect"))
+        Assert.instanceOf(results[1], Cause.NoSuchElementError)
+        Assert.equals(results[2], repo("Effect-TS/website"))
       }))
 
     it.effect("hasNextPage: true on the list's parent fails the batch", () =>
@@ -313,8 +313,8 @@ describe("GraphQLResolver", () => {
         const results = yield* resolveAll(["Effect-TS/effect", "Effect-TS/website"], byName(client))
 
         for (const result of results) {
-          assert.instanceOf(result, GraphQLClientError)
-          assert.strictEqual(result.reason._tag, "DecodeError")
+          Assert.instanceOf(result, GraphQLClientError)
+          Assert.strictEquals(result.reason._tag, "DecodeError")
         }
       }))
   })
@@ -349,9 +349,9 @@ describe("GraphQLResolver", () => {
           }
         )
 
-        assert.deepStrictEqual(results, [repo("R_1"), repo("R_2"), repo("R_3"), repo("R_4")])
+        Assert.equals(results, [repo("R_1"), repo("R_2"), repo("R_3"), repo("R_4")])
         const sent = yield* Ref.get(requests)
-        assert.deepStrictEqual(
+        Assert.equals(
           sent.map((request) =>
             `${request.headers["authorization"]}: ${[...(request.variables as { ids: Array<string> }).ids].sort()}`
           ).sort(),
@@ -390,7 +390,7 @@ describe("GraphQLResolver", () => {
           Effect.provideService(get("R_4"), GitHubHost, "api.acme.ghe.com")
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(results, [repo("R_1"), repo("R_2"), repo("R_3"), repo("R_4")])
+        Assert.equals(results, [repo("R_1"), repo("R_2"), repo("R_3"), repo("R_4")])
         return sent.sort()
       }
     )
@@ -414,7 +414,7 @@ describe("GraphQLResolver", () => {
       it.effect(`${form}: lookups whose URLs differ go in separate batches; lookups with the same URL share one`, () =>
         Effect.gen(function*() {
           const sent = yield* lookUpOnTwoHosts(url)
-          assert.deepStrictEqual(sent, ["api.acme.ghe.com: R_2,R_4", "api.github.com: R_1,R_3"])
+          Assert.equals(sent, ["api.acme.ghe.com: R_2,R_4", "api.github.com: R_1,R_3"])
         }))
     }
 
@@ -441,12 +441,12 @@ describe("GraphQLResolver", () => {
         const otherHost = yield* Effect.provideService(get("R_1"), GitHubHost, "api.acme.ghe.com")
         const cached = yield* get("R_1")
 
-        assert.deepStrictEqual([first, otherHost, cached], [
+        Assert.equals([first, otherHost, cached], [
           repo("api.github.com/R_1"),
           repo("api.acme.ghe.com/R_1"),
           repo("api.github.com/R_1")
         ])
-        assert.deepStrictEqual(sent, ["api.github.com: R_1", "api.acme.ghe.com: R_1"])
+        Assert.equals(sent, ["api.github.com: R_1", "api.acme.ghe.com: R_1"])
       }))
 
     it.effect("applies batchN per asynchronous URL with an implicit default host and evaluates each URL once", () =>
@@ -461,8 +461,8 @@ describe("GraphQLResolver", () => {
           2
         )
         // Once per lookup, and not again when each batch is sent.
-        assert.strictEqual(evaluations, 4)
-        assert.deepStrictEqual(sent, ["api.acme.ghe.com: R_2,R_4", "api.github.com: R_1,R_3"])
+        Assert.strictEquals(evaluations, 4)
+        Assert.equals(sent, ["api.acme.ghe.com: R_2,R_4", "api.github.com: R_1,R_3"])
       }))
 
     it.effect("a direct call made while a batch is sent resolves its own URL", () =>
@@ -500,8 +500,8 @@ describe("GraphQLResolver", () => {
           path: ["nodes"]
         }))
 
-        assert.deepStrictEqual(yield* get("R_1"), repo("R_1"))
-        assert.deepStrictEqual(sent, ["api.acme.ghe.com: R_9", "api.github.com: R_1"])
+        Assert.equals(yield* get("R_1"), repo("R_1"))
+        Assert.equals(sent, ["api.acme.ghe.com: R_9", "api.github.com: R_1"])
       }))
   })
 
@@ -526,14 +526,14 @@ describe("GraphQLResolver", () => {
           { concurrency: "unbounded" }
         )
 
-        assert.deepStrictEqual(results, keys.map((key) => ({ repository: pullRequest(key) })))
-        assert.strictEqual(sent.length, 1)
-        assert.strictEqual(sent[0].method, "POST")
-        assert.strictEqual(
+        Assert.equals(results, keys.map((key) => ({ repository: pullRequest(key) })))
+        Assert.strictEquals(sent.length, 1)
+        Assert.strictEquals(sent[0].method, "POST")
+        Assert.strictEquals(
           sent[0].body.query,
           "query PullRequest($_0_name:String!$_0_number:Int!$_1_name:String!$_1_number:Int!$_2_name:String!$_2_number:Int!){_0_repository:repository(owner:\"Effect-TS\",name:$_0_name){pullRequest(number:$_0_number){title}}_1_repository:repository(owner:\"Effect-TS\",name:$_1_name){pullRequest(number:$_1_number){title}}_2_repository:repository(owner:\"Effect-TS\",name:$_2_name){pullRequest(number:$_2_number){title}}}"
         )
-        assert.deepStrictEqual(Object.values(slices(sent[0].body.variables)).map((slice) => slice.number).sort(), [
+        Assert.equals(Object.values(slices(sent[0].body.variables)).map((slice) => slice.number).sort(), [
           1,
           2,
           3
@@ -552,11 +552,11 @@ describe("GraphQLResolver", () => {
 
         const [ok, failed] = yield* resolveAll(lookups, getPullRequest(client))
 
-        assert.deepStrictEqual(ok, { repository: pullRequest(lookups[0]) })
-        assert.instanceOf(failed, GraphQLClientError)
-        assert.strictEqual(failed.reason._tag, "ResponseError")
+        Assert.equals(ok, { repository: pullRequest(lookups[0]) })
+        Assert.instanceOf(failed, GraphQLClientError)
+        Assert.strictEquals(failed.reason._tag, "ResponseError")
         const reason = failed.reason as ResponseError
-        assert.deepStrictEqual(reason.errors.map((error) => error.path), [["repository", "pullRequest"]])
+        Assert.equals(reason.errors.map((error) => error.path), [["repository", "pullRequest"]])
       }))
 
     it.effect("rejects a template it can't slice when the resolver is built, not on the first lookup", () =>
@@ -568,8 +568,8 @@ describe("GraphQLResolver", () => {
         const client = yield* GraphQLClient.make(GraphQLGroup.make(RootSpread)).pipe(
           Effect.provide(protocolLayer({ execute: () => Effect.die("not sent") }))
         )
-        assert.throws(
-          () => GraphQLResolver.aliased(client.RootSpread),
+        Assert.match(
+          Assert.throws(() => GraphQLResolver.aliased(client.RootSpread), Error).message,
           /fragment spread or inline fragment at the root/
         )
       }))
@@ -584,8 +584,8 @@ describe("GraphQLResolver", () => {
         const results = yield* resolveAll(lookups, getPullRequest(client))
 
         for (const result of results) {
-          assert.instanceOf(result, GraphQLClientError)
-          assert.strictEqual(result.reason._tag, "ResponseError")
+          Assert.instanceOf(result, GraphQLClientError)
+          Assert.strictEquals(result.reason._tag, "ResponseError")
         }
       }))
 
@@ -602,10 +602,10 @@ describe("GraphQLResolver", () => {
           GraphQLResolver.request(GraphQLResolver.aliased(client.RepoIssues))
         )
 
-        assert.deepStrictEqual(results, [{ repository: { issues } }, { repository: { issues } }])
+        Assert.equals(results, [{ repository: { issues } }, { repository: { issues } }])
         const sent = yield* Ref.get(requests)
-        assert.strictEqual(sent.length, 1)
-        assert.deepStrictEqual(Object.keys(slices(sent[0].variables)), ["_0_"])
+        Assert.strictEquals(sent.length, 1)
+        Assert.equals(Object.keys(slices(sent[0].variables)), ["_0_"])
       }))
 
     it.effect("over a makeTest client, the handler is called once per slice", () =>
@@ -624,8 +624,8 @@ describe("GraphQLResolver", () => {
           { concurrency: "unbounded" }
         )
 
-        assert.deepStrictEqual(results, lookups.map((key) => ({ repository: pullRequest(key) })))
-        assert.deepStrictEqual(received.map((variables) => variables.number).sort(), [1, 2])
+        Assert.equals(results, lookups.map((key) => ({ repository: pullRequest(key) })))
+        Assert.equals(received.map((variables) => variables.number).sort(), [1, 2])
       }))
   })
 })

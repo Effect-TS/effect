@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, type Layer, Ref, Stream } from "effect"
 import { GraphQLClient } from "effect/graphql"
 import type * as GraphQLProtocol from "effect/graphql/GraphQLProtocol"
 import * as UrlParams from "effect/http/UrlParams"
+import { Assert } from "effect/testing"
 import { expectReason, IssuesGroup, protocolLayer } from "./fixtures.ts"
 
 const issue = (number: number) => ({ number, title: `#${number}`, createdAt: "2026-01-01T00:00:00Z" })
@@ -43,8 +44,8 @@ describe("GraphQLClient.pages / items", () => {
       const pages = yield* Stream.runCollect(
         GraphQLClient.pages(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       )
-      assert.deepStrictEqual(pages.map((p) => p.pageInfo.endCursor), ["c1", null])
-      assert.deepStrictEqual(
+      Assert.equals(pages.map((p) => p.pageInfo.endCursor), ["c1", null])
+      Assert.equals(
         (yield* Ref.get(requests)).map((r) => (r.variables as { after?: string | null }).after),
         [undefined, "c1"]
       )
@@ -57,7 +58,7 @@ describe("GraphQLClient.pages / items", () => {
       const items = yield* Stream.runCollect(
         GraphQLClient.items(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       )
-      assert.deepStrictEqual(items.map((i) => i === null ? null : i.number), [1, null, 2])
+      Assert.equals(items.map((i) => i === null ? null : i.number), [1, null, 2])
     }))
 
   it.effect("options are forwarded to every page request", () =>
@@ -70,8 +71,8 @@ describe("GraphQLClient.pages / items", () => {
         options: { headers: { "x-page-run": "1" }, urlParams: { preview: "t" } }
       }))
       const sent = yield* Ref.get(requests)
-      assert.deepStrictEqual(sent.map((r) => r.headers["x-page-run"]), ["1", "1"])
-      assert.deepStrictEqual(sent.map((r) => UrlParams.getAll(r.urlParams, "preview")), [["t"], ["t"]])
+      Assert.equals(sent.map((r) => r.headers["x-page-run"]), ["1", "1"])
+      Assert.equals(sent.map((r) => UrlParams.getAll(r.urlParams, "preview")), [["t"], ["t"]])
     }))
 
   it.effect("a null connection on the first page is an empty stream", () =>
@@ -81,7 +82,7 @@ describe("GraphQLClient.pages / items", () => {
       const pages = yield* Stream.runCollect(
         GraphQLClient.pages(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       )
-      assert.deepStrictEqual(pages, [])
+      Assert.equals(pages, [])
     }))
 
   it.effect("a null connection on a later page is a PaginationError naming the cursor used", () =>
@@ -91,7 +92,7 @@ describe("GraphQLClient.pages / items", () => {
       const reason = yield* Stream.runCollect(
         GraphQLClient.pages(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       ).pipe(expectReason("PaginationError"))
-      assert.strictEqual(reason.cursor, "c1")
+      Assert.strictEquals(reason.cursor, "c1")
     }))
 
   it.effect("a cursor that does not advance is a PaginationError instead of a refetch", () =>
@@ -104,7 +105,7 @@ describe("GraphQLClient.pages / items", () => {
       const reason = yield* Stream.runCollect(
         GraphQLClient.pages(client.RepoIssues, { variables, connection: (r) => r.repository?.issues })
       ).pipe(expectReason("PaginationError"))
-      assert.strictEqual(reason.cursor, "c1")
-      assert.strictEqual((yield* Ref.get(requests)).length, 2)
+      Assert.strictEquals(reason.cursor, "c1")
+      Assert.strictEquals((yield* Ref.get(requests)).length, 2)
     }))
 })

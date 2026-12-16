@@ -1,9 +1,9 @@
 import { describe, it, test } from "@effect/vitest"
-import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Cause, Context, Effect, ErrorReporter, Exit, Option, References, Schema, Scope, Stream, Tracer } from "effect"
 import { identity } from "effect/Function"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerRespondable, HttpServerResponse } from "effect/http"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
 
@@ -17,15 +17,15 @@ describe("HttpEffect", () => {
       yield* HttpEffect.toHandled(
         Effect.withFiber((fiber) => {
           during = fiber.context
-          strictEqual(Context.getOrUndefined(fiber.context, Scope.Scope) !== undefined, true)
+          Assert.strictEquals(Context.getOrUndefined(fiber.context, Scope.Scope) !== undefined, true)
           return Effect.succeed(HttpServerResponse.empty())
         }),
         () => Effect.void
       )
 
       const after = yield* Effect.withFiber((fiber) => Effect.succeed(fiber.context))
-      strictEqual(during === before, false)
-      strictEqual(after, before)
+      Assert.strictEquals(during === before, false)
+      Assert.strictEquals(after, before)
     }).pipe(
       Effect.provideService(HttpServerRequest.HttpServerRequest, request),
       Effect.provideService(References.TracerEnabled, false)
@@ -56,10 +56,10 @@ describe("HttpEffect", () => {
         identity
       )
       for (const exit of [requestExit, childExit]) {
-        strictEqual(exit !== undefined && Exit.isFailure(exit), true)
+        Assert.strictEquals(exit !== undefined && Exit.isFailure(exit), true)
         if (exit && Exit.isFailure(exit)) {
-          strictEqual(exit.cause.reasons.length, 1)
-          strictEqual(Cause.squash(exit.cause), error)
+          Assert.strictEquals(exit.cause.reasons.length, 1)
+          Assert.strictEquals(Cause.squash(exit.cause), error)
         }
       }
     }).pipe(
@@ -91,7 +91,7 @@ describe("HttpEffect", () => {
             ? () => Effect.as(hook, HttpServerResponse.empty({ status: 429 }))
             : identity
         )
-        deepStrictEqual([calls, sent], [1, [500]])
+        Assert.equals([calls, sent], [1, [500]])
       }).pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, request),
         Effect.provideService(References.TracerEnabled, false)
@@ -125,19 +125,19 @@ describe("HttpEffect", () => {
               response = handled
             })
         ).pipe(Effect.exit)
-        strictEqual(Exit.isFailure(handledExit), responseKind === "failure")
-        deepStrictEqual(exits, [])
-        strictEqual(response.status, responseKind === "failure" ? 500 : 200)
+        Assert.strictEquals(Exit.isFailure(handledExit), responseKind === "failure")
+        Assert.equals(exits, [])
+        Assert.strictEquals(response.status, responseKind === "failure" ? 500 : 200)
         if (responseKind === "stream") {
-          assertTrue(response.body._tag === "Stream")
-          strictEqual(yield* Stream.mkString(Stream.decodeText(response.body.stream)), "body")
-          deepStrictEqual(exits, [])
+          Assert.isTrue(response.body._tag === "Stream")
+          Assert.strictEquals(yield* Stream.mkString(Stream.decodeText(response.body.stream)), "body")
+          Assert.equals(exits, [])
         }
         const hostExit = Exit.fail(new Error("host background work failed"))
         yield* Scope.close(requestScope, hostExit)
-        deepStrictEqual(exits, [hostExit])
+        Assert.equals(exits, [hostExit])
         yield* Scope.close(requestScope, Exit.void)
-        deepStrictEqual(exits, [hostExit])
+        Assert.equals(exits, [hostExit])
       }).pipe(
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
@@ -157,7 +157,7 @@ describe("HttpEffect", () => {
 
       await handler(new Request("http://localhost:3000/"))
 
-      strictEqual(hasParentSpan, false)
+      Assert.strictEquals(hasParentSpan, false)
     })
 
     test("provides a parent span with a configured tracer", async () => {
@@ -172,13 +172,13 @@ describe("HttpEffect", () => {
 
       await handler(new Request("http://localhost:3000/"), Context.make(Tracer.Tracer, tracer))
 
-      strictEqual(hasParentSpan, true)
+      Assert.strictEquals(hasParentSpan, true)
     })
 
     test("json", async () => {
       const handler = HttpEffect.toWebHandler(HttpServerResponse.json({ foo: "bar" }))
       const response = await handler(new Request("http://localhost:3000/"))
-      deepStrictEqual(await response.json(), {
+      Assert.equals(await response.json(), {
         foo: "bar"
       })
     })
@@ -191,11 +191,11 @@ describe("HttpEffect", () => {
         )
       ))
       const response = await handler(new Request("http://localhost:3000/"))
-      deepStrictEqual(response.headers.getSetCookie(), [
+      Assert.equals(response.headers.getSetCookie(), [
         "foo=bar",
         "test=123; HttpOnly; Secure; SameSite=Strict"
       ])
-      deepStrictEqual(await response.json(), {
+      Assert.equals(await response.json(), {
         foo: "bar"
       })
     })
@@ -208,7 +208,7 @@ describe("HttpEffect", () => {
         )
       )
       const response = await handler(new Request("http://localhost:3000/"))
-      deepStrictEqual(response.headers.getSetCookie(), [
+      Assert.equals(response.headers.getSetCookie(), [
         "foo=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
         "bar=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
       ])
@@ -219,7 +219,7 @@ describe("HttpEffect", () => {
         Effect.succeed(HttpServerResponse.stream(Stream.make("foo", "bar").pipe(Stream.encodeText)))
       )
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "foobar")
+      Assert.strictEquals(await response.text(), "foobar")
     })
 
     test("preserves explicit stream headers", async () => {
@@ -234,8 +234,8 @@ describe("HttpEffect", () => {
       const response = await handler(new Request("http://localhost/script.js"))
       await response.arrayBuffer()
 
-      strictEqual(response.headers.get("content-type"), "text/javascript")
-      strictEqual(response.headers.get("content-length"), "9007199254740993")
+      Assert.strictEquals(response.headers.get("content-type"), "text/javascript")
+      Assert.strictEquals(response.headers.get("content-length"), "9007199254740993")
     })
 
     test.each(["before the request", "while the handler starts"] as const)(
@@ -259,8 +259,8 @@ describe("HttpEffect", () => {
           )
         )
         const response = await handler(new Request("http://localhost:3000/", { signal: controller.signal }))
-        strictEqual(response.status, 499)
-        strictEqual(interrupted, true)
+        Assert.strictEquals(response.status, 499)
+        Assert.strictEquals(interrupted, true)
       }
     )
 
@@ -303,7 +303,7 @@ describe("HttpEffect", () => {
 
         controller.abort()
         await waitFor(() => finalized)
-        strictEqual(finalized, true)
+        Assert.strictEquals(finalized, true)
       }
     )
 
@@ -328,8 +328,8 @@ describe("HttpEffect", () => {
         return HttpServerResponse.stream(stream)
       }))
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "foobar")
-      strictEqual(streamFinalized < handlerFinalized, true)
+      Assert.strictEquals(await response.text(), "foobar")
+      Assert.strictEquals(streamFinalized < handlerFinalized, true)
     })
 
     test("a streamed body that exits during the request closes the request scope after the request ends", async () => {
@@ -364,8 +364,8 @@ describe("HttpEffect", () => {
         Context.make(Tracer.Tracer, tracer)
       )
 
-      deepStrictEqual(events, ["span ended", "scope closed"])
-      strictEqual(scopeExit !== undefined && Exit.hasInterrupts(scopeExit), true)
+      Assert.equals(events, ["span ended", "scope closed"])
+      Assert.strictEquals(scopeExit !== undefined && Exit.hasInterrupts(scopeExit), true)
     })
 
     test("a streamed body that exits before middleware finishes closes the request scope after the middleware", async () => {
@@ -387,7 +387,7 @@ describe("HttpEffect", () => {
       )
 
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "body")
+      Assert.strictEquals(await response.text(), "body")
       release()
       await new Promise<void>((resolve) => {
         const deadline = Date.now() + 1000
@@ -395,7 +395,7 @@ describe("HttpEffect", () => {
         poll()
       })
 
-      deepStrictEqual(events, ["middleware finished", "scope closed"])
+      Assert.equals(events, ["middleware finished", "scope closed"])
     })
 
     test("a streamed body closes the request scope after the handler disables closing", async () => {
@@ -411,9 +411,9 @@ describe("HttpEffect", () => {
       }))
 
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "body")
+      Assert.strictEquals(await response.text(), "body")
 
-      strictEqual(finalized, true)
+      Assert.strictEquals(finalized, true)
     })
 
     test("a transferred body keeps its first exit when a later transfer succeeds before the request ends", async () => {
@@ -442,7 +442,7 @@ describe("HttpEffect", () => {
       )
 
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "fallback")
+      Assert.strictEquals(await response.text(), "fallback")
       release()
       await new Promise<void>((resolve) => {
         const deadline = Date.now() + 1000
@@ -450,7 +450,7 @@ describe("HttpEffect", () => {
         poll()
       })
 
-      strictEqual(
+      Assert.strictEquals(
         scopeExit !== undefined && Exit.isFailure(scopeExit) && Cause.squash(scopeExit.cause) === failure,
         true
       )
@@ -469,7 +469,7 @@ describe("HttpEffect", () => {
 
       await handler(new Request("http://localhost:3000/", { method: "HEAD" }))
 
-      strictEqual(finalized, true)
+      Assert.strictEquals(finalized, true)
     })
 
     test.each([204, 205, 304])("status %i closes the request scope without starting the stream", async (status) => {
@@ -492,10 +492,10 @@ describe("HttpEffect", () => {
 
       const response = await handler(new Request("http://localhost:3000/"))
 
-      strictEqual(response.status, status)
-      strictEqual(response.body, null)
-      strictEqual(streamStarted, false)
-      strictEqual(finalized, true)
+      Assert.strictEquals(response.status, status)
+      Assert.strictEquals(response.body, null)
+      Assert.strictEquals(streamStarted, false)
+      Assert.strictEquals(finalized, true)
     })
 
     test("stream runtime", async () => {
@@ -505,7 +505,7 @@ describe("HttpEffect", () => {
         HttpEffect.toWebHandlerWith(TestValue.context(420))
       )
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "420")
+      Assert.strictEquals(await response.text(), "420")
     })
 
     test("stream layer", async () => {
@@ -520,7 +520,7 @@ describe("HttpEffect", () => {
         Layer.succeed(TestValue, 420)
       )
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "420")
+      Assert.strictEquals(await response.text(), "420")
     })
 
     test("runs pre-response handlers registered in a prefix-sliced route", async () => {
@@ -543,8 +543,8 @@ describe("HttpEffect", () => {
 
       try {
         const response = await handler(new Request("http://localhost/api/hello"))
-        strictEqual(await response.text(), "/hello")
-        strictEqual(response.headers.get("x-pre-response"), "applied")
+        Assert.strictEquals(await response.text(), "/hello")
+        Assert.strictEquals(response.headers.get("x-pre-response"), "applied")
       } finally {
         await dispose()
       }
@@ -571,8 +571,8 @@ describe("HttpEffect", () => {
     )
     await handler(new Request("http://localhost/"))
     await dispose()
-    deepStrictEqual(reported, ["respondable", "boom"])
-    assertTrue(seen!.reasons.some((reason) => reason._tag === "Fail" && reason.error === schemaError))
+    Assert.equals(reported, ["respondable", "boom"])
+    Assert.isTrue(seen!.reasons.some((reason) => reason._tag === "Fail" && reason.error === schemaError))
   })
 
   test("custom context", async () => {
@@ -584,7 +584,7 @@ describe("HttpEffect", () => {
       return yield* HttpServerResponse.json(env)
     }))
     const response = await handler(new Request("http://localhost:3000/"), Env.context({ foo: "baz" }))
-    deepStrictEqual(await response.json(), {
+    Assert.equals(await response.json(), {
       foo: "baz"
     })
   })
@@ -602,10 +602,10 @@ describe("HttpEffect", () => {
           })
         )
       )
-      strictEqual(builds, 1)
+      Assert.strictEquals(builds, 1)
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(await response.text(), "420")
-      strictEqual(builds, 1)
+      Assert.strictEquals(await response.text(), "420")
+      Assert.strictEquals(builds, 1)
       await dispose()
     })
 
@@ -621,10 +621,10 @@ describe("HttpEffect", () => {
       })
       const response = handler(new Request("http://localhost:3000/"))
       await new Promise((resolve) => setTimeout(resolve, 0))
-      strictEqual(isReady, false)
+      Assert.strictEquals(isReady, false)
       gate.resolve()
       await readied
-      strictEqual(await (await response).text(), "420")
+      Assert.strictEquals(await (await response).text(), "420")
       await dispose()
     })
 
@@ -641,16 +641,16 @@ describe("HttpEffect", () => {
           Layer.effectDiscard(Effect.fail(error))
         )
         await new Promise((resolve) => setTimeout(resolve, 0))
-        strictEqual(await ready().then(() => undefined, (cause) => cause), error)
+        Assert.strictEquals(await ready().then(() => undefined, (cause) => cause), error)
         for (let i = 0; i < 2; i++) {
           const rejected = await handler(new Request("http://localhost:3000/")).then(
             () => undefined,
             (cause) => cause
           )
-          strictEqual(rejected, error)
+          Assert.strictEquals(rejected, error)
         }
         await new Promise((resolve) => setTimeout(resolve, 0))
-        deepStrictEqual(unhandled, [])
+        Assert.equals(unhandled, [])
       } finally {
         process.off("unhandledRejection", onUnhandled)
       }
@@ -668,8 +668,8 @@ describe("HttpEffect", () => {
       const app = HttpEffect.fromWebHandler(webHandler)
       const handler = HttpEffect.toWebHandler(app)
       const response = await handler(new Request("http://localhost:3000/hello"))
-      strictEqual(response.status, 200)
-      strictEqual(await response.text(), "Hello from http://localhost:3000/hello")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(await response.text(), "Hello from http://localhost:3000/hello")
     })
 
     test("POST with JSON body", async () => {
@@ -686,7 +686,7 @@ describe("HttpEffect", () => {
           headers: { "Content-Type": "application/json" }
         })
       )
-      deepStrictEqual(await response.json(), {
+      Assert.equals(await response.json(), {
         received: { message: "hello" }
       })
     })
@@ -708,7 +708,7 @@ describe("HttpEffect", () => {
           }
         })
       )
-      deepStrictEqual(await response.json(), {
+      Assert.equals(await response.json(), {
         authorization: "Bearer token123",
         custom: "custom-value"
       })
@@ -728,9 +728,9 @@ describe("HttpEffect", () => {
       const app = HttpEffect.fromWebHandler(webHandler)
       const handler = HttpEffect.toWebHandler(app)
       const response = await handler(new Request("http://localhost:3000/missing"))
-      strictEqual(response.status, 404)
-      strictEqual(response.headers.get("X-Error-Code"), "RESOURCE_NOT_FOUND")
-      strictEqual(await response.text(), "Not Found")
+      Assert.strictEquals(response.status, 404)
+      Assert.strictEquals(response.headers.get("X-Error-Code"), "RESOURCE_NOT_FOUND")
+      Assert.strictEquals(await response.text(), "Not Found")
     })
 
     test("round-trip with toWebHandler", async () => {
@@ -741,13 +741,13 @@ describe("HttpEffect", () => {
       const finalHandler = HttpEffect.toWebHandler(wrappedApp)
 
       const response = await finalHandler(new Request("http://localhost:3000/"))
-      deepStrictEqual(await response.json(), { source: "effect" })
+      Assert.equals(await response.json(), { source: "effect" })
     })
 
     test("json preserves content-type", async () => {
       const handler = HttpEffect.toWebHandler(HttpServerResponse.json({ foo: "bar" }))
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(response.headers.get("Content-Type"), "application/json")
+      Assert.strictEquals(response.headers.get("Content-Type"), "application/json")
     })
 
     test("preserves response content-type header", async () => {
@@ -757,8 +757,8 @@ describe("HttpEffect", () => {
       const app = HttpEffect.fromWebHandler(webHandler)
       const handler = HttpEffect.toWebHandler(app)
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(response.headers.get("Content-Type"), "application/json")
-      deepStrictEqual(await response.json(), { message: "hello" })
+      Assert.strictEquals(response.headers.get("Content-Type"), "application/json")
+      Assert.equals(await response.json(), { message: "hello" })
     })
 
     test("preserves custom content-type header", async () => {
@@ -770,7 +770,7 @@ describe("HttpEffect", () => {
       const app = HttpEffect.fromWebHandler(webHandler)
       const handler = HttpEffect.toWebHandler(app)
       const response = await handler(new Request("http://localhost:3000/"))
-      strictEqual(response.headers.get("Content-Type"), "text/html; charset=utf-8")
+      Assert.strictEquals(response.headers.get("Content-Type"), "text/html; charset=utf-8")
     })
   })
 })

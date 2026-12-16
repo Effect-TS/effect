@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { EntityAddress, EntityId, EntityType, Envelope, Reply, ShardId, Snowflake } from "effect/cluster"
 import { SchemaBinary } from "effect/encoding"
 import { Headers } from "effect/http"
+import { Assert } from "effect/testing"
 
 const request = {
   _tag: "Request",
@@ -20,11 +21,11 @@ const request = {
 describe("Envelope.OpaqueHole", () => {
   it("leaves the already-encoded payload untouched under the JSON codec", () => {
     const encoded = Schema.encodeSync(Envelope.PartialJson)(request) as Envelope.PartialRequestEncoded
-    assert.deepStrictEqual(encoded.payload, { id: 1 })
+    Assert.equals(encoded.payload, { id: 1 })
 
     const decoded = Schema.decodeSync(Envelope.PartialJson)(encoded)
-    assert.strictEqual(decoded._tag, "Request")
-    assert.deepStrictEqual((decoded as Envelope.PartialRequest).payload, { id: 1 })
+    Assert.strictEquals(decoded._tag, "Request")
+    Assert.equals((decoded as Envelope.PartialRequest).payload, { id: 1 })
   })
 
   it("carries a non-JSON payload through the hole", () => {
@@ -32,7 +33,7 @@ describe("Envelope.OpaqueHole", () => {
     const encoded = Schema.encodeSync(Envelope.PartialJson)(
       { ...request, payload: bytes } as Envelope.PartialRequest
     ) as Envelope.PartialRequestEncoded
-    assert.strictEqual(encoded.payload, bytes)
+    Assert.strictEquals(encoded.payload, bytes)
   })
 
   it("compiles the hole and Reply.Encoded as a bytes leaf under SchemaBinary", () => {
@@ -41,10 +42,10 @@ describe("Envelope.OpaqueHole", () => {
     const encodedHole = Schema.encodeSync(SchemaBinary.toCodec(Envelope.OpaqueHole))(bytes)
     const encodedReply = Schema.encodeSync(SchemaBinary.toCodec(Reply.Encoded))(bytes as unknown as Reply.Encoded)
 
-    assert.deepStrictEqual(encodedHole, encodedBytes)
-    assert.deepStrictEqual(encodedReply, encodedBytes)
-    assert.deepStrictEqual(Schema.decodeSync(SchemaBinary.toCodec(Envelope.OpaqueHole))(encodedHole), bytes)
-    assert.deepStrictEqual(
+    Assert.equals(encodedHole, encodedBytes)
+    Assert.equals(encodedReply, encodedBytes)
+    Assert.equals(Schema.decodeSync(SchemaBinary.toCodec(Envelope.OpaqueHole))(encodedHole), bytes)
+    Assert.equals(
       Schema.decodeSync(SchemaBinary.toCodec(Reply.Encoded))(encodedReply) as unknown,
       bytes
     )
@@ -53,6 +54,6 @@ describe("Envelope.OpaqueHole", () => {
   it("reports non-byte OpaqueHole inputs as schema failures", () => {
     const encode = Schema.encodeUnknownSync(SchemaBinary.toCodec(Envelope.OpaqueHole))
 
-    assert.throws(() => encode({ id: 1 }), /Uint8Array/)
+    Assert.match(Assert.throws(() => encode({ id: 1 }), Error).message, /Uint8Array/)
   })
 })

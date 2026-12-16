@@ -1,9 +1,10 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Redacted, Result } from "effect"
 import { CommandLine } from "effect/process"
+import { Assert } from "effect/testing"
 
 const failure = <A>(result: Result.Result<A, CommandLine.CommandLineError>): CommandLine.CommandLineError => {
-  if (Result.isSuccess(result)) assert.fail(`expected a failure, got ${JSON.stringify(result.success)}`)
+  if (Result.isSuccess(result)) Assert.fail(`expected a failure, got ${JSON.stringify(result.success)}`)
   return result.failure
 }
 
@@ -31,9 +32,9 @@ describe("CommandLine", () => {
         [Redacted.make("a b"), "'a b'"]
       ]
       for (const [input, expected] of cases) {
-        assert.strictEqual(Result.getOrThrow(CommandLine.quote(input)), expected, String(input))
+        Assert.strictEquals(Result.getOrThrow(CommandLine.quote(input)), expected, String(input))
       }
-      assert.strictEqual(failure(CommandLine.quote("a\0b")).reason, "NulCharacter")
+      Assert.strictEquals(failure(CommandLine.quote("a\0b")).reason, "NulCharacter")
     })
 
     it("quotes for PowerShell", () => {
@@ -46,7 +47,7 @@ describe("CommandLine", () => {
         ["$env:HOME `n", "'$env:HOME `n'"]
       ]
       for (const [input, expected] of cases) {
-        assert.strictEqual(Result.getOrThrow(CommandLine.quote(input, { format: "powershell" })), expected, input)
+        Assert.strictEquals(Result.getOrThrow(CommandLine.quote(input, { format: "powershell" })), expected, input)
       }
     })
 
@@ -63,7 +64,7 @@ describe("CommandLine", () => {
         ["a b\\\\", "\"a b\\\\\\\\\""]
       ]
       for (const [input, expected] of cases) {
-        assert.strictEqual(Result.getOrThrow(CommandLine.quote(input, { format: "windows" })), expected, input)
+        Assert.strictEquals(Result.getOrThrow(CommandLine.quote(input, { format: "windows" })), expected, input)
       }
     })
   })
@@ -71,21 +72,21 @@ describe("CommandLine", () => {
   describe("join", () => {
     it("joins a program and its arguments", () => {
       const args = ["git", "commit", "-m", "fix: don't"]
-      assert.strictEqual(Result.getOrThrow(CommandLine.join(args)), "git commit -m 'fix: don'\\''t'")
-      assert.strictEqual(
+      Assert.strictEquals(Result.getOrThrow(CommandLine.join(args)), "git commit -m 'fix: don'\\''t'")
+      Assert.strictEquals(
         Result.getOrThrow(CommandLine.join(args, { format: "powershell" })),
         "& 'git' 'commit' '-m' 'fix: don''t'"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Result.getOrThrow(CommandLine.join(args, { format: "windows" })),
         "git commit -m \"fix: don't\""
       )
-      assert.strictEqual(Result.getOrThrow(CommandLine.join([])), "")
+      Assert.strictEquals(Result.getOrThrow(CommandLine.join([])), "")
       for (const program of ["time", "nocorrect", "in"]) {
-        assert.strictEqual(Result.getOrThrow(CommandLine.join([program, "x"])), `'${program}' x`)
+        Assert.strictEquals(Result.getOrThrow(CommandLine.join([program, "x"])), `'${program}' x`)
       }
       const error = failure(CommandLine.join(["echo", "a\0b"]))
-      assert.deepStrictEqual([error.reason, error.message], ["NulCharacter", "Argument 1 contains a NUL character"])
+      Assert.equals([error.reason, error.message], ["NulCharacter", "Argument 1 contains a NUL character"])
     })
 
     it("quotes Windows program names without backslash escapes", () => {
@@ -95,32 +96,32 @@ describe("CommandLine", () => {
         ["", "\"\""]
       ]
       for (const [program, expected] of cases) {
-        assert.strictEqual(Result.getOrThrow(CommandLine.join([program], { format: "windows" })), expected)
+        Assert.strictEquals(Result.getOrThrow(CommandLine.join([program], { format: "windows" })), expected)
       }
-      assert.strictEqual(failure(CommandLine.join(["a\"b"], { format: "windows" })).reason, "InvalidArgument")
+      Assert.strictEquals(failure(CommandLine.join(["a\"b"], { format: "windows" })).reason, "InvalidArgument")
     })
 
     it("rejects the argument --% for PowerShell", () => {
       const error = failure(CommandLine.join(["node", "a", "--%"], { format: "powershell" }))
-      assert.deepStrictEqual([error.reason, error.message], [
+      Assert.equals([error.reason, error.message], [
         "InvalidArgument",
         "Argument 2 is \"--%\", which PowerShell drops when it calls a program"
       ])
-      assert.strictEqual(Result.getOrThrow(CommandLine.quote("--%", { format: "powershell" })), "'--%'")
+      Assert.strictEquals(Result.getOrThrow(CommandLine.quote("--%", { format: "powershell" })), "'--%'")
     })
   })
 
   describe("display", () => {
     it("masks Redacted words, escapes control characters and accepts any input", () => {
       const words = ["curl", "-H", Redacted.make("Authorization: hunter2"), "a\nb\u001b[2J\0"]
-      assert.strictEqual(CommandLine.display(words), "curl -H <redacted> 'a\\nb\\u001b[2J\\u0000'")
-      assert.strictEqual(
+      Assert.strictEquals(CommandLine.display(words), "curl -H <redacted> 'a\\nb\\u001b[2J\\u0000'")
+      Assert.strictEquals(
         CommandLine.display(words, { format: "powershell" }),
         "& 'curl' '-H' <redacted> 'a\\nb\\u001b[2J\\u0000'"
       )
-      assert.strictEqual(CommandLine.display(["a\"b", "c d"], { format: "windows" }), "\"a\\\"b\" \"c d\"")
-      assert.strictEqual(CommandLine.display([]), "")
-      assert.strictEqual(CommandLine.display(["if", "x"]), "'if' x")
+      Assert.strictEquals(CommandLine.display(["a\"b", "c d"], { format: "windows" }), "\"a\\\"b\" \"c d\"")
+      Assert.strictEquals(CommandLine.display([]), "")
+      Assert.strictEquals(CommandLine.display(["if", "x"]), "'if' x")
     })
   })
 
@@ -143,7 +144,7 @@ describe("CommandLine", () => {
         ["a\0b c", ["a\0b", "c"]]
       ]
       for (const [line, expected] of cases) {
-        assert.deepStrictEqual(Result.getOrThrow(template(line)), expected, line)
+        Assert.equals(Result.getOrThrow(template(line)), expected, line)
       }
     })
 
@@ -175,22 +176,22 @@ describe("CommandLine", () => {
         ["a\\", "InvalidEscape"]
       ]
       for (const [line, reason] of cases) {
-        assert.strictEqual(failure(template(line)).reason, reason, line)
+        Assert.strictEquals(failure(template(line)).reason, reason, line)
       }
     })
 
     it("splits the text and keeps values literal", () => {
       const message = "fix: a b; $HOME"
-      assert.deepStrictEqual(
+      Assert.equals(
         Result.getOrThrow(CommandLine.template`git commit -m ${message} "two words" 'it''s'`),
         ["git", "commit", "-m", message, "two words", "its"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         Result.getOrThrow(CommandLine.template`docker run
           --rm ${"img"}`),
         ["docker", "run", "--rm", "img"]
       )
-      assert.deepStrictEqual(Result.getOrThrow(CommandLine.template`if true`), ["if", "true"])
+      Assert.equals(Result.getOrThrow(CommandLine.template`if true`), ["if", "true"])
     })
 
     it("joins values with the surrounding argument", () => {
@@ -203,28 +204,28 @@ describe("CommandLine", () => {
         [CommandLine.template`a ${"b\0"}`, ["a", "b\0"]]
       ]
       for (const [result, expected] of cases) {
-        assert.deepStrictEqual(Result.getOrThrow(result), expected)
+        Assert.equals(Result.getOrThrow(result), expected)
       }
     })
 
     it("adds one argument per array element", () => {
-      assert.deepStrictEqual(Result.getOrThrow(CommandLine.template`ls ${["-l", "a b"]} x`), ["ls", "-l", "a b", "x"])
-      assert.deepStrictEqual(Result.getOrThrow(CommandLine.template`ls ${[]} x`), ["ls", "x"])
-      assert.deepStrictEqual(Result.getOrThrow(CommandLine.template`ls ${["a"]}`), ["ls", "a"])
+      Assert.equals(Result.getOrThrow(CommandLine.template`ls ${["-l", "a b"]} x`), ["ls", "-l", "a b", "x"])
+      Assert.equals(Result.getOrThrow(CommandLine.template`ls ${[]} x`), ["ls", "x"])
+      Assert.equals(Result.getOrThrow(CommandLine.template`ls ${["a"]}`), ["ls", "a"])
       for (const result of [CommandLine.template`--x=${["a"]}`, CommandLine.template`${["a"]}b`]) {
-        assert.strictEqual(failure(result).reason, "UnsupportedSyntax")
+        Assert.strictEquals(failure(result).reason, "UnsupportedSyntax")
       }
     })
 
     it("makes arguments with Redacted values Redacted", () => {
       const password = Redacted.make("hunter2")
       const words = Result.getOrThrow(CommandLine.template`psql "--password=${password}" ${[password]} -h db`)
-      assert.strictEqual(words.length, 5)
-      assert.isTrue(Redacted.isRedacted(words[1]))
-      assert.strictEqual(Redacted.value(words[1] as Redacted.Redacted<string>), "--password=hunter2")
-      assert.strictEqual(words[2], password)
-      assert.strictEqual(CommandLine.display(words), "psql <redacted> <redacted> -h db")
-      assert.strictEqual(Result.getOrThrow(CommandLine.join(words)), "psql '--password=hunter2' hunter2 -h db")
+      Assert.strictEquals(words.length, 5)
+      Assert.isTrue(Redacted.isRedacted(words[1]))
+      Assert.strictEquals(Redacted.value(words[1] as Redacted.Redacted<string>), "--password=hunter2")
+      Assert.strictEquals(words[2], password)
+      Assert.strictEquals(CommandLine.display(words), "psql <redacted> <redacted> -h db")
+      Assert.strictEquals(Result.getOrThrow(CommandLine.join(words)), "psql '--password=hunter2' hunter2 -h db")
     })
 
     it("rejects an unclosed quote around a value and invalid escapes", () => {
@@ -235,7 +236,7 @@ describe("CommandLine", () => {
         [CommandLine.template(invalidEscape as unknown as TemplateStringsArray), "InvalidEscape"]
       ]
       for (const [result, reason] of cases) {
-        assert.strictEqual(failure(result).reason, reason)
+        Assert.strictEquals(failure(result).reason, reason)
       }
     })
   })

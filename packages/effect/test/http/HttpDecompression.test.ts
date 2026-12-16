@@ -1,4 +1,4 @@
-import { afterAll, assert, describe, it } from "@effect/vitest"
+import { afterAll, describe, it } from "@effect/vitest"
 import * as ByteSize from "effect/ByteSize"
 import * as Effect from "effect/Effect"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
@@ -11,6 +11,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 const bigJson = JSON.stringify({ text: "All work and no play makes Jack a dull boy. ".repeat(100) })
 
@@ -96,9 +97,9 @@ describe("HttpDecompression", () => {
       yield* Effect.gen(function*() {
         const decompressed = yield* HttpServerRequest.HttpServerRequest
         const web = yield* HttpServerRequest.toWeb(decompressed)
-        assert.strictEqual(web.headers.get("x-test"), "headers-only")
+        Assert.strictEquals(web.headers.get("x-test"), "headers-only")
         yield* Effect.yieldNow
-        assert.strictEqual(yield* decompressed.text, payload)
+        Assert.strictEquals(yield* decompressed.text, payload)
         return HttpServerResponse.empty()
       }).pipe(
         HttpMiddleware.decompression(),
@@ -113,10 +114,10 @@ describe("HttpDecompression", () => {
         await compress(bigJson, ["gzip"]),
         { "content-type": "application/json", "content-encoding": "gzip" }
       )
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(await response.text(), bigJson)
-      assert.strictEqual(response.headers.get("x-content-encoding"), "")
-      assert.strictEqual(response.headers.get("x-content-length"), "")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(await response.text(), bigJson)
+      Assert.strictEquals(response.headers.get("x-content-encoding"), "")
+      Assert.strictEquals(response.headers.get("x-content-length"), "")
     })
   }
 
@@ -127,8 +128,8 @@ describe("HttpDecompression", () => {
         await compress(bigJson, formats),
         { "content-encoding": formats.join(", ") }
       )
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(await response.text(), bigJson)
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(await response.text(), bigJson)
     })
   }
 
@@ -136,12 +137,12 @@ describe("HttpDecompression", () => {
     const handler = makeHandler(echoApp("text"))
 
     const plain = await post(handler, bigJson)
-    assert.strictEqual(plain.status, 200)
-    assert.strictEqual(await plain.text(), bigJson)
+    Assert.strictEquals(plain.status, 200)
+    Assert.strictEquals(await plain.text(), bigJson)
 
     const identity = await post(handler, bigJson, { "content-encoding": "identity" })
-    assert.strictEqual(identity.status, 200)
-    assert.strictEqual(await identity.text(), bigJson)
+    Assert.strictEquals(identity.status, 200)
+    Assert.strictEquals(await identity.text(), bigJson)
   })
 
   it("rejects unsupported codings with 415 before running the app", async () => {
@@ -151,27 +152,27 @@ describe("HttpDecompression", () => {
       return HttpServerResponse.empty()
     })
     const response = await post(makeHandler(app), bigJson, { "content-encoding": "br" })
-    assert.strictEqual(response.status, 415)
-    assert.strictEqual(response.headers.get("accept-encoding"), "gzip, deflate")
-    assert.isFalse(ran)
+    Assert.strictEquals(response.status, 415)
+    Assert.strictEquals(response.headers.get("accept-encoding"), "gzip, deflate")
+    Assert.isFalse(ran)
   })
 
   it("fails corrupt gzip bodies with 400", async () => {
     const response = await post(makeHandler(echoApp("text")), "not gzip", { "content-encoding": "gzip" })
-    assert.strictEqual(response.status, 400)
+    Assert.strictEquals(response.status, 400)
   })
 
   for (const accessor of ["text", "stream"] as const) {
     it(`enforces maxDecompressedSize when reading via ${accessor}`, async () => {
       const body = await compress(bigJson, ["gzip"])
       // the limit must apply to the inflated size, not the size on the wire
-      assert.isBelow(body.length, 1024)
+      Assert.lessThan(body.length, 1024)
       const response = await post(
         makeHandler(echoApp(accessor), { maxDecompressedSize: 1024 }),
         body,
         { "content-encoding": "gzip" }
       )
-      assert.strictEqual(response.status, 413)
+      Assert.strictEquals(response.status, 413)
     })
   }
 
@@ -185,7 +186,7 @@ describe("HttpDecompression", () => {
       await compress(bigJson, ["gzip"]),
       { "content-encoding": "gzip" }
     )
-    assert.strictEqual(response.status, 413)
+    Assert.strictEquals(response.status, 413)
   })
 
   it("maps multipart decompression failures to client errors", async () => {
@@ -202,10 +203,10 @@ describe("HttpDecompression", () => {
     )
 
     const corrupt = await post(handler, "not gzip", headers)
-    assert.strictEqual(corrupt.status, 400)
+    Assert.strictEquals(corrupt.status, 400)
 
     const tooLarge = await post(handler, await compress(body, ["gzip"]), headers)
-    assert.strictEqual(tooLarge.status, 413)
+    Assert.strictEquals(tooLarge.status, 413)
   })
 
   it("cancels the request body when a stream read stops early", async () => {
@@ -236,7 +237,7 @@ describe("HttpDecompression", () => {
         duplex: "half"
       } as RequestInit)
     )
-    assert.strictEqual(response.status, 204)
+    Assert.strictEquals(response.status, 204)
     await cancelled
   })
 
@@ -247,7 +248,7 @@ describe("HttpDecompression", () => {
     )
     disposers.push(dispose)
     const response = await post(handler, await compress(bigJson, ["gzip"]), { "content-encoding": "gzip" }, "/api/echo")
-    assert.strictEqual(response.status, 200)
-    assert.strictEqual(await response.text(), bigJson)
+    Assert.strictEquals(response.status, 200)
+    Assert.strictEquals(await response.text(), bigJson)
   })
 })

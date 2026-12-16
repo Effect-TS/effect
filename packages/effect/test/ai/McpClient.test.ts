@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { type Cause, Context, Deferred, Effect, Fiber, Layer, Queue, Schema, Sink, Stream } from "effect"
 import {
   LanguageModel,
@@ -19,6 +19,7 @@ import type * as HttpRouter from "effect/http/HttpRouter"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as Spawner from "effect/process/ChildProcessSpawner"
 import * as Stdio from "effect/Stdio"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { createHash } from "node:crypto"
 import { makeHttpHarness, MCP_ENDPOINT } from "./McpServer/TestUtils/McpHttpHarness.ts"
@@ -91,7 +92,7 @@ const connect = Effect.fnUntraced(function*(
 
 const findTool = Effect.fnUntraced(function*(client: McpClient.McpClient, name: string) {
   const tool = (yield* client.listTools()).find((tool) => tool.name === name)
-  assert.isDefined(tool)
+  Assert.defined(tool)
   return tool
 })
 
@@ -101,29 +102,29 @@ describe("McpClient", () => {
       it.effect("should discover and call tools, prompts and resources", () =>
         Effect.gen(function*() {
           const client = yield* connect(protocol)
-          assert.strictEqual(client.protocolVersion, protocol.protocolVersion)
-          assert.deepStrictEqual(client.serverInfo, { name: "test-server", version: "1.0.0" })
+          Assert.strictEquals(client.protocolVersion, protocol.protocolVersion)
+          Assert.equals(client.serverInfo, { name: "test-server", version: "1.0.0" })
 
           const tool = yield* findTool(client, "add")
           const raw = yield* client.callTool({ tool, arguments: { a: 20, b: 22 } })
-          assert.deepStrictEqual(raw.structuredContent, { total: 42 })
+          Assert.equals(raw.structuredContent, { total: 42 })
           const decoded = yield* client.callTool({
             tool,
             arguments: { a: 1, b: 2 },
             schema: Schema.Struct({ total: Schema.Number })
           })
-          assert.deepStrictEqual(decoded, { total: 3 })
+          Assert.equals(decoded, { total: 3 })
 
           const [prompt] = yield* client.listPrompts()
           const messages = yield* client.getPrompt({ prompt, arguments: { total: "42" } })
-          assert.deepStrictEqual(messages.messages.map((message) => message.content), [{
+          Assert.equals(messages.messages.map((message) => message.content), [{
             type: "text",
             text: "Explain 42"
           }])
 
           const [resource] = yield* client.listResources()
           const contents = yield* client.readResource({ uri: resource.uri })
-          assert.deepStrictEqual(contents.contents, [{ uri: "demo://guide", text: "Guide" }])
+          Assert.equals(contents.contents, [{ uri: "demo://guide", text: "Guide" }])
         }))
 
       // isError is a tool result; supplying a schema turns it into a ToolError retaining the result.
@@ -132,11 +133,11 @@ describe("McpClient", () => {
           const client = yield* connect(protocol)
           const tool = yield* findTool(client, "fail")
           const raw = yield* client.callTool({ tool })
-          assert.isTrue(raw.isError)
+          Assert.isTrue(raw.isError)
 
           const error = yield* client.callTool({ tool, schema: Schema.String }).pipe(Effect.flip)
-          assert(error.reason._tag === "ToolError")
-          assert.deepStrictEqual(error.reason.result, raw)
+          Assert.ok(error.reason._tag === "ToolError")
+          Assert.equals(error.reason.result, raw)
         }))
 
       // Resource not found is -32002 in 2025-11-25 and -32602 in 2026-07-28.
@@ -144,8 +145,8 @@ describe("McpClient", () => {
         Effect.gen(function*() {
           const client = yield* connect(protocol)
           const error = yield* client.readResource({ uri: "demo://missing" }).pipe(Effect.flip)
-          assert(error.reason._tag === "ProtocolError")
-          assert.strictEqual(error.reason.code, protocol.protocolVersion === "2025-11-25" ? -32002 : -32602)
+          Assert.ok(error.reason._tag === "ProtocolError")
+          Assert.strictEquals(error.reason.code, protocol.protocolVersion === "2025-11-25" ? -32002 : -32602)
         }))
 
       it.effect("should time out when a call exceeds its deadline", () =>
@@ -154,21 +155,21 @@ describe("McpClient", () => {
           const tool = yield* findTool(client, "slow")
           const call = yield* client.callTool({ tool }, { timeout: "1 second" }).pipe(Effect.flip, Effect.forkChild)
           yield* TestClock.adjust("1 second")
-          assert.strictEqual((yield* Fiber.join(call)).reason._tag, "TimeoutError")
+          Assert.strictEquals((yield* Fiber.join(call)).reason._tag, "TimeoutError")
         }))
 
       it.effect("should expose remote tools to a language model through McpClient.toolkit", () =>
         Effect.gen(function*() {
           const client = yield* connect(protocol)
           const toolkit = yield* McpClient.toolkit(client, "calc__")
-          assert.deepStrictEqual(Object.keys(toolkit.tools).sort(), ["calc__add", "calc__fail", "calc__slow"])
+          Assert.equals(Object.keys(toolkit.tools).sort(), ["calc__add", "calc__fail", "calc__slow"])
 
           const response = yield* LanguageModel.generateText({ prompt: "Add", toolkit }).pipe(
             TestUtils.withLanguageModel({
               generateText: [{ type: "tool-call", id: "call-1", name: "calc__add", params: { a: 20, b: 22 } }]
             })
           )
-          assert.deepStrictEqual(response.toolResults.map((part) => part.result), ["{\"total\":42}"])
+          Assert.equals(response.toolResults.map((part) => part.result), ["{\"total\":42}"])
         }))
     })
   }
@@ -177,11 +178,11 @@ describe("McpClient", () => {
     Effect.gen(function*() {
       for (const protocol of [McpProtocol.v2025_03_26, McpProtocol.v2025_06_18]) {
         const client = yield* connect(protocol)
-        assert.strictEqual(client.protocolVersion, protocol.protocolVersion)
+        Assert.strictEquals(client.protocolVersion, protocol.protocolVersion)
         const tool = yield* findTool(client, "add")
         const raw = yield* client.callTool({ tool, arguments: { a: 20, b: 22 } })
-        assert.deepStrictEqual(raw.content, [{ type: "text", text: JSON.stringify({ total: 42 }) }])
-        assert.deepStrictEqual(
+        Assert.equals(raw.content, [{ type: "text", text: JSON.stringify({ total: 42 }) }])
+        Assert.equals(
           raw.structuredContent,
           protocol.protocolVersion === "2025-03-26" ? undefined : { total: 42 }
         )
@@ -236,8 +237,8 @@ describe("McpClient", () => {
         const client = yield* connect(McpProtocol.v2026_07_28, confirmServer, undefined, { elicitation: { form: {} } })
         const tool = yield* findTool(client, "confirm")
         const paused = yield* client.callTool({ tool }).pipe(Effect.flip)
-        assert(paused.reason._tag === "InputRequiredError")
-        assert.deepStrictEqual(paused.reason.result, {
+        Assert.ok(paused.reason._tag === "InputRequiredError")
+        Assert.equals(paused.reason.result, {
           inputRequests: { ok: inputRequest },
           requestState: "state-1"
         })
@@ -248,11 +249,11 @@ describe("McpClient", () => {
           inputResponses: { ok: { action: "accept", content: {} } },
           requestState: forwarded.requestState
         })
-        assert.deepStrictEqual(done.content, [{ type: "text", text: "accept:state-1" }])
+        Assert.equals(done.content, [{ type: "text", text: "accept:state-1" }])
 
         const [prompt] = yield* client.listPrompts()
         const promptError = yield* client.getPrompt({ prompt }).pipe(Effect.flip)
-        assert.strictEqual(promptError.reason._tag, "UnsupportedError")
+        Assert.strictEquals(promptError.reason._tag, "UnsupportedError")
       }))
 
     it.effect("should refuse input capabilities and continuation fields on 2025-11-25", () =>
@@ -260,13 +261,13 @@ describe("McpClient", () => {
         const capabilitiesError = yield* connect(McpProtocol.v2025_11_25, confirmServer, undefined, {
           elicitation: {}
         }).pipe(Effect.flip)
-        assert.strictEqual(capabilitiesError.reason._tag, "ConfigurationError")
+        Assert.strictEquals(capabilitiesError.reason._tag, "ConfigurationError")
 
         const client = yield* connect(McpProtocol.v2025_11_25, confirmServer)
         const tool = yield* findTool(client, "confirm")
         for (const params of [{ requestState: "state-1" }, { inputResponses: { ok: { action: "accept" } } }]) {
           const error = yield* client.callTool({ tool, ...params }).pipe(Effect.flip)
-          assert.strictEqual(error.reason._tag, "ConfigurationError")
+          Assert.strictEquals(error.reason._tag, "ConfigurationError")
         }
       }))
   })
@@ -276,7 +277,7 @@ describe("McpClient", () => {
       Effect.gen(function*() {
         const capabilities = { tools: { listChanged: true }, experimental: { custom: {} } }
         const { client } = yield* scriptedHttp((message) => jsonRpcResult(message, { ...discoverResult, capabilities }))
-        assert.deepStrictEqual(client.capabilities, capabilities)
+        Assert.equals(client.capabilities, capabilities)
       }))
 
     it.effect("should stop discovery when a scan exceeds inherited or overridden limits", () =>
@@ -288,12 +289,12 @@ describe("McpClient", () => {
         const listCalls = () => sent.filter(({ message }) => methodOf(message) === "tools/list").length
 
         const pageError = yield* client.listTools({ limits: { maxItems: 5 } }).pipe(Effect.flip)
-        assert.strictEqual(pageError.reason._tag, "LimitError")
-        assert.strictEqual(listCalls(), 1)
+        Assert.strictEquals(pageError.reason._tag, "LimitError")
+        Assert.strictEquals(listCalls(), 1)
 
         const itemError = yield* client.listTools({ limits: { maxPages: 3, maxItems: 1 } }).pipe(Effect.flip)
-        assert.strictEqual(itemError.reason._tag, "LimitError")
-        assert.strictEqual(listCalls(), 3)
+        Assert.strictEquals(itemError.reason._tag, "LimitError")
+        Assert.strictEquals(listCalls(), 3)
       }))
 
     it.effect("should fail with ConfigurationError when client or scan limits are invalid", () =>
@@ -302,9 +303,9 @@ describe("McpClient", () => {
         const clientError = yield* scriptedHttp(reply, { discoveryLimits: { maxItems: -1 } }).pipe(Effect.flip)
         const { client, sent } = yield* scriptedHttp(reply)
         const scanError = yield* client.listTools({ limits: { maxPages: 0.5 } }).pipe(Effect.flip)
-        assert.strictEqual(clientError.reason._tag, "ConfigurationError")
-        assert.strictEqual(scanError.reason._tag, "ConfigurationError")
-        assert.isFalse(sent.some(({ message }) => methodOf(message) === "tools/list"))
+        Assert.strictEquals(clientError.reason._tag, "ConfigurationError")
+        Assert.strictEquals(scanError.reason._tag, "ConfigurationError")
+        Assert.isFalse(sent.some(({ message }) => methodOf(message) === "tools/list"))
       }))
   })
 
@@ -331,15 +332,15 @@ describe("McpClient", () => {
           resultMode: "complete"
         })
         const [output] = yield* toolkit.handle("remote__slow", {}).pipe(Effect.flatMap(Stream.runCollect))
-        assert("content" in output.result)
-        assert.deepStrictEqual(output.result.structuredContent, { total: 42 })
-        assert.deepStrictEqual(output.modelOutput, [
+        Assert.ok("content" in output.result)
+        Assert.equals(output.result.structuredContent, { total: 42 })
+        Assert.equals(output.modelOutput, [
           Prompt.textPart({ text: "preview" }),
           Prompt.filePart({ mediaType: "image/png", data: new TextEncoder().encode("image") }),
           Prompt.textPart({ text: "notes" }),
           Prompt.filePart({ mediaType: "application/pdf", data: new TextEncoder().encode("pdf") })
         ])
-        assert.isFalse(sent.some(({ message }) => methodOf(message) === "tools/list"))
+        Assert.isFalse(sent.some(({ message }) => methodOf(message) === "tools/list"))
       }))
 
     it.effect("should return tool and transport failures to the model when failureMode is return", () =>
@@ -355,13 +356,13 @@ describe("McpClient", () => {
         const returning = yield* McpClient.toolkit(client, { tools, failureMode: "return" })
         const [denied] = yield* returning.handle("denied", {}).pipe(Effect.flatMap(Stream.runCollect))
         const [unavailable] = yield* returning.handle("slow", {}).pipe(Effect.flatMap(Stream.runCollect))
-        assert(McpClientError.isMcpClientError(denied.result) && denied.result.reason._tag === "ToolError")
-        assert.deepStrictEqual(denied.result.reason.result.content, [{ type: "text", text: "denied" }])
-        assert(McpClientError.isMcpClientError(unavailable.result) && unavailable.result.reason._tag === "HttpError")
+        Assert.ok(McpClientError.isMcpClientError(denied.result) && denied.result.reason._tag === "ToolError")
+        Assert.equals(denied.result.reason.result.content, [{ type: "text", text: "denied" }])
+        Assert.ok(McpClientError.isMcpClientError(unavailable.result) && unavailable.result.reason._tag === "HttpError")
 
         const failing = yield* McpClient.toolkit(client, { tools })
         const error = yield* failing.handle("denied", {}).pipe(Effect.flatMap(Stream.runCollect), Effect.flip)
-        assert(McpClientError.isMcpClientError(error) && error.reason._tag === "ToolError")
+        Assert.ok(McpClientError.isMcpClientError(error) && error.reason._tag === "ToolError")
       }))
 
     it.effect("should copy server hints only when annotations are trusted", () =>
@@ -379,8 +380,8 @@ describe("McpClient", () => {
         })
         const untrusted = (yield* McpClient.toolkit(client, { tools: [descriptor] })).tools.hints
         const trusted = (yield* McpClient.toolkit(client, { tools: [descriptor], trustAnnotations: true })).tools.hints
-        assert.strictEqual(Context.getUnsafe(untrusted.annotations, McpClient.ToolDescriptor), descriptor)
-        assert.isUndefined(trusted.needsApproval)
+        Assert.strictEquals(Context.getUnsafe(untrusted.annotations, McpClient.ToolDescriptor), descriptor)
+        Assert.isUndefined(trusted.needsApproval)
         for (
           const [annotation, expected] of [
             [Tool.Readonly, true],
@@ -389,8 +390,8 @@ describe("McpClient", () => {
             [Tool.OpenWorld, false]
           ] as const
         ) {
-          assert.strictEqual(Context.get(untrusted.annotations, annotation), !expected)
-          assert.strictEqual(Context.get(trusted.annotations, annotation), expected)
+          Assert.strictEquals(Context.get(untrusted.annotations, annotation), !expected)
+          Assert.strictEquals(Context.get(trusted.annotations, annotation), expected)
         }
       }))
 
@@ -405,7 +406,7 @@ describe("McpClient", () => {
         )
         yield* TestClock.adjust("1 second")
         const error = yield* Fiber.join(call)
-        assert(McpClientError.isMcpClientError(error) && error.reason._tag === "TimeoutError")
+        Assert.ok(McpClientError.isMcpClientError(error) && error.reason._tag === "TimeoutError")
       }))
 
     it.effect("should keep the remote contract when transformTool derives a tool", () =>
@@ -418,20 +419,20 @@ describe("McpClient", () => {
         const toolkit = yield* McpClient.toolkit(client, {
           tools: [slowTool],
           transformTool: (tool, descriptor) => {
-            assert.strictEqual(descriptor, slowTool)
+            Assert.strictEquals(descriptor, slowTool)
             return tool.setNeedsApproval(true).annotate(Tool.Title, "Approved tool")
           }
         })
         const tool = toolkit.tools.slow
-        assert.isTrue(tool.needsApproval)
-        assert.strictEqual(Context.getUnsafe(tool.annotations, Tool.Title), "Approved tool")
-        assert.strictEqual(Context.getUnsafe(tool.annotations, McpClient.ToolDescriptor), slowTool)
-        assert.deepStrictEqual(Tool.getJsonSchema(tool), slowTool.inputSchema)
+        Assert.isTrue(tool.needsApproval)
+        Assert.strictEquals(Context.getUnsafe(tool.annotations, Tool.Title), "Approved tool")
+        Assert.strictEquals(Context.getUnsafe(tool.annotations, McpClient.ToolDescriptor), slowTool)
+        Assert.equals(Tool.getJsonSchema(tool), slowTool.inputSchema)
         const [output] = yield* toolkit.handle("slow", {}).pipe(Effect.flatMap(Stream.runCollect))
-        assert.strictEqual(output.result, "done")
+        Assert.strictEquals(output.result, "done")
         const call = sent.find(({ message }) => methodOf(message) === "tools/call")?.message
-        assert(call !== undefined && "method" in call)
-        assert.strictEqual(call.params?.name, "slow")
+        Assert.ok(call !== undefined && "method" in call)
+        Assert.strictEquals(call.params?.name, "slow")
       }))
   })
 
@@ -456,16 +457,16 @@ describe("McpClient", () => {
           )
           : jsonRpcResult(message, discoverResult)
       })
-      assert.deepStrictEqual(client.serverInfo, serverInfo)
-      assert.deepStrictEqual(requests.map((request) => request.method), ["server/discover", "server/discover"])
-      assert.deepStrictEqual(requests[1].params, {
+      Assert.equals(client.serverInfo, serverInfo)
+      Assert.equals(requests.map((request) => request.method), ["server/discover", "server/discover"])
+      Assert.equals(requests[1].params, {
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientInfo": clientInfo,
           "io.modelcontextprotocol/clientCapabilities": {}
         }
       })
-      assert.notStrictEqual(requests[0].id, requests[1].id)
+      Assert.notStrictEquals(requests[0].id, requests[1].id)
     }))
 
   // Annotated arguments are mirrored into headers only when present as own JSON properties.
@@ -493,10 +494,10 @@ describe("McpClient", () => {
       })
       const [tool] = yield* client.listTools()
       yield* client.callTool({ tool, arguments: { region: "Hello, 世界" } })
-      assert.strictEqual(calls[0]["mcp-method"], "tools/call")
-      assert.strictEqual(calls[0]["mcp-name"], "routed")
-      assert.strictEqual(calls[0]["mcp-param-region"], "=?base64?SGVsbG8sIOS4lueVjA==?=")
-      assert.isUndefined(calls[0]["mcp-param-ctor"])
+      Assert.strictEquals(calls[0]["mcp-method"], "tools/call")
+      Assert.strictEquals(calls[0]["mcp-name"], "routed")
+      Assert.strictEquals(calls[0]["mcp-param-region"], "=?base64?SGVsbG8sIOS4lueVjA==?=")
+      Assert.isUndefined(calls[0]["mcp-param-ctor"])
     }))
 
   // An annotation outside a chain of `properties` keys invalidates the tool definition.
@@ -521,7 +522,7 @@ describe("McpClient", () => {
           ? jsonRpcResult(message, discoverResult)
           : jsonRpcResult(message, { ...discoverResult, tools })
       )
-      assert.deepStrictEqual((yield* client.listTools()).map((tool) => tool.name), ["nested"])
+      Assert.equals((yield* client.listTools()).map((tool) => tool.name), ["nested"])
     }))
 
   // Results are validated against the selected revision as well as the public model.
@@ -534,7 +535,7 @@ describe("McpClient", () => {
           : scriptedReply(McpProtocol.v2026_07_28, message)
       )
       const error = yield* client.listTools().pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "ValidationError")
+      Assert.strictEquals(error.reason._tag, "ValidationError")
     }))
 
   it.effect("should combine cache hints across paginated modern tool lists", () =>
@@ -557,26 +558,26 @@ describe("McpClient", () => {
         { ttlMs: 30_000, cacheScope: "public" }
       ])
       const fromMixed = yield* mixed.client.listToolsWithCacheHint()
-      assert.deepStrictEqual(fromMixed.tools.map((tool) => tool.name), ["t0", "t1", "t2"])
-      assert.deepStrictEqual(fromMixed.cacheHint, { ttlMs: 5_000, cacheScope: "private" })
+      Assert.equals(fromMixed.tools.map((tool) => tool.name), ["t0", "t1", "t2"])
+      Assert.equals(fromMixed.cacheHint, { ttlMs: 5_000, cacheScope: "private" })
 
       const shared = yield* listing([{ ttlMs: 60_000, cacheScope: "public" }, { ttlMs: 90_000, cacheScope: "public" }])
-      assert.deepStrictEqual((yield* shared.client.listToolsWithCacheHint()).cacheHint, {
+      Assert.equals((yield* shared.client.listToolsWithCacheHint()).cacheHint, {
         ttlMs: 60_000,
         cacheScope: "public"
       })
-      assert.deepStrictEqual((yield* shared.client.listTools()).map((tool) => tool.name), ["t0", "t1"])
+      Assert.equals((yield* shared.client.listTools()).map((tool) => tool.name), ["t0", "t1"])
     }))
 
   it.effect("should omit the cache hint when the server or protocol provides none", () =>
     Effect.gen(function*() {
       const legacy = yield* connect(McpProtocol.v2025_11_25)
       const fromLegacy = yield* legacy.listToolsWithCacheHint()
-      assert.isTrue(fromLegacy.tools.some((tool) => tool.name === "add"))
-      assert.isUndefined(fromLegacy.cacheHint)
+      Assert.isTrue(fromLegacy.tools.some((tool) => tool.name === "add"))
+      Assert.isUndefined(fromLegacy.cacheHint)
 
       const noTools = yield* scriptedHttp((message) => jsonRpcResult(message, { ...discoverResult, capabilities: {} }))
-      assert.deepStrictEqual(yield* noTools.client.listToolsWithCacheHint(), { tools: [], cacheHint: undefined })
+      Assert.equals(yield* noTools.client.listToolsWithCacheHint(), { tools: [], cacheHint: undefined })
     }))
 
   // A single page larger than the item limit must fail with LimitError, not exceed the call argument limit.
@@ -588,7 +589,7 @@ describe("McpClient", () => {
           ? jsonRpcResult(message, { prompts })
           : scriptedReply(McpProtocol.v2025_11_25, message), { protocol: McpProtocol.v2025_11_25 })
       const error = yield* client.listPrompts().pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "LimitError")
+      Assert.strictEquals(error.reason._tag, "LimitError")
     }))
 
   describe("cancellation", () => {
@@ -615,22 +616,22 @@ describe("McpClient", () => {
             Effect.forkChild
           )
           yield* TestClock.adjust("1 second")
-          assert.strictEqual((yield* Fiber.join(call)).reason._tag, "TimeoutError")
+          Assert.strictEquals((yield* Fiber.join(call)).reason._tag, "TimeoutError")
 
           const callRequest = sent.find(({ message }) => methodOf(message) === "tools/call")?.message
-          assert(isRequest(callRequest))
+          Assert.ok(isRequest(callRequest))
           const cancellations = sent.filter(({ message }) => methodOf(message) === "notifications/cancelled")
-          assert.isTrue(closed)
+          Assert.isTrue(closed)
           if (protocol.protocolVersion === "2025-11-25") {
-            assert.deepStrictEqual(
+            Assert.equals(
               cancellations.map(({ message }) =>
                 message !== undefined && "params" in message ? message.params : undefined
               ),
               [{ requestId: callRequest.id }]
             )
-            assert.strictEqual(cancellations[0].request.headers["mcp-session-id"], "session-1")
+            Assert.strictEquals(cancellations[0].request.headers["mcp-session-id"], "session-1")
           } else {
-            assert.deepStrictEqual(cancellations, [])
+            Assert.equals(cancellations, [])
           }
         }))
 
@@ -644,10 +645,10 @@ describe("McpClient", () => {
             Effect.forkChild
           )
           const request = yield* server.receive
-          assert(isRequest(request))
+          Assert.ok(isRequest(request))
           yield* TestClock.adjust("1 second")
-          assert.strictEqual((yield* Fiber.join(call)).reason._tag, "TimeoutError")
-          assert.deepStrictEqual(yield* server.receive, {
+          Assert.strictEquals((yield* Fiber.join(call)).reason._tag, "TimeoutError")
+          Assert.equals(yield* server.receive, {
             jsonrpc: "2.0",
             method: "notifications/cancelled",
             params: { requestId: request.id }
@@ -670,14 +671,14 @@ describe("McpClient", () => {
         }).pipe(Effect.scoped)
 
         const [initialize, ...rest] = sent
-        assert(isRequest(initialize.message) && initialize.message.method === "initialize")
-        assert.deepStrictEqual(initialize.message.params?.clientInfo, clientInfo)
-        assert.deepStrictEqual(rest.map(({ request }) => request.headers["mcp-session-id"]), [
+        Assert.ok(isRequest(initialize.message) && initialize.message.method === "initialize")
+        Assert.equals(initialize.message.params?.clientInfo, clientInfo)
+        Assert.equals(rest.map(({ request }) => request.headers["mcp-session-id"]), [
           "session-1",
           "session-1",
           "session-1"
         ])
-        assert.deepStrictEqual(rest.map(({ request, message }) => methodOf(message) ?? request.method), [
+        Assert.equals(rest.map(({ request, message }) => methodOf(message) ?? request.method), [
           "notifications/initialized",
           "tools/list",
           "DELETE"
@@ -691,12 +692,12 @@ describe("McpClient", () => {
             ? new Response(null, { status: 404 })
             : scriptedReply(McpProtocol.v2025_11_25, message), { protocol: McpProtocol.v2025_11_25 })
         const error = yield* client.listTools().pipe(Effect.flip)
-        assert(error.reason._tag === "ClosedError")
-        assert.isTrue(error.reason.sessionExpired)
+        Assert.ok(error.reason._tag === "ClosedError")
+        Assert.isTrue(error.reason.sessionExpired)
 
         const count = sent.length
-        assert.strictEqual(yield* client.listTools().pipe(Effect.flip), error)
-        assert.strictEqual(sent.length, count)
+        Assert.strictEquals(yield* client.listTools().pipe(Effect.flip), error)
+        Assert.strictEquals(sent.length, count)
       }))
   })
 
@@ -712,8 +713,8 @@ describe("McpClient", () => {
               { jsonrpc: "2.0", id: message.id, result: { tools: [] } }
             ])
             : scriptedReply(McpProtocol.v2025_11_25, message), { protocol: McpProtocol.v2025_11_25 })
-        assert.deepStrictEqual(yield* client.listTools(), [])
-        assert.isTrue(sent.some(({ message }) => message?.id === "ping-1" && "result" in message))
+        Assert.equals(yield* client.listTools(), [])
+        Assert.isTrue(sent.some(({ message }) => message?.id === "ping-1" && "result" in message))
       }))
 
     // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#receiving-messages
@@ -727,7 +728,7 @@ describe("McpClient", () => {
             ])
             : scriptedReply(McpProtocol.v2026_07_28, message)
         )
-        assert.deepStrictEqual(yield* client.listTools(), [])
+        Assert.equals(yield* client.listTools(), [])
       }))
 
     it.effect("should preserve HTTP status and JSON-RPC error details when the client filters status codes", () =>
@@ -743,10 +744,10 @@ describe("McpClient", () => {
             )
             : scriptedReply(McpProtocol.v2026_07_28, message), { filterStatusOk: true })
         const error = yield* client.listTools().pipe(Effect.flip)
-        assert(error.reason._tag === "HttpError")
-        assert.strictEqual(error.reason.status, 401)
-        assert.strictEqual(error.reason.code, -32000)
-        assert.strictEqual(error.reason.wwwAuthenticate, "Bearer realm=\"tools\"")
+        Assert.ok(error.reason._tag === "HttpError")
+        Assert.strictEquals(error.reason.status, 401)
+        Assert.strictEquals(error.reason.code, -32000)
+        Assert.strictEquals(error.reason.wwwAuthenticate, "Bearer realm=\"tools\"")
       }))
   })
 
@@ -755,21 +756,21 @@ describe("McpClient", () => {
       Effect.gen(function*() {
         const exit = yield* Effect.gen(function*() {
           const server = yield* connectStdio(McpProtocol.v2025_11_25)
-          assert.deepStrictEqual(server.client.serverInfo, serverInfo)
+          Assert.equals(server.client.serverInfo, serverInfo)
 
           const listing = yield* server.client.listTools().pipe(Effect.forkChild)
           const list = yield* server.receive
-          assert(isRequest(list) && list.method === "tools/list")
+          Assert.ok(isRequest(list) && list.method === "tools/list")
           yield* server.send({
             jsonrpc: "2.0",
             id: list.id,
             result: { tools: [{ name: "read", inputSchema: { type: "object" } }] }
           })
-          assert.deepStrictEqual((yield* Fiber.join(listing)).map((tool) => tool.name), ["read"])
+          Assert.equals((yield* Fiber.join(listing)).map((tool) => tool.name), ["read"])
           return server.exit
         }).pipe(Effect.scoped)
 
-        assert.isTrue(yield* Deferred.isDone(exit))
+        Assert.isTrue(yield* Deferred.isDone(exit))
       }))
 
     // Handshake and discovery are bounded by default; server work is bounded only on request.
@@ -779,7 +780,7 @@ describe("McpClient", () => {
         const listing = yield* server.client.listTools().pipe(Effect.flip, Effect.forkChild)
         yield* server.receive
         yield* TestClock.adjust("60 seconds")
-        assert.strictEqual((yield* Fiber.join(listing)).reason._tag, "TimeoutError")
+        Assert.strictEquals((yield* Fiber.join(listing)).reason._tag, "TimeoutError")
       }))
 
     it.effect("should not apply a default deadline to tool calls, prompts or resource reads", () =>
@@ -793,7 +794,7 @@ describe("McpClient", () => {
         ]
         for (let i = 0; i < fibers.length; i++) yield* server.receive
         yield* TestClock.adjust("10 minutes")
-        for (const fiber of fibers) assert.isUndefined(fiber.pollUnsafe())
+        for (const fiber of fibers) Assert.isUndefined(fiber.pollUnsafe())
         yield* Fiber.interruptAll(fibers)
       }))
 
@@ -804,7 +805,7 @@ describe("McpClient", () => {
         const call = yield* server.client.callTool({ tool: slowTool }).pipe(Effect.flip, Effect.forkChild)
         yield* server.receive
         yield* server.send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })
-        assert.strictEqual((yield* Fiber.join(call)).reason._tag, "ProtocolError")
+        Assert.strictEquals((yield* Fiber.join(call)).reason._tag, "ProtocolError")
       }))
 
     it.effect("should fail pending calls when the process exits", () =>
@@ -814,7 +815,7 @@ describe("McpClient", () => {
         yield* server.receive
         yield* Deferred.succeed(server.exit, Spawner.ExitCode(1))
         yield* TestClock.adjust("5 seconds")
-        assert.strictEqual((yield* Fiber.join(call)).reason._tag, "TransportError")
+        Assert.strictEquals((yield* Fiber.join(call)).reason._tag, "TransportError")
       }))
 
     // Server rejections are JSON-RPC errors and must not break later requests on the same transport.
@@ -824,8 +825,8 @@ describe("McpClient", () => {
         yield* McpClient.make(clientInfo).pipe(Effect.provideService(McpClient.Transport, transport))
 
         const missing = yield* transport.request({ jsonrpc: "2.0", id: "missing", method: "missing/method" })
-        assert("error" in missing)
-        assert.strictEqual(missing.error.code, -32601)
+        Assert.ok("error" in missing)
+        Assert.strictEquals(missing.error.code, -32601)
 
         const invalid = yield* transport.request({
           jsonrpc: "2.0",
@@ -833,10 +834,10 @@ describe("McpClient", () => {
           method: "resources/read",
           params: { uri: 1 }
         })
-        assert("error" in invalid)
-        assert.strictEqual(invalid.error.code, -32602)
+        Assert.ok("error" in invalid)
+        Assert.strictEquals(invalid.error.code, -32602)
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* transport.request({ jsonrpc: "2.0", id: "ping", method: "ping" }),
           { jsonrpc: "2.0", id: "ping", result: {} }
         )
@@ -968,12 +969,12 @@ const connectStdio = Effect.fnUntraced(function*(protocol: McpProtocol.ProtocolA
   ).pipe(Effect.forkChild)
 
   const initial = yield* receive
-  assert(isRequest(initial))
+  Assert.ok(isRequest(initial))
   const legacy = protocol.protocolVersion === "2025-11-25"
-  assert.strictEqual(initial.method, legacy ? "initialize" : "server/discover")
+  Assert.strictEquals(initial.method, legacy ? "initialize" : "server/discover")
   yield* send({ jsonrpc: "2.0", id: initial.id, result: legacy ? initializeResult : discoverResult })
   const client = Context.get(yield* Fiber.join(building), McpClient.McpClient)
-  if (legacy) assert.deepStrictEqual(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
+  if (legacy) Assert.equals(yield* receive, { jsonrpc: "2.0", method: "notifications/initialized" })
 
   return { client, receive, send, exit }
 })
@@ -1050,37 +1051,37 @@ describe("McpClient skills", () => {
         Effect.gen(function*() {
           const client = yield* connect(protocol, skillsServerLayer, { skills: true })
           const skills = yield* client.listSkills()
-          assert.deepStrictEqual(skills.map((skill) => skill.uri).sort(), [
+          Assert.equals(skills.map((skill) => skill.uri).sort(), [
             "skill://acme/invoices/SKILL.md",
             "skill://acme/refunds/SKILL.md"
           ])
           const refunds = yield* client.getSkill({ uri: "skill://acme/refunds/SKILL.md" })
-          assert.deepStrictEqual(refunds, skills.find((skill) => skill.uri === refunds.uri))
-          assert.deepStrictEqual(refunds.frontmatter, { name: "refunds", description: "Process refunds" })
+          Assert.equals(refunds, skills.find((skill) => skill.uri === refunds.uri))
+          Assert.equals(refunds.frontmatter, { name: "refunds", description: "Process refunds" })
 
           const children = yield* client.readResourceDirectory({ uri: "skill://acme/refunds" })
-          assert.deepStrictEqual(children.map((child) => child.name), ["refunds", "assets", "references"])
+          Assert.equals(children.map((child) => child.name), ["refunds", "assets", "references"])
 
-          assert(refunds.resources !== "dynamic")
+          Assert.ok(refunds.resources !== "dynamic")
           for (const { uri } of refunds.resources) {
             const result = yield* client.readSkillResource({ skill: refunds, uri })
-            assert.strictEqual(result.contents[0].uri, uri)
+            Assert.strictEquals(result.contents[0].uri, uri)
           }
           const logo = yield* client.readSkillResource({ skill: refunds, uri: "skill://acme/refunds/assets/logo.png" })
-          assert.deepStrictEqual("blob" in logo.contents[0] ? logo.contents[0].blob : undefined, PNG)
+          Assert.equals("blob" in logo.contents[0] ? logo.contents[0].blob : undefined, PNG)
         }))
 
       it.effect("should not call the extension's methods on a server that does not declare it", () =>
         Effect.gen(function*() {
           const client = yield* connect(protocol, serverLayer, { skills: true })
-          assert.deepStrictEqual(yield* client.listSkills(), [])
+          Assert.equals(yield* client.listSkills(), [])
           for (
             const effect of <ReadonlyArray<Effect.Effect<unknown, McpClientError.McpClientError>>> [
               client.getSkill({ uri: "skill://acme/refunds/SKILL.md" }),
               client.readResourceDirectory({ uri: "skill://acme" })
             ]
           ) {
-            assert.strictEqual((yield* Effect.flip(effect)).reason._tag, "UnsupportedError")
+            Assert.strictEquals((yield* Effect.flip(effect)).reason._tag, "UnsupportedError")
           }
         }))
     })
@@ -1094,7 +1095,7 @@ describe("McpClient skills", () => {
           { protocol: McpProtocol.v2025_11_25, extensions: { skills } }
         )
         const initialize = sent.map(({ message }) => message).find((message) => methodOf(message) === "initialize")
-        assert.deepStrictEqual(
+        Assert.equals(
           (initialize as McpSchema.JsonRpcRequest).params?.capabilities,
           skills ? { extensions: { "io.modelcontextprotocol/skills": {} } } : {}
         )
@@ -1111,7 +1112,7 @@ describe("McpClient skills", () => {
         (message) => scriptedReply(McpProtocol.v2026_07_28, message),
         { extensions: { skills: true } }
       )
-      assert.deepStrictEqual(discoveredCapabilities(enabled.sent), {
+      Assert.equals(discoveredCapabilities(enabled.sent), {
         extensions: { "io.modelcontextprotocol/skills": {} }
       })
 
@@ -1120,7 +1121,7 @@ describe("McpClient skills", () => {
           ? jsonRpcResult(message, skillsDiscovery(true))
           : scriptedReply(McpProtocol.v2026_07_28, message)
       )
-      assert.deepStrictEqual(discoveredCapabilities(sent), {})
+      Assert.equals(discoveredCapabilities(sent), {})
       const skill = McpSchema.Skill.make(entry as any)
       for (
         const effect of <ReadonlyArray<Effect.Effect<unknown, McpClientError.McpClientError>>> [
@@ -1130,9 +1131,9 @@ describe("McpClient skills", () => {
           client.readSkillResource({ skill, uri: entry.uri })
         ]
       ) {
-        assert.strictEqual((yield* Effect.flip(effect)).reason._tag, "ConfigurationError")
+        Assert.strictEquals((yield* Effect.flip(effect)).reason._tag, "ConfigurationError")
       }
-      assert.deepStrictEqual(sent.map(({ message }) => methodOf(message)), ["server/discover"])
+      Assert.equals(sent.map(({ message }) => methodOf(message)), ["server/discover"])
     }))
 
   const skillsDiscovery = (directoryRead: boolean) => ({
@@ -1190,7 +1191,7 @@ describe("McpClient skills", () => {
       ) {
         const { client } = yield* scriptedSkills({ "skills/list": () => ({ skills: [invalid] }) })
         const error = yield* client.listSkills().pipe(Effect.flip)
-        assert.strictEqual(error.reason._tag, "ValidationError")
+        Assert.strictEquals(error.reason._tag, "ValidationError")
       }
     }))
 
@@ -1200,21 +1201,21 @@ describe("McpClient skills", () => {
       const frontmatter = { ...entry.frontmatter, metadata: { version: 2 }, "future-field": [1] }
       const { client } = yield* scriptedSkills({ "skills/list": () => ({ skills: [{ ...entry, frontmatter }] }) })
       const [skill] = yield* client.listSkills()
-      assert.deepStrictEqual(skill.frontmatter, frontmatter)
+      Assert.equals(skill.frontmatter, frontmatter)
     }))
 
   it.effect("should skip invalid skills only when given onInvalidSkill, reporting each", () =>
     Effect.gen(function*() {
       const invalid = { ...entry, uri: "skill://other/SKILL.md" }
       const { client } = yield* scriptedSkills({ "skills/list": () => ({ skills: [invalid, entry, { uri: 1 }] }) })
-      assert.strictEqual((yield* client.listSkills().pipe(Effect.flip)).reason._tag, "ValidationError")
+      Assert.strictEquals((yield* client.listSkills().pipe(Effect.flip)).reason._tag, "ValidationError")
 
       const reported: Array<{ readonly entry: unknown; readonly tag: string }> = []
       const skills = yield* client.listSkills({
         onInvalidSkill: ({ entry, error }) => Effect.sync(() => reported.push({ entry, tag: error.reason._tag }))
       })
-      assert.deepStrictEqual(skills.map((skill) => skill.uri), [entry.uri])
-      assert.deepStrictEqual(reported, [
+      Assert.equals(skills.map((skill) => skill.uri), [entry.uri])
+      Assert.equals(reported, [
         { entry: invalid, tag: "ValidationError" },
         { entry: { uri: 1 }, tag: "ValidationError" }
       ])
@@ -1224,7 +1225,7 @@ describe("McpClient skills", () => {
     Effect.gen(function*() {
       const { client } = yield* scriptedSkills({ "skills/get": () => ({ skill: entry }) })
       const error = yield* client.getSkill({ uri: "skill://other/SKILL.md" }).pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "ValidationError")
+      Assert.strictEquals(error.reason._tag, "ValidationError")
     }))
 
   it.effect("should reject a directory child that is not a direct child", () =>
@@ -1235,15 +1236,15 @@ describe("McpClient skills", () => {
         })
       })
       const error = yield* client.readResourceDirectory({ uri: "skill://refunds" }).pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "ValidationError")
+      Assert.strictEquals(error.reason._tag, "ValidationError")
     }))
 
   it.effect("should not read directories unless the server declares directoryRead", () =>
     Effect.gen(function*() {
       const { client, sent } = yield* scriptedSkills({}, false)
       const error = yield* client.readResourceDirectory({ uri: "skill://refunds" }).pipe(Effect.flip)
-      assert.strictEqual(error.reason._tag, "UnsupportedError")
-      assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/directory/read"))
+      Assert.strictEquals(error.reason._tag, "UnsupportedError")
+      Assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/directory/read"))
     }))
 
   it.effect("should read a skill file only when its bytes match the manifest", () =>
@@ -1256,14 +1257,14 @@ describe("McpClient skills", () => {
 
       const honest = yield* serving("Refunds need approval.\n")
       const read = yield* honest.readSkillResource({ skill, uri: "skill://refunds/policy.md" })
-      assert.deepStrictEqual(read.contents, [{ uri: "skill://refunds/policy.md", text: "Refunds need approval.\n" }])
+      Assert.equals(read.contents, [{ uri: "skill://refunds/policy.md", text: "Refunds need approval.\n" }])
 
       // Same length, different bytes: only the digest catches it.
       const tampered = yield* serving("Refunds need approvaL.\n")
       const changed = yield* tampered.readSkillResource({ skill, uri: "skill://refunds/policy.md" }).pipe(Effect.flip)
-      assert.strictEqual(changed.reason._tag, "ValidationError")
+      Assert.strictEquals(changed.reason._tag, "ValidationError")
       const resized = yield* honest.readSkillResource({ skill, uri: "skill://refunds/SKILL.md" }).pipe(Effect.flip)
-      assert.strictEqual(resized.reason._tag, "ValidationError")
+      Assert.strictEquals(resized.reason._tag, "ValidationError")
     }))
 
   // Matching digests do not make a SKILL.md trustworthy: its frontmatter must also match the listing.
@@ -1292,7 +1293,7 @@ describe("McpClient skills", () => {
             "resources/read": () => ({ contents: [{ uri: skill.uri, text: served }] })
           })
           const result = yield* client.readSkillResource({ skill, uri: skill.uri }).pipe(Effect.result)
-          assert.strictEqual(
+          Assert.strictEquals(
             result._tag === "Success" ? "Success" : result.failure.reason._tag,
             ok ? "Success" : "ValidationError",
             `${JSON.stringify(resources)} ${served}`
@@ -1315,7 +1316,7 @@ describe("McpClient skills", () => {
           "resources/read": () => ({ contents: [{ uri: skill.uri, text: served }] })
         })
         const read = yield* client.readSkillResource({ skill, uri: skill.uri })
-        assert.deepStrictEqual(read.contents, [{ uri: skill.uri, text: served }], key)
+        Assert.equals(read.contents, [{ uri: skill.uri, text: served }], key)
       }
     }))
 
@@ -1329,14 +1330,14 @@ describe("McpClient skills", () => {
       const reads = () => sent.filter(({ message }) => methodOf(message) === "resources/read").length
       const dynamic = McpSchema.Skill.make({ ...entry, resources: "dynamic" } as any)
       const read = yield* client.readSkillResource({ skill: dynamic, uri: "skill://refunds/references/new.md" })
-      assert.deepStrictEqual(read.contents, [{ uri: "skill://refunds/references/new.md", text: "Anything.\n" }])
-      assert.strictEqual(reads(), 1)
+      Assert.equals(read.contents, [{ uri: "skill://refunds/references/new.md", text: "Anything.\n" }])
+      Assert.strictEquals(reads(), 1)
 
       for (const uri of ["skill://other/file.md", "skill://refunds-v2/file.md", "skill://refunds/../other/file.md"]) {
         const error = yield* client.readSkillResource({ skill: dynamic, uri }).pipe(Effect.flip)
-        assert.strictEqual(error.reason._tag, "ValidationError", uri)
+        Assert.strictEquals(error.reason._tag, "ValidationError", uri)
       }
-      assert.strictEqual(reads(), 1)
+      Assert.strictEquals(reads(), 1)
     }))
 
   it.effect("should not read files missing from the manifest", () =>
@@ -1344,7 +1345,7 @@ describe("McpClient skills", () => {
       const { client, sent } = yield* scriptedSkills({})
       const skill = McpSchema.Skill.make(entry as any)
       const unlisted = yield* client.readSkillResource({ skill, uri: "skill://refunds/extra.md" }).pipe(Effect.flip)
-      assert.strictEqual(unlisted.reason._tag, "ValidationError")
-      assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/read"))
+      Assert.strictEquals(unlisted.reason._tag, "ValidationError")
+      Assert.isFalse(sent.some(({ message }) => methodOf(message) === "resources/read"))
     }))
 })

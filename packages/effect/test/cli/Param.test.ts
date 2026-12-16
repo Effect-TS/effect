@@ -1,10 +1,10 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Config, ConfigProvider, Effect, FileSystem, Layer, Option, Path, Ref, Result, Schema, Stdio } from "effect"
 import { Argument, CliError, Command, Flag, Param, Primitive, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole, TestTerminal } from "effect/testing"
+import { Assert, TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({})
@@ -36,9 +36,9 @@ describe("Param", () => {
     Effect.gen(function*() {
       for (const sentinel of [Flag.Never, Param.Never(Param.flagKind)]) {
         const missing = yield* Effect.flip(sentinel.parse({ flags: {}, arguments: [] }))
-        assert.instanceOf(missing, CliError.MissingOption)
+        Assert.instanceOf(missing, CliError.MissingOption)
         const supplied = yield* Effect.flip(sentinel.parse({ flags: { __never__: ["value"] }, arguments: [] }))
-        assert.instanceOf(supplied, CliError.InvalidValue)
+        Assert.instanceOf(supplied, CliError.InvalidValue)
       }
     }).pipe(Effect.provide(TestLayer)))
 
@@ -46,9 +46,9 @@ describe("Param", () => {
     Effect.gen(function*() {
       for (const sentinel of [Argument.Never, Param.Never(Param.argumentKind)]) {
         const missing = yield* Effect.flip(sentinel.parse({ flags: {}, arguments: [] }))
-        assert.instanceOf(missing, CliError.MissingArgument)
+        Assert.instanceOf(missing, CliError.MissingArgument)
         const supplied = yield* Effect.flip(sentinel.parse({ flags: {}, arguments: ["value"] }))
-        assert.instanceOf(supplied, CliError.InvalidValue)
+        Assert.instanceOf(supplied, CliError.InvalidValue)
       }
     }).pipe(Effect.provide(TestLayer)))
 
@@ -62,7 +62,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.MissingOption)
+        Assert.instanceOf(error, CliError.MissingOption)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("uses the requested default when a boolean flag is omitted", () =>
@@ -74,7 +74,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isTrue(value)
+        Assert.isTrue(value)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("restores switch behavior with a false default", () =>
@@ -86,7 +86,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isFalse(value)
+        Assert.isFalse(value)
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -100,8 +100,8 @@ describe("Param", () => {
 
       const parsed = yield* Parser.parseArgs(Lexer.lex(["--config-url", "https://example.com"]), command)
 
-      assert.isUndefined(parsed.errors)
-      assert.deepStrictEqual(parsed.flags["config-url"], ["https://example.com"])
+      Assert.isUndefined(parsed.errors)
+      Assert.equals(parsed.flags["config-url"], ["https://example.com"])
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("reports rejected values for the selected alternative flag", () =>
@@ -130,10 +130,10 @@ describe("Param", () => {
         const run = Command.runWith(Command.make("app", { port: flag }), { version: "1.0.0" })
         for (const args of [["--port", "0", "--listen-port", "5"], ["--listen-port", "0"]]) {
           const error = yield* Effect.flip(run(args))
-          assert.instanceOf(error, CliError.ShowHelp)
-          assert.lengthOf(error.errors, 1)
-          assert.instanceOf(error.errors[0], CliError.ValidationError)
-          assert.strictEqual(error.errors[0].message, message)
+          Assert.instanceOf(error, CliError.ShowHelp)
+          Assert.strictEquals(error.errors.length, 1)
+          Assert.instanceOf(error.errors[0], CliError.ValidationError)
+          Assert.strictEquals(error.errors[0].message, message)
         }
       }
     }).pipe(Effect.provide(TestLayer)))
@@ -144,14 +144,14 @@ describe("Param", () => {
         Flag.orElseResult(() => Flag.String("config-url"))
       )
 
-      assert.deepStrictEqual(Param.extractSingleParams(flag).map((param) => param.name), ["config", "config-url"])
+      Assert.equals(Param.extractSingleParams(flag).map((param) => param.name), ["config", "config-url"])
 
       const [, result] = yield* flag.parse({
         flags: { "config-url": ["https://example.com"] },
         arguments: []
       })
 
-      assert.deepStrictEqual(result, Result.fail("https://example.com"))
+      Assert.equals(result, Result.fail("https://example.com"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("orElse and orElseResult keep the primary error when the alternate is absent", () =>
@@ -167,15 +167,15 @@ describe("Param", () => {
         const parse = (flags: Record<string, Array<string>>) => flag.parse({ flags, arguments: [] })
 
         const invalid = yield* Effect.flip(parse({ port: ["wrong"] }))
-        assert.instanceOf(invalid, CliError.InvalidValue)
-        assert.strictEqual(invalid.option, "port")
+        Assert.instanceOf(invalid, CliError.InvalidValue)
+        Assert.strictEquals(invalid.option, "port")
 
         const bothInvalid = yield* Effect.flip(parse({ port: ["wrong"], "listen-port": ["bad"] }))
-        assert.instanceOf(bothInvalid, CliError.InvalidValue)
-        assert.strictEqual(bothInvalid.option, "listen-port")
+        Assert.instanceOf(bothInvalid, CliError.InvalidValue)
+        Assert.strictEquals(bothInvalid.option, "listen-port")
 
-        assert.strictEqual((yield* parse({}))[1], 8080)
-        assert.strictEqual((yield* parse({ port: ["wrong"], "listen-port": ["13"] }))[1], 13)
+        Assert.strictEquals((yield* parse({}))[1], 8080)
+        Assert.strictEquals((yield* parse({ port: ["wrong"], "listen-port": ["13"] }))[1], 13)
       }
     }).pipe(Effect.provide(TestLayer)))
 
@@ -188,9 +188,9 @@ describe("Param", () => {
       primitiveType: Primitive.String
     } as any)
 
-    assert.isTrue(Param.isParam(param))
-    assert.isTrue(Object.hasOwn(param, "__proto__"))
-    assert.strictEqual((param as any)["__proto__"], value)
+    Assert.isTrue(Param.isParam(param))
+    Assert.isTrue(Object.hasOwn(param, "__proto__"))
+    Assert.strictEquals((param as any)["__proto__"], value)
   })
 
   describe("optional", () => {
@@ -203,7 +203,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.deepStrictEqual(value, Option.none())
+        Assert.equals(value, Option.none())
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("returns some false when an optional boolean flag is explicitly disabled", () =>
@@ -215,7 +215,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.deepStrictEqual(value, Option.some(false))
+        Assert.equals(value, Option.some(false))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("supports alternative flags", () =>
@@ -227,7 +227,7 @@ describe("Param", () => {
 
         const [, value] = yield* flag.parse({ flags: { config: ["config.json"] }, arguments: [] })
 
-        assert.deepStrictEqual(value, Option.some("config.json"))
+        Assert.equals(value, Option.some("config.json"))
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -240,7 +240,7 @@ describe("Param", () => {
 
       const result = yield* argument.parse({ flags: {}, arguments: [] })
 
-      assert.deepStrictEqual(result, [[], ["README.md"]])
+      Assert.equals(result, [[], ["README.md"]])
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("rejects repeated occurrences of a single-valued flag", () =>
@@ -249,9 +249,9 @@ describe("Param", () => {
 
       for (const values of [["2", "3"], ["2", "not-an-integer"]]) {
         const error = yield* Effect.flip(flag.parse({ flags: { "window-minutes": values }, arguments: [] }))
-        assert.instanceOf(error, CliError.InvalidValue)
-        assert.strictEqual(error.option, "window-minutes")
-        assert.strictEqual(error.value, "2 occurrences")
+        Assert.instanceOf(error, CliError.InvalidValue)
+        Assert.strictEquals(error.option, "window-minutes")
+        Assert.strictEquals(error.value, "2 occurrences")
       }
     }).pipe(Effect.provide(TestLayer)))
 
@@ -268,8 +268,8 @@ describe("Param", () => {
           arguments: ["tail"]
         })
 
-        assert.strictEqual(value, "Chandra")
-        assert.deepStrictEqual(remaining, ["tail"])
+        Assert.strictEquals(value, "Chandra")
+        Assert.equals(remaining, ["tail"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("does not prompt when flag value is provided", () =>
@@ -282,7 +282,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "Ava")
+        Assert.strictEquals(value, "Ava")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("prompts for missing arguments", () =>
@@ -297,8 +297,8 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "notes.txt")
-        assert.deepStrictEqual(remaining, [])
+        Assert.strictEquals(value, "notes.txt")
+        Assert.equals(remaining, [])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("builds flag fallback prompts from effects lazily", () =>
@@ -315,8 +315,8 @@ describe("Param", () => {
           flags: { name: ["Ava"] },
           arguments: []
         })
-        assert.strictEqual(provided, "Ava")
-        assert.strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(provided, "Ava")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
 
         yield* TestTerminal.inputText("Mia\n")
 
@@ -325,9 +325,9 @@ describe("Param", () => {
           arguments: ["tail"]
         })
 
-        assert.strictEqual(prompted, "Mia")
-        assert.deepStrictEqual(remaining, ["tail"])
-        assert.strictEqual(yield* Ref.get(calls), 1)
+        Assert.strictEquals(prompted, "Mia")
+        Assert.equals(remaining, ["tail"])
+        Assert.strictEquals(yield* Ref.get(calls), 1)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("builds argument fallback prompts from effects lazily", () =>
@@ -344,9 +344,9 @@ describe("Param", () => {
           flags: {},
           arguments: ["notes.txt", "tail"]
         })
-        assert.strictEqual(provided, "notes.txt")
-        assert.deepStrictEqual(providedRemaining, ["tail"])
-        assert.strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(provided, "notes.txt")
+        Assert.equals(providedRemaining, ["tail"])
+        Assert.strictEquals(yield* Ref.get(calls), 0)
 
         yield* TestTerminal.inputText("draft.md\n")
 
@@ -355,9 +355,9 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(prompted, "draft.md")
-        assert.deepStrictEqual(promptedRemaining, [])
-        assert.strictEqual(yield* Ref.get(calls), 1)
+        Assert.strictEquals(prompted, "draft.md")
+        Assert.equals(promptedRemaining, [])
+        Assert.strictEquals(yield* Ref.get(calls), 1)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("propagates errors from effectful fallback prompt creation", () =>
@@ -376,7 +376,7 @@ describe("Param", () => {
           })
         )
 
-        assert.strictEqual(error, failure)
+        Assert.strictEquals(error, failure)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("prefers defaults over fallback prompts", () =>
@@ -392,7 +392,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "guest")
+        Assert.strictEquals(value, "guest")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("does not prompt for invalid flag values", () =>
@@ -407,7 +407,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.InvalidValue)
+        Assert.instanceOf(error, CliError.InvalidValue)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("does not prompt for invalid argument values", () =>
@@ -422,7 +422,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.InvalidValue)
+        Assert.instanceOf(error, CliError.InvalidValue)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("prompts for missing boolean flags", () =>
@@ -437,7 +437,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isTrue(value)
+        Assert.isTrue(value)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("uses an explicitly disabled boolean before prompting", () =>
@@ -450,7 +450,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isFalse(value)
+        Assert.isFalse(value)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("returns MissingOption when prompt is cancelled", () =>
@@ -467,7 +467,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.MissingOption)
+        Assert.instanceOf(error, CliError.MissingOption)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("returns MissingArgument when argument prompt is cancelled", () =>
@@ -484,7 +484,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.MissingArgument)
+        Assert.instanceOf(error, CliError.MissingArgument)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("returns the missing error without prompting when the terminal cannot prompt", () =>
@@ -502,10 +502,10 @@ describe("Param", () => {
         const flagError = yield* Effect.flip(flag.parse({ flags: {}, arguments: [] }))
         const argumentError = yield* Effect.flip(argument.parse({ flags: {}, arguments: [] }))
 
-        assert.instanceOf(flagError, CliError.MissingOption)
-        assert.instanceOf(argumentError, CliError.MissingArgument)
-        assert.strictEqual(yield* Ref.get(calls), 0)
-        assert.deepStrictEqual(yield* TestTerminal.output, [])
+        Assert.instanceOf(flagError, CliError.MissingOption)
+        Assert.instanceOf(argumentError, CliError.MissingArgument)
+        Assert.strictEquals(yield* Ref.get(calls), 0)
+        Assert.equals(yield* TestTerminal.output, [])
       }).pipe(
         Effect.provideService(TerminalCapabilities.TerminalCapabilities, {
           canColor: false,
@@ -534,7 +534,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isTrue(value)
+        Assert.isTrue(value)
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -558,7 +558,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.isFalse(value)
+        Assert.isFalse(value)
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -582,7 +582,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "Ava")
+        Assert.strictEquals(value, "Ava")
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -606,7 +606,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "Maya")
+        Assert.strictEquals(value, "Maya")
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -630,7 +630,7 @@ describe("Param", () => {
           arguments: []
         })
 
-        assert.strictEqual(value, "repo")
+        Assert.strictEquals(value, "repo")
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -652,7 +652,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.MissingOption)
+        Assert.instanceOf(error, CliError.MissingOption)
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)
@@ -678,7 +678,7 @@ describe("Param", () => {
           })
         )
 
-        assert.instanceOf(error, CliError.InvalidValue)
+        Assert.instanceOf(error, CliError.InvalidValue)
       }).pipe(
         Effect.provideService(ConfigProvider.ConfigProvider, provider),
         Effect.provide(TestLayer)

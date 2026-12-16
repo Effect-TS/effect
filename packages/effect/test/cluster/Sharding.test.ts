@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Array,
   Cause,
@@ -53,7 +53,7 @@ import * as ActiveTeardown from "effect/cluster/internal/interruptors"
 import { Headers } from "effect/http"
 import { Rpc, RpcGroup, type RpcSerialization } from "effect/rpc"
 import { SqlError } from "effect/sql"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import {
   BoomError,
   CallerId,
@@ -99,7 +99,7 @@ describe("Sharding startup", () => {
       // Drain the retry/handoff delay too, so a regression fails without leaking a scope.
       yield* TestClock.adjust(10_000)
       yield* Fiber.join(closing)
-      assert.deepStrictEqual(causes, [])
+      Assert.equals(causes, [])
     }))
 })
 
@@ -140,32 +140,32 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         yield* client.Enable()
         yield* sharding.pollStorage
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(replyCounts(), [0])
+        Assert.equals(replyCounts(), [0])
         const original = Snowflake.Snowflake(driver.journal[0].requestId)
-        assert.deepStrictEqual(claimed, [original])
+        Assert.equals(claimed, [original])
 
         // Another enable has a distinct ID and must not replace the durable holder.
         yield* client.Enable()
         yield* sharding.pollStorage
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(replyCounts(), [0, 1])
+        Assert.equals(replyCounts(), [0, 1])
 
         for (let i = 0; i < 2; i++) {
           claimed.length = 0
           yield* TestClock.adjust("10 minutes")
           yield* sharding.pollStorage
           yield* TestClock.adjust(1)
-          assert.deepStrictEqual(claimed, [original], "storage must redeliver the held request after claim expiry")
-          assert.deepStrictEqual(replyCounts(), [0, 1], "redelivery must not answer the held keep-alive")
+          Assert.equals(claimed, [original], "storage must redeliver the held request after claim expiry")
+          Assert.equals(replyCounts(), [0, 1], "redelivery must not answer the held keep-alive")
         }
 
         yield* client.Release()
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(replyCounts(), [1, 1], "release must answer the original request once")
+        Assert.equals(replyCounts(), [1, 1], "release must answer the original request once")
         yield* TestClock.adjust("10 minutes")
         yield* sharding.pollStorage
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(replyCounts(), [1, 1], "completed keep-alives must not be answered again")
+        Assert.equals(replyCounts(), [1, 1], "completed keep-alives must not be answered again")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -201,15 +201,15 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
 
         yield* client.Enable()
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(keepAliveReplyCounts(), [0])
+        Assert.equals(keepAliveReplyCounts(), [0])
 
         yield* client.Swap()
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(keepAliveReplyCounts().sort(), [0, 1], "one keep-alive must stay unanswered")
+        Assert.equals(keepAliveReplyCounts().sort(), [0, 1], "one keep-alive must stay unanswered")
 
         yield* client.Release()
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(keepAliveReplyCounts(), [1, 1], "release must answer the retained keep-alive")
+        Assert.equals(keepAliveReplyCounts(), [1, 1], "release must answer the retained keep-alive")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -249,11 +249,11 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         yield* TestClock.adjust(1)
       }).pipe(Effect.provide(runner))
       const original = yield* Queue.take(saved)
-      assert.deepStrictEqual(yield* storage.repliesForUnfiltered([original]), [])
+      Assert.equals(yield* storage.repliesForUnfiltered([original]), [])
 
       yield* advanceUntil(Scope.close(scope, Exit.void))
-      assert.strictEqual(stopped, 1, "closing the runner must stop the activation")
-      assert.deepStrictEqual(
+      Assert.strictEquals(stopped, 1, "closing the runner must stop the activation")
+      Assert.equals(
         yield* storage.repliesForUnfiltered([original]),
         [],
         "scope close must not acknowledge work"
@@ -263,10 +263,10 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
       yield* Effect.gen(function*() {
         yield* advanceUntil(Queue.take(activated))
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(yield* storage.repliesForUnfiltered([original]), [])
-        assert.strictEqual(stopped, 1, "the recovered activation must remain alive")
+        Assert.equals(yield* storage.repliesForUnfiltered([original]), [])
+        Assert.strictEquals(stopped, 1, "the recovered activation must remain alive")
       }).pipe(Effect.provide(layer))
-      assert.strictEqual(stopped, 2)
+      Assert.strictEquals(stopped, 2)
     }))
 
   it.effect("keeps the claim of an active request replayed after an entity defect", () =>
@@ -328,17 +328,17 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         const client = (yield* Replaying.client)("replay")
         const running = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust(1)
-        assert.strictEqual(yield* Queue.take(started), 1)
+        Assert.strictEquals(yield* Queue.take(started), 1)
         const request = driver.journal[0]
-        assert.strictEqual(request._tag, "Request")
+        Assert.strictEquals(request._tag, "Request")
 
         // Defecting another handler rebuilds the entity and replays Run.
         yield* client.Defect()
-        assert.strictEqual(yield* Queue.take(started), 2, "in-flight handler must replay after the defect")
-        assert.strictEqual(layerBuilds, 2)
-        assert.strictEqual(defectAttempts, 2)
-        assert.strictEqual(active, 1)
-        expect(running.pollUnsafe()).toBeUndefined()
+        Assert.strictEquals(yield* Queue.take(started), 2, "in-flight handler must replay after the defect")
+        Assert.strictEquals(layerBuilds, 2)
+        Assert.strictEquals(defectAttempts, 2)
+        Assert.strictEquals(active, 1)
+        Assert.isUndefined(running.pollUnsafe())
         claimed.length = 0
         released.length = 0
 
@@ -347,13 +347,13 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
           yield* sharding.pollStorage
           yield* TestClock.adjust(1)
         }
-        expect(claimed).toContain(Snowflake.Snowflake(request.requestId))
-        assert.strictEqual(starts, 2, "polling must not deliver the replayed request again")
-        assert.strictEqual(layerBuilds, 2, "polling must not restart the entity again")
-        assert.strictEqual(active, 1, "replayed handler must remain active")
-        expect(running.pollUnsafe()).toBeUndefined()
-        assert.strictEqual(released.length, 0, "replayed active request claim must not be released")
-        assert.deepStrictEqual(
+        Assert.contains(claimed, Snowflake.Snowflake(request.requestId))
+        Assert.strictEquals(starts, 2, "polling must not deliver the replayed request again")
+        Assert.strictEquals(layerBuilds, 2, "polling must not restart the entity again")
+        Assert.strictEquals(active, 1, "replayed handler must remain active")
+        Assert.isUndefined(running.pollUnsafe())
+        Assert.strictEquals(released.length, 0, "replayed active request claim must not be released")
+        Assert.equals(
           claimed,
           [Snowflake.Snowflake(request.requestId)],
           "replayed request must not be reclaimed on every poll"
@@ -404,9 +404,9 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         const driver = yield* MessageStorage.MemoryDriver
         const client = (yield* Restarting.client)("restart")
         const running = yield* client.Run().pipe(Effect.forkChild({ startImmediately: true }))
-        assert.strictEqual(yield* Queue.take(started), 1)
+        Assert.strictEquals(yield* Queue.take(started), 1)
         const request = driver.journal[0]
-        assert.strictEqual(request._tag, "Request")
+        Assert.strictEquals(request._tag, "Request")
 
         // A persisted interrupt restarts the uninterruptible request.
         yield* driver.encoded.saveEnvelope({
@@ -421,9 +421,9 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         })
         yield* sharding.pollStorage
         yield* TestClock.adjust(1)
-        assert.strictEqual(yield* Queue.take(started), 2, "handler must restart after the stored interrupt")
-        assert.strictEqual(active, 1)
-        expect(running.pollUnsafe()).toBeUndefined()
+        Assert.strictEquals(yield* Queue.take(started), 2, "handler must restart after the stored interrupt")
+        Assert.strictEquals(active, 1)
+        Assert.isUndefined(running.pollUnsafe())
         claimed.length = 0
         released.length = 0
 
@@ -432,12 +432,12 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
           yield* sharding.pollStorage
           yield* TestClock.adjust(1)
         }
-        expect(claimed).toContain(Snowflake.Snowflake(request.requestId))
-        assert.strictEqual(starts, 2, "polling must not deliver the restarted request again")
-        assert.strictEqual(active, 1, "restarted handler must remain active")
-        expect(running.pollUnsafe()).toBeUndefined()
-        assert.strictEqual(released.length, 0, "restarted active request claim must not be released")
-        assert.deepStrictEqual(
+        Assert.contains(claimed, Snowflake.Snowflake(request.requestId))
+        Assert.strictEquals(starts, 2, "polling must not deliver the restarted request again")
+        Assert.strictEquals(active, 1, "restarted handler must remain active")
+        Assert.isUndefined(running.pollUnsafe())
+        Assert.strictEquals(released.length, 0, "restarted active request claim must not be released")
+        Assert.equals(
           claimed,
           [Snowflake.Snowflake(request.requestId)],
           "restarted request must not be reclaimed on every poll"
@@ -463,8 +463,8 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         yield* Queue.offer(state.streamMessages, void 0)
         yield* TestClock.adjust(1000)
         yield* Deferred.await(acked)
-        expect(values).toEqual([0])
-        expect(stream.pollUnsafe()).toBeUndefined()
+        Assert.equals(values, [0])
+        Assert.isUndefined(stream.pollUnsafe())
         claimed.length = 0
         released.length = 0
 
@@ -474,11 +474,11 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
           yield* sharding.pollStorage
           yield* TestClock.adjust(1)
         }
-        expect(claimed.length).toBeGreaterThan(0)
-        expect(stream.pollUnsafe()).toBeUndefined()
-        expect(values).toEqual([0])
-        assert.strictEqual(released.length, 0, "active stream claim must not be released after a chunk")
-        assert.strictEqual(claimed.length, 1, "active stream must not be reclaimed on every poll")
+        Assert.greaterThan(claimed.length, 0)
+        Assert.isUndefined(stream.pollUnsafe())
+        Assert.equals(values, [0])
+        Assert.strictEquals(released.length, 0, "active stream claim must not be released after a chunk")
+        Assert.strictEquals(claimed.length, 1, "active stream must not be reclaimed on every poll")
       }).pipe(Effect.provide(CappedSharding({ refreshAssignmentsInterval: 60_000 }, (storage) => ({
         ...storage,
         saveEnvelope: (message) =>
@@ -531,13 +531,13 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         // Fill capacity during the read so its batch also contains a capped address.
         yield* client("resident").NeverVolatile().pipe(Effect.forkChild({ startImmediately: true }))
         yield* Queue.take(state.envelopes)
-        expect(yield* sharding.activeEntityCount).toEqual(2)
+        Assert.equals(yield* sharding.activeEntityCount, 2)
         yield* Deferred.succeed(releaseRead, void 0)
         yield* TestClock.adjust(1)
-        expect(claimed).toContain("completed")
-        expect(claimed).toContain("capped")
-        expect(failedReleases).toEqual([request.requestId])
-        assert.deepStrictEqual(
+        Assert.contains(claimed, "completed")
+        Assert.contains(claimed, "capped")
+        Assert.equals(failedReleases, [request.requestId])
+        Assert.equals(
           cappedReleases.map((address) => address.entityId),
           ["capped"],
           "failed targeted release must not skip capped-address release from the same batch"
@@ -593,19 +593,19 @@ describe("Sharding claim release regressions", { concurrent: false }, () => {
         yield* Queue.offer(state.messages, void 0)
         yield* Fiber.join(firstRun)
         yield* TestClock.adjust(1)
-        assert.isTrue(yield* sharding.reset(request.requestId))
+        Assert.isTrue(yield* sharding.reset(request.requestId))
         yield* sharding.pollStorage
         claimed.length = 0
 
         // The reset must be redelivered before its new claim expires.
         yield* Deferred.succeed(releaseRead, void 0)
         yield* TestClock.adjust(5000)
-        assert.include(claimed, request.requestId)
+        Assert.contains(claimed, request.requestId)
         const deliveriesBeforeClaimExpiry = Queue.sizeUnsafe(state.envelopes)
 
         yield* TestClock.adjust("10 minutes")
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
-        assert.strictEqual(
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
+        Assert.strictEquals(
           deliveriesBeforeClaimExpiry,
           1,
           "reset request was claimed but not redelivered before claim expiry"
@@ -661,8 +661,8 @@ describe.concurrent("Sharding", () => {
             yield* remoteStorage.resetRequests([request.requestId])
             yield* sharding.pollStorage
             yield* TestClock.adjust(1)
-            expect(Queue.sizeUnsafe(state.envelopes)).toEqual(0)
-            expect(released).toEqual([])
+            Assert.equals(Queue.sizeUnsafe(state.envelopes), 0)
+            Assert.equals(released, [])
 
             pauseNextRead = true
             yield* sharding.pollStorage
@@ -676,19 +676,19 @@ describe.concurrent("Sharding", () => {
             yield* remoteStorage.clearReplies(request.requestId)
             yield* Deferred.succeed(releaseRead, void 0)
             yield* TestClock.adjust(1)
-            expect(released).toContain(request.requestId)
+            Assert.contains(released, request.requestId)
             if (pauseReply) {
-              expect(Queue.sizeUnsafe(state.envelopes)).toEqual(0)
+              Assert.equals(Queue.sizeUnsafe(state.envelopes), 0)
               yield* Deferred.succeed(releaseReply, void 0)
               yield* TestClock.adjust(1)
             }
             yield* sharding.pollStorage
             yield* TestClock.adjust(5000)
-            expect(Queue.sizeUnsafe(state.envelopes)).toEqual(1)
-            expect((yield* Queue.take(state.envelopes)).requestId).toEqual(request.requestId)
+            Assert.equals(Queue.sizeUnsafe(state.envelopes), 1)
+            Assert.equals((yield* Queue.take(state.envelopes)).requestId, request.requestId)
             yield* sharding.pollStorage
             yield* TestClock.adjust(5000)
-            expect(Queue.sizeUnsafe(state.envelopes)).toEqual(0)
+            Assert.equals(Queue.sizeUnsafe(state.envelopes), 0)
           }).pipe(Effect.provide(CappedSharding({}, (storage) => ({
             ...storage,
             resetRequests: Effect.fnUntraced(function*(ids) {
@@ -729,7 +729,7 @@ describe.concurrent("Sharding", () => {
       const makeClient = yield* TestEntity.client
       const client = makeClient("1")
       const user = yield* client.GetUserVolatile({ id: 1 })
-      expect(user).toEqual(new User({ id: 1, name: "User 1" }))
+      Assert.equals(user, new User({ id: 1, name: "User 1" }))
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("qualifies client and server RPC spans with the entity type", () => {
@@ -759,8 +759,8 @@ describe.concurrent("Sharding", () => {
 
     return Effect.gen(function*() {
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* (yield* Cart.client)("cart-1").get(), "cart")
-      assert.strictEqual(yield* (yield* Order.client)("order-1").get(), "order")
+      Assert.strictEquals(yield* (yield* Cart.client)("cart-1").get(), "cart")
+      Assert.strictEquals(yield* (yield* Order.client)("order-1").get(), "order")
 
       const rpcSpans = spans.filter((span) => span.attributes.get("rpc.system.name") === "effect_rpc")
       const observed = rpcSpans.map((span) => ({
@@ -770,7 +770,7 @@ describe.concurrent("Sharding", () => {
         entityType: span.attributes.get("effect.cluster.entity.type"),
         entityId: span.attributes.get("effect.cluster.entity.id")
       }))
-      assert.deepStrictEqual(observed, [
+      Assert.equals(observed, [
         { kind: "client", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: undefined },
         { kind: "server", name: "Cart/get", method: "Cart/get", entityType: "Cart", entityId: "cart-1" },
         { kind: "client", name: "Order/get", method: "Order/get", entityType: "Order", entityId: undefined },
@@ -789,13 +789,13 @@ describe.concurrent("Sharding", () => {
       const client = makeClient("1")
 
       const first = yield* client.ReadCaller().pipe(Effect.provideService(CallerId, "A"))
-      expect(first).toEqual("A")
+      Assert.equals(first, "A")
 
       const second = yield* client.ReadCaller()
-      expect(second).toEqual("none")
+      Assert.equals(second, "none")
 
       const durable = yield* client.ReadCallerPersisted()
-      expect(durable).toEqual("none")
+      Assert.equals(durable, "none")
     }).pipe(Effect.provide(ContextBleedSharding)))
 
   it.effect("uses services provided when registering an entity", () =>
@@ -807,7 +807,7 @@ describe.concurrent("Sharding", () => {
       yield* TestClock.adjust(1)
 
       const client = (yield* RegistrationContextEntity.client)("1")
-      expect(yield* client.Read()).toEqual("registration")
+      Assert.equals(yield* client.Read(), "registration")
     }).pipe(
       Effect.provide(TestSharding),
       Effect.provideService(RegistrationContext, "construction"),
@@ -821,9 +821,9 @@ describe.concurrent("Sharding", () => {
       const makeClient = yield* TestEntity.client
       const client = makeClient("1")
       const user = yield* client.GetUser({ id: 1 })
-      expect(user).toEqual(new User({ id: 1, name: "User 1" }))
-      expect(driver.journal.length).toEqual(1)
-      expect(driver.unprocessed.size).toEqual(0)
+      Assert.equals(user, new User({ id: 1, name: "User 1" }))
+      Assert.equals(driver.journal.length, 1)
+      Assert.equals(driver.unprocessed.size, 0)
     }).pipe(Effect.provide(TestSharding)))
 
   it.live("defects instead of hanging when persisted failures contain non-JSON Error values", () =>
@@ -836,10 +836,10 @@ describe.concurrent("Sharding", () => {
         Effect.sandbox,
         Effect.flip
       )
-      assert(Cause.hasDies(cause))
-      assert.include(Cause.pretty(cause), "MalformedMessage")
-      assert.strictEqual(driver.replyIds.size, 1)
-      assert.strictEqual(driver.unprocessed.size, 0)
+      Assert.ok(Cause.hasDies(cause))
+      Assert.includes(Cause.pretty(cause), "MalformedMessage")
+      Assert.strictEquals(driver.replyIds.size, 1)
+      Assert.strictEquals(driver.unprocessed.size, 0)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("routes durable interrupts through storage", () =>
@@ -855,9 +855,9 @@ describe.concurrent("Sharding", () => {
       yield* Fiber.interrupt(fiber)
 
       yield* TestClock.adjust(1)
-      expect(driver.journal.length).toEqual(2)
-      expect(driver.replyIds.size).toEqual(1)
-      expect(Queue.sizeUnsafe(state.interrupts)).toEqual(1)
+      Assert.equals(driver.journal.length, 2)
+      Assert.equals(driver.replyIds.size, 1)
+      Assert.equals(Queue.sizeUnsafe(state.interrupts), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("interrupting a request that keeps defecting does not stall other entities", () => {
@@ -876,7 +876,7 @@ describe.concurrent("Sharding", () => {
 
       const healthy = yield* client("b").Send({ die: false }).pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1000)
-      assert.deepStrictEqual(healthy.pollUnsafe(), Exit.succeed("ok"))
+      Assert.exitSuccess(healthy.pollUnsafe(), "ok")
     }).pipe(Effect.provide(layer))
   })
 
@@ -893,9 +893,9 @@ describe.concurrent("Sharding", () => {
       }).pipe(Effect.provide(TestSharding))
 
       // request, client interrupt is dropped
-      expect(driver.journal.length).toEqual(1)
+      Assert.equals(driver.journal.length, 1)
       // server interrupt is not sent
-      expect(driver.replyIds.size).toEqual(0)
+      Assert.equals(driver.replyIds.size, 0)
     }))
 
   for (const persisted of [false, true] as const) {
@@ -966,16 +966,16 @@ describe.concurrent("Sharding", () => {
               runFiber.interruptUnsafe()
               yield* Fiber.await(runFiber)
             }
-            assert(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
+            Assert.ok(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
             yield* armed.await
 
             // Interrupting the fiber closes the Sharding scope, running the entity
             // finalizer (and its outgoing send) as part of teardown
             runFiber.interruptUnsafe()
             const completed = yield* Fiber.await(runFiber).pipe(Effect.timeoutOption("4 seconds"))
-            assert(Option.isSome(completed), "Sharding scope-close hung during shutdown (deadlock)")
-            assert(Exit.isSuccess(yield* Deferred.await(discardExit)), "discard send failed during shutdown")
-            assert.strictEqual(driver.journal.length, persisted ? 1 : 0)
+            Assert.ok(Option.isSome(completed), "Sharding scope-close hung during shutdown (deadlock)")
+            Assert.ok(Exit.isSuccess(yield* Deferred.await(discardExit)), "discard send failed during shutdown")
+            Assert.strictEquals(driver.journal.length, persisted ? 1 : 0)
           }),
         20_000
       )
@@ -1046,26 +1046,26 @@ describe.concurrent("Sharding", () => {
             runFiber.interruptUnsafe()
             yield* Fiber.await(runFiber)
           }
-          assert(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
+          Assert.ok(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
           yield* armed.await
 
           runFiber.interruptUnsafe()
           const completed = yield* Fiber.await(runFiber).pipe(Effect.timeoutOption("4 seconds"))
-          assert(Option.isSome(completed), "Sharding scope-close hung during shutdown (stranded caller)")
-          assert(!Exit.hasDies(completed.value), "finalizer defected instead of failing cleanly")
+          Assert.ok(Option.isSome(completed), "Sharding scope-close hung during shutdown (stranded caller)")
+          Assert.ok(!Exit.hasDies(completed.value), "finalizer defected instead of failing cleanly")
           const exit = yield* Deferred.await(requestExit)
-          assert(Exit.isFailure(exit), "request succeeded instead of failing during shutdown")
+          Assert.ok(Exit.isFailure(exit), "request succeeded instead of failing during shutdown")
           if (persisted) {
             // A persisted request is durable, so a transient routing state is
             // not an error: the caller is interrupted instead, and the request
             // is served under the next owner.
-            assert(Cause.hasInterruptsOnly(exit.cause), "persisted request was not interrupted")
+            Assert.ok(Cause.hasInterruptsOnly(exit.cause), "persisted request was not interrupted")
           } else {
             const failure = Cause.findErrorOption(exit.cause)
-            assert(Option.isSome(failure), "request did not fail with a typed error")
-            assert(failure.value instanceof ClusterError.EntityNotAssignedToRunner)
+            Assert.ok(Option.isSome(failure), "request did not fail with a typed error")
+            Assert.ok(failure.value instanceof ClusterError.EntityNotAssignedToRunner)
           }
-          assert.strictEqual(driver.journal.length, persisted ? 1 : 0)
+          Assert.strictEquals(driver.journal.length, persisted ? 1 : 0)
         }),
       20_000
     )
@@ -1143,18 +1143,18 @@ describe.concurrent("Sharding", () => {
         runFiber.interruptUnsafe()
         yield* Fiber.await(runFiber)
       }
-      assert(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
+      Assert.ok(Option.isSome(acquired), "Timed out waiting for sender shard acquisition")
       yield* armed.await
 
       runFiber.interruptUnsafe()
       const completed = yield* Fiber.await(runFiber).pipe(Effect.timeoutOption("4 seconds"))
-      assert(Option.isSome(completed), "Sharding scope-close hung after abandoning a stream chunk acknowledgement")
+      Assert.ok(Option.isSome(completed), "Sharding scope-close hung after abandoning a stream chunk acknowledgement")
       const exit = yield* Deferred.await(streamExit)
-      assert(Exit.isFailure(exit), "stream succeeded instead of failing during shutdown")
+      Assert.ok(Exit.isFailure(exit), "stream succeeded instead of failing during shutdown")
       const failure = Cause.findErrorOption(exit.cause)
-      assert(Option.isSome(failure), "stream did not fail with a typed error")
-      assert(failure.value instanceof ClusterError.EntityNotAssignedToRunner)
-      assert.strictEqual(driver.journal.filter((envelope) => envelope._tag === "AckChunk").length, 1)
+      Assert.ok(Option.isSome(failure), "stream did not fail with a typed error")
+      Assert.ok(failure.value instanceof ClusterError.EntityNotAssignedToRunner)
+      Assert.strictEquals(driver.journal.filter((envelope) => envelope._tag === "AckChunk").length, 1)
     }), 20_000)
 
   it.effect("interrupts are sent for volatile messages on shutdown", () =>
@@ -1203,7 +1203,7 @@ describe.concurrent("Sharding", () => {
         ))
       )
 
-      assert.isTrue(interrupted)
+      Assert.isTrue(interrupted)
     }))
 
   it.effect("malformed message in storage", () =>
@@ -1234,15 +1234,15 @@ describe.concurrent("Sharding", () => {
       yield* TestClock.adjust(5000)
 
       const exit = fiber.pollUnsafe()
-      assert(exit && Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      Assert.ok(exit && Exit.isFailure(exit) && Cause.hasDies(exit.cause))
 
       // malformed message should be left in the database
-      expect(driver.journal.length).toEqual(2)
+      Assert.equals(driver.journal.length, 2)
       // defect reply should be sent
-      expect(driver.replyIds.size).toEqual(1)
+      Assert.equals(driver.replyIds.size, 1)
 
       const reply = driver.requests.get(request.requestId)!.replies[0]
-      assert(reply._tag === "WithExit" && reply.exit._tag === "Failure" && reply.exit.cause[0]._tag === "Die")
+      Assert.ok(reply._tag === "WithExit" && reply.exit._tag === "Failure" && reply.exit.cause[0]._tag === "Die")
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("fails volatile requests immediately when the mailbox is full", () =>
@@ -1254,7 +1254,7 @@ describe.concurrent("Sharding", () => {
       yield* client.NeverVolatile().pipe(Effect.forkChild, Effect.replicateEffect(10))
       yield* TestClock.adjust(1)
       const error = yield* client.NeverVolatile().pipe(Effect.flip)
-      assert.strictEqual(error._tag, "MailboxFull")
+      Assert.strictEquals(error._tag, "MailboxFull")
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("reports entity mailbox sizes until entities are released", () => {
@@ -1274,20 +1274,20 @@ describe.concurrent("Sharding", () => {
         yield* TestClock.adjust(1)
 
         const shard = (id: string) => sharding.getShardId(EntityId.make(id), "default").toString()
-        assert.deepStrictEqual(mailboxSizes(), [
+        Assert.equals(mailboxSizes(), [
           [{ type: "TestEntity", id: "1", shard: shard("1") }, { value: BigInt(2) }],
           [{ type: "TestEntity", id: "2", shard: shard("2") }, { value: BigInt(1) }]
         ])
 
         yield* Fiber.interruptAll(first)
         yield* waitForIdleReap(sharding, 1)
-        assert.deepStrictEqual(mailboxSizes(), [
+        Assert.equals(mailboxSizes(), [
           [{ type: "TestEntity", id: "2", shard: shard("2") }, { value: BigInt(1) }]
         ])
       }).pipe(Effect.provide(CappedSharding({ entityMailboxMetrics: true, entityMaxIdleTime: 1 })))
 
       // Shutting down releases every shard, tearing down the remaining entity
-      assert.deepStrictEqual(mailboxSizes(), [])
+      Assert.equals(mailboxSizes(), [])
     }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -1300,9 +1300,9 @@ describe.concurrent("Sharding", () => {
       yield* makeClient("1").NeverVolatile().pipe(Effect.forkChild)
       yield* TestClock.adjust(1)
 
-      assert.strictEqual(yield* sharding.activeEntityCount, 1)
+      Assert.strictEquals(yield* sharding.activeEntityCount, 1)
       const snapshots = Metric.snapshotUnsafe(Context.make(Metric.MetricRegistry, registry))
-      assert.isFalse(snapshots.some((metric) => metric.id === ClusterMetrics.entityMailboxSize.id))
+      Assert.isFalse(snapshots.some((metric) => metric.id === ClusterMetrics.entityMailboxSize.id))
     }).pipe(Effect.provide(TestSharding), Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -1318,15 +1318,15 @@ describe.concurrent("Sharding", () => {
         yield* TestClock.adjust(1)
         yield* makeClient("1").NeverVolatile().pipe(Effect.forkChild)
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(entityCounts(), [{ value: BigInt(1) }])
+        Assert.equals(entityCounts(), [{ value: BigInt(1) }])
 
         // Well within a second, so the count cannot come from a periodic update
         yield* makeClient("2").NeverVolatile().pipe(Effect.forkChild)
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(entityCounts(), [{ value: BigInt(2) }])
+        Assert.equals(entityCounts(), [{ value: BigInt(2) }])
       }).pipe(Effect.provide(TestSharding))
 
-      assert.deepStrictEqual(entityCounts(), [])
+      Assert.equals(entityCounts(), [])
     }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -1344,15 +1344,15 @@ describe.concurrent("Sharding", () => {
         const first = yield* makeClient("1").NeverVolatile().pipe(Effect.forkChild, Effect.replicateEffect(2))
         yield* makeClient("2").NeverVolatile().pipe(Effect.forkChild)
         yield* TestClock.adjust(1)
-        assert.deepStrictEqual(mailboxSizeMax(), [[{ type: "TestEntity" }, { value: BigInt(2) }]])
+        Assert.equals(mailboxSizeMax(), [[{ type: "TestEntity" }, { value: BigInt(2) }]])
 
         yield* Fiber.interruptAll(first)
         yield* waitForIdleReap(sharding, 1)
-        assert.deepStrictEqual(mailboxSizeMax(), [[{ type: "TestEntity" }, { value: BigInt(1) }]])
+        Assert.equals(mailboxSizeMax(), [[{ type: "TestEntity" }, { value: BigInt(1) }]])
       }).pipe(Effect.provide(CappedSharding({ entityMaxIdleTime: 1 })))
 
       // Shutting down closes the entity manager, which removes the series
-      assert.deepStrictEqual(mailboxSizeMax(), [])
+      Assert.equals(mailboxSizeMax(), [])
     }).pipe(Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -1369,7 +1369,7 @@ describe.concurrent("Sharding", () => {
 
       // Let the entities drain when the test scope closes, even if the assertion fails
       yield* Effect.sync(() =>
-        assert.deepStrictEqual(entityMailboxSizeMaxSeries(registry), [
+        Assert.equals(entityMailboxSizeMaxSeries(registry), [
           [{ type: "MailboxMaxDuplicateId" }, { value: BigInt(2) }]
         ])
       ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
@@ -1385,7 +1385,7 @@ describe.concurrent("Sharding", () => {
         Scope.provide(scope)
       )
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(entityMailboxSizeMaxSeries(registry), [
+      Assert.equals(entityMailboxSizeMaxSeries(registry), [
         [{ type: "MailboxMaxDrain" }, { value: BigInt(0) }]
       ])
 
@@ -1395,13 +1395,13 @@ describe.concurrent("Sharding", () => {
       // Stay within the termination timeout, so the entity is still draining
       yield* TestClock.adjust(1)
       yield* Effect.sync(() =>
-        assert.deepStrictEqual(entityMailboxSizeMaxSeries(registry), [
+        Assert.equals(entityMailboxSizeMaxSeries(registry), [
           [{ type: "MailboxMaxDrain" }, { value: BigInt(1) }]
         ])
       ).pipe(Effect.ensuring(Deferred.succeed(release, undefined)))
 
       yield* Fiber.join(closing)
-      assert.deepStrictEqual(entityMailboxSizeMaxSeries(registry), [])
+      Assert.equals(entityMailboxSizeMaxSeries(registry), [])
     }).pipe(Effect.provide(BlockedRebuildSharding), Effect.provideService(Metric.MetricRegistry, registry))
   })
 
@@ -1419,17 +1419,17 @@ describe.concurrent("Sharding", () => {
 
         // wait for entity to go into resume mode and request ids
         const ids = yield* Queue.take(requestedIds)
-        assert.strictEqual(ids.length, 1)
+        Assert.strictEquals(ids.length, 1)
 
         // test entity should still only have 10 requests
-        assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 10)
+        Assert.equals(Queue.sizeUnsafe(state.envelopes), 10)
 
         // interrupt first request
         yield* Fiber.interrupt(fibers[0])
         yield* TestClock.adjust(100) // let retry happen
 
         // last request should come through
-        assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 11)
+        Assert.equals(Queue.sizeUnsafe(state.envelopes), 11)
 
         // interrupt second request, now the entity should be back in the main storage loop
         yield* Fiber.interrupt(fibers[1])
@@ -1441,7 +1441,7 @@ describe.concurrent("Sharding", () => {
         yield* TestClock.adjust(100)
 
         // no more ids should have been requested from entity catch up
-        assert.deepStrictEqual(Queue.sizeUnsafe(requestedIds), 0)
+        Assert.equals(Queue.sizeUnsafe(requestedIds), 0)
       }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
         Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
           ...storage,
@@ -1468,7 +1468,7 @@ describe.concurrent("Sharding", () => {
       )
       yield* TestClock.adjust(1)
 
-      assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 10)
+      Assert.equals(Queue.sizeUnsafe(state.envelopes), 10)
 
       // interrupt 11th request
       yield* Fiber.interrupt(fibers[10])
@@ -1477,9 +1477,9 @@ describe.concurrent("Sharding", () => {
       yield* Fiber.interrupt(fibers[0])
       yield* TestClock.adjust(100) // let retry happen
 
-      assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 12)
+      Assert.equals(Queue.sizeUnsafe(state.envelopes), 12)
       // second interrupt should be sent
-      assert.deepStrictEqual(Queue.sizeUnsafe(state.interrupts), 2)
+      Assert.equals(Queue.sizeUnsafe(state.interrupts), 2)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("delivers durable streams and acknowledges each chunk", () =>
@@ -1491,15 +1491,15 @@ describe.concurrent("Sharding", () => {
       const users = yield* client.GetAllUsers({ ids: [1, 2, 3] }).pipe(
         Stream.runCollect
       )
-      expect(users).toEqual([
+      Assert.equals(users, [
         new User({ id: 1, name: "User 1" }),
         new User({ id: 2, name: "User 2" }),
         new User({ id: 3, name: "User 3" })
       ])
 
       // 1 request, 3 acks, 4 replies
-      expect(driver.journal.length).toEqual(4)
-      expect(driver.replyIds.size).toEqual(4)
+      Assert.equals(driver.journal.length, 4)
+      Assert.equals(driver.replyIds.size, 4)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("durable stream while mailbox is full", () =>
@@ -1527,19 +1527,19 @@ describe.concurrent("Sharding", () => {
 
         // wait for entity to go into resume mode and request ids
         const ids = yield* Queue.take(requestedIds)
-        assert.strictEqual(ids.length, 3)
-        assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 10)
+        Assert.strictEquals(ids.length, 3)
+        Assert.equals(Queue.sizeUnsafe(state.envelopes), 10)
 
         // interrupt first request
         yield* Fiber.interrupt(fibers[0])
         yield* TestClock.adjust(500) // let retry happen
 
         // last request + NeverFork should come through
-        assert.deepStrictEqual(Queue.sizeUnsafe(state.envelopes), 12)
+        Assert.equals(Queue.sizeUnsafe(state.envelopes), 12)
 
         // acks should be allowed to be sent
         const users = yield* Fiber.join(fiber)
-        expect(users).toEqual([
+        Assert.equals(users, [
           new User({ id: 1, name: "User 1" }),
           new User({ id: 2, name: "User 2" }),
           new User({ id: 3, name: "User 3" })
@@ -1547,8 +1547,8 @@ describe.concurrent("Sharding", () => {
 
         const driver = yield* MessageStorage.MemoryDriver
         // 13 requests, 3 acks, 1 interrupt, 5 replies
-        assert.strictEqual(driver.journal.length, 13 + 3 + 1)
-        assert.strictEqual(driver.replyIds.size, 1 + 4)
+        Assert.strictEquals(driver.journal.length, 13 + 3 + 1)
+        Assert.strictEquals(driver.replyIds.size, 1 + 4)
       }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
         Layer.provideMerge(Layer.effect(MessageStorage.MemoryDriver)(MessageStorage.MemoryDriver)),
         Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
@@ -1584,9 +1584,9 @@ describe.concurrent("Sharding", () => {
       )
 
       // only the request should be in the journal
-      expect(driver.journal.length).toEqual(1)
-      expect(driver.replyIds.size).toEqual(0)
-      expect(driver.unprocessed.size).toEqual(1)
+      Assert.equals(driver.journal.length, 1)
+      Assert.equals(driver.replyIds.size, 0)
+      Assert.equals(driver.unprocessed.size, 1)
 
       // add response
       yield* Queue.offer(state.messages, void 0)
@@ -1597,9 +1597,9 @@ describe.concurrent("Sharding", () => {
         Effect.scoped
       )
 
-      expect(driver.journal.length).toEqual(1)
-      expect(driver.replyIds.size).toEqual(1)
-      expect(driver.unprocessed.size).toEqual(0)
+      Assert.equals(driver.journal.length, 1)
+      Assert.equals(driver.replyIds.size, 1)
+      Assert.equals(driver.unprocessed.size, 0)
 
       // the client should read the result from storage
       yield* Effect.gen(function*() {
@@ -1607,16 +1607,16 @@ describe.concurrent("Sharding", () => {
         const makeClient = yield* TestEntity.client
         const client = makeClient("1")
         const result = yield* client.RequestWithKey({ key: "abc" })
-        expect(result).toEqual(void 0)
+        Assert.equals(result, void 0)
       }).pipe(
         Effect.provide(EnvLayer),
         Effect.scoped
       )
 
       // the request should not hit the entity
-      expect(driver.journal.length).toEqual(1)
-      expect(driver.replyIds.size).toEqual(1)
-      expect(driver.unprocessed.size).toEqual(0)
+      Assert.equals(driver.journal.length, 1)
+      Assert.equals(driver.replyIds.size, 1)
+      Assert.equals(driver.unprocessed.size, 0)
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(TestShardingConfig),
       Layer.merge(TestEntityState.layer)
@@ -1660,9 +1660,9 @@ describe.concurrent("Sharding", () => {
         Effect.scoped
       )
 
-      assert.strictEqual(driver.journal.length, 1)
-      assert.strictEqual(driver.replyIds.size, 0)
-      assert.strictEqual(driver.unprocessed.size, 1)
+      Assert.strictEquals(driver.journal.length, 1)
+      Assert.strictEquals(driver.replyIds.size, 0)
+      Assert.strictEquals(driver.unprocessed.size, 1)
 
       const fiber = yield* Effect.never.pipe(
         Effect.provide(delayedEnv),
@@ -1671,15 +1671,15 @@ describe.concurrent("Sharding", () => {
       )
 
       yield* TestClock.adjust(750)
-      assert.strictEqual(driver.replyIds.size, 0)
-      assert.strictEqual(driver.unprocessed.size, 1)
+      Assert.strictEquals(driver.replyIds.size, 0)
+      Assert.strictEquals(driver.unprocessed.size, 1)
 
       yield* TestClock.adjust(250)
       yield* Queue.offer(state.messages, void 0)
       yield* TestClock.adjust(100)
 
-      assert.strictEqual(driver.replyIds.size, 1)
-      assert.strictEqual(driver.unprocessed.size, 0)
+      Assert.strictEquals(driver.replyIds.size, 1)
+      Assert.strictEquals(driver.unprocessed.size, 0)
       yield* Fiber.interrupt(fiber)
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
@@ -1735,7 +1735,7 @@ describe.concurrent("Sharding", () => {
         Effect.provide(env),
         Effect.scoped
       )
-      assert.strictEqual(driver.unprocessed.size, 1)
+      Assert.strictEquals(driver.unprocessed.size, 1)
 
       const fiber = yield* Effect.never.pipe(
         Effect.provide(delayedEnv),
@@ -1745,7 +1745,7 @@ describe.concurrent("Sharding", () => {
 
       // Register the entity while the startup claim reset is pending.
       yield* TestClock.adjust(999)
-      assert.isTrue(yield* Deferred.isDone(resetStarted))
+      Assert.isTrue(yield* Deferred.isDone(resetStarted))
       yield* TestClock.adjust(1)
 
       // Registration must trigger a read after the reset, without waiting for a poll or client traffic.
@@ -1753,8 +1753,8 @@ describe.concurrent("Sharding", () => {
       yield* Queue.offer(state.messages, void 0)
       yield* TestClock.adjust(100)
 
-      assert.strictEqual(driver.replyIds.size, 1)
-      assert.strictEqual(driver.unprocessed.size, 0)
+      Assert.strictEquals(driver.replyIds.size, 1)
+      Assert.strictEquals(driver.unprocessed.size, 0)
       yield* Fiber.interrupt(fiber)
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
@@ -1810,11 +1810,11 @@ describe.concurrent("Sharding", () => {
       )
 
       yield* TestClock.adjust(2500)
-      assert.isTrue(warnings.some((message) =>
+      Assert.isTrue(warnings.some((message) =>
         globalThis.Array.isArray(message) && message.includes("Could not find entity manager for address, retrying")
       ))
-      assert.strictEqual(driver.replyIds.size, 1)
-      assert.strictEqual(driver.unprocessed.size, 0)
+      Assert.strictEquals(driver.replyIds.size, 1)
+      Assert.strictEquals(driver.unprocessed.size, 0)
       yield* Fiber.interrupt(fiber)
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(ShardingConfig.layer({})),
@@ -1826,19 +1826,19 @@ describe.concurrent("Sharding", () => {
       const sharding = yield* Sharding.Sharding
       const entityId = EntityId.make("one")
       yield* TestClock.adjust(1)
-      assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
+      Assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
 
       const client = (yield* MissingRegistrationEntity.client)(entityId)
       const fiber = yield* client.Call().pipe(Effect.forkDetach({ startImmediately: true }))
       yield* Effect.yieldNow
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
 
       yield* TestClock.adjust(1000)
       const exit = fiber.pollUnsafe()
-      assert(exit !== undefined, "the sendLocal registration wait must be bounded")
+      Assert.ok(exit !== undefined, "the sendLocal registration wait must be bounded")
       const defect = Exit.findDefect(exit)
-      assert(Result.isSuccess(defect) && defect.success instanceof Error)
-      assert.strictEqual(defect.success.message, "Entity type 'MissingRegistrationEntity' not registered")
+      Assert.ok(Result.isSuccess(defect) && defect.success instanceof Error)
+      Assert.strictEquals(defect.success.message, "Entity type 'MissingRegistrationEntity' not registered")
     }).pipe(Effect.provide(CappedSharding({ entityRegistrationTimeout: 1000 }))))
 
   it.effect("recomputes the missing entity deadline when registration starts", () =>
@@ -1846,12 +1846,12 @@ describe.concurrent("Sharding", () => {
       const sharding = yield* Sharding.Sharding
       const entityId = EntityId.make("one")
       yield* TestClock.adjust(1)
-      assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
+      Assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
 
       const client = (yield* MissingRegistrationEntity.client)(entityId)
       const fiber = yield* client.Call().pipe(Effect.forkDetach({ startImmediately: true }))
       yield* Effect.yieldNow
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
 
       yield* TestClock.adjust(1500)
       yield* sharding.registerEntity(
@@ -1862,14 +1862,14 @@ describe.concurrent("Sharding", () => {
       // The registration-start deadline is 1 second from now. The original
       // fallback deadline has elapsed, but must no longer win the race.
       yield* TestClock.adjust(600)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
 
       yield* TestClock.adjust(400)
       const exit = fiber.pollUnsafe()
-      assert(exit !== undefined, "the registration-start deadline must be bounded")
+      Assert.ok(exit !== undefined, "the registration-start deadline must be bounded")
       const defect = Exit.findDefect(exit)
-      assert(Result.isSuccess(defect) && defect.success instanceof Error)
-      assert.strictEqual(defect.success.message, "Entity type 'MissingRegistrationEntity' not registered")
+      Assert.ok(Result.isSuccess(defect) && defect.success instanceof Error)
+      Assert.strictEquals(defect.success.message, "Entity type 'MissingRegistrationEntity' not registered")
     }).pipe(Effect.provide(UnregisteredSharding({ entityRegistrationTimeout: 1000 }))))
 
   it.effect("keeps a shared registration latch when one waiter is interrupted", () =>
@@ -1877,14 +1877,14 @@ describe.concurrent("Sharding", () => {
       const sharding = yield* Sharding.Sharding
       const entityId = EntityId.make("one")
       yield* TestClock.adjust(1)
-      assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
+      Assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
 
       const client = (yield* MissingRegistrationEntity.client)(entityId)
       const interrupted = yield* client.Call().pipe(Effect.forkDetach({ startImmediately: true }))
       const remaining = yield* client.Call().pipe(Effect.forkDetach({ startImmediately: true }))
       yield* Effect.yieldNow
-      assert.isUndefined(interrupted.pollUnsafe())
-      assert.isUndefined(remaining.pollUnsafe())
+      Assert.isUndefined(interrupted.pollUnsafe())
+      Assert.isUndefined(remaining.pollUnsafe())
 
       interrupted.interruptUnsafe()
       yield* Effect.yieldNow
@@ -1893,7 +1893,7 @@ describe.concurrent("Sharding", () => {
         Effect.succeed(MissingRegistrationEntity.of({ Call: () => Effect.void }))
       )
       const interruptedExit = yield* Fiber.await(interrupted)
-      assert.isTrue(Exit.isFailure(interruptedExit) && Cause.hasInterruptsOnly(interruptedExit.cause))
+      Assert.isTrue(Exit.isFailure(interruptedExit) && Cause.hasInterruptsOnly(interruptedExit.cause))
       yield* Fiber.join(remaining)
     }).pipe(Effect.provide(UnregisteredSharding({ entityRegistrationTimeout: 1000 }))))
 
@@ -1902,7 +1902,7 @@ describe.concurrent("Sharding", () => {
       const sharding = yield* Sharding.Sharding
       const entityId = EntityId.make("one")
       yield* TestClock.adjust(1)
-      assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
+      Assert.isTrue(sharding.hasShardId(sharding.getShardId(entityId, "default")))
 
       const client = (yield* MissingRegistrationEntity.client)(entityId)
       const fiber = yield* client.Call().pipe(Effect.forkDetach({ startImmediately: true }))
@@ -1914,12 +1914,12 @@ describe.concurrent("Sharding", () => {
         Effect.forkDetach({ startImmediately: true })
       )
       yield* Effect.yieldNow
-      assert.isUndefined(interruptFiber.pollUnsafe())
+      Assert.isUndefined(interruptFiber.pollUnsafe())
 
       yield* TestClock.adjust(1000)
       yield* Fiber.join(interruptFiber)
       const interruptedExit = yield* Fiber.await(fiber)
-      assert.isTrue(Exit.isFailure(interruptedExit) && Cause.hasInterruptsOnly(interruptedExit.cause))
+      Assert.isTrue(Exit.isFailure(interruptedExit) && Cause.hasInterruptsOnly(interruptedExit.cause))
     }).pipe(Effect.provide(CappedSharding({ entityRegistrationTimeout: 1000 }))))
 
   it.effect("durable streams are resumed on restart", () =>
@@ -1949,9 +1949,9 @@ describe.concurrent("Sharding", () => {
       )
 
       // 1 request, 2 acks, 2 replies
-      expect(driver.journal.length).toEqual(1 + 2)
-      expect(driver.replyIds.size).toEqual(2)
-      expect(driver.unprocessed.size).toEqual(1)
+      Assert.equals(driver.journal.length, 1 + 2)
+      Assert.equals(driver.replyIds.size, 2)
+      Assert.equals(driver.unprocessed.size, 1)
 
       // third chunk
       yield* Queue.offerAll(state.streamMessages, [void 0, void 0])
@@ -1967,16 +1967,16 @@ describe.concurrent("Sharding", () => {
         yield* TestClock.adjust(500).pipe(Effect.forkChild)
 
         const results = yield* Stream.runCollect(client.StreamWithKey({ key: "abc" }))
-        expect(results).toEqual([3, 4])
+        Assert.equals(results, [3, 4])
       }).pipe(
         Effect.provide(EnvLayer),
         Effect.scoped
       )
 
       // 1 request, 3 acks, 4 replies (3 chunks + WithExit)
-      expect(driver.journal.length).toEqual(1 + 3)
-      expect(driver.replyIds.size).toEqual(4)
-      expect(driver.unprocessed.size).toEqual(0)
+      Assert.equals(driver.journal.length, 1 + 3)
+      Assert.equals(driver.replyIds.size, 4)
+      Assert.equals(driver.unprocessed.size, 0)
     }).pipe(Effect.provide(MessageStorage.layerMemory.pipe(
       Layer.provide(TestShardingConfig),
       Layer.merge(TestEntityState.layer)
@@ -1998,7 +1998,7 @@ describe.concurrent("Sharding", () => {
         yield* Queue.offer(state.streamMessages, void 0)
         yield* TestClock.adjust(1000)
       }
-      assert.deepStrictEqual(received, [0])
+      Assert.equals(received, [0])
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("client discard stores durable requests without waiting for replies", () =>
@@ -2008,10 +2008,10 @@ describe.concurrent("Sharding", () => {
       const makeClient = yield* TestEntity.client
       const client = makeClient("1")
       const result = yield* client.GetUser({ id: 123 }, { discard: true })
-      expect(result).toEqual(void 0)
+      Assert.equals(result, void 0)
       yield* TestClock.adjust(1)
-      expect(driver.journal.length).toEqual(1)
-      expect(driver.unprocessed.size).toEqual(0)
+      Assert.equals(driver.journal.length, 1)
+      Assert.equals(driver.unprocessed.size, 0)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("client discard returns while the durable request keeps processing", () =>
@@ -2021,11 +2021,11 @@ describe.concurrent("Sharding", () => {
       const makeClient = yield* TestEntity.client
       const client = makeClient("1")
       const result = yield* client.Never(void 0, { discard: true })
-      expect(result).toEqual(void 0)
+      Assert.equals(result, void 0)
       yield* TestClock.adjust(1)
-      expect(driver.journal.length).toEqual(1)
+      Assert.equals(driver.journal.length, 1)
       // should still be processing
-      expect(driver.unprocessed.size).toEqual(1)
+      Assert.equals(driver.unprocessed.size, 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("client discard returns while the volatile request keeps processing", () =>
@@ -2037,9 +2037,9 @@ describe.concurrent("Sharding", () => {
 
       const result = yield* client.NeverVolatile(void 0, { discard: true })
 
-      assert.isUndefined(result)
+      Assert.isUndefined(result)
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("client volatile discard retries a failed delivery", () =>
@@ -2056,11 +2056,11 @@ describe.concurrent("Sharding", () => {
           Effect.forkChild({ startImmediately: true })
         )
 
-        assert.strictEqual(attempts, 1)
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.strictEquals(attempts, 1)
+        Assert.isUndefined(fiber.pollUnsafe())
         yield* TestClock.adjust(100)
         yield* Fiber.join(fiber)
-        assert.strictEqual(attempts, 2)
+        Assert.strictEquals(attempts, 2)
       }).pipe(
         Effect.provide(TestShardingWithoutRunners.pipe(
           Layer.provide(
@@ -2102,7 +2102,7 @@ describe.concurrent("Sharding", () => {
         Effect.sandbox,
         Effect.flip
       )
-      assert(Cause.hasDies(cause))
+      Assert.ok(Cause.hasDies(cause))
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       Layer.provide(MessageStorage.layerNoop)
     ))))
@@ -2144,9 +2144,9 @@ describe.concurrent("Sharding", () => {
         yield* Deferred.await(replied)
       })
       yield* send
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
       yield* send
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 2)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 2)
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       Layer.provide(MessageStorage.layerNoop)
     ))))
@@ -2159,8 +2159,8 @@ describe.concurrent("Sharding", () => {
       const client = makeClient("1")
       MutableRef.set(state.defectTrigger, true)
       const result = yield* client.GetUser({ id: 123 })
-      expect(result).toEqual(new User({ id: 123, name: "User 123" }))
-      expect(state.layerBuilds.current).toEqual(2)
+      Assert.equals(result, new User({ id: 123, name: "User 123" }))
+      Assert.equals(state.layerBuilds.current, 2)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("replays in-flight requests when restarting after a defect", () =>
@@ -2172,15 +2172,15 @@ describe.concurrent("Sharding", () => {
 
       yield* client.NeverFork().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
 
       MutableRef.set(state.defectTrigger, true)
       const result = yield* client.GetUser({ id: 123 })
-      assert.deepStrictEqual(result, new User({ id: 123, name: "User 123" }))
-      assert.strictEqual(state.layerBuilds.current, 2)
+      Assert.equals(result, new User({ id: 123, name: "User 123" }))
+      Assert.strictEquals(state.layerBuilds.current, 2)
 
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 4)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 4)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("WithTransaction is propagated to the entity handler", () =>
@@ -2193,8 +2193,8 @@ describe.concurrent("Sharding", () => {
         const client = makeClient("1")
 
         const result = yield* client.WithTransaction({ id: 1 })
-        assert.strictEqual(result, true)
-        assert.strictEqual(isTransaction, true)
+        Assert.strictEquals(result, true)
+        Assert.strictEquals(isTransaction, true)
       }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
         Layer.updateService(MessageStorage.MessageStorage, (storage) => ({
           ...storage,
@@ -2211,7 +2211,7 @@ describe.concurrent("Sharding", () => {
           saveReply(reply) {
             return MessageStorage.MemoryTransaction.use((isTransaction_) => {
               isTransaction = isTransaction_
-              assert.strictEqual(transactionOpen, true)
+              Assert.strictEquals(transactionOpen, true)
               return storage.saveReply(reply)
             })
           }
@@ -2229,7 +2229,7 @@ describe.concurrent("Sharding", () => {
       const client = makeClient("1")
 
       const first = yield* Effect.flip(client.FailWithTransaction({ id: 1 }))
-      assert.strictEqual(first._tag, "BoomError")
+      Assert.strictEquals(first._tag, "BoomError")
 
       // The retry must be answered from storage without rerunning the handler.
       const retry = yield* client.FailWithTransaction({ id: 1 }).pipe(
@@ -2239,8 +2239,8 @@ describe.concurrent("Sharding", () => {
       )
       yield* TestClock.adjust(5000)
       const second = yield* Fiber.join(retry)
-      assert.strictEqual(second._tag, "BoomError")
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(second._tag, "BoomError")
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       // Replies saved inside a failed transaction are discarded, like a SQL
       // rollback.
@@ -2281,8 +2281,8 @@ describe.concurrent("Sharding", () => {
       yield* Fiber.interrupt(fiber)
 
       yield* TestClock.adjust(1)
-      expect(driver.replyIds.size).toEqual(1)
-      expect(Queue.sizeUnsafe(state.envelopes)).toEqual(1)
+      Assert.equals(driver.replyIds.size, 1)
+      Assert.equals(Queue.sizeUnsafe(state.envelopes), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("WithTransaction delivers a success only after commit", () =>
@@ -2296,10 +2296,10 @@ describe.concurrent("Sharding", () => {
 
         yield* committing.await
         yield* TestClock.adjust(1000)
-        assert.isUndefined(result.pollUnsafe())
+        Assert.isUndefined(result.pollUnsafe())
 
         yield* commit.open
-        assert.isTrue(yield* Fiber.join(result))
+        Assert.isTrue(yield* Fiber.join(result))
       }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
         Layer.provide(RollbackMemoryStorage((transaction) =>
           Effect.tap(transaction, () => Effect.andThen(committing.open, commit.await))
@@ -2320,7 +2320,7 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild
       )
       yield* TestClock.adjust(5000)
-      assert.deepStrictEqual(yield* Fiber.join(result), [true, 2])
+      Assert.equals(yield* Fiber.join(result), [true, 2])
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       Layer.provide(RollbackMemoryStorage((transaction, attempt) =>
         attempt === 1 ? Effect.andThen(transaction, Effect.die("COMMIT failed")) : transaction
@@ -2341,7 +2341,7 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild
       )
       yield* TestClock.adjust(5000)
-      assert.deepStrictEqual(yield* Fiber.join(result), ["BoomError", 2])
+      Assert.equals(yield* Fiber.join(result), ["BoomError", 2])
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       Layer.provide(RollbackMemoryStorage((transaction, attempt) =>
         attempt === 1 ? Effect.catchCause(transaction, () => Effect.die("ROLLBACK failed")) : transaction
@@ -2361,7 +2361,7 @@ describe.concurrent("Sharding", () => {
         Effect.forkChild
       )
       yield* TestClock.adjust(5000)
-      assert.deepStrictEqual(yield* Fiber.join(result), [true, 2])
+      Assert.equals(yield* Fiber.join(result), [true, 2])
     }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
       // Like a MySQL deadlock: the first in-transaction reply write aborts the
       // transaction, later writes on it autocommit, and the transaction fails.
@@ -2404,9 +2404,9 @@ describe.concurrent("Sharding", () => {
 
         const result = yield* makeClient("1")[rpc]({ id: 1 }).pipe(Effect.forkChild)
         yield* TestClock.adjust(5000)
-        assert.deepStrictEqual(result.pollUnsafe(), exit)
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
-        assert.strictEqual(driver.replyIds.size, 1)
+        Assert.equals(result.pollUnsafe(), exit)
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
+        Assert.strictEquals(driver.replyIds.size, 1)
       }).pipe(Effect.provide(TestShardingWithoutStorage.pipe(
         Layer.provide(Layer.effect(
           MessageStorage.MessageStorage,
@@ -2452,9 +2452,9 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
 
       yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
-        assert.strictEqual(yield* advanceUntil(client.run({ id: "flaky" })), "flaky")
-        assert.deepStrictEqual(calls, ["flaky", "flaky", "flaky"])
-        assert.strictEqual(yield* Ref.get(generations.count), 1)
+        Assert.strictEquals(yield* advanceUntil(client.run({ id: "flaky" })), "flaky")
+        Assert.equals(calls, ["flaky", "flaky", "flaky"])
+        Assert.strictEquals(yield* Ref.get(generations.count), 1)
       }).pipe(Effect.provide(TransactionSharding(entityLayer)))
     }))
 
@@ -2476,10 +2476,10 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
 
       yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
-        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
+        Assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "defect" })))))
         const typed = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
-        assert.strictEqual(typed._tag, "RetryableError")
-        assert.deepStrictEqual(calls, ["defect", "typed"])
+        Assert.strictEquals(typed._tag, "RetryableError")
+        Assert.equals(calls, ["defect", "typed"])
       }).pipe(Effect.provide(TransactionSharding(entityLayer)))
     }))
 
@@ -2499,15 +2499,15 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         const client = (yield* TransactionEntity.client)("1")
         const fiber = yield* client.run({ id: "flaky" }).pipe(Effect.forkChild)
         yield* TestClock.adjust(1)
-        assert.strictEqual(calls.length, 1)
+        Assert.strictEquals(calls.length, 1)
         yield* Fiber.interrupt(fiber).pipe(Effect.forkChild)
         // The backoff ends while the interrupt is still being saved.
         yield* TestClock.adjust(60_000)
-        assert.strictEqual(driver.replyIds.size, 0)
+        Assert.strictEquals(driver.replyIds.size, 0)
         yield* saving.open
         yield* TestClock.adjust(60_000)
-        assert.strictEqual(driver.replyIds.size, 1)
-        assert.strictEqual(calls.length, 1)
+        Assert.strictEquals(driver.replyIds.size, 1)
+        Assert.strictEquals(calls.length, 1)
       }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
         saveReply: (reply) => Effect.andThen(saving.await, storage.saveReply(reply))
       }))))
@@ -2525,8 +2525,8 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
 
       yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
-        assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "flaky" })))))
-        assert.strictEqual(calls.length, 1)
+        Assert.isTrue(Exit.hasDies(yield* advanceUntil(Effect.exit(client.run({ id: "flaky" })))))
+        Assert.strictEquals(calls.length, 1)
       }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
         withTransaction: (effect) =>
           Effect.catchCause(
@@ -2581,9 +2581,9 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
         yield* Effect.gen(function*() {
           const client = (yield* TransactionEntity.client)("1")
           const exit = yield* advanceUntil(Effect.exit(client.run({ id })))
-          assert.strictEqual(Exit.isSuccess(exit) ? exit.value : exit.cause.reasons.map((r) => r._tag).join(), result)
-          assert.strictEqual(handled.length, calls)
-          assert.strictEqual(yield* Ref.get(generations.count), builds)
+          Assert.strictEquals(Exit.isSuccess(exit) ? exit.value : exit.cause.reasons.map((r) => r._tag).join(), result)
+          Assert.strictEquals(handled.length, calls)
+          Assert.strictEquals(yield* Ref.get(generations.count), builds)
         }).pipe(Effect.provide(TransactionSharding(
           entityLayer,
           (storage) => ({
@@ -2629,8 +2629,8 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
       yield* Effect.gen(function*() {
         const client = (yield* TransactionEntity.client)("1")
         const error = yield* advanceUntil(Effect.flip(client.run({ id: "typed" })))
-        assert.strictEqual(error._tag, "RetryableError")
-        assert.deepStrictEqual(handled, ["typed"])
+        Assert.strictEquals(error._tag, "RetryableError")
+        Assert.equals(handled, ["typed"])
       }).pipe(Effect.provide(TransactionSharding(entityLayer, (storage) => ({
         saveReply: (reply) =>
           ++saves < 10
@@ -2696,7 +2696,7 @@ describe("Sharding transaction retries", { concurrent: false }, () => {
 
       const shutdown = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
       yield* TestClock.adjust(2000)
-      assert.strictEqual(saves, 1)
+      Assert.strictEquals(saves, 1)
       yield* unregistered.open
       yield* advanceUntil(Fiber.join(shutdown))
     }))
@@ -2897,9 +2897,9 @@ describe.concurrent("Sharding defect recovery", () => {
       yield* Effect.gen(function*() {
         const client = (yield* entity.client)("repeated")
         const work = yield* client.run({ id: "request" }).pipe(Effect.forkChild)
-        assert.strictEqual(yield* advanceUntil(Fiber.join(work)), "request")
-        assert.strictEqual(yield* Ref.get(attempts), 4)
-        assert.strictEqual(yield* Ref.get(generations.count), 4)
+        Assert.strictEquals(yield* advanceUntil(Fiber.join(work)), "request")
+        Assert.strictEquals(yield* Ref.get(attempts), 4)
+        Assert.strictEquals(yield* Ref.get(generations.count), 4)
       }).pipe(Effect.provide(DefectRecoverySharding(entityLayer)))
     }))
 
@@ -2936,11 +2936,11 @@ describe.concurrent("Sharding defect recovery", () => {
         ], { concurrency: "unbounded" }))
         yield* advance(client("a").run({ id: "a2", dies: 1 }))
         // consecutive defects of one entity keep backing off
-        assert.deepStrictEqual(gaps("a1"), [500, 750])
+        Assert.equals(gaps("a1"), [500, 750])
         // another entity of the same type starts from the first delay
-        assert.deepStrictEqual(gaps("b1"), [500])
+        Assert.equals(gaps("b1"), [500])
         // a recovered entity starts from the first delay again
-        assert.deepStrictEqual(gaps("a2"), [500])
+        Assert.equals(gaps("a2"), [500])
       }).pipe(Effect.provide(DefectRecoverySharding(entityLayer)))
     }))
 
@@ -2990,25 +2990,22 @@ describe.concurrent("Sharding defect recovery", () => {
         yield* TestClock.adjust(1)
         yield* Deferred.succeed(generations.acquired, undefined)
         yield* advanceUntil(Fiber.joinAll([first, second, third]))
-        assert.strictEqual(yield* Fiber.join(first), "first")
-        assert.strictEqual(yield* Fiber.join(second), "second")
-        assert.strictEqual(yield* Fiber.join(third), "third")
+        Assert.strictEquals(yield* Fiber.join(first), "first")
+        Assert.strictEquals(yield* Fiber.join(second), "second")
+        Assert.strictEquals(yield* Fiber.join(third), "third")
         const recorded = yield* Ref.get(calls)
-        assert.deepStrictEqual(
-          Array.findFirst(recorded, ([generation]) => generation === 2),
-          Option.some([2, "first"] as const)
-        )
+        Assert.some(Array.findFirst(recorded, ([generation]) => generation === 2), [2, "first"] as const)
         // A request still waiting for its first dispatch is not replayed as well
-        assert.strictEqual(Array.filter(recorded, ([, id]) => id === "third").length, 1)
+        Assert.strictEquals(Array.filter(recorded, ([, id]) => id === "third").length, 1)
         const requestId = yield* Deferred.await(thirdRequestId)
         const driver = yield* MessageStorage.MemoryDriver
         const replies = yield* driver.encoded.repliesFor([String(requestId)]).pipe(Effect.orDie)
-        assert.isTrue(Array.some(
+        Assert.isTrue(Array.some(
           replies,
           (reply) => reply._tag === "WithExit" && reply.exit._tag === "Success" && reply.exit.value === "third"
         ))
-        assert.sameMembers(yield* Ref.get(completed), ["first", "second", "third"])
-        assert.strictEqual(yield* Ref.get(generations.count), 3)
+        Assert.sameMembers(yield* Ref.get(completed), ["first", "second", "third"])
+        Assert.strictEquals(yield* Ref.get(generations.count), 3)
       }).pipe(Effect.provide(DefectRecoverySharding(entityLayer)))
     }))
 
@@ -3017,14 +3014,14 @@ describe.concurrent("Sharding defect recovery", () => {
       const { acquired, attempts, manager, shardId } = yield* startBlockedRebuild("shutdown")
       const shutdown = yield* manager.interruptShard(shardId).pipe(Effect.forkChild)
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* manager.activeEntityCount, 0)
+      Assert.strictEquals(yield* manager.activeEntityCount, 0)
       yield* Deferred.succeed(acquired, undefined)
       yield* TestClock.adjust(1)
       const completed = shutdown.pollUnsafe()
       // Let a broken implementation's termination timeout finish before asserting.
       yield* TestClock.adjust(1000)
-      assert.deepStrictEqual(completed, Exit.void)
-      assert.strictEqual(yield* Ref.get(attempts), 1, "shutdown must not replay application requests")
+      Assert.equals(completed, Exit.void)
+      Assert.strictEquals(yield* Ref.get(attempts), 1, "shutdown must not replay application requests")
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 
   it.effect("interrupts a queued arrival when shutdown starts during replacement acquisition", () =>
@@ -3034,15 +3031,15 @@ describe.concurrent("Sharding defect recovery", () => {
       // queues behind the replay of unfinished requests.
       const queued = yield* send.pipe(Effect.forkChild)
       yield* TestClock.adjust(1)
-      assert.strictEqual(queued.pollUnsafe(), undefined)
+      Assert.isUndefined(queued.pollUnsafe())
       yield* manager.interruptShard(shardId).pipe(Effect.forkChild)
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* manager.activeEntityCount, 0)
+      Assert.strictEquals(yield* manager.activeEntityCount, 0)
       // The queued request must be refused as soon as the activation is retired,
       // without waiting for the replacement handlers.
       const exit = queued.pollUnsafe()
-      assert.isDefined(exit, "queued arrival must not wait for replacement acquisition")
-      assert.isTrue(Exit.hasInterrupts(exit), "queued arrival must be interrupted")
+      Assert.defined(exit, "queued arrival must not wait for replacement acquisition")
+      Assert.isTrue(Exit.hasInterrupts(exit), "queued arrival must be interrupted")
       yield* Deferred.succeed(acquired, undefined)
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 
@@ -3136,7 +3133,7 @@ describe.concurrent("Sharding defect recovery", () => {
       yield* interrupt(a)
       yield* Deferred.succeed(generations.acquired, undefined)
       yield* TestClock.adjust(10)
-      assert.strictEqual(replies, 1)
+      Assert.strictEquals(replies, 1)
     }).pipe(Effect.ensuring(replying.open), Effect.provide(BlockedRebuildSharding))
   })
 
@@ -3163,8 +3160,8 @@ describe.concurrent("Sharding defect recovery", () => {
       yield* TestClock.adjust(1)
       yield* replying.open
       yield* TestClock.adjust(10)
-      assert.strictEqual(exits.length, 1)
-      assert.isTrue(Exit.isFailure(exits[0]) && Cause.hasInterrupts(exits[0].cause))
+      Assert.strictEquals(exits.length, 1)
+      Assert.isTrue(Exit.isFailure(exits[0]) && Cause.hasInterrupts(exits[0].cause))
     }).pipe(Effect.ensuring(replying.open), Effect.provide(BlockedRebuildSharding))
   })
 
@@ -3194,9 +3191,9 @@ describe.concurrent("Sharding defect recovery", () => {
       yield* TestClock.adjust(1)
       yield* replying.open
       yield* TestClock.adjust(10)
-      assert.isUndefined(runs.get("a"), "the interrupted request must never run")
-      assert.strictEqual(exits.length, 2)
-      assert.isTrue(Exit.isFailure(exits[1]) && Cause.hasInterrupts(exits[1].cause))
+      Assert.isUndefined(runs.get("a"), "the interrupted request must never run")
+      Assert.strictEquals(exits.length, 2)
+      Assert.isTrue(Exit.isFailure(exits[1]) && Cause.hasInterrupts(exits[1].cause))
     }).pipe(Effect.ensuring(replying.open), Effect.provide(BlockedRebuildSharding))
   })
 
@@ -3227,7 +3224,7 @@ describe.concurrent("Sharding defect recovery", () => {
         const closing = yield* Effect.forkChild(Scope.close(runnerScope, Exit.void), { startImmediately: true })
         yield* TestClock.adjust(100_000)
         yield* Fiber.join(closing)
-        assert.deepStrictEqual(state, { children: 0, continued: [] })
+        Assert.equals(state, { children: 0, continued: [] })
 
         const exit = yield* Effect.gen(function*() {
           const client = (yield* ClosingTargetCaller.client)("1")
@@ -3239,8 +3236,8 @@ describe.concurrent("Sharding defect recovery", () => {
             config
           )
         ))
-        assert.deepStrictEqual(exit, Exit.succeed("child"))
-        assert.deepStrictEqual(state, { children: 1, continued: ["child"] })
+        Assert.equals(exit, Exit.succeed("child"))
+        Assert.equals(state, { children: 1, continued: ["child"] })
       }))
   }
 
@@ -3293,12 +3290,12 @@ describe.concurrent("Sharding defect recovery", () => {
 
       const interruptWorkflow = yield* manager.interruptShard(workflowShard).pipe(Effect.forkChild)
       yield* TestClock.adjust(1000)
-      assert.deepStrictEqual(interruptWorkflow.pollUnsafe(), Exit.void)
-      assert.strictEqual(stopped, 1)
+      Assert.equals(interruptWorkflow.pollUnsafe(), Exit.void)
+      Assert.strictEquals(stopped, 1)
       const interruptDefault = yield* manager.interruptShard(defaultShard).pipe(Effect.forkChild)
       yield* TestClock.adjust(1000)
-      assert.deepStrictEqual(interruptDefault.pollUnsafe(), Exit.void)
-      assert.strictEqual(stopped, 2)
+      Assert.equals(interruptDefault.pollUnsafe(), Exit.void)
+      Assert.strictEquals(stopped, 2)
     }).pipe(Effect.provide(BlockedRebuildSharding)))
 })
 
@@ -3323,7 +3320,7 @@ const waitForIdleReap = Effect.fnUntraced(function*(
     if ((yield* sharding.activeEntityCount) <= remaining) return
     yield* TestClock.adjust(5000)
   }
-  assert.isAtMost(yield* sharding.activeEntityCount, remaining)
+  Assert.lessThanOrEqualTo(yield* sharding.activeEntityCount, remaining)
 })
 
 describe.concurrent("Sharding active teardowns", () => {
@@ -3336,13 +3333,13 @@ describe.concurrent("Sharding active teardowns", () => {
       const caller = (yield* ActiveTeardownCaller.client)("1")
       yield* caller.Arm()
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
-      assert.strictEqual(journalInterrupts(driver), 0)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(journalInterrupts(driver), 0)
 
       yield* waitForIdleReap(sharding, 1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
-      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 0)
-      assert.strictEqual(journalInterrupts(driver), 0)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 0)
+      Assert.strictEquals(journalInterrupts(driver), 0)
     }).pipe(Effect.provide(ActiveTeardownSharding({ entityMaxIdleTime: 1 }))))
 
   it.effect("swallows persisted interrupts when the caller's shard is released", () =>
@@ -3382,7 +3379,7 @@ describe.concurrent("Sharding active teardowns", () => {
 
         yield* (yield* ActiveTeardownCaller.client)("1").Arm()
         yield* TestClock.adjust(1)
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
 
         storageState.assignSelf = false
         // The acquisition loop waits one second between passes. Advance by
@@ -3394,7 +3391,7 @@ describe.concurrent("Sharding active teardowns", () => {
           yield* TestClock.adjust(1)
         }
 
-        assert.strictEqual(journalInterrupts(driver), 0)
+        Assert.strictEquals(journalInterrupts(driver), 0)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }), { concurrent: false })
 
@@ -3408,11 +3405,11 @@ describe.concurrent("Sharding active teardowns", () => {
         yield* TestClock.adjust(1)
         yield* (yield* ActiveTeardownCaller.client)("1").Arm()
         yield* TestClock.adjust(1)
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
       }).pipe(Effect.provide(ActiveTeardownSharding()))
 
-      assert.strictEqual(journalInterrupts(driver), 0)
-      assert.strictEqual(driver.journal.length, 1)
+      Assert.strictEquals(journalInterrupts(driver), 0)
+      Assert.strictEquals(driver.journal.length, 1)
     }))
 
   it.effect("forwards replayed storage interrupts that have no local provenance", () =>
@@ -3426,10 +3423,10 @@ describe.concurrent("Sharding active teardowns", () => {
 
       yield* client.Never().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
 
       const request = driver.journal[0]
-      assert.strictEqual(request._tag, "Request")
+      Assert.strictEquals(request._tag, "Request")
       yield* driver.encoded.saveEnvelope({
         envelope: {
           id: String(yield* sharding.getSnowflake),
@@ -3442,8 +3439,8 @@ describe.concurrent("Sharding active teardowns", () => {
       })
 
       yield* TestClock.adjust(5000)
-      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
-      assert.strictEqual(journalInterrupts(driver), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 1)
+      Assert.strictEquals(journalInterrupts(driver), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("forwards interrupts from an external same-node caller", () =>
@@ -3459,8 +3456,8 @@ describe.concurrent("Sharding active teardowns", () => {
       yield* Fiber.interrupt(fiber)
       yield* TestClock.adjust(1)
 
-      assert.strictEqual(journalInterrupts(driver), 1)
-      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
+      Assert.strictEquals(journalInterrupts(driver), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("forwards interrupts from an external same-node caller during entity teardown", () =>
@@ -3486,8 +3483,8 @@ describe.concurrent("Sharding active teardowns", () => {
       )
       yield* TestClock.adjust(1)
 
-      assert.strictEqual(journalInterrupts(driver), 1)
-      assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
+      Assert.strictEquals(journalInterrupts(driver), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 1)
     }).pipe(Effect.provide(TestSharding)))
 
   it.effect("returns registry size to baseline after entity reap storms", () =>
@@ -3500,12 +3497,12 @@ describe.concurrent("Sharding active teardowns", () => {
         for (let i = 0; i < 20; i++) {
           yield* makeClient(String(offset + i)).Ping()
         }
-        assert.strictEqual(yield* sharding.activeEntityCount, 20)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 20)
         yield* waitForIdleReap(sharding, 0)
-        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 0)
         for (let i = 0; i < 20; i++) {
           const entityId = EntityId.make(String(offset + i))
-          assert.isFalse(ActiveTeardown.isActive(EntityAddress.make({
+          Assert.isFalse(ActiveTeardown.isActive(EntityAddress.make({
             shardId: sharding.getShardId(entityId, "default"),
             entityType: EntityType.make("ReapStormEntity"),
             entityId
@@ -3526,7 +3523,7 @@ describe.concurrent("Sharding active teardowns", () => {
         const exit = yield* sendAsReaperWakes(budget)
         if (Exit.isFailure(exit)) failures.push([budget, String(exit.cause)])
       }
-      assert.deepStrictEqual(failures, [])
+      Assert.equals(failures, [])
     }), 20_000)
 
   it.effect("does not schedule reaper sleeps while idle and resumes eviction when an entity activates", () =>
@@ -3560,18 +3557,18 @@ describe.concurrent("Sharding active teardowns", () => {
         const makeClient = yield* ReapStormEntity.client
 
         yield* makeClient("1").Ping()
-        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 1)
         yield* TestClock.adjust("1 minute")
-        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 0)
 
         sleeps = 0
         yield* TestClock.adjust("1 day")
-        assert.strictEqual(sleeps, 0)
+        Assert.strictEquals(sleeps, 0)
 
         yield* makeClient("2").Ping()
-        assert.strictEqual(yield* sharding.activeEntityCount, 1)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 1)
         yield* TestClock.adjust("1 minute")
-        assert.strictEqual(yield* sharding.activeEntityCount, 0)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 0)
       }).pipe(
         Effect.provide(layer),
         Effect.provideService(Clock.Clock, countingClock)
@@ -3640,16 +3637,16 @@ describe.concurrent("Sharding residency cap", () => {
         )
       }
       yield* TestClock.adjust(1)
-      assert.isAtMost(yield* sharding.activeEntityCount, 2)
+      Assert.lessThanOrEqualTo(yield* sharding.activeEntityCount, 2)
 
       // idle entities are reaped over time, freeing slots for the backlog
       for (let i = 0; i < 12; i++) {
         yield* TestClock.adjust(5000)
-        assert.isAtMost(yield* sharding.activeEntityCount, 2)
+        Assert.lessThanOrEqualTo(yield* sharding.activeEntityCount, 2)
       }
 
       const users = yield* Fiber.joinAll(fibers)
-      assert.deepStrictEqual(users.map((user) => user.id), [1, 2, 3, 4, 5, 6])
+      Assert.equals(users.map((user) => user.id), [1, 2, 3, 4, 5, 6])
     }).pipe(Effect.provide(CappedSharding({ maxResidentEntities: 2, entityMaxIdleTime: 1000 }))), 20_000)
 
   it.effect("volatile sends to new entities fail with MailboxFull at the cap", () =>
@@ -3661,17 +3658,17 @@ describe.concurrent("Sharding residency cap", () => {
       // occupy the only slot
       yield* makeClient("1").NeverVolatile().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* sharding.activeEntityCount, 1)
+      Assert.strictEquals(yield* sharding.activeEntityCount, 1)
 
       const error = yield* makeClient("2").GetUserVolatile({ id: 2 }).pipe(Effect.flip)
-      assert.strictEqual(error._tag, "MailboxFull")
+      Assert.strictEquals(error._tag, "MailboxFull")
 
       // persisted sends still succeed and wait in storage
       yield* makeClient("2").GetUser({ id: 2 }, { discard: true })
       yield* TestClock.adjust(5000)
-      assert.strictEqual(yield* sharding.activeEntityCount, 1)
-      assert.strictEqual(driver.unprocessed.size, 1)
-      assert.strictEqual(driver.replyIds.size, 0)
+      Assert.strictEquals(yield* sharding.activeEntityCount, 1)
+      Assert.strictEquals(driver.unprocessed.size, 1)
+      Assert.strictEquals(driver.replyIds.size, 0)
     }).pipe(Effect.provide(CappedSharding({ maxResidentEntities: 1 }))))
 
   it.effect("keeps delivering to resident entities at the cap", () =>
@@ -3684,7 +3681,7 @@ describe.concurrent("Sharding residency cap", () => {
       // make entity "1" resident and keep it busy
       yield* makeClient("1").NeverFork().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+      Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
 
       // a backlog of new entity ids in front of the resident's next message
       for (let i = 2; i <= 4; i++) {
@@ -3696,11 +3693,11 @@ describe.concurrent("Sharding residency cap", () => {
       yield* TestClock.adjust(5000)
 
       // the resident entity received its message despite the backlog in front
-      assert.deepStrictEqual(yield* Fiber.join(fiber), new User({ id: 1, name: "User 1" }))
+      Assert.equals(yield* Fiber.join(fiber), new User({ id: 1, name: "User 1" }))
       // the new ids were not admitted and their requests stay in storage
-      assert.strictEqual(yield* sharding.activeEntityCount, 1)
-      assert.strictEqual(driver.unprocessed.size, 4)
-      assert.strictEqual(driver.replyIds.size, 1)
+      Assert.strictEquals(yield* sharding.activeEntityCount, 1)
+      Assert.strictEquals(driver.unprocessed.size, 4)
+      Assert.strictEquals(driver.replyIds.size, 1)
     }).pipe(Effect.provide(CappedSharding({
       maxResidentEntities: 1,
       unprocessedMessageBatchSize: 2
@@ -3714,11 +3711,11 @@ describe.concurrent("Sharding residency cap", () => {
       for (let i = 1; i <= 5; i++) {
         yield* saveGetUserRequest(String(i), i)
       }
-      assert.strictEqual(driver.replyIds.size, 0)
+      Assert.strictEquals(driver.replyIds.size, 0)
 
       // a single poll drains the whole backlog in batches of 2
       yield* TestClock.adjust(5000)
-      assert.strictEqual(driver.replyIds.size, 5)
+      Assert.strictEquals(driver.replyIds.size, 5)
     }).pipe(Effect.provide(CappedSharding({ unprocessedMessageBatchSize: 2 }))))
 
   it.effect("advances past in-flight memory requests when reading bounded batches", () =>
@@ -3732,7 +3729,7 @@ describe.concurrent("Sharding residency cap", () => {
       )
 
       yield* TestClock.adjust(5000)
-      assert.deepStrictEqual(yield* Fiber.join(fiber), new User({ id: 3, name: "User 3" }))
+      Assert.equals(yield* Fiber.join(fiber), new User({ id: 3, name: "User 3" }))
     }).pipe(Effect.provide(CappedSharding({ unprocessedMessageBatchSize: 2 }))))
 
   it.effect("keeps full-sized storage reads when approaching the entity cap", () =>
@@ -3746,15 +3743,15 @@ describe.concurrent("Sharding residency cap", () => {
           yield* makeClient(String(i)).NeverVolatile().pipe(Effect.forkChild({ startImmediately: true }))
         }
         yield* TestClock.adjust(1)
-        assert.strictEqual(yield* sharding.activeEntityCount, 4)
+        Assert.strictEquals(yield* sharding.activeEntityCount, 4)
         limits.length = 0
 
         for (let i = 0; i < 10; i++) {
           yield* saveGetUserRequest(String(i % 4 + 1), i)
         }
         yield* TestClock.adjust(5000)
-        assert.isNotEmpty(limits)
-        assert.deepStrictEqual([...new Set(limits)], [100])
+        Assert.greaterThan(limits.length, 0)
+        Assert.equals([...new Set(limits)], [100])
       }).pipe(Effect.provide(CappedSharding({
         maxResidentEntities: 5,
         unprocessedMessageBatchSize: 100
@@ -3777,8 +3774,8 @@ describe.concurrent("Sharding residency cap", () => {
         )
 
         yield* TestClock.adjust(5000)
-        assert.isDefined(fiber.pollUnsafe())
-        assert.deepStrictEqual(yield* Fiber.join(fiber), new User({ id: 1, name: "User 1" }))
+        Assert.defined(fiber.pollUnsafe())
+        Assert.equals(yield* Fiber.join(fiber), new User({ id: 1, name: "User 1" }))
       }).pipe(Effect.provide(CappedSharding({ unprocessedMessageBatchSize }))), { discard: true }))
 
   it.effect("does not busy-poll storage at the cap", () =>
@@ -3794,7 +3791,7 @@ describe.concurrent("Sharding residency cap", () => {
         yield* TestClock.adjust(1)
         const before = reads
         yield* TestClock.adjust(4000) // less than the poll interval
-        assert.isAtMost(reads - before, 1)
+        Assert.lessThanOrEqualTo(reads - before, 1)
       }).pipe(Effect.provide(CappedSharding({ maxResidentEntities: 1 }, (storage) => ({
         ...storage,
         unprocessedMessages(shardIds, options) {
@@ -3813,7 +3810,7 @@ describe.concurrent("Sharding residency cap", () => {
         yield* makeClient(String(i)).NeverVolatile().pipe(Effect.forkChild({ startImmediately: true }))
       }
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* sharding.activeEntityCount, 15)
+      Assert.strictEquals(yield* sharding.activeEntityCount, 15)
     }).pipe(Effect.provide(CappedSharding({ maxResidentEntities: "unbounded" }))))
 })
 
@@ -3839,13 +3836,13 @@ describe("Sharding metrics", { concurrent: false }, () => {
       while (held() !== 8) {
         yield* TestClock.adjust(10)
       }
-      assert.strictEqual(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, 8n)
+      Assert.strictEquals(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, 8n)
 
       yield* storage.register(otherRunner, true)
       while (held() !== 4) {
         yield* TestClock.adjust(10)
       }
-      assert.strictEqual(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, 4n)
+      Assert.strictEquals(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, 4n)
     }))
 })
 
@@ -3906,9 +3903,9 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           yield* TestClock.adjust(10)
         }
 
-        assert.isUndefined(runnerAfterExpiration, "runner must unregister after persistent lock failures")
-        assert.isUndefined(runnerWhileStillFailing, "empty probes must not re-register the runner")
-        assert.isDefined(storageState.runner, "runner must re-register after lock storage recovers")
+        Assert.isUndefined(runnerAfterExpiration, "runner must unregister after persistent lock failures")
+        Assert.isUndefined(runnerWhileStillFailing, "empty probes must not re-register the runner")
+        Assert.defined(storageState.runner, "runner must re-register after lock storage recovers")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -3963,7 +3960,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           Effect.forkChild({ startImmediately: true })
         )
         yield* TestClock.adjust(1)
-        assert.strictEqual(Queue.sizeUnsafe(entityState.envelopes), 1)
+        Assert.strictEquals(Queue.sizeUnsafe(entityState.envelopes), 1)
 
         const acquireCount = storageState.acquireCalls.length
         const partitionedAt = yield* Clock.currentTimeMillis
@@ -3971,21 +3968,21 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
 
         yield* TestClock.adjust(201)
 
-        assert.isFalse(sharding.hasShardId(shardId))
-        assert.isFalse(yield* sharding.isShutdown)
+        Assert.isFalse(sharding.hasShardId(shardId))
+        Assert.isFalse(yield* sharding.isShutdown)
         const entityExit = entityFiber.pollUnsafe()
-        assert(entityExit && Exit.hasInterrupts(entityExit))
-        assert.strictEqual(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, BigInt(0))
+        Assert.ok(entityExit && Exit.hasInterrupts(entityExit))
+        Assert.strictEquals(ClusterMetrics.shards.valueUnsafe(Context.empty()).value, BigInt(0))
 
         const failedRefreshes = storageState.refreshCalls.filter((call) =>
           call.at >= partitionedAt && call.shards.length > 0
         )
-        assert.isAtMost(failedRefreshes.length, 2)
+        Assert.lessThanOrEqualTo(failedRefreshes.length, 2)
 
         yield* TestClock.adjust(1000)
-        assert.strictEqual(storageState.acquireCalls.length, acquireCount)
-        assert(storageState.refreshCalls.some((call) => call.at >= partitionedAt && call.shards.length === 0))
-        assert(
+        Assert.strictEquals(storageState.acquireCalls.length, acquireCount)
+        Assert.ok(storageState.refreshCalls.some((call) => call.at >= partitionedAt && call.shards.length === 0))
+        Assert.ok(
           storageState.refreshCalls
             .filter((call) => call.at >= partitionedAt + 200)
             .every((call) => call.shards.length === 0)
@@ -3997,11 +3994,11 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           yield* TestClock.adjust(10)
         }
 
-        assert.isAbove(storageState.acquireCalls.length, acquireCount)
-        assert(storageState.acquireCalls.at(-1)!.shards.some((shard) => shard.id === shardId.id))
-        assert.deepStrictEqual(yield* client.GetUserVolatile({ id: 2 }), new User({ id: 2, name: "User 2" }))
-        assert.strictEqual(Queue.sizeUnsafe(entityState.envelopes), 2)
-        assert.isTrue(warnings.some((message) =>
+        Assert.greaterThan(storageState.acquireCalls.length, acquireCount)
+        Assert.ok(storageState.acquireCalls.at(-1)!.shards.some((shard) => shard.id === shardId.id))
+        Assert.equals(yield* client.GetUserVolatile({ id: 2 }), new User({ id: 2, name: "User 2" }))
+        Assert.strictEquals(Queue.sizeUnsafe(entityState.envelopes), 2)
+        Assert.isTrue(warnings.some((message) =>
           globalThis.Array.isArray(message) && message.includes("Shard lock storage is still unhealthy")
         ))
       }).pipe(Effect.provide(layer), Effect.withLogger(logger), Effect.scoped)
@@ -4032,7 +4029,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
             refresh: Effect.fnUntraced(function*(address, shardIds) {
               const shards = globalThis.Array.from(shardIds)
               if ((yield* Deferred.isDone(acquireStarted)) && !(yield* Deferred.isDone(acquireDone))) {
-                assert.deepStrictEqual(shards, [])
+                Assert.equals(shards, [])
                 yield* Deferred.succeed(refreshStarted, void 0)
                 yield* Deferred.await(acquireDone)
               }
@@ -4062,14 +4059,14 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const shardId = ShardId.make("default", 1)
 
         yield* TestClock.adjust(100)
-        assert.isTrue(yield* Deferred.isDone(acquireDone))
-        assert.isTrue(sharding.hasShardId(shardId))
+        Assert.isTrue(yield* Deferred.isDone(acquireDone))
+        Assert.isTrue(sharding.hasShardId(shardId))
 
         yield* TestClock.adjust(500)
 
-        assert.isTrue(sharding.hasShardId(shardId), "shard acquired during the refresh was dropped")
-        assert.deepStrictEqual(storageState.releaseCalls, [])
-        assert.strictEqual(storageState.acquireCalls.length, 1)
+        Assert.isTrue(sharding.hasShardId(shardId), "shard acquired during the refresh was dropped")
+        Assert.equals(storageState.releaseCalls, [])
+        Assert.strictEquals(storageState.acquireCalls.length, 1)
       }).pipe(Effect.provide(layer))
     }))
 
@@ -4105,7 +4102,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
               const shards = globalThis.Array.from(shardIds)
               if (!lostShard && shards.length > 0) {
                 lostShard = true
-                assert.deepStrictEqual(shards, [firstShard])
+                Assert.equals(shards, [firstShard])
                 yield* Deferred.succeed(refreshStarted, void 0)
                 yield* Deferred.await(refreshResponse)
                 return []
@@ -4134,21 +4131,21 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const sharding = yield* Sharding.Sharding
 
         yield* TestClock.adjust(2000)
-        assert.isTrue(yield* Deferred.isDone(refreshStarted))
-        assert.isTrue(sharding.hasShardId(firstShard))
-        assert.isTrue(sharding.hasShardId(secondShard))
+        Assert.isTrue(yield* Deferred.isDone(refreshStarted))
+        Assert.isTrue(sharding.hasShardId(firstShard))
+        Assert.isTrue(sharding.hasShardId(secondShard))
 
         yield* Deferred.succeed(refreshResponse, void 0)
         yield* TestClock.adjust(1)
 
-        assert.isFalse(sharding.hasShardId(firstShard))
-        assert.isTrue(sharding.hasShardId(secondShard))
+        Assert.isFalse(sharding.hasShardId(firstShard))
+        Assert.isTrue(sharding.hasShardId(secondShard))
 
         yield* TestClock.adjust(1000)
 
-        assert.isFalse(sharding.hasShardId(firstShard))
-        assert.isTrue(sharding.hasShardId(secondShard))
-        assert.deepStrictEqual(storageState.releaseCalls, [firstShard])
+        Assert.isFalse(sharding.hasShardId(firstShard))
+        Assert.isTrue(sharding.hasShardId(secondShard))
+        Assert.equals(storageState.releaseCalls, [firstShard])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -4174,7 +4171,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
               if (yield* Deferred.isDone(refreshFailed)) {
                 yield* Deferred.succeed(retryShards, shards)
               } else if (yield* Deferred.isDone(acquireStarted)) {
-                assert.deepStrictEqual(shards, [])
+                Assert.equals(shards, [])
                 yield* Deferred.succeed(refreshFailed, void 0)
                 return yield* Effect.fail(new ClusterError.PersistenceError({ cause: "refresh failed" }))
               }
@@ -4203,16 +4200,16 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const shardId = ShardId.make("default", 1)
 
         yield* TestClock.adjust(1000)
-        assert.isTrue(yield* Deferred.isDone(refreshFailed))
-        assert.isTrue(sharding.hasShardId(shardId))
-        assert.isFalse(yield* Deferred.isDone(retryShards))
+        Assert.isTrue(yield* Deferred.isDone(refreshFailed))
+        Assert.isTrue(sharding.hasShardId(shardId))
+        Assert.isFalse(yield* Deferred.isDone(retryShards))
 
         yield* TestClock.adjust(50)
 
-        assert.isTrue(yield* Deferred.isDone(retryShards))
-        assert.deepStrictEqual(yield* Deferred.await(retryShards), [shardId])
-        assert.isTrue(sharding.hasShardId(shardId))
-        assert.deepStrictEqual(storageState.releaseCalls, [])
+        Assert.isTrue(yield* Deferred.isDone(retryShards))
+        Assert.equals(yield* Deferred.await(retryShards), [shardId])
+        Assert.isTrue(sharding.hasShardId(shardId))
+        Assert.equals(storageState.releaseCalls, [])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -4259,16 +4256,16 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const acquireCount = storageState.acquireCalls.length
         storageState.blackholeNonEmptyRefresh = true
         yield* TestClock.adjust(201)
-        assert.isFalse(sharding.hasShardId(shardId))
+        Assert.isFalse(sharding.hasShardId(shardId))
 
         // recovery only needs the empty liveness probe to succeed
         while (!sharding.hasShardId(shardId)) {
           yield* TestClock.adjust(10)
         }
 
-        assert.isAbove(storageState.acquireCalls.length, acquireCount)
-        assert(storageState.refreshCalls.some((call) => call.shards.length === 0))
-        assert.deepStrictEqual(yield* client.GetUserVolatile({ id: 3 }), new User({ id: 3, name: "User 3" }))
+        Assert.greaterThan(storageState.acquireCalls.length, acquireCount)
+        Assert.ok(storageState.refreshCalls.some((call) => call.shards.length === 0))
+        Assert.equals(yield* client.GetUserVolatile({ id: 3 }), new User({ id: 3, name: "User 3" }))
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
 
@@ -4314,11 +4311,11 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const earlyReleases = storageState.releaseCalls.slice()
         // Finish a broken implementation's grace period before asserting.
         yield* TestClock.adjust(1000)
-        assert(earlyExit && Exit.hasInterrupts(earlyExit))
-        assert.isUndefined(protectedExit)
-        assert.isTrue(held)
-        assert.deepStrictEqual(protectedRequest.pollUnsafe(), Exit.void)
-        assert.deepStrictEqual(earlyReleases, [ShardId.make("default", 1)])
+        Assert.ok(earlyExit && Exit.hasInterrupts(earlyExit))
+        Assert.isUndefined(protectedExit)
+        Assert.isTrue(held)
+        Assert.equals(protectedRequest.pollUnsafe(), Exit.void)
+        Assert.equals(earlyReleases, [ShardId.make("default", 1)])
       }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
     }))
 
@@ -4347,8 +4344,8 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         yield* TestClock.adjust(100)
         const earlyReleases = storageState.releaseCalls.slice()
         yield* TestClock.adjust(1000)
-        assert.deepStrictEqual(earlyReleases, [ShardId.make("default", 1)])
-        assert.isUndefined(running.pollUnsafe())
+        Assert.equals(earlyReleases, [ShardId.make("default", 1)])
+        Assert.isUndefined(running.pollUnsafe())
 
         // A replay with the same ID and successful completion proves termination
         // neither saved a terminal reply nor marked the request processed.
@@ -4356,10 +4353,10 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         yield* waitForTerminationOwnership(sharding, true)
         yield* sharding.pollStorage
         yield* TestClock.adjust(10)
-        assert.deepStrictEqual(Queue.takeUnsafe(started), Exit.succeed(requestId))
+        Assert.exitSuccess(Queue.takeUnsafe(started), requestId)
         yield* Deferred.succeed(finish, void 0)
         yield* TestClock.adjust(100)
-        assert.deepStrictEqual(running.pollUnsafe(), Exit.void)
+        Assert.equals(running.pollUnsafe(), Exit.void)
       }).pipe(Effect.provide(TerminationSharding(entityLayer, storageState)), Effect.scoped)
     }))
 
@@ -4395,7 +4392,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const releases = storageState.releaseCalls.slice()
         // Finish a broken implementation's termination timeout before asserting.
         yield* TestClock.adjust(10_000)
-        assert.deepStrictEqual(releases, [ShardId.make("default", 1)])
+        Assert.equals(releases, [ShardId.make("default", 1)])
       }).pipe(
         Effect.provide(TerminationSharding(entityLayer, storageState, {
           entityTerminationTimeout: 10_000,
@@ -4467,25 +4464,25 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           yield* TestClock.adjust(1)
         }
 
-        assert.isUndefined(entityFiber.pollUnsafe())
-        assert.strictEqual(storageState.releaseCalls.length, 0)
+        Assert.isUndefined(entityFiber.pollUnsafe())
+        Assert.strictEquals(storageState.releaseCalls.length, 0)
         yield* TestClock.adjust(900)
-        assert.isUndefined(entityFiber.pollUnsafe())
-        assert.strictEqual(storageState.releaseCalls.length, 0)
+        Assert.isUndefined(entityFiber.pollUnsafe())
+        Assert.strictEquals(storageState.releaseCalls.length, 0)
 
         for (let i = 0; i < 20 && entityFiber.pollUnsafe() === undefined; i++) {
           yield* TestClock.adjust(10)
         }
         const entityExit = entityFiber.pollUnsafe()
-        assert(entityExit && Exit.hasInterrupts(entityExit))
-        assert.strictEqual(storageState.releaseCalls.length, 1)
-        assert.strictEqual((yield* Metric.value(ClusterMetrics.shardReleaseDuration)).count, before.count)
+        Assert.ok(entityExit && Exit.hasInterrupts(entityExit))
+        Assert.strictEquals(storageState.releaseCalls.length, 1)
+        Assert.strictEquals((yield* Metric.value(ClusterMetrics.shardReleaseDuration)).count, before.count)
         yield* TestClock.adjust(50)
-        assert.strictEqual(storageState.releaseCalls.length, 2)
-        assert.deepStrictEqual(unregisterInterrupts, [false])
+        Assert.strictEquals(storageState.releaseCalls.length, 2)
+        Assert.equals(unregisterInterrupts, [false])
         const after = yield* Metric.value(ClusterMetrics.shardReleaseDuration)
-        assert.strictEqual(after.count - before.count, 1)
-        assert.strictEqual(after.sum - before.sum, 1050)
+        Assert.strictEquals(after.count - before.count, 1)
+        Assert.strictEquals(after.sum - before.sum, 1050)
       }).pipe(
         Effect.provide(layer),
         Effect.scoped,
@@ -4511,11 +4508,11 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         while (sharding.hasShardId(shardId)) {
           yield* TestClock.adjust(10)
         }
-        assert.strictEqual(storageState.releaseCalls.length, 0, "the shard lock must still be held")
+        Assert.strictEquals(storageState.releaseCalls.length, 0, "the shard lock must still be held")
 
         yield* Fiber.interrupt(request).pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust(100)
-        assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 1)
+        Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 1)
       }).pipe(Effect.provide(GracefulHandoffSharding(storageState)), Effect.scoped)
     }))
 
@@ -4543,7 +4540,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         )
         yield* TestClock.adjust(100)
         const exit = consumed.pollUnsafe()
-        assert.deepStrictEqual(exit && Exit.map(exit, (users) => users.map((user) => user.id)), Exit.succeed([1, 2]))
+        Assert.equals(exit && Exit.map(exit, (users) => users.map((user) => user.id)), Exit.succeed([1, 2]))
       }).pipe(Effect.provide(GracefulHandoffSharding(storageState)), Effect.scoped)
     }))
 
@@ -4573,13 +4570,13 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           })
         ).pipe(Effect.forkChild({ startImmediately: true }))
         yield* TestClock.adjust(10)
-        assert.isUndefined(delivery.pollUnsafe(), "delivery must wait for the shard lock")
+        Assert.isUndefined(delivery.pollUnsafe(), "delivery must wait for the shard lock")
 
         storageState.lockHeldElsewhere = false
         while (!sharding.hasShardId(shardId)) {
           yield* TestClock.adjust(10)
         }
-        assert.deepStrictEqual(yield* Fiber.await(delivery), Exit.void)
+        Assert.equals(yield* Fiber.await(delivery), Exit.void)
       }).pipe(Effect.provide(GracefulHandoffSharding(storageState)), Effect.scoped)
     }))
 
@@ -4635,12 +4632,12 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
 
           storageState.blackholed = true
           yield* TestClock.adjust(201)
-          assert.isFalse(sharding.hasShardId(shardId))
+          Assert.isFalse(sharding.hasShardId(shardId))
 
           storageState.blackholed = false
           yield* TestClock.adjust(1000)
 
-          assert.strictEqual(storageState.releaseAllCalls.length, 1)
+          Assert.strictEquals(storageState.releaseAllCalls.length, 1)
           entityState.buildLatch.openUnsafe()
           yield* TestClock.adjust(1)
           yield* Fiber.interrupt(entityFiber)
@@ -4702,14 +4699,14 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
           while (storageState.releaseCalls.length === 0) {
             yield* TestClock.adjust(10)
           }
-          assert.isFalse(sharding.hasShardId(shardId))
+          Assert.isFalse(sharding.hasShardId(shardId))
 
           entityState.buildLatch.openUnsafe()
           yield* TestClock.adjust(10)
 
-          assert.strictEqual(yield* sharding.activeEntityCount, 0)
-          assert.strictEqual(Queue.sizeUnsafe(entityState.envelopes), 0)
-          assert.isUndefined(entityFiber.pollUnsafe())
+          Assert.strictEquals(yield* sharding.activeEntityCount, 0)
+          Assert.strictEquals(Queue.sizeUnsafe(entityState.envelopes), 0)
+          Assert.isUndefined(entityFiber.pollUnsafe())
         }).pipe(Effect.ensuring(entityState.buildLatch.open))
       }).pipe(
         Effect.provide(layer),
@@ -4758,7 +4755,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         while (ownedCount() === 0) {
           yield* TestClock.adjust(10)
         }
-        assert.isBelow(ownedCount(), shardsPerGroup)
+        Assert.lessThan(ownedCount(), shardsPerGroup)
         while (!storageState.refreshCalls.some((call) => call.shards.length > 0)) {
           yield* TestClock.adjust(100)
         }
@@ -4766,13 +4763,13 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         const acquiresBeforeOutage = storageState.acquireCalls.length
         storageState.blackholed = true
         yield* TestClock.adjust(201)
-        assert.strictEqual(ownedCount(), 0)
+        Assert.strictEquals(ownedCount(), 0)
 
         // the other runner's shards are reassigned to this runner during the
         // outage, so they are not part of the forced release set
         storageState.otherRunnerHealthy = false
         yield* TestClock.adjust(100)
-        assert.strictEqual(storageState.releaseAllCalls.length, 0)
+        Assert.strictEquals(storageState.releaseAllCalls.length, 0)
 
         // recovery runs the forced release, which stays in flight for
         // `releaseAllDuration`
@@ -4792,8 +4789,8 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
 
         // `releaseAll` drops every lock held by this runner, so nothing may be
         // acquired before it has completed
-        assert.strictEqual(storageState.releaseAllCalls.length, 1)
-        assert(
+        Assert.strictEquals(storageState.releaseAllCalls.length, 1)
+        Assert.ok(
           storageState.acquireCalls
             .slice(acquiresBeforeOutage)
             .every((call) => call.completedReleaseAlls > 0)
@@ -4838,7 +4835,7 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         while (ownedCount() === 0) {
           yield* TestClock.adjust(10)
         }
-        assert.isBelow(ownedCount(), shardsPerGroup)
+        Assert.lessThan(ownedCount(), shardsPerGroup)
         yield* TestClock.adjust(1000)
 
         // Hang refresh and let acquire complete after lock storage turns unhealthy.
@@ -4857,14 +4854,14 @@ describe("Sharding shard lock failover", { concurrent: false }, () => {
         while (storageState.acquireCalls.length === acquires) {
           yield* TestClock.adjust(1)
         }
-        assert.isAbove(storageState.acquireCalls.at(-1)!.shards.length, 0)
+        Assert.greaterThan(storageState.acquireCalls.at(-1)!.shards.length, 0)
 
         storageState.blackholed = false
         while (ownedCount() < shardsPerGroup) {
           yield* TestClock.adjust(10)
         }
-        assert.deepStrictEqual(storageState.releaseCalls, [])
-        assert.strictEqual(storageState.releaseAllCalls.length, 1)
+        Assert.equals(storageState.releaseCalls, [])
+        Assert.strictEquals(storageState.releaseAllCalls.length, 1)
       }).pipe(Effect.provide(layer), Effect.scoped)
     }))
 })
@@ -4874,36 +4871,36 @@ describe("Sharding shard fencing", { concurrent: false }, () => {
     withFencedEntity(Effect.fnUntraced(function*({ client, driver, fence, probe, sharding }) {
       const result = yield* client.Request().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* Queue.take(probe.entered), "Request")
+      Assert.strictEquals(yield* Queue.take(probe.entered), "Request")
 
       fence.fenced = true
       yield* probe.release.open
       // Past every retry of a failed reply write.
       yield* TestClock.adjust(1000)
 
-      assert.strictEqual(driver.replyIds.size, 0)
+      Assert.strictEquals(driver.replyIds.size, 0)
       // A rejected write is never retried: one lock refresh per handler run,
       // of the reply's shard only.
-      assert.strictEqual(fence.refreshes.length, 1 + Queue.sizeUnsafe(probe.entered))
+      Assert.strictEquals(fence.refreshes.length, 1 + Queue.sizeUnsafe(probe.entered))
       const shardId = sharding.getShardId(EntityId.make("1"), "default")
-      assert.deepStrictEqual(fence.refreshes, fence.refreshes.map(() => [shardId]))
+      Assert.equals(fence.refreshes, fence.refreshes.map(() => [shardId]))
       // The caller is not answered with this runner's result.
-      assert.isUndefined(result.pollUnsafe())
+      Assert.isUndefined(result.pollUnsafe())
     })))
 
   it.effect("abandons a fenced transactional reply without restarting the entity", () =>
     withFencedEntity(Effect.fnUntraced(function*({ client, driver, fence, probe }) {
       const result = yield* client.Transaction().pipe(Effect.forkChild({ startImmediately: true }))
       yield* TestClock.adjust(1)
-      assert.strictEqual(yield* Queue.take(probe.entered), "Transaction")
+      Assert.strictEquals(yield* Queue.take(probe.entered), "Transaction")
 
       fence.fenced = true
       yield* probe.release.open
       yield* TestClock.adjust(1000)
 
-      assert.strictEqual(driver.replyIds.size, 0)
-      assert.strictEqual(fence.refreshes.length, 1 + Queue.sizeUnsafe(probe.entered))
-      assert.isUndefined(result.pollUnsafe())
+      Assert.strictEquals(driver.replyIds.size, 0)
+      Assert.strictEquals(fence.refreshes.length, 1 + Queue.sizeUnsafe(probe.entered))
+      Assert.isUndefined(result.pollUnsafe())
     })))
 })
 
@@ -4981,7 +4978,7 @@ const withFencedEntity = Effect.fnUntraced(function*<E>(
     yield* TestClock.adjust(1)
     const sharding = yield* Sharding.Sharding
     yield* body({ client: makeClient("1"), driver, fence, probe, sharding })
-    assert.deepStrictEqual(restarts, [])
+    Assert.equals(restarts, [])
   }).pipe(Effect.provide(layer), Effect.withLogger(logger))
 })
 
@@ -5023,7 +5020,7 @@ const waitForTerminationOwnership = Effect.fnUntraced(
       if (sharding.hasShardId(shardId) === owned) return
       yield* TestClock.adjust(10)
     }
-    assert.strictEqual(sharding.hasShardId(shardId), owned)
+    Assert.strictEquals(sharding.hasShardId(shardId), owned)
   }
 )
 const PersistedHold = Entity.make("PersistedHold", [
@@ -5043,7 +5040,7 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
     for (let i = 0; i < 100 && !done(); i++) {
       yield* TestClock.adjust(10)
     }
-    assert.isTrue(done())
+    Assert.isTrue(done())
   })
   // Reads the releasing-shards gauge from the registry the runner was built with
   const releasingGauge = (registry: Metric.MetricRegistry) =>
@@ -5130,20 +5127,20 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       yield* advanceUntil(() => storageState.refreshCalls.some((call) => call.shards.length > 0))
       const acquiresBeforeOutage = storageState.acquireCalls.length
       const assertStillBlocked = () => {
-        assert.isFalse(sharding.hasShardId(shardId))
-        assert.strictEqual(storageState.acquireCalls.length, acquiresBeforeOutage)
-        assert.strictEqual(storageState.releaseAllCalls.length, 0)
+        Assert.isFalse(sharding.hasShardId(shardId))
+        Assert.strictEquals(storageState.acquireCalls.length, acquiresBeforeOutage)
+        Assert.strictEquals(storageState.releaseAllCalls.length, 0)
       }
 
       storageState.blackholed = true
       yield* TestClock.adjust(201)
-      assert.isFalse(sharding.hasShardId(shardId))
-      assert.deepStrictEqual(warnings, [], "a brief release must not warn")
+      Assert.isFalse(sharding.hasShardId(shardId))
+      Assert.equals(warnings, [], "a brief release must not warn")
       storageState.blackholed = false
       // Storage recovers, but uninterruptible work must still prevent release.
       yield* TestClock.adjust(1000)
       assertStillBlocked()
-      assert.isFalse(stopped.isOpen())
+      Assert.isFalse(stopped.isOpen())
       const firstWarnings = warnings.slice()
       const blockedShards = ClusterMetrics.shards.valueUnsafe(Context.empty()).value
       const blockedReleasing = releasingGauge(registry)
@@ -5158,34 +5155,38 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
 
       yield* singletonGate.open
       yield* advanceUntil(() => sharding.hasShardId(shardId))
-      assert.isTrue(stopped.isOpen())
-      assert.strictEqual(storageState.releaseAllCalls.length, 1)
-      assert.isTrue(storageState.releaseAllCalls[0].completed)
+      Assert.isTrue(stopped.isOpen())
+      Assert.strictEquals(storageState.releaseAllCalls.length, 1)
+      Assert.isTrue(storageState.releaseAllCalls[0].completed)
       const reacquires = storageState.acquireCalls.slice(acquiresBeforeOutage)
-      assert.isAbove(reacquires.length, 0)
-      assert.isTrue(reacquires.every((call) => call.completedReleaseAlls === 1))
+      Assert.greaterThan(reacquires.length, 0)
+      Assert.isTrue(reacquires.every((call) => call.completedReleaseAlls === 1))
       const recoveredReleasing = releasingGauge(registry)
       const warningsAtRecovery = warnings.slice()
       yield* TestClock.adjust(30_000)
-      assert.deepStrictEqual(warnings, warningsAtRecovery, "the release monitor must stop after recovery")
+      Assert.equals(warnings, warningsAtRecovery, "the release monitor must stop after recovery")
 
       // Assert diagnostics last so the red test also exercises safe recovery.
-      assert.strictEqual(firstWarnings.length, 1, "a prolonged forced release must warn once by expiration")
+      Assert.strictEquals(firstWarnings.length, 1, "a prolonged forced release must warn once by expiration")
       // The forced release starts once the acquisition loop wakes, after the loss.
-      assert.isAtLeast(firstWarnings[0].at - unhealthyAt!, 300, "the first warning must not precede expiration")
-      assert.include(firstWarnings[0].output, "default:1")
-      assert.include(firstWarnings[0].output, "GatedTeardownEntity")
-      assert.include(firstWarnings[0].output, "StalledReleaseSingleton")
-      assert.deepStrictEqual(warningsBeforeRepeat, firstWarnings, "warnings must not repeat before 30 seconds")
-      assert.strictEqual(warningsAtRepeat.length, 2, "a pending release must warn again after 30 seconds")
-      assert.strictEqual(warningsAtRepeat[1].at - firstWarnings[0].at, 30_000)
-      assert.include(warningsAtRepeat[1].output, "default:1")
-      assert.notInclude(warningsAtRepeat[1].output, "GatedTeardownEntity")
-      assert.include(warningsAtRepeat[1].output, "StalledReleaseSingleton")
-      assert.deepStrictEqual(warningsAtRecovery, warningsAtRepeat)
-      assert.strictEqual(blockedShards, 0n)
-      assert.strictEqual(blockedReleasing, 1n, "the blocked shard must count as releasing")
-      assert.strictEqual(recoveredReleasing, 0n, "releasing must return to zero after recovery")
+      Assert.greaterThanOrEqualTo(
+        firstWarnings[0].at - unhealthyAt!,
+        300,
+        "the first warning must not precede expiration"
+      )
+      Assert.includes(firstWarnings[0].output, "default:1")
+      Assert.includes(firstWarnings[0].output, "GatedTeardownEntity")
+      Assert.includes(firstWarnings[0].output, "StalledReleaseSingleton")
+      Assert.equals(warningsBeforeRepeat, firstWarnings, "warnings must not repeat before 30 seconds")
+      Assert.strictEquals(warningsAtRepeat.length, 2, "a pending release must warn again after 30 seconds")
+      Assert.strictEquals(warningsAtRepeat[1].at - firstWarnings[0].at, 30_000)
+      Assert.includes(warningsAtRepeat[1].output, "default:1")
+      Assert.notIncludes(warningsAtRepeat[1].output, "GatedTeardownEntity")
+      Assert.includes(warningsAtRepeat[1].output, "StalledReleaseSingleton")
+      Assert.equals(warningsAtRecovery, warningsAtRepeat)
+      Assert.strictEquals(blockedShards, 0n)
+      Assert.strictEquals(blockedReleasing, 1n, "the blocked shard must count as releasing")
+      Assert.strictEquals(recoveredReleasing, 0n, "releasing must return to zero after recovery")
     }))
 
   it.effect("does not warn when forced release completes before the warning deadline", () =>
@@ -5213,14 +5214,14 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       yield* advanceUntil(() => storageState.refreshCalls.some((call) => call.shards.length > 0))
       storageState.blackholed = true
       yield* TestClock.adjust(201)
-      assert.isFalse(sharding.hasShardId(shardId))
+      Assert.isFalse(sharding.hasShardId(shardId))
       storageState.blackholed = false
       yield* advanceUntil(() => storageState.releaseAllCalls.length > 0)
-      assert.isFalse(storageState.releaseAllCalls[0].completed)
+      Assert.isFalse(storageState.releaseAllCalls[0].completed)
       yield* advanceUntil(() => sharding.hasShardId(shardId))
-      assert.isTrue(storageState.releaseAllCalls[0].completed)
+      Assert.isTrue(storageState.releaseAllCalls[0].completed)
       yield* TestClock.adjust(900)
-      assert.deepStrictEqual(warnings, [], "a completed release must cancel its warning monitor")
+      Assert.equals(warnings, [], "a completed release must cancel its warning monitor")
     }))
 
   it.effect("warns immediately on release failure and throttles retries to one warning per 30 seconds", () =>
@@ -5247,23 +5248,23 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       yield* advanceUntil(() => sharding.hasShardId(allShards[0]))
       storageState.assignSelf = false
       yield* advanceUntil(() => storageState.releaseCalls.length > 0)
-      assert.strictEqual(warnings.length, 1, "the first failure must warn immediately")
-      assert.include(warnings[0].output, "release failed")
-      assert.include(warnings[0].output, "default")
+      Assert.strictEquals(warnings.length, 1, "the first failure must warn immediately")
+      Assert.includes(warnings[0].output, "release failed")
+      Assert.includes(warnings[0].output, "default")
       const firstWarningAt = warnings[0].at
       const firstAttempts = storageState.releaseCalls.length
       yield* TestClock.adjust(firstWarningAt + 29_999 - (yield* Clock.currentTimeMillis))
-      assert.strictEqual(warnings.length, 1, "retries inside the throttle window must not warn")
-      assert.isAbove(storageState.releaseCalls.length, firstAttempts, "storage retries must continue")
+      Assert.strictEquals(warnings.length, 1, "retries inside the throttle window must not warn")
+      Assert.greaterThan(storageState.releaseCalls.length, firstAttempts, "storage retries must continue")
       yield* TestClock.adjust(1)
-      assert.strictEqual(warnings.length, 2, "a continuing failure must warn again after 30 seconds")
-      assert.strictEqual(warnings[1].at - firstWarningAt, 30_000)
+      Assert.strictEquals(warnings.length, 2, "a continuing failure must warn again after 30 seconds")
+      Assert.strictEquals(warnings[1].at - firstWarningAt, 30_000)
       storageState.releaseFailures = 0
       yield* TestClock.adjust(100)
       const completedAttempts = storageState.releaseCalls.length
       yield* TestClock.adjust(30_000)
-      assert.strictEqual(storageState.releaseCalls.length, completedAttempts)
-      assert.strictEqual(warnings.length, 2, "warnings must stop after release succeeds")
+      Assert.strictEquals(storageState.releaseCalls.length, completedAttempts)
+      Assert.strictEquals(warnings.length, 2, "warnings must stop after release succeeds")
     }))
 
   it.effect("waits for entity teardown before handing off without acquiring newly freed shards", () =>
@@ -5291,17 +5292,17 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       const acquires = storageState.acquireCalls.length
       storageState.acquireDenied.length = 0
       yield* TestClock.adjust(3000)
-      assert.isUndefined(closing.pollUnsafe())
-      assert.isUndefined(storageState.runner)
-      assert.deepStrictEqual(storageState.acquireCalls.slice(acquires), [])
-      assert.deepStrictEqual(storageState.releaseCalls, [])
-      assert.deepStrictEqual(storageState.releaseAllCalls, [])
+      Assert.isUndefined(closing.pollUnsafe())
+      Assert.isUndefined(storageState.runner)
+      Assert.equals(storageState.acquireCalls.slice(acquires), [])
+      Assert.equals(storageState.releaseCalls, [])
+      Assert.equals(storageState.releaseAllCalls, [])
 
       yield* gate.open
       yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
-      assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
-      assert.deepStrictEqual(storageState.releaseCalls, [heldShard])
-      assert.deepStrictEqual(storageState.releaseAllCalls.map((call) => call.releases), [1])
+      Assert.equals(closing.pollUnsafe(), Exit.void)
+      Assert.equals(storageState.releaseCalls, [heldShard])
+      Assert.equals(storageState.releaseAllCalls.map((call) => call.releases), [1])
     }).pipe(Effect.scoped))
 
   it.effect("finishes a persisted reply that completes while shutdown starts", () =>
@@ -5339,11 +5340,11 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       yield* TestClock.adjust(10)
       yield* unregisterGate.open
       yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
-      assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
+      Assert.equals(closing.pollUnsafe(), Exit.void)
       // The entity stopped, so its shard was handed off through the per-shard
       // release rather than left to the final release of every lock.
       const shardId = sharding.getShardId(EntityId.make("1"), "default")
-      assert.isTrue(storageState.releaseCalls.some((released) => Equal.equals(released, shardId)))
+      Assert.isTrue(storageState.releaseCalls.some((released) => Equal.equals(released, shardId)))
       yield* Scope.close(registrationScope, Exit.void)
     }).pipe(Effect.scoped))
 
@@ -5363,22 +5364,22 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* advanceUntil(() => storageState.releaseCalls.length > 0)
       yield* TestClock.adjust(50)
-      assert.isAbove(storageState.releaseCalls.length, 1, "storage retries must continue")
+      Assert.greaterThan(storageState.releaseCalls.length, 1, "storage retries must continue")
       const retryingReleasing = releasingGauge(registry)
       yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
 
-      assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
-      assert.strictEqual(releaseDuration().count, before.count)
-      assert.strictEqual(retryingReleasing, 1n, "retries must not count a shard twice")
+      Assert.equals(closing.pollUnsafe(), Exit.void)
+      Assert.strictEquals(releaseDuration().count, before.count)
+      Assert.strictEquals(retryingReleasing, 1n, "retries must not count a shard twice")
 
       // A new runner in the same registry must not report the abandoned release.
       storageState.releaseFailures = 0
       const restarted = yield* buildSharding(storageState, config).pipe(
         Effect.provideService(Metric.MetricRegistry, registry)
       )
-      assert.strictEqual(releasingGauge(registry), 0n, "initialization must publish zero")
+      Assert.strictEquals(releasingGauge(registry), 0n, "initialization must publish zero")
       yield* advanceUntil(() => restarted.sharding.hasShardId(allShards[0]))
-      assert.strictEqual(releasingGauge(registry), 0n)
+      Assert.strictEquals(releasingGauge(registry), 0n)
     }))
 
   it.effect("waits for singleton teardown before handing off their shards", () =>
@@ -5392,7 +5393,7 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       )
       const gate = yield* makeGate
       yield* advanceUntil(() => allShards.every((shardId) => sharding.hasShardId(shardId)))
-      assert.strictEqual(releasingGauge(registry), 0n, "initialization must publish zero")
+      Assert.strictEquals(releasingGauge(registry), 0n, "initialization must publish zero")
       const started = Latch.makeUnsafe()
       const stopping = Latch.makeUnsafe()
       yield* sharding.registerSingleton(
@@ -5417,9 +5418,9 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
 
       const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* TestClock.adjust(100)
-      assert.isUndefined(closing.pollUnsafe())
-      assert.deepStrictEqual(storageState.releaseCalls, [])
-      assert.deepStrictEqual(storageState.releaseAllCalls, [])
+      Assert.isUndefined(closing.pollUnsafe())
+      Assert.equals(storageState.releaseCalls, [])
+      Assert.equals(storageState.releaseAllCalls, [])
       const tearingDownReleasing = releasingGauge(registry)
 
       // Each shard's first release attempt fails and is retried.
@@ -5428,11 +5429,11 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
       yield* advanceUntil(() => storageState.releaseCalls.length >= 2)
       const retryingReleasing = releasingGauge(registry)
       yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
-      assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
-      assert.deepStrictEqual(storageState.releaseAllCalls.map((call) => call.releases), [4])
-      assert.strictEqual(tearingDownReleasing, 2n, "each shard waiting for teardown must count once")
-      assert.strictEqual(retryingReleasing, 2n, "retries must not count a shard twice")
-      assert.strictEqual(releasingGauge(registry), 0n, "a completed handoff must publish zero")
+      Assert.equals(closing.pollUnsafe(), Exit.void)
+      Assert.equals(storageState.releaseAllCalls.map((call) => call.releases), [4])
+      Assert.strictEquals(tearingDownReleasing, 2n, "each shard waiting for teardown must count once")
+      Assert.strictEquals(retryingReleasing, 2n, "retries must not count a shard twice")
+      Assert.strictEquals(releasingGauge(registry), 0n, "a completed handoff must publish zero")
     }).pipe(Effect.scoped))
 
   it.effect("closes a singleton registration whose singleton registered another singleton", () =>
@@ -5444,7 +5445,7 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
           Effect.gen(function*() {
             const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void))
             yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
-            assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
+            Assert.equals(closing.pollUnsafe(), Exit.void)
           })
       )
       const storageState = makeFailoverStorageState()
@@ -5461,7 +5462,7 @@ describe("Sharding shard handoff", { concurrent: false }, () => {
 
       const closing = yield* Effect.forkDetach(Scope.close(registrationScope, Exit.void))
       yield* advanceUntil(() => closing.pollUnsafe() !== undefined)
-      assert.deepStrictEqual(closing.pollUnsafe(), Exit.void)
+      Assert.equals(closing.pollUnsafe(), Exit.void)
     }).pipe(Effect.scoped))
 })
 
@@ -5525,15 +5526,15 @@ describe("Sharding assignment settling", { concurrent: false }, () => {
     Effect.gen(function*() {
       // By default, each join publishes a new assignment within its interval.
       const immediate = yield* staggeredJoins({})
-      assert.deepStrictEqual(immediate.map(({ at }) => Math.floor(at / 1500)), [0, 1, 2, 3])
+      Assert.equals(immediate.map(({ at }) => Math.floor(at / 1500)), [0, 1, 2, 3])
 
       const settled = yield* staggeredJoins({ runnerJoinDebounce: 2000 })
-      assert.deepStrictEqual(settled.map(({ owned }) => owned), [immediate[0].owned, immediate[3].owned])
+      Assert.equals(settled.map(({ owned }) => owned), [immediate[0].owned, immediate[3].owned])
       // the initial assignment does not wait for the window
-      assert.isBelow(settled[0].at, 1500)
+      Assert.lessThan(settled[0].at, 1500)
       // the last join at 4500ms is published once membership is quiet for the window
-      assert.isAtLeast(settled[1].at, 6500)
-      assert.isBelow(settled[1].at, 7000)
+      Assert.greaterThanOrEqualTo(settled[1].at, 6500)
+      Assert.lessThan(settled[1].at, 7000)
     }), 30_000)
 
   it.effect("publishes continuous joins within four settle windows", () =>
@@ -5546,10 +5547,10 @@ describe("Sharding assignment settling", { concurrent: false }, () => {
         membership.push([joiner(port), true])
         yield* advance(1000)
       }
-      assert.isAtLeast(history.length, 2)
+      Assert.greaterThanOrEqualTo(history.length, 2)
       // the first join at 1000ms is published by 1000 + 4 * 2000ms
-      assert.isAtLeast(history[1].at, 9000)
-      assert.isBelow(history[1].at, 9500)
+      Assert.greaterThanOrEqualTo(history[1].at, 9000)
+      Assert.lessThan(history[1].at, 9500)
     }).pipe(Effect.scoped))
 
   it.effect("publishes unhealthy runners immediately while joins are settling", () =>
@@ -5559,16 +5560,16 @@ describe("Sharding assignment settling", { concurrent: false }, () => {
       const { advance, history } = yield* buildRunner(membership, { runnerJoinDebounce: 2000 })
       yield* advance(1000)
       // a runner starting in an existing cluster takes its share without waiting
-      assert.strictEqual(history.length, 1)
-      assert.notStrictEqual(history[0].owned, shards.join())
+      Assert.strictEquals(history.length, 1)
+      Assert.notStrictEquals(history[0].owned, shards.join())
 
       membership.push([joiner(5002), true])
       yield* advance(1000)
-      assert.strictEqual(history.length, 1, "the join should still be settling")
+      Assert.strictEquals(history.length, 1, "the join should still be settling")
 
       membership[0] = [existing, false]
       yield* advance(500)
-      assert.strictEqual(history.length, 2, "the unhealthy runner should be published immediately")
+      Assert.strictEquals(history.length, 2, "the unhealthy runner should be published immediately")
     }).pipe(Effect.scoped))
 
   // Runners A (1234) and Z (1240, assigned no shard groups) start together,
@@ -5724,24 +5725,24 @@ describe("Sharding assignment settling", { concurrent: false }, () => {
     readonly executions: ReadonlyMap<string, ReadonlyArray<number>>
     readonly running: ReadonlyMap<string, number>
   }, options?: { readonly lockChurn?: boolean }) => {
-    assert.strictEqual(result.owners.size, 24)
-    assert.isTrue([...result.owners.values()].some((owners) => owners.length === 2), "no shard was handed off")
+    Assert.strictEquals(result.owners.size, 24)
+    Assert.isTrue([...result.owners.values()].some((owners) => owners.length === 2), "no shard was handed off")
     if (!options?.lockChurn) {
       for (const [shard, owners] of result.owners) {
-        assert.isAtMost(owners.length, 2, `shard ${shard} was locked by ${owners.join(" -> ")}`)
+        Assert.lessThanOrEqualTo(owners.length, 2, `shard ${shard} was locked by ${owners.join(" -> ")}`)
       }
     }
-    assert.strictEqual(result.executions.size, 24)
+    Assert.strictEquals(result.executions.size, 24)
     for (const [shard, executions] of result.executions) {
-      assert.isAtMost(executions.length, 2, `shard ${shard} ran its singleton on ${executions.join(" -> ")}`)
-      assert.strictEqual(result.running.get(shard), result.locks.get(shard), `shard ${shard} runs its singleton`)
+      Assert.lessThanOrEqualTo(executions.length, 2, `shard ${shard} ran its singleton on ${executions.join(" -> ")}`)
+      Assert.strictEquals(result.running.get(shard), result.locks.get(shard), `shard ${shard} runs its singleton`)
     }
-    assert.strictEqual(result.routes.size, 24)
-    assert.isTrue([...result.routes.values()].some((routes) => routes.length === 2), "no shard was rerouted")
+    Assert.strictEquals(result.routes.size, 24)
+    Assert.isTrue([...result.routes.values()].some((routes) => routes.length === 2), "no shard was rerouted")
     for (const [shard, routes] of result.routes) {
-      assert.isAtMost(routes.length, 2, `shard ${shard} was routed to ${routes.join(" -> ")}`)
+      Assert.lessThanOrEqualTo(routes.length, 2, `shard ${shard} was routed to ${routes.join(" -> ")}`)
       const route = routes[routes.length - 1]
-      assert.strictEqual(result.locks.get(shard), route, `shard ${shard} is routed to ${route}`)
+      Assert.strictEquals(result.locks.get(shard), route, `shard ${shard} is routed to ${route}`)
     }
   }
 
@@ -6368,7 +6369,7 @@ const waitForSingletonOwnership = Effect.fnUntraced(function*(
     if (sharding.hasShardId(singletonShard) === owned) return
     yield* TestClock.adjust(10)
   }
-  assert.strictEqual(sharding.hasShardId(singletonShard), owned)
+  Assert.strictEquals(sharding.hasShardId(singletonShard), owned)
 })
 
 // These tests share the internal teardown registry, so do not run concurrently.
@@ -6402,8 +6403,8 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
         yield* Queue.take(state.envelopes)
         yield* Fiber.interrupt(yield* Deferred.await(childReady))
         yield* TestClock.adjust(1)
-        assert.isTrue(sharding.hasShardId(singletonShard))
-        assert.strictEqual(journalInterrupts(driver), 1, "explicit child cancellation must persist")
+        Assert.isTrue(sharding.hasShardId(singletonShard))
+        Assert.strictEquals(journalInterrupts(driver), 1, "explicit child cancellation must persist")
         yield* Queue.take(state.interrupts)
 
         yield* Deferred.succeed(runReassignment, void 0)
@@ -6412,9 +6413,9 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
         yield* waitForSingletonOwnership(sharding, false)
         yield* Deferred.await(stopped)
         yield* TestClock.adjust(1)
-        assert.isTrue(sharding.hasShardId(destinationShard), "Sharding and the destination stay alive")
-        assert.strictEqual(journalInterrupts(driver), 1, "reassignment must not add a durable cancellation")
-        assert.strictEqual(Queue.sizeUnsafe(state.interrupts), 0)
+        Assert.isTrue(sharding.hasShardId(destinationShard), "Sharding and the destination stay alive")
+        Assert.strictEquals(journalInterrupts(driver), 1, "reassignment must not add a durable cancellation")
+        Assert.strictEquals(Queue.sizeUnsafe(state.interrupts), 0)
       }).pipe(Effect.provide(SingletonReassignmentSharding(storageState)), Effect.scoped)
     }))
 
@@ -6474,20 +6475,20 @@ describe("Sharding singleton cancellation", { concurrent: false }, () => {
           entityType: EntityType.make("singleton-teardown-probe"),
           entityId: EntityId.make("probe")
         })
-        assert.isTrue(ActiveTeardown.isActive(probe), "tracking must remain active through finalization")
+        Assert.isTrue(ActiveTeardown.isActive(probe), "tracking must remain active through finalization")
         yield* Deferred.succeed(finish, void 0)
         yield* Deferred.await(stopped)
         yield* TestClock.adjust(10)
-        assert.isFalse(ActiveTeardown.isActive(probe), "teardown must release its shard tracking")
+        Assert.isFalse(ActiveTeardown.isActive(probe), "teardown must release its shard tracking")
 
         // Do not let inherited identity suppress a later explicit cancellation.
         yield* Deferred.succeed(runLater, void 0)
         yield* Queue.take(state.envelopes)
         yield* Fiber.interrupt(survivor)
         yield* TestClock.adjust(1)
-        assert.strictEqual(journalInterrupts(driver) - duringFinalization, 1)
-        assert.isTrue(sharding.hasShardId(destinationShard))
-        assert.strictEqual(duringFinalization, 0, "teardown must include singleton finalizers")
+        Assert.strictEquals(journalInterrupts(driver) - duringFinalization, 1)
+        Assert.isTrue(sharding.hasShardId(destinationShard))
+        Assert.strictEquals(duringFinalization, 0, "teardown must include singleton finalizers")
       }).pipe(Effect.provide(SingletonReassignmentSharding(storageState)), Effect.scoped)
     }))
 })
@@ -6528,8 +6529,8 @@ describe("Sharding persisted sends to a shard awaiting its lock", { concurrent: 
           Effect.forkChild({ startImmediately: true })
         )
         yield* TestClock.adjust(100)
-        assert.deepStrictEqual(send.pollUnsafe(), Exit.void, "a discard send returns once persisted")
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 0, "delivery must wait for the shard lock")
+        Assert.equals(send.pollUnsafe(), Exit.void, "a discard send returns once persisted")
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 0, "delivery must wait for the shard lock")
 
         storageState.lockHeldElsewhere = false
         while (!sharding.hasShardId(shardId)) {
@@ -6537,7 +6538,7 @@ describe("Sharding persisted sends to a shard awaiting its lock", { concurrent: 
         }
         yield* sharding.pollStorage
         yield* TestClock.adjust(10)
-        assert.strictEqual(Queue.sizeUnsafe(state.envelopes), 1)
+        Assert.strictEquals(Queue.sizeUnsafe(state.envelopes), 1)
       }).pipe(Effect.provide(PendingLockSharding(storageState)), Effect.scoped)
     }))
 })

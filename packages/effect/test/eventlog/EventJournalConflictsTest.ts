@@ -1,7 +1,8 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import type * as Scope from "effect/Scope"
+import { Assert } from "effect/testing"
 
 // `tail` fixes the random id bytes, so entries sharing a millisecond sort in a
 // known order by id.
@@ -52,7 +53,7 @@ export const suite = (
       yield* separate.deliver([newer])
       yield* separate.deliver([older])
 
-      assert.deepStrictEqual({
+      Assert.equals({
         batched: batched.state.get("key"),
         separate: separate.state.get("key")
       }, {
@@ -83,6 +84,6 @@ export const suite = (
           })
       })
 
-      assert.deepStrictEqual(conflicts, [higher.idString])
+      Assert.equals(conflicts, [higher.idString])
     }))
 }

@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Result, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
+import { Assert } from "effect/testing"
 
 describe("Arbitrary array shrinking", () => {
   const item = Arbitrary.schema(Schema.Literals([8, 27, 0, 1]), { shrink: (n) => n === 8 ? [1] as const : [] })
@@ -18,11 +19,11 @@ describe("Arbitrary array shrinking", () => {
         return reset === -1 || !values.slice(reset + 1).some((value) => value._tag === "Stop")
       }
       const result = yield* Arbitrary.checkEffect(commands, property, { runs: 1, size: 4, seed: 395 })
-      assert.strictEqual(result._tag, "Falsified")
+      Assert.strictEquals(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        assert.strictEqual(result.initialInput.length, 4)
-        assert.deepStrictEqual(result.shrunkInput, [{ _tag: "Reset" }, { _tag: "Stop" }])
-        assert.deepStrictEqual(yield* Arbitrary.checkEffect(commands, property, { replay: result.replay }), result)
+        Assert.strictEquals(result.initialInput.length, 4)
+        Assert.equals(result.shrunkInput, [{ _tag: "Reset" }, { _tag: "Stop" }])
+        Assert.equals(yield* Arbitrary.checkEffect(commands, property, { replay: result.replay }), result)
       }
     }))
   for (
@@ -47,17 +48,17 @@ describe("Arbitrary array shrinking", () => {
         const array = Arbitrary.array(arbitrary, { minLength: 2, maxLength: 4 })
         const evaluated: Array<ReadonlyArray<number>> = []
         const property = (values: ReadonlyArray<number>) => {
-          assert.isFalse(values.includes(99))
+          Assert.isFalse(values.includes(99))
           evaluated.push(values)
           return !["8,27,0", "8,0", "1,0"].includes(values.join(","))
         }
         const result = yield* Arbitrary.checkEffect(array, property, { runs: 1, size: 4, seed })
-        assert.strictEqual(result._tag, "Falsified")
+        Assert.strictEquals(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          assert.deepStrictEqual(result.initialInput, [8, 27, 0])
-          assert.deepStrictEqual(result.shrunkInput, [1, 0])
-          assert.isTrue(evaluated.some((values) => values.join(",") === "1,27,0"))
-          assert.deepStrictEqual(yield* Arbitrary.checkEffect(array, property, { replay: result.replay }), result)
+          Assert.equals(result.initialInput, [8, 27, 0])
+          Assert.equals(result.shrunkInput, [1, 0])
+          Assert.isTrue(evaluated.some((values) => values.join(",") === "1,27,0"))
+          Assert.equals(yield* Arbitrary.checkEffect(array, property, { replay: result.replay }), result)
         }
       }))
   }
@@ -71,26 +72,26 @@ describe("Arbitrary array shrinking", () => {
     it.effect(`removes a middle block when no single deletion fails (${name})`, () =>
       Effect.gen(function*() {
         const property = (values: ReadonlyArray<number>) => {
-          assert.isAtLeast(values.length, 2)
+          Assert.greaterThanOrEqualTo(values.length, 2)
           return !["8,27,0,1", "8,1"].includes(values.join(","))
         }
         const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, size: 4, seed })
-        assert.strictEqual(result._tag, "Falsified")
+        Assert.strictEquals(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          assert.deepStrictEqual(result.initialInput, [8, 27, 0, 1])
-          assert.deepStrictEqual(result.shrunkInput, [8, 1])
-          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+          Assert.equals(result.initialInput, [8, 27, 0, 1])
+          Assert.equals(result.shrunkInput, [8, 1])
+          Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
   }
 
   it("rejects invalid length bounds immediately", () => {
     for (const length of [-1, 0.5, NaN, Infinity, 0x100000000]) {
-      assert.throws(() => Arbitrary.array(item, { minLength: length }), RangeError)
-      assert.throws(() => Arbitrary.array(item, { maxLength: length }), RangeError)
+      Assert.throws(() => Arbitrary.array(item, { minLength: length }), RangeError)
+      Assert.throws(() => Arbitrary.array(item, { maxLength: length }), RangeError)
     }
-    assert.throws(() => Arbitrary.array(item, { minLength: 3, maxLength: 2 }), RangeError)
-    assert.doesNotThrow(() => Arbitrary.array(item, { maxLength: 0xffffffff }))
+    Assert.throws(() => Arbitrary.array(item, { minLength: 3, maxLength: 2 }), RangeError)
+    Assert.doesNotThrow(() => Arbitrary.array(item, { maxLength: 0xffffffff }))
   })
 
   it.effect("honors minima at size zero, maxima and exact lengths", () =>
@@ -99,15 +100,15 @@ describe("Arbitrary array shrinking", () => {
         for (const size of [0, 1, 10]) {
           const arbitrary = Arbitrary.array(item, options)
           const values = yield* Arbitrary.sampleEffect(arbitrary, { size, count: 50, seed: "array-bounds" })
-          assert.isTrue(values.every((value) =>
+          Assert.isTrue(values.every((value) =>
             value.length >= (options.minLength ?? 0) &&
             value.length <= Math.min(options.maxLength ?? Infinity, Math.max(size, options.minLength ?? 0))
           ))
           const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { size, runs: 1, seed: "array-bounds" })
-          assert.strictEqual(result._tag, "Falsified")
+          Assert.strictEquals(result._tag, "Falsified")
           if (result._tag === "Falsified") {
-            assert.deepStrictEqual(result.initialInput, values[0])
-            assert.strictEqual(result.shrunkInput.length, options.minLength ?? 0)
+            Assert.equals(result.initialInput, values[0])
+            Assert.strictEquals(result.shrunkInput.length, options.minLength ?? 0)
           }
         }
       }
@@ -121,15 +122,15 @@ describe("Arbitrary array shrinking", () => {
         return false
       })
       const empty = Arbitrary.array(rejected, { maxLength: 0 })
-      assert.deepStrictEqual(yield* Arbitrary.sampleEffect(empty, { count: 1, seed: 0 }), [[]])
-      assert.strictEqual(calls, 0)
+      Assert.equals(yield* Arbitrary.sampleEffect(empty, { count: 1, seed: 0 }), [[]])
+      Assert.strictEquals(calls, 0)
       const result = yield* Arbitrary.checkEffect(
         Arbitrary.array(rejected, { minLength: 2 }),
         () => true,
         { runs: 1, maxDiscards: 0, seed: 0 }
       )
-      assert.strictEqual(result._tag, "Exhausted")
-      assert.strictEqual(calls, 1)
+      Assert.strictEquals(result._tag, "Exhausted")
+      Assert.strictEquals(calls, 1)
     }))
 
   it.effect("preserves retained object identities and order without generating replacements", () =>
@@ -143,16 +144,18 @@ describe("Arbitrary array shrinking", () => {
         seen.push(values)
         return false
       }, { runs: 1, size: 8, seed: 0 })
-      assert.strictEqual(result._tag, "Falsified")
+      Assert.strictEquals(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        assert.isAbove(result.initialInput.length, 2)
-        assert.strictEqual(result.shrunkInput.length, 2)
+        Assert.greaterThan(result.initialInput.length, 2)
+        Assert.strictEquals(result.shrunkInput.length, 2)
         for (const values of seen) {
-          const indexes = values.map((value) => result.initialInput.indexOf(value as { command: string }))
-          assert.isTrue(indexes.every((index, i) => index >= 0 && (i === 0 || index > indexes[i - 1])))
+          const indexes: Array<number> = values.map((value) =>
+            result.initialInput.indexOf(value as { command: string })
+          )
+          Assert.isTrue(indexes.every((index, i) => index >= 0 && (i === 0 || index > indexes[i - 1])))
         }
-        assert.strictEqual(result.shrunkInput[0], result.initialInput[result.initialInput.length - 2])
-        assert.strictEqual(result.shrunkInput[1], result.initialInput[result.initialInput.length - 1])
+        Assert.strictEquals(result.shrunkInput[0], result.initialInput[result.initialInput.length - 2])
+        Assert.strictEquals(result.shrunkInput[1], result.initialInput[result.initialInput.length - 1])
       }
     }))
 
@@ -168,17 +171,17 @@ describe("Arbitrary array shrinking", () => {
         return false
       }
       const limited = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed: 0, maxShrinks: 1 })
-      assert.strictEqual(limited._tag, "Falsified")
+      Assert.strictEquals(limited._tag, "Falsified")
       if (limited._tag === "Falsified") {
-        assert.deepStrictEqual(limited.initialInput, [8])
-        assert.deepStrictEqual(limited.shrunkInput, [8])
-        assert.deepStrictEqual(evaluated, [[8]])
+        Assert.equals(limited.initialInput, [8])
+        Assert.equals(limited.shrunkInput, [8])
+        Assert.equals(evaluated, [[8]])
       }
       const result = yield* Arbitrary.checkEffect(arbitrary, property, { runs: 1, seed: 0, maxShrinks: 20 })
-      assert.strictEqual(result._tag, "Falsified")
+      Assert.strictEquals(result._tag, "Falsified")
       if (result._tag === "Falsified") {
-        assert.deepStrictEqual(result.shrunkInput, [0])
-        assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+        Assert.equals(result.shrunkInput, [0])
+        Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
       }
     }))
 
@@ -197,7 +200,7 @@ describe("Arbitrary array shrinking", () => {
       yield* Arbitrary.sampleEffect(arbitrary, { count: 10, seed: 0 })
       yield* Arbitrary.checkEffect(arbitrary, () => true, { runs: 10, seed: 0 })
       yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 0, maxShrinks: 0 })
-      assert.strictEqual(shrinks, 0)
+      Assert.strictEquals(shrinks, 0)
     }))
 
   it.effect("shares the recursion budget across array elements and reserves required siblings", () =>
@@ -219,7 +222,7 @@ describe("Arbitrary array shrinking", () => {
         seed: "array-recursion-budget",
         size: 5
       })
-      assert.isTrue(
+      Assert.isTrue(
         values.every(([array, last]) => array.reduce((total, chain) => total + depth(chain), depth(last)) <= 5)
       )
     }))
@@ -238,12 +241,12 @@ describe("Arbitrary array shrinking", () => {
       ) {
         for (let seed = 0; seed < 10; seed++) {
           const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), (values) => {
-            assert.isTrue(Schema.is(schema)(values))
+            Assert.isTrue(Schema.is(schema)(values))
             return false
           }, { runs: 1, size: 8, seed })
-          assert.strictEqual(result._tag, "Falsified")
+          Assert.strictEquals(result._tag, "Falsified")
           if (result._tag === "Falsified") {
-            assert.deepStrictEqual(
+            Assert.equals(
               result.shrunkInput,
               result.initialInput.some((value) => value === "tail")
                 ? ["head", "tail"]
@@ -258,8 +261,8 @@ describe("Arbitrary array shrinking", () => {
     Effect.gen(function*() {
       const arbitrary = Arbitrary.array(Arbitrary.Constant(0), { minLength: 20_000, maxLength: 20_000 })
       const result = yield* Arbitrary.checkEffect(arbitrary, () => false, { runs: 1, seed: 0 })
-      assert.strictEqual(result._tag, "Falsified")
-      if (result._tag === "Falsified") assert.strictEqual(result.shrunkInput.length, 20_000)
+      Assert.strictEquals(result._tag, "Falsified")
+      if (result._tag === "Falsified") Assert.strictEquals(result.shrunkInput.length, 20_000)
     }))
 
   it.effect("keeps unique arrays and decoded collections valid during shrinking", () =>
@@ -273,10 +276,10 @@ describe("Arbitrary array shrinking", () => {
         ]
       ) {
         const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), (value) => {
-          assert.isTrue(Schema.is(schema)(value))
+          Assert.isTrue(Schema.is(schema)(value))
           return false
         }, { runs: 1, size: 10, seed: 0 })
-        assert.strictEqual(result._tag, "Falsified")
+        Assert.strictEquals(result._tag, "Falsified")
       }
     }))
 
@@ -298,11 +301,11 @@ describe("Arbitrary array shrinking", () => {
           seed: 1967,
           maxShrinks: 1000
         })
-        assert.strictEqual(result._tag, "Falsified")
+        Assert.strictEquals(result._tag, "Falsified")
         if (result._tag === "Falsified") {
-          assert.deepStrictEqual(result.initialInput, [8, 27, 0, 1])
-          assert.deepStrictEqual(result.shrunkInput, needed)
-          assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
+          Assert.equals(result.initialInput, [8, 27, 0, 1])
+          Assert.equals(result.shrunkInput, needed)
+          Assert.equals(yield* Arbitrary.checkEffect(arbitrary, property, { replay: result.replay }), result)
         }
       }))
   }

@@ -1,8 +1,8 @@
 import { describe, expectTypeOf, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertSome, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { ByteSize, Effect, FileSystem, Formatter, Redacted, Stream } from "effect"
 import { Headers, HttpBody, HttpClientRequest } from "effect/http"
 import * as Option from "effect/Option"
+import { Assert } from "effect/testing"
 import { inspect } from "node:util"
 import { gunzipSync, inflateSync } from "node:zlib"
 
@@ -26,21 +26,21 @@ describe("HttpClientRequest", () => {
         algorithm
       )
       const request = await Effect.runPromise(effect)
-      strictEqual(request.body._tag, "Uint8Array")
+      Assert.strictEquals(request.body._tag, "Uint8Array")
       if (request.body._tag !== "Uint8Array") {
         throw new Error("Expected a compressed Uint8Array body")
       }
       const decompress = algorithm === "gzip" ? gunzipSync : inflateSync
-      strictEqual(decompress(request.body.body).toString(), expected)
-      strictEqual(request.body.text, undefined)
-      strictEqual(request.body.contentType, body.contentType)
-      strictEqual(request.body.contentLength, request.body.body.byteLength)
-      strictEqual(request.headers["content-type"], body.contentType)
-      strictEqual(request.headers["content-encoding"], algorithm)
-      strictEqual(request.headers["content-length"], String(request.body.body.byteLength))
+      Assert.strictEquals(decompress(request.body.body).toString(), expected)
+      Assert.strictEquals(request.body.text, undefined)
+      Assert.strictEquals(request.body.contentType, body.contentType)
+      Assert.strictEquals(request.body.contentLength, request.body.body.byteLength)
+      Assert.strictEquals(request.headers["content-type"], body.contentType)
+      Assert.strictEquals(request.headers["content-encoding"], algorithm)
+      Assert.strictEquals(request.headers["content-length"], String(request.body.body.byteLength))
       const web = await Effect.runPromise(HttpClientRequest.toWeb(request))
-      strictEqual(decompress(new Uint8Array(await web.arrayBuffer())).toString(), expected)
-      strictEqual(await Effect.runPromise(HttpClientRequest.compressBody(request, algorithm)), request)
+      Assert.strictEquals(decompress(new Uint8Array(await web.arrayBuffer())).toString(), expected)
+      Assert.strictEquals(await Effect.runPromise(HttpClientRequest.compressBody(request, algorithm)), request)
     })
 
     it.each([
@@ -52,14 +52,14 @@ describe("HttpClientRequest", () => {
       const original = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(text))
       const request = await Effect.runPromise(original.pipe(HttpClientRequest.compressBody("gzip", options)))
       if (compressed) {
-        strictEqual(request.headers["content-encoding"], "gzip")
-        strictEqual(request.body._tag, "Uint8Array")
+        Assert.strictEquals(request.headers["content-encoding"], "gzip")
+        Assert.strictEquals(request.body._tag, "Uint8Array")
         if (request.body._tag === "Uint8Array") {
-          strictEqual(gunzipSync(request.body.body).toString(), text)
+          Assert.strictEquals(gunzipSync(request.body.body).toString(), text)
         }
       } else {
-        strictEqual(request, original)
-        strictEqual(request.headers["content-encoding"], undefined)
+        Assert.strictEquals(request, original)
+        Assert.strictEquals(request.headers["content-encoding"], undefined)
       }
     })
 
@@ -68,15 +68,15 @@ describe("HttpClientRequest", () => {
         for (const body of [HttpBody.empty, HttpBody.formData(new FormData()), HttpBody.raw(bytes)]) {
           const original = HttpClientRequest.post(url).pipe(HttpClientRequest.setBody(body))
           const request = yield* HttpClientRequest.compressBody(original, "gzip", { minSize: 0 })
-          strictEqual(request, original)
-          strictEqual(request.headers["content-encoding"], undefined)
+          Assert.strictEquals(request, original)
+          Assert.strictEquals(request.headers["content-encoding"], undefined)
         }
         for (const encoding of ["identity", "deflate", "gzip"]) {
           const original = HttpClientRequest.post(url).pipe(
             HttpClientRequest.bodyText(text),
             HttpClientRequest.setHeader("Content-Encoding", encoding)
           )
-          strictEqual(yield* HttpClientRequest.compressBody(original, "gzip"), original)
+          Assert.strictEquals(yield* HttpClientRequest.compressBody(original, "gzip"), original)
         }
       }))
 
@@ -92,14 +92,14 @@ describe("HttpClientRequest", () => {
         })
       )
       const request = await Effect.runPromise(original.pipe(HttpClientRequest.compressBody("gzip")))
-      strictEqual(request.body._tag, "Stream")
-      strictEqual(request.headers["content-length"], undefined)
-      strictEqual(request.headers["content-encoding"], "gzip")
-      strictEqual(request.headers["content-type"], "text/plain")
+      Assert.strictEquals(request.body._tag, "Stream")
+      Assert.strictEquals(request.headers["content-length"], undefined)
+      Assert.strictEquals(request.headers["content-encoding"], "gzip")
+      Assert.strictEquals(request.headers["content-type"], "text/plain")
       if (request.body._tag === "Stream") {
-        strictEqual(request.body.contentLength, undefined)
+        Assert.strictEquals(request.body.contentLength, undefined)
         const compressed = await Effect.runPromise(Stream.mkUint8Array(request.body.stream))
-        strictEqual(gunzipSync(compressed).toString(), text)
+        Assert.strictEquals(gunzipSync(compressed).toString(), text)
       }
     })
 
@@ -114,8 +114,8 @@ describe("HttpClientRequest", () => {
           HttpClientRequest.compressBody("gzip")
         )
       )
-      strictEqual(request.headers["content-encoding"], "gzip")
-      strictEqual(request.headers["content-type"], "application/json")
+      Assert.strictEquals(request.headers["content-encoding"], "gzip")
+      Assert.strictEquals(request.headers["content-type"], "application/json")
     })
 
     it("does not add a Content-Type when compressing a request without one", async () => {
@@ -126,15 +126,15 @@ describe("HttpClientRequest", () => {
           HttpClientRequest.compressBody("gzip")
         )
       )
-      strictEqual(request.headers["content-encoding"], "gzip")
-      strictEqual(request.headers["content-type"], undefined)
+      Assert.strictEquals(request.headers["content-encoding"], "gzip")
+      Assert.strictEquals(request.headers["content-type"], undefined)
     })
   })
 
   it("preserves an extension method from a web request without claiming it is a known method", () => {
     const request = HttpClientRequest.fromWeb(new Request("http://localhost/", { method: "PROPFIND" }))
     expectTypeOf(request.method).toEqualTypeOf<string>()
-    strictEqual(request.method, "PROPFIND")
+    Assert.strictEquals(request.method, "PROPFIND")
   })
 
   describe("bodyFile", () => {
@@ -156,14 +156,14 @@ describe("HttpClientRequest", () => {
           Effect.provideService(FileSystem.FileSystem, fileSystem(size))
         )
       )
-      strictEqual(request.body._tag, "Stream")
+      Assert.strictEquals(request.body._tag, "Stream")
       if (request.body._tag === "Stream") {
-        strictEqual(request.body.contentLength, expected)
+        Assert.strictEquals(request.body.contentLength, expected)
       }
-      strictEqual(request.headers["content-length"], String(expected))
-      strictEqual(request.headers["content-type"], "application/octet-stream")
+      Assert.strictEquals(request.headers["content-length"], String(expected))
+      Assert.strictEquals(request.headers["content-type"], "application/octet-stream")
       const web = await Effect.runPromise(HttpClientRequest.toWeb(request))
-      strictEqual(web.headers.get("content-length"), String(expected))
+      Assert.strictEquals(web.headers.get("content-length"), String(expected))
     })
 
     it("propagates typed BadArgument from file range validation", async () => {
@@ -175,8 +175,8 @@ describe("HttpClientRequest", () => {
         Effect.flip,
         Effect.provideService(FileSystem.FileSystem, fileSystem(6n))
       ))
-      strictEqual(error._tag, "PlatformError")
-      strictEqual(error.reason._tag, "BadArgument")
+      Assert.strictEquals(error._tag, "PlatformError")
+      Assert.strictEquals(error.reason._tag, "BadArgument")
     })
   })
 
@@ -186,7 +186,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrl("users")
       )
 
-      strictEqual(request.url, "base/users")
+      Assert.strictEquals(request.url, "base/users")
     })
 
     it("avoids double slashes", () => {
@@ -194,7 +194,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrl("/users")
       )
 
-      strictEqual(request.url, "base/users")
+      Assert.strictEquals(request.url, "base/users")
     })
 
     it("preserves existing slash", () => {
@@ -202,7 +202,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrl("users")
       )
 
-      strictEqual(request.url, "base/users")
+      Assert.strictEquals(request.url, "base/users")
     })
 
     it("preserves leading slash", () => {
@@ -210,7 +210,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrl("/users")
       )
 
-      strictEqual(request.url, "base/users")
+      Assert.strictEquals(request.url, "base/users")
     })
 
     it("no-ops on empty path", () => {
@@ -218,7 +218,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrl("")
       )
 
-      strictEqual(request.url, "base")
+      Assert.strictEquals(request.url, "base")
     })
   })
 
@@ -235,14 +235,14 @@ describe("HttpClientRequest", () => {
         })
       )
 
-      strictEqual(request.body._tag, "FormData")
+      Assert.strictEquals(request.body._tag, "FormData")
       if (request.body._tag === "FormData") {
-        strictEqual(request.body.formData.get("a"), "a")
-        strictEqual(request.body.formData.get("b"), "1")
-        strictEqual(request.body.formData.get("c"), "true")
-        strictEqual(request.body.formData.has("d"), false)
-        strictEqual(request.body.formData.has("e"), false)
-        strictEqual(request.body.formData.getAll("f").join(","), "x,2,false")
+        Assert.strictEquals(request.body.formData.get("a"), "a")
+        Assert.strictEquals(request.body.formData.get("b"), "1")
+        Assert.strictEquals(request.body.formData.get("c"), "true")
+        Assert.isFalse(request.body.formData.has("d"))
+        Assert.isFalse(request.body.formData.has("e"))
+        Assert.strictEquals(request.body.formData.getAll("f").join(","), "x,2,false")
       }
     })
 
@@ -252,8 +252,8 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.bodyFormDataRecord({ a: "a" })
       )
 
-      strictEqual(request.headers["content-type"], undefined)
-      strictEqual(request.headers["content-length"], undefined)
+      Assert.strictEquals(request.headers["content-type"], undefined)
+      Assert.strictEquals(request.headers["content-length"], undefined)
     })
   })
 
@@ -263,7 +263,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.setBody(HttpBody.stream(Stream.empty))
       )
 
-      strictEqual(request.headers["content-length"], undefined)
+      Assert.strictEquals(request.headers["content-length"], undefined)
     })
   })
 
@@ -274,7 +274,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendHeader("accept", "application/json")
       )
 
-      strictEqual(request.headers.accept, "text/html, application/json")
+      Assert.strictEquals(request.headers.accept, "text/html, application/json")
     })
   })
 
@@ -285,7 +285,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.removeHeader("X-Test")
       )
 
-      strictEqual(request.headers["x-test"], undefined)
+      Assert.strictEquals(request.headers["x-test"], undefined)
     })
 
     it("no-ops on a missing header", () => {
@@ -294,7 +294,7 @@ describe("HttpClientRequest", () => {
       )
       const removed = HttpClientRequest.removeHeader(request, "X-Missing")
 
-      deepStrictEqual(removed.headers, request.headers)
+      Assert.equals(removed.headers, request.headers)
     })
 
     it("preserves the request prototype", () => {
@@ -302,7 +302,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.removeHeader("X-Test")
       )
 
-      assertTrue(HttpClientRequest.isHttpClientRequest(request))
+      Assert.isTrue(HttpClientRequest.isHttpClientRequest(request))
     })
   })
 
@@ -313,7 +313,7 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.updateHeaders((headers) => Headers.set(Headers.remove(headers, "X-A"), "X-C", "c"))
       )
 
-      deepStrictEqual(request.headers, Headers.fromInput({ "x-b": "b", "x-c": "c" }))
+      Assert.equals(request.headers, Headers.fromInput({ "x-b": "b", "x-c": "c" }))
     })
 
     it("preserves the request prototype", () => {
@@ -321,27 +321,27 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.updateHeaders(Headers.set("X-Test", "ok"))
       )
 
-      assertTrue(HttpClientRequest.isHttpClientRequest(request))
-      strictEqual(request.headers["x-test"], "ok")
+      Assert.isTrue(HttpClientRequest.isHttpClientRequest(request))
+      Assert.strictEquals(request.headers["x-test"], "ok")
     })
 
     it("supports the data-first overload", () => {
       const request = HttpClientRequest.get("/")
       const updated = HttpClientRequest.updateHeaders(request, Headers.set("X-Test", "ok"))
 
-      strictEqual(updated.headers["x-test"], "ok")
+      Assert.strictEquals(updated.headers["x-test"], "ok")
     })
   })
 
   describe("hash", () => {
     it("stores hash as Option", () => {
       const request = HttpClientRequest.get(new URL("http://example.com/path?x=1#section"))
-      assertSome(request.hash, "section")
+      Assert.some(request.hash, "section")
       const url = HttpClientRequest.toUrl(request)
       if (Option.isNone(url)) {
         throw new Error("Expected toUrl to return Some")
       }
-      strictEqual(url.value.toString(), "http://example.com/path?x=1#section")
+      Assert.strictEquals(url.value.toString(), "http://example.com/path?x=1#section")
     })
 
     it("removes hash", () => {
@@ -349,14 +349,14 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.setHash("section"),
         HttpClientRequest.removeHash
       )
-      assertNone(request.hash)
+      Assert.isNone(request.hash)
     })
 
     it("returns none for invalid url", () => {
       const request = HttpClientRequest.get("http://example.com").pipe(
         HttpClientRequest.setUrl("http://[::1")
       )
-      assertNone(HttpClientRequest.toUrl(request))
+      Assert.isNone(HttpClientRequest.toUrl(request))
     })
   })
 
@@ -366,11 +366,14 @@ describe("HttpClientRequest", () => {
         urlParams: { sig: "param-secret", q: "visible" }
       })
 
-      strictEqual((request.toJSON() as { readonly url: string }).url, "https://api.test/path?Signature=REDACTED&page=1")
+      Assert.strictEquals(
+        (request.toJSON() as { readonly url: string }).url,
+        "https://api.test/path?Signature=REDACTED&page=1"
+      )
       const output = Formatter.format(request)
-      assertFalse(output.includes("url-secret"))
-      assertFalse(output.includes("param-secret"))
-      assertTrue(output.includes("visible"))
+      Assert.isFalse(output.includes("url-secret"))
+      Assert.isFalse(output.includes("param-secret"))
+      Assert.isTrue(output.includes("visible"))
     })
 
     it("hides Redacted url params from inspection", () => {
@@ -379,8 +382,8 @@ describe("HttpClientRequest", () => {
         HttpClientRequest.appendUrlParam("q", "visible")
       )
       for (const output of [JSON.stringify(request), String(request), inspect(request)]) {
-        assertFalse(output.includes("param-secret"))
-        assertTrue(output.includes("visible"))
+        Assert.isFalse(output.includes("param-secret"))
+        Assert.isTrue(output.includes("visible"))
       }
     })
   })
@@ -399,17 +402,17 @@ describe("HttpClientRequest", () => {
         })
         const request = HttpClientRequest.fromWeb(webRequest)
 
-        strictEqual(request.method, "POST")
-        strictEqual(request.url, "http://localhost:3000/todos/1")
-        assertSome(request.hash, "top")
-        strictEqual(request.headers["content-type"], "application/json")
-        strictEqual(request.headers["content-length"], "13")
-        strictEqual(request.headers["x-test"], "ok")
-        deepStrictEqual([...request.urlParams], [["a", "1"], ["a", "2"]])
-        strictEqual(request.body._tag, "Raw")
+        Assert.strictEquals(request.method, "POST")
+        Assert.strictEquals(request.url, "http://localhost:3000/todos/1")
+        Assert.some(request.hash, "top")
+        Assert.strictEquals(request.headers["content-type"], "application/json")
+        Assert.strictEquals(request.headers["content-length"], "13")
+        Assert.strictEquals(request.headers["x-test"], "ok")
+        Assert.equals([...request.urlParams], [["a", "1"], ["a", "2"]])
+        Assert.strictEquals(request.body._tag, "Raw")
 
         const webRequest2 = yield* HttpClientRequest.toWeb(request)
-        strictEqual(yield* Effect.promise(() => webRequest2.text()), "{\"foo\":\"bar\"}")
+        Assert.strictEquals(yield* Effect.promise(() => webRequest2.text()), "{\"foo\":\"bar\"}")
       }))
 
     it("fromWeb ignores malformed or unsafe content lengths", () => {
@@ -422,10 +425,10 @@ describe("HttpClientRequest", () => {
           })
         )
 
-        strictEqual(request.headers["content-length"], undefined)
-        strictEqual(request.body._tag, "Raw")
+        Assert.strictEquals(request.headers["content-length"], undefined)
+        Assert.strictEquals(request.body._tag, "Raw")
         if (request.body._tag === "Raw") {
-          strictEqual(request.body.contentLength, undefined)
+          Assert.strictEquals(request.body.contentLength, undefined)
         }
       }
     })
@@ -441,9 +444,9 @@ describe("HttpClientRequest", () => {
         )
         const webRequest = yield* HttpClientRequest.toWeb(request)
 
-        strictEqual(webRequest.method, "POST")
-        strictEqual(webRequest.url, "http://localhost:3000/stream")
-        strictEqual(yield* Effect.promise(() => webRequest.text()), "hello")
+        Assert.strictEquals(webRequest.method, "POST")
+        Assert.strictEquals(webRequest.url, "http://localhost:3000/stream")
+        Assert.strictEquals(yield* Effect.promise(() => webRequest.text()), "hello")
       }))
 
     it("toWebResult returns failure for invalid url", () => {
@@ -452,7 +455,7 @@ describe("HttpClientRequest", () => {
       )
       const result = HttpClientRequest.toWebResult(request)
 
-      strictEqual(result._tag, "Failure")
+      Assert.strictEquals(result._tag, "Failure")
     })
   })
 })

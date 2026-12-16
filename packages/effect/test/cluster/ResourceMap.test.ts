@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Scheduler, Scope } from "effect"
 import { ResourceMap } from "effect/cluster/internal/resourceMap"
+import { Assert } from "effect/testing"
 
 describe("ResourceMap", () => {
   it.effect("closes a failed lookup scope", () =>
@@ -13,7 +14,7 @@ describe("ResourceMap", () => {
         })
       )
       yield* Effect.exit(map.get("key"))
-      assert.strictEqual(finalized, 1)
+      Assert.strictEquals(finalized, 1)
     })))
 
   it.effect("shares a lookup until every get is interrupted, then starts fresh", () =>
@@ -38,7 +39,7 @@ describe("ResourceMap", () => {
       yield* Deferred.await(started)
       const second = yield* Effect.forkChild(map.get("key"), { startImmediately: true })
       yield* Fiber.interrupt(first)
-      assert.isFalse(yield* Deferred.isDone(finalizing))
+      Assert.isFalse(yield* Deferred.isDone(finalizing))
 
       // A get made while the abandoned lookup finalizes starts a fresh one.
       const interruptSecond = yield* Effect.forkChild(Fiber.interrupt(second), { startImmediately: true })
@@ -46,7 +47,7 @@ describe("ResourceMap", () => {
       const fresh = yield* Effect.forkChild(map.get("key"), { startImmediately: true })
       yield* Deferred.succeed(finishFinalizer, void 0)
       yield* Fiber.join(interruptSecond)
-      assert.deepStrictEqual(yield* Fiber.await(fresh), Exit.succeed(2))
+      Assert.equals(yield* Fiber.await(fresh), Exit.succeed(2))
     })))
 
   it.effect("an abandoned lookup does not remove a replacement entry", () =>
@@ -70,8 +71,8 @@ describe("ResourceMap", () => {
       const joiner = yield* Effect.forkChild(map.get("key"), { startImmediately: true })
 
       yield* Deferred.succeed(release, void 0)
-      assert.deepStrictEqual(yield* Fiber.await(replacement), Exit.succeed(2))
-      assert.deepStrictEqual(yield* Fiber.await(joiner), Exit.succeed(2))
+      Assert.equals(yield* Fiber.await(replacement), Exit.succeed(2))
+      Assert.equals(yield* Fiber.await(joiner), Exit.succeed(2))
     })))
 
   it.effect("closing the map interrupts a pending lookup and closes its scope", () =>
@@ -95,8 +96,8 @@ describe("ResourceMap", () => {
       yield* Deferred.await(started)
       yield* Scope.close(mapScope, Exit.void)
 
-      assert.strictEqual(finalized, 1)
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
+      Assert.strictEquals(finalized, 1)
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
     }))
 
   it.effect("a value visible to getUnsafe survives its only get being interrupted", () =>
@@ -117,6 +118,6 @@ describe("ResourceMap", () => {
         }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, budget))
         if (finalized !== 1) orphaned.push(budget)
       }
-      assert.deepStrictEqual(orphaned, [])
+      Assert.equals(orphaned, [])
     }))
 })

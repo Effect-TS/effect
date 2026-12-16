@@ -1,21 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
-import {
-  Clock,
-  ConfigProvider,
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Fiber,
-  Layer,
-  Metric,
-  Option,
-  Ref,
-  Scope
-} from "effect"
+import { describe, it } from "@effect/vitest"
+import { Clock, ConfigProvider, Deferred, Duration, Effect, Exit, Fiber, Layer, Metric, Ref, Scope } from "effect"
 import { type Headers, HttpBody, HttpClient, type HttpClientError, HttpClientResponse } from "effect/http"
 import { Otlp, OtlpExporter, OtlpLogger, OtlpMetrics, OtlpSerialization, OtlpTracer } from "effect/observability"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as Version from "effect/Version"
 
 const makeHttpClient = Effect.fnUntraced(function*(retryAfter: string | undefined) {
@@ -143,7 +130,7 @@ describe("OtlpExporter", () => {
         const exporter = yield* makeExporter(httpClient, { headers: { "UsEr-AgEnT": "my-app/1.0" }, maxBatchSize: 10 })
         exporter.push({ value: 1 })
       }))
-      assert.deepStrictEqual(userAgents, [
+      Assert.equals(userAgents, [
         `my-app/1.0 OTel-OTLP-Exporter-JavaScript-Effect-OtlpExporterTest/${Version.getCurrentVersion()}`
       ])
     }))
@@ -164,17 +151,17 @@ describe("OtlpExporter", () => {
         Effect.gen(function*() {
           const exporter = yield* makeExporterRaw(2, undefined, Duration.infinity)
           const flusher = yield* OtlpExporter.Flusher
-          assert.strictEqual(activeFibers, 0)
+          Assert.strictEquals(activeFibers, 0)
 
           exporter.push({ value: 1 })
           yield* flusher.flush
-          assert.strictEqual(yield* Ref.get(attempts), 1)
+          Assert.strictEquals(yield* Ref.get(attempts), 1)
 
           exporter.push({ value: 2 })
           exporter.push({ value: 3 })
           yield* yieldNowN(3)
-          assert.strictEqual(activeFibers, 0)
-          assert.strictEqual(yield* Ref.get(attempts), 2)
+          Assert.strictEquals(activeFibers, 0)
+          Assert.strictEquals(yield* Ref.get(attempts), 2)
 
           exporter.push({ value: 4 })
         }).pipe(
@@ -182,7 +169,7 @@ describe("OtlpExporter", () => {
           Effect.provide(OtlpExporter.layerFlusher)
         )
       )
-      assert.strictEqual(yield* Ref.get(attempts), 3)
+      Assert.strictEquals(yield* Ref.get(attempts), 3)
     }).pipe(Effect.provideService(Metric.FiberRuntimeMetrics, runtimeMetrics))
   })
 
@@ -201,7 +188,7 @@ describe("OtlpExporter", () => {
 
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* Effect.yieldNow
-      assert.isUndefined(closeFiber.pollUnsafe())
+      Assert.isUndefined(closeFiber.pollUnsafe())
 
       yield* Deferred.succeed(releases[0], undefined)
       yield* Fiber.join(closeFiber)
@@ -221,7 +208,7 @@ describe("OtlpExporter", () => {
       yield* Deferred.await(started[0])
 
       yield* TestClock.adjust("1 second")
-      assert.isFalse(yield* Deferred.isDone(started[1]))
+      Assert.isFalse(yield* Deferred.isDone(started[1]))
 
       yield* Deferred.succeed(releases[0], undefined)
       exporter.push({ value: 2 })
@@ -254,20 +241,20 @@ describe("OtlpExporter", () => {
           const exporter = yield* makeExporterRaw(10).pipe(Effect.provideService(Clock.Clock, clock))
           const flusher = yield* OtlpExporter.Flusher
           yield* yieldNowN(3)
-          assert.strictEqual(pendingSleeps, 0)
+          Assert.strictEquals(pendingSleeps, 0)
 
           exporter.push({ value: 1 })
           yield* yieldNowN(3)
-          assert.strictEqual(pendingSleeps, 1)
+          Assert.strictEquals(pendingSleeps, 1)
           yield* TestClock.adjust("1 hour")
-          assert.strictEqual(yield* Ref.get(attempts), 1)
-          assert.strictEqual(pendingSleeps, 0)
+          Assert.strictEquals(yield* Ref.get(attempts), 1)
+          Assert.strictEquals(pendingSleeps, 0)
 
           exporter.push({ value: 2 })
           yield* flusher.flush
           yield* yieldNowN(3)
-          assert.strictEqual(yield* Ref.get(attempts), 2)
-          assert.strictEqual(pendingSleeps, 0)
+          Assert.strictEquals(yield* Ref.get(attempts), 2)
+          Assert.strictEquals(pendingSleeps, 0)
         }).pipe(
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.provide(OtlpExporter.layerFlusher)
@@ -282,12 +269,12 @@ describe("OtlpExporter", () => {
 
       exporter.push({ value: 1 })
       yield* TestClock.adjust("1 second")
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("61 seconds")
       exporter.push({ value: 2 })
       yield* TestClock.adjust("1 second")
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   it.effect("allows an in-flight batch export to finish during shutdown", () =>
@@ -301,7 +288,7 @@ describe("OtlpExporter", () => {
 
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* Effect.yieldNow
-      assert.isUndefined(closeFiber.pollUnsafe())
+      Assert.isUndefined(closeFiber.pollUnsafe())
 
       yield* Deferred.succeed(releases[0], undefined)
       yield* Fiber.join(closeFiber)
@@ -327,13 +314,13 @@ describe("OtlpExporter", () => {
 
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* Deferred.await(started[1])
-      assert.strictEqual(yield* Ref.get(interrupted), 0)
-      assert.deepStrictEqual(batches, [[1, 2], [3]])
+      Assert.strictEquals(yield* Ref.get(interrupted), 0)
+      Assert.equals(batches, [[1, 2], [3]])
 
       // Complete out of order: finishing batch 1 must not let shutdown return before batch 0
       yield* Deferred.succeed(releases[1], undefined)
       yield* yieldNowN(3)
-      assert.isUndefined(closeFiber.pollUnsafe())
+      Assert.isUndefined(closeFiber.pollUnsafe())
 
       yield* Deferred.succeed(releases[0], undefined)
       yield* Fiber.join(closeFiber)
@@ -351,7 +338,7 @@ describe("OtlpExporter", () => {
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* TestClock.adjust("1 second")
       yield* Fiber.join(closeFiber)
-      assert.strictEqual(yield* Ref.get(interrupted), 1)
+      Assert.strictEquals(yield* Ref.get(interrupted), 1)
     }))
 
   it.effect("does not initiate or wait for delivery when disabled", () =>
@@ -393,7 +380,7 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 2 })
       const flushFiber = yield* Effect.forkChild(flusher.flush)
       yield* yieldNowN(2)
-      assert.isUndefined(flushFiber.pollUnsafe())
+      Assert.isUndefined(flushFiber.pollUnsafe())
 
       yield* Deferred.succeed(releases[0], undefined)
       yield* Fiber.join(flushFiber)
@@ -402,11 +389,11 @@ describe("OtlpExporter", () => {
       // After cooldown expires, an idle flush must not hang on discarded queued items
       yield* TestClock.adjust("61 seconds")
       yield* flusher.flush
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* Scope.close(scope, Exit.void)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
-      assert.strictEqual(dropped, 0)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(dropped, 0)
     }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
 
   for (const phase of ["before", "during"] as const) {
@@ -489,28 +476,28 @@ describe("OtlpExporter", () => {
         }
 
         yield* yieldNowN(3)
-        assert.strictEqual(yield* Ref.get(interruptedA), 0)
-        assert.isUndefined(flushFiber.pollUnsafe())
-        assert.isUndefined(closeFiber.pollUnsafe())
-        assert.deepStrictEqual(batches, [[1], [2]])
+        Assert.strictEquals(yield* Ref.get(interruptedA), 0)
+        Assert.isUndefined(flushFiber.pollUnsafe())
+        Assert.isUndefined(closeFiber.pollUnsafe())
+        Assert.equals(batches, [[1], [2]])
 
         if (phase === "before") {
           // Original 1 s shutdown deadline fires at 1,000 ms without restarting when cooldown begins at 800 ms
           yield* TestClock.adjust("1 millis")
           yield* yieldNowN(3)
-          assert.isDefined(closeFiber.pollUnsafe())
+          Assert.defined(closeFiber.pollUnsafe())
           yield* Fiber.join(closeFiber)
           yield* Fiber.join(flushFiber)
-          assert.strictEqual(yield* Ref.get(interruptedA), 1)
+          Assert.strictEquals(yield* Ref.get(interruptedA), 1)
         } else {
           // Healthy sibling A finishes at 999 ms within the 1 s deadline
           yield* Deferred.succeed(releaseA, undefined)
           yield* Fiber.join(flushFiber)
           yield* Fiber.join(closeFiber)
-          assert.strictEqual(yield* Ref.get(interruptedA), 0)
+          Assert.strictEquals(yield* Ref.get(interruptedA), 0)
         }
-        assert.deepStrictEqual(batches, [[1], [2]])
-        assert.strictEqual(dropped, 0)
+        Assert.equals(batches, [[1], [2]])
+        Assert.strictEquals(dropped, 0)
       }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
   }
 
@@ -572,19 +559,19 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 7 })
       exporter.push({ value: 8 })
       exporter.push({ value: 9 })
-      assert.strictEqual(dropped, 2)
-      assert.isFalse(yield* Deferred.isDone(started[2]))
+      Assert.strictEquals(dropped, 2)
+      Assert.isFalse(yield* Deferred.isDone(started[2]))
 
       // Batch 0 returns 500 and enters 1s retry backoff; slot stays occupied so [5, 6] cannot start
       yield* Deferred.succeed(releases[0], undefined)
       yield* yieldNowN(3)
-      assert.deepStrictEqual(batches, [[1, 2], [3, 4]])
-      assert.isFalse(yield* Deferred.isDone(started[2]))
+      Assert.equals(batches, [[1, 2], [3, 4]])
+      Assert.isFalse(yield* Deferred.isDone(started[2]))
 
       // Batch 1 settles out of order -> frees a slot for FIFO batch [5, 6] (gate 2)
       yield* Deferred.succeed(releases[1], undefined)
       yield* Deferred.await(started[2])
-      assert.deepStrictEqual(batches, [[1, 2], [3, 4], [5, 6]])
+      Assert.equals(batches, [[1, 2], [3, 4], [5, 6]])
 
       // Advance retry delay -> retry of [1, 2] runs (gate 3) and succeeds
       yield* TestClock.adjust("1 second")
@@ -594,9 +581,9 @@ describe("OtlpExporter", () => {
 
       // Remaining [7] drains on shutdown
       yield* Scope.close(scope, Exit.void)
-      assert.deepStrictEqual(batches, [[1, 2], [3, 4], [5, 6], [7]])
-      assert.strictEqual(maxInFlight, 2)
-      assert.strictEqual(dropped, 2)
+      Assert.equals(batches, [[1, 2], [3, 4], [5, 6], [7]])
+      Assert.strictEquals(maxInFlight, 2)
+      Assert.strictEquals(dropped, 2)
     }))
 
   it.effect("serializes overlapping timer and threshold exports when concurrency is 1", () =>
@@ -623,13 +610,13 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 3 })
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(3)
-      assert.isFalse(yield* Deferred.isDone(started[1]))
-      assert.deepStrictEqual(batches, [[1, 2]])
+      Assert.isFalse(yield* Deferred.isDone(started[1]))
+      Assert.equals(batches, [[1, 2]])
 
       // Once [1, 2] finishes, item 3 exports immediately without starting concurrently
       yield* Deferred.succeed(releases[0], undefined)
       yield* Deferred.await(started[1])
-      assert.deepStrictEqual(batches, [[1, 2], [3]])
+      Assert.equals(batches, [[1, 2], [3]])
       yield* Deferred.succeed(releases[1], undefined)
       yield* Scope.close(scope, Exit.void)
     }))
@@ -699,13 +686,13 @@ describe("OtlpExporter", () => {
       const closeFiber = yield* Effect.forkChild(Scope.close(scope, Exit.void))
       yield* TestClock.adjust("40 millis")
       yield* Fiber.join(closeFiber)
-      assert.isFalse(yield* Deferred.isDone(gate))
+      Assert.isFalse(yield* Deferred.isDone(gate))
 
       // Releasing the gate after shutdown must not start any queued batch
       yield* Deferred.succeed(gate, undefined)
       yield* yieldNowN(5)
-      assert.deepStrictEqual(batches, [[1], [2]])
-      assert.strictEqual(dropped, 0)
+      Assert.equals(batches, [[1], [2]])
+      Assert.strictEquals(dropped, 0)
     }))
 
   it.effect("normalizes fractional maxBatchSize and NaN limits without wedging or unbounding", () =>
@@ -738,8 +725,8 @@ describe("OtlpExporter", () => {
         }
       }))
 
-      assert.deepStrictEqual(batches, [[1], [2]])
-      assert.strictEqual(dropped, 1)
+      Assert.equals(batches, [[1], [2]])
+      Assert.strictEquals(dropped, 1)
     }))
 
   it.effect("retries status 429 with numeric retry-after delay", () =>
@@ -750,15 +737,15 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 1 })
       yield* yieldNowN(3)
 
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   it.effect("retries status 429 with HTTP-date retry-after delay", () =>
@@ -769,15 +756,15 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 1 })
       yield* yieldNowN(3)
 
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("5 seconds")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("55 seconds")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   it.effect("uses fallback retry-after delay when header is non-numeric", () =>
@@ -788,15 +775,15 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 1 })
       yield* yieldNowN(3)
 
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("4 seconds")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   it.effect("uses fallback retry-after delay when header is negative", () =>
@@ -807,15 +794,15 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 1 })
       yield* yieldNowN(3)
 
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("4 seconds")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   it.effect("uses fallback retry-after delay when header is missing", () =>
@@ -826,15 +813,15 @@ describe("OtlpExporter", () => {
       exporter.push({ value: 1 })
       yield* yieldNowN(3)
 
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("4 seconds")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 1)
+      Assert.strictEquals(yield* Ref.get(attempts), 1)
 
       yield* TestClock.adjust("1 second")
       yield* yieldNowN(2)
-      assert.strictEqual(yield* Ref.get(attempts), 2)
+      Assert.strictEquals(yield* Ref.get(attempts), 2)
     }))
 
   describe("flush", () => {
@@ -850,8 +837,8 @@ describe("OtlpExporter", () => {
             exporter.push({ value: 1 })
             yield* flusher.flush
 
-            assert.strictEqual(yield* Clock.currentTimeMillis, before)
-            assert.strictEqual(yield* Ref.get(attempts), 1)
+            Assert.strictEquals(yield* Clock.currentTimeMillis, before)
+            Assert.strictEquals(yield* Ref.get(attempts), 1)
           }).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.provide(OtlpExporter.layerFlusher)
@@ -880,13 +867,13 @@ describe("OtlpExporter", () => {
               exporter.push({ value: 1 })
               const flush = yield* Effect.forkChild(flusher.flush)
               yield* yieldNowN(3)
-              assert.strictEqual(responses.length, 1)
-              assert.isTrue(responses[0].bodyUsed)
+              Assert.strictEquals(responses.length, 1)
+              Assert.isTrue(responses[0].bodyUsed)
 
               yield* TestClock.adjust("1 second")
               yield* Fiber.join(flush)
-              assert.strictEqual(responses.length, 2)
-              assert.isTrue(responses[1].bodyUsed)
+              Assert.strictEquals(responses.length, 2)
+              Assert.isTrue(responses[1].bodyUsed)
             }).pipe(
               Effect.provideService(HttpClient.HttpClient, httpClient),
               Effect.provide(OtlpExporter.layerFlusher)
@@ -918,7 +905,7 @@ describe("OtlpExporter", () => {
             yield* flusher.flush
             exporter.push({ value: 2 })
             yield* flusher.flush
-            assert.strictEqual(attempts, 2)
+            Assert.strictEquals(attempts, 2)
           }).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.provide(OtlpExporter.layerFlusher)
@@ -945,7 +932,7 @@ describe("OtlpExporter", () => {
           )
         )
 
-        assert.deepStrictEqual(payloads, [])
+        Assert.equals(payloads, [])
       }))
 
     it.effect("exports buffered items once when batching is disabled", () =>
@@ -970,7 +957,7 @@ describe("OtlpExporter", () => {
           )
         )
 
-        assert.deepStrictEqual(payloads, [[{ value: 1 }]])
+        Assert.equals(payloads, [[{ value: 1 }]])
       }))
 
     it.effect("shares one registry across traces, logs and metrics", () =>
@@ -1008,7 +995,7 @@ describe("OtlpExporter", () => {
           const flusher = yield* OtlpExporter.Flusher
           yield* flusher.flush
 
-          assert.deepStrictEqual(
+          Assert.equals(
             [...yield* Ref.get(urls)].sort(),
             [
               "http://localhost:4318/v1/logs",
@@ -1046,7 +1033,7 @@ describe("OtlpExporter", () => {
           yield* Effect.void.pipe(Effect.withSpan("flush test"))
           yield* (yield* OtlpExporter.Flusher).flush
 
-          assert.deepStrictEqual(
+          Assert.equals(
             [...yield* Ref.get(urls)].sort(),
             ["http://localhost:4318/v1/logs", "http://localhost:4318/v1/metrics"]
           )
@@ -1063,11 +1050,11 @@ describe("OtlpExporter", () => {
 
             exporter.push({ value: 1 })
             yield* flusher.flush
-            assert.strictEqual(yield* Ref.get(attempts), 1)
+            Assert.strictEquals(yield* Ref.get(attempts), 1)
 
             exporter.push({ value: 2 })
             yield* flusher.flush
-            assert.strictEqual(yield* Ref.get(attempts), 1)
+            Assert.strictEquals(yield* Ref.get(attempts), 1)
           }).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.provide(OtlpExporter.layerFlusher)
@@ -1088,10 +1075,10 @@ describe("OtlpExporter", () => {
         exporter.push({ value: 1 })
 
         yield* Scope.close(scope, Exit.void)
-        assert.strictEqual(yield* Ref.get(attempts), 1)
+        Assert.strictEquals(yield* Ref.get(attempts), 1)
 
         yield* flusher.flush
-        assert.strictEqual(yield* Ref.get(attempts), 1)
+        Assert.strictEquals(yield* Ref.get(attempts), 1)
       }).pipe(Effect.provide(OtlpExporter.layerFlusher)))
 
     it.effect("succeeds with no registered exporters", () =>
@@ -1116,7 +1103,7 @@ describe("OtlpExporter", () => {
           yield* flusher.flush
         }).pipe(Effect.provide(layer))
 
-        assert.strictEqual(yield* Ref.get(attempts), 0)
+        Assert.strictEquals(yield* Ref.get(attempts), 0)
       }))
 
     it.effect("does not fail when the collector returns 500", () =>
@@ -1132,10 +1119,10 @@ describe("OtlpExporter", () => {
             yield* yieldNowN(3)
             yield* TestClock.adjust("3 seconds")
             yield* Fiber.join(fiber)
-            assert.strictEqual(yield* Ref.get(attempts), 4)
+            Assert.strictEquals(yield* Ref.get(attempts), 4)
 
             yield* flusher.flush
-            assert.strictEqual(yield* Ref.get(attempts), 4)
+            Assert.strictEquals(yield* Ref.get(attempts), 4)
           }).pipe(
             Effect.provideService(HttpClient.HttpClient, httpClient),
             Effect.provide(OtlpExporter.layerFlusher)
@@ -1178,30 +1165,30 @@ describe("OtlpExporter", () => {
             // An interrupted flush (timeout) must not cancel in-flight exports or drop queued items
             const timedOut = yield* Effect.forkChild(Effect.timeoutOption(flusher.flush, "10 millis"))
             yield* TestClock.adjust("10 millis")
-            assert.isTrue(Option.isNone(yield* Fiber.join(timedOut)))
-            assert.strictEqual(yield* Ref.get(interrupted), 0)
+            Assert.isNone(yield* Fiber.join(timedOut))
+            Assert.strictEquals(yield* Ref.get(interrupted), 0)
 
             // Start a flush covering [1..6], then push [7, 8] after flush started
             const flushFiber = yield* Effect.forkChild(flusher.flush)
             yield* yieldNowN(2)
-            assert.isUndefined(flushFiber.pollUnsafe())
+            Assert.isUndefined(flushFiber.pollUnsafe())
             exporter.push({ value: 7 })
             exporter.push({ value: 8 })
 
             // Complete batch 1 ([3, 4]) out of order -> starts batch 2 ([5, 6]); flush still waits for batch 0
             yield* Deferred.succeed(releases[1], undefined)
             yield* Deferred.await(started[2])
-            assert.isUndefined(flushFiber.pollUnsafe())
+            Assert.isUndefined(flushFiber.pollUnsafe())
 
             // Complete batch 2 ([5, 6]) still before batch 0 -> starts post-flush batch 3 ([7, 8]); flush still waits
             yield* Deferred.succeed(releases[2], undefined)
             yield* Deferred.await(started[3])
-            assert.isUndefined(flushFiber.pollUnsafe())
+            Assert.isUndefined(flushFiber.pollUnsafe())
 
             // Completing batch 0 settles all pre-flush items -> flush returns without waiting for batch 3
             yield* Deferred.succeed(releases[0], undefined)
             yield* Fiber.join(flushFiber)
-            assert.deepStrictEqual(batches, [[1, 2], [3, 4], [5, 6], [7, 8]])
+            Assert.equals(batches, [[1, 2], [3, 4], [5, 6], [7, 8]])
 
             yield* Deferred.succeed(releases[3], undefined)
           }).pipe(
@@ -1250,8 +1237,8 @@ describe("OtlpExporter", () => {
           )
         )
 
-        assert.strictEqual(dropped, 0)
-        assert.deepStrictEqual(payloads, [
+        Assert.strictEquals(dropped, 0)
+        Assert.equals(payloads, [
           [{ value: 1 }],
           [{ value: 2 }],
           [{ value: 3 }],

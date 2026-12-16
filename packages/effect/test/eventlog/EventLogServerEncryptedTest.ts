@@ -1,5 +1,5 @@
-import { assert, it } from "@effect/vitest"
-import { Effect, Exit, Layer, Queue } from "effect"
+import { it } from "@effect/vitest"
+import { Effect, Layer, Queue } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import * as EventLog from "effect/eventlog/EventLog"
 import * as EventLogEncryption from "effect/eventlog/EventLogEncryption"
@@ -7,6 +7,7 @@ import * as EventLogMessage from "effect/eventlog/EventLogMessage"
 import * as EventLogRemote from "effect/eventlog/EventLogRemote"
 import * as EventLogServerEncrypted from "effect/eventlog/EventLogServerEncrypted"
 import * as RpcTest from "effect/rpc/RpcTest"
+import { Assert } from "effect/testing"
 
 const storeId = EventLogMessage.StoreId.make("store-a")
 const otherStoreId = EventLogMessage.StoreId.make("store-b")
@@ -66,7 +67,7 @@ const replaceBytes = (data: Uint8Array, from: Uint8Array, to: Uint8Array) => {
       replaced++
     }
   }
-  assert.isAbove(replaced, 0, "the frame carries the entry id in plaintext")
+  Assert.greaterThan(replaced, 0, "the frame carries the entry id in plaintext")
   return result
 }
 
@@ -157,8 +158,8 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerEncrypted
           yield* writer.write(entries)
           const received = yield* Effect.flatMap(reader.changes(0), Queue.takeN(250))
 
-          assert.deepStrictEqual(summarize(received), expected(entries, received[0].remoteSequence))
-          assert.deepStrictEqual(
+          Assert.equals(summarize(received), expected(entries, received[0].remoteSequence))
+          Assert.equals(
             { encrypts: writer.counts.encrypts, ivs: writer.counts.ivs.size, decrypts: reader.counts.decrypts },
             { encrypts: 3, ivs: 3, decrypts: 3 }
           )
@@ -181,10 +182,10 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerEncrypted
           yield* writer.write([next])
           const live = yield* Queue.take(changes)
 
-          assert.deepStrictEqual(summarize(resumed), expected(entries.slice(120), firstSequence + 120))
-          assert.deepStrictEqual(summarize([live]), expected([next], firstSequence + 150))
+          Assert.equals(summarize(resumed), expected(entries.slice(120), firstSequence + 120))
+          Assert.equals(summarize([live]), expected([next], firstSequence + 150))
           // One call for the batch holding entries 100 to 149, one for the live write.
-          assert.strictEqual(reader.counts.decrypts, 2)
+          Assert.strictEquals(reader.counts.decrypts, 2)
         }))
 
       it.effect("stores a retried write once", () =>
@@ -200,7 +201,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerEncrypted
           yield* writer.write(entries.slice(2))
           const received = yield* Effect.flatMap(reader.changes(0), Queue.takeN(3))
 
-          assert.deepStrictEqual(summarize(received), expected(entries, received[0].remoteSequence))
+          Assert.equals(summarize(received), expected(entries, received[0].remoteSequence))
         }))
 
       it.effect("rejects a batch whose plaintext entry ids were altered", () =>
@@ -215,7 +216,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerEncrypted
           yield* writer.write([entry])
           const exit = yield* Effect.flatMap(reader.changes(0), Queue.take).pipe(Effect.exit)
 
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }))
 
       it.effect("rejects a batch served from another store of the same identity", () =>
@@ -227,7 +228,7 @@ export const suite = (name: string, storage: Layer.Layer<EventLogServerEncrypted
           yield* writer.write(makeEntries(1))
           const exit = yield* Effect.flatMap(reader.changes(0, otherStoreId), Queue.take).pipe(Effect.exit)
 
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }))
     }
   )

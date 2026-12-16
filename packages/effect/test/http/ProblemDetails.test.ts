@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { ProblemDetails } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("ProblemDetails", () => {
   it("decode drops wrong-typed members, defaults type and keeps extensions", () => {
@@ -10,7 +11,7 @@ describe("ProblemDetails", () => {
       detail: "No such user",
       traceId: "abc-123"
     })
-    assert.deepStrictEqual(decoded, {
+    Assert.equals(decoded, {
       type: "about:blank",
       status: 404,
       detail: "No such user",
@@ -24,6 +25,6 @@ describe("ProblemDetails", () => {
       title: "Not Found",
       status: 404
     })
-    assert.deepStrictEqual(encoded, { type: "about:blank", title: "Not Found", status: 404 })
+    Assert.equals(encoded, { type: "about:blank", title: "Not Found", status: 404 })
   })
 })

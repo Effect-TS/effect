@@ -1,38 +1,38 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertTrue } from "@effect/vitest/utils"
-import { Equal, Hash, Result, Schema } from "effect"
+import { describe, it } from "@effect/vitest"
+import { Equal, Hash, type Result, Schema } from "effect"
 import * as Host from "effect/net/Host"
 import * as NetAddress from "effect/net/NetAddress"
+import { Assert } from "effect/testing"
 
 const success = <A>(result: Result.Result<A, unknown>): A => {
-  assertTrue(Result.isSuccess(result), "expected Success")
+  Assert.isSuccess(result, "expected Success")
   return result.success
 }
 
 const failure = <E>(result: Result.Result<unknown, E>): E => {
-  assertTrue(Result.isFailure(result), "expected Failure")
+  Assert.isFailure(result, "expected Failure")
   return result.failure
 }
 
 describe("Host", () => {
   it("normalizes domain names", () => {
-    assert.strictEqual(success(Host.domainNameFromString("Example.COM.")), "example.com.")
-    assert.strictEqual(success(Host.domainNameFromString("_pg._tcp.DB.internal")), "_pg._tcp.db.internal")
-    assert.strictEqual(success(Host.domainNameFromString("Bücher.Example")), "xn--bcher-kva.example")
-    assert.strictEqual(success(Host.domainNameFromString("=\u0338.example")), "xn--1ch.example")
+    Assert.strictEquals(success(Host.domainNameFromString("Example.COM.")), "example.com.")
+    Assert.strictEquals(success(Host.domainNameFromString("_pg._tcp.DB.internal")), "_pg._tcp.db.internal")
+    Assert.strictEquals(success(Host.domainNameFromString("Bücher.Example")), "xn--bcher-kva.example")
+    Assert.strictEquals(success(Host.domainNameFromString("=\u0338.example")), "xn--1ch.example")
   })
 
   it("makes domain names fully qualified", () => {
     for (const input of ["example.com", "example.com.", "."]) {
       const name = Host.toFullyQualified(Host.domainNameFromStringUnsafe(input))
-      assert.strictEqual(name, input.endsWith(".") ? input : `${input}.`)
-      assertTrue(Host.isFullyQualified(name))
+      Assert.strictEquals(name, input.endsWith(".") ? input : `${input}.`)
+      Assert.isTrue(Host.isFullyQualified(name))
     }
   })
 
   it("makes domain names relative", () => {
     for (const [input, expected] of [["example.com.", "example.com"], ["example.com", "example.com"], [".", "."]]) {
-      assert.strictEqual(Host.toRelative(Host.domainNameFromStringUnsafe(input)), expected)
+      Assert.strictEquals(Host.toRelative(Host.domainNameFromStringUnsafe(input)), expected)
     }
   })
 
@@ -43,9 +43,9 @@ describe("Host", () => {
   })
 
   it("parses hosts", () => {
-    assert.isTrue(NetAddress.isIpv4Address(success(Host.hostFromString("10.0.0.5"))))
-    assert.strictEqual<unknown>(success(Host.hostFromString("FE80:0::1%eth0")), "fe80::1%eth0")
-    assert.strictEqual<unknown>(success(Host.hostFromString("DB.internal")), "db.internal")
+    Assert.isTrue(NetAddress.isIpv4Address(success(Host.hostFromString("10.0.0.5"))))
+    Assert.strictEquals<unknown>(success(Host.hostFromString("FE80:0::1%eth0")), "fe80::1%eth0")
+    Assert.strictEquals<unknown>(success(Host.hostFromString("DB.internal")), "db.internal")
     failure(Host.hostFromString("10.0.0.1%eth0"))
   })
 
@@ -57,7 +57,7 @@ describe("Host", () => {
         ["[fe80::1%eth0]:80", "[fe80::1%eth0]:80"]
       ] as const
     ) {
-      assert.strictEqual(Host.formatHostPort(success(Host.hostPortFromString(input))), expected)
+      Assert.strictEquals(Host.formatHostPort(success(Host.hostPortFromString(input))), expected)
     }
     for (const input of ["example.com", "example.com:65536", "::1:80", "[example.com]:80"]) {
       failure(Host.hostPortFromString(input))
@@ -67,17 +67,17 @@ describe("Host", () => {
   it("implements equality and hashing for endpoints", () => {
     const a = success(Host.hostPortFromString("example.com:80"))
     const b = success(Host.hostPortFromString("EXAMPLE.com:80"))
-    assert.isTrue(Equal.equals(a, b))
-    assert.strictEqual(Hash.hash(a), Hash.hash(b))
-    assert.isFalse(Equal.equals(a, success(Host.hostPortFromString("example.com:81"))))
+    Assert.isTrue(Equal.equals(a, b))
+    Assert.strictEquals(Hash.hash(a), Hash.hash(b))
+    Assert.isFalse(Equal.equals(a, success(Host.hostPortFromString("example.com:81"))))
   })
 
   it("decodes and encodes schemas", () => {
     const host = Schema.decodeUnknownSync(Schema.HostFromString)("2001:DB8::1")
-    assert.strictEqual(Schema.encodeSync(Schema.HostFromString)(host), "2001:db8::1")
+    Assert.strictEquals(Schema.encodeSync(Schema.HostFromString)(host), "2001:db8::1")
     const endpoint = Schema.decodeUnknownSync(Schema.HostPortFromString)("DB.internal:5432")
-    assert.strictEqual(Schema.encodeSync(Schema.HostPortFromString)(endpoint), "db.internal:5432")
-    assert.throws(() => Schema.decodeUnknownSync(Schema.Host)("DB.internal"))
+    Assert.strictEquals(Schema.encodeSync(Schema.HostPortFromString)(endpoint), "db.internal:5432")
+    Assert.throws(() => Schema.decodeUnknownSync(Schema.Host)("DB.internal"))
   })
 })
 
@@ -86,13 +86,13 @@ describe("fromInput", () => {
     const address = success(NetAddress.ipFromString("192.0.2.1"))
     const endpoint = success(Host.hostPortFromString("Example.COM:443"))
 
-    assert.strictEqual(success(Host.domainNameFromInput("Example.COM.")), "example.com.")
-    assert.strictEqual(Host.formatHost(success(Host.hostFromInput("DB.internal"))), "db.internal")
-    assertTrue(Equal.equals(success(Host.hostFromInput("192.0.2.1")), address))
-    assertTrue(Equal.equals(success(Host.hostPortFromInput("example.com:443")), endpoint))
+    Assert.strictEquals(success(Host.domainNameFromInput("Example.COM.")), "example.com.")
+    Assert.strictEquals(Host.formatHost(success(Host.hostFromInput("DB.internal"))), "db.internal")
+    Assert.isTrue(Equal.equals(success(Host.hostFromInput("192.0.2.1")), address))
+    Assert.isTrue(Equal.equals(success(Host.hostPortFromInput("example.com:443")), endpoint))
 
-    assert.strictEqual(success(Host.hostFromInput(address)), address)
-    assert.strictEqual(success(Host.hostPortFromInput(endpoint)), endpoint)
+    Assert.strictEquals(success(Host.hostFromInput(address)), address)
+    Assert.strictEquals(success(Host.hostPortFromInput(endpoint)), endpoint)
 
     failure(Host.domainNameFromInput("bad name"))
     failure(Host.hostFromInput("bad name"))
@@ -102,12 +102,12 @@ describe("fromInput", () => {
   it("converts IP address inputs and parts", () => {
     const address = success(NetAddress.ipFromString("192.0.2.1"))
 
-    assertTrue(Equal.equals(success(Host.hostFromInput([192, 0, 2, 1])), address))
-    assertTrue(Equal.equals(
+    Assert.isTrue(Equal.equals(success(Host.hostFromInput([192, 0, 2, 1])), address))
+    Assert.isTrue(Equal.equals(
       success(Host.hostPortFromInput({ host: "Example.COM", port: 443 })),
       success(Host.hostPortFromString("example.com:443"))
     ))
-    assertTrue(Equal.equals(
+    Assert.isTrue(Equal.equals(
       success(Host.hostPortFromInput({ host: new Uint8Array([192, 0, 2, 1]), port: 53 })),
       success(Host.hostPortFromString("192.0.2.1:53"))
     ))
@@ -119,12 +119,12 @@ describe("fromInput", () => {
 
   it("has unsafe variants that throw on failure", () => {
     const endpoint = Host.hostPortFromStringUnsafe("example.com:443")
-    assert.strictEqual(Host.domainNameFromInputUnsafe("Example.COM"), "example.com")
-    assert.strictEqual(Host.formatHost(Host.hostFromInputUnsafe("DB.internal")), "db.internal")
-    assert.strictEqual(Host.hostPortFromInputUnsafe(endpoint), endpoint)
-    assert.throws(() => Host.domainNameFromInputUnsafe("bad name"))
-    assert.throws(() => Host.hostFromInputUnsafe("bad name"))
-    assert.throws(() => Host.hostPortFromInputUnsafe("example.com"))
+    Assert.strictEquals(Host.domainNameFromInputUnsafe("Example.COM"), "example.com")
+    Assert.strictEquals(Host.formatHost(Host.hostFromInputUnsafe("DB.internal")), "db.internal")
+    Assert.strictEquals(Host.hostPortFromInputUnsafe(endpoint), endpoint)
+    Assert.throws(() => Host.domainNameFromInputUnsafe("bad name"))
+    Assert.throws(() => Host.hostFromInputUnsafe("bad name"))
+    Assert.throws(() => Host.hostPortFromInputUnsafe("example.com"))
   })
 })
 
@@ -141,7 +141,7 @@ describe("parseHostsFile", () => {
       "192.0.2.2   bad..name good.example",
       "192.0.2.3"
     ].join("\n"))
-    assert.deepStrictEqual(
+    Assert.equals(
       Object.fromEntries([...hosts].map(([name, addresses]) => [name, addresses.map(NetAddress.formatIp)])),
       {
         localhost: ["127.0.0.1", "::1"],

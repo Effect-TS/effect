@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer"
 import * as Predicate from "effect/Predicate"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as BaseProtocolTest from "./McpConformance/BaseProtocolTest.ts"
 import * as CompletionTest from "./McpConformance/CompletionTest.ts"
 import { layer as makeMcpConformanceLayer } from "./McpConformance/McpConformance.ts"
@@ -127,7 +128,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
       yield* readMcpHttpResponse(yield* call(0))
       const before = rounds
       const response = yield* call(1)
-      assert.strictEqual(rounds, before)
+      Assert.strictEquals(rounds, before)
       assert.nestedPropertyVal(yield* readMcpHttpResponse(response), "result.content[0].text", "hi")
     }))
 
@@ -158,17 +159,17 @@ describe("McpServer.layerHttpRequestScoped", () => {
           "MCP-Protocol-Version": protocol.protocolVersion,
           "Mcp-Method": method
         })
-        assert.strictEqual(response.status, 200)
+        Assert.strictEquals(response.status, 200)
         const message = Schema.decodeUnknownSync(Schema.Struct({ result: Schema.JsonObject }))(
           yield* readMcpHttpResponse(response)
         )
         return message.result
       })
 
-      assert.deepStrictEqual((yield* post("tools/list")).tools, [])
+      Assert.equals((yield* post("tools/list")).tools, [])
       const before = yield* post("server/discover")
-      assert(Predicate.isObject(before.capabilities))
-      assert.notProperty(before.capabilities, "tools")
+      Assert.ok(Predicate.isObject(before.capabilities))
+      Assert.notHasProperty(before.capabilities, "tools")
 
       const server = yield* Deferred.await(serverReady)
       yield* server.addTool({
@@ -177,12 +178,12 @@ describe("McpServer.layerHttpRequestScoped", () => {
         handle: () => Effect.succeed(new McpSchema.CallToolResult({ content: [] }))
       })
 
-      assert.deepStrictEqual((yield* post("tools/list")).tools, [
+      Assert.equals((yield* post("tools/list")).tools, [
         { name: "LateTool", inputSchema: { type: "object" } }
       ])
       const after = yield* post("server/discover")
-      assert(Predicate.isObject(after.capabilities))
-      assert.deepStrictEqual(after.capabilities.tools, { listChanged: false })
+      Assert.ok(Predicate.isObject(after.capabilities))
+      Assert.equals(after.capabilities.tools, { listChanged: false })
     }).pipe(Effect.timeout("2 seconds")))
 
   // https://github.com/Effect-TS/effect/issues/9026
@@ -217,7 +218,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
       const worker = yield* makeWorkerdHarness(toolLayer("ReportProgress", reportProgress))
       // The first request builds the server and completes without serving MCP.
       const first = yield* worker.request(new Request(MCP_ENDPOINT, { method: "GET" }))
-      assert.strictEqual(first.status, 405)
+      Assert.strictEquals(first.status, 405)
 
       for (const id of [1, 2]) {
         const { body, headers } = callTool("ReportProgress", id)
@@ -227,7 +228,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
           duration: "1 second",
           orElse: () => Effect.die(`POST ${id} stalled`)
         }))
-        assert.deepStrictEqual(sseMessages(response.body).map((message) => message.method ?? message.id), [
+        Assert.equals(sseMessages(response.body).map((message) => message.method ?? message.id), [
           "notifications/progress",
           id
         ])
@@ -281,7 +282,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
         )
         const reader = makeMcpSseReader(response)
         yield* Effect.addFinalizer(() => reader.cancel)
-        assert.strictEqual((yield* reader.take()).method, "notifications/progress")
+        Assert.strictEquals((yield* reader.take()).method, "notifications/progress")
 
         if (cancel === "abort") abort.abort()
         else yield* reader.cancel
@@ -355,7 +356,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
       }, { concurrency: "unbounded" }).pipe(Effect.timeout("2 seconds"))
 
       for (const [marker, messages] of responses) {
-        assert.deepStrictEqual(
+        Assert.equals(
           messages.map((message) => [message.method ?? message.id, message.params ?? message.result.content]),
           [
             ["notifications/progress", { progressToken, progress: 1, message: marker }],
@@ -414,7 +415,7 @@ describe("McpServer.layerHttpRequestScoped", () => {
           )
         )
         const messages = sseMessages(yield* Effect.promise(() => response.text()))
-        assert.deepStrictEqual(messages.map((message) => message.method ?? message.id), [
+        Assert.equals(messages.map((message) => message.method ?? message.id), [
           "notifications/progress",
           1
         ], path)
@@ -488,21 +489,21 @@ describe("McpServer.layerHttpRequestScoped", () => {
         [post("alice", "tools/list"), post("bob", "tools/list")],
         { concurrency: "unbounded" }
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         aliceList.result.tools.map((tool: { readonly name: string }) => tool.name),
         ["Static", "alice_tool"]
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         bobList.result.tools.map((tool: { readonly name: string }) => tool.name),
         ["Static", "bob_tool"]
       )
 
       // Direct call for a caller that never listed first.
       const carolCall = yield* post("carol", "tools/call", { name: "carol_tool", arguments: {} })
-      assert.strictEqual(carolCall.result.content[0].text, "carol:carol_tool")
+      Assert.strictEquals(carolCall.result.content[0].text, "carol:carol_tool")
 
       // A caller cannot invoke another caller's tool.
       const crossCall = yield* post("alice", "tools/call", { name: "bob_tool", arguments: {} })
-      assert.deepStrictEqual(crossCall.error, { code: -32602, message: "Tool 'bob_tool' not found" })
+      Assert.equals(crossCall.error, { code: -32602, message: "Tool 'bob_tool' not found" })
     }).pipe(Effect.timeout("2 seconds")))
 })

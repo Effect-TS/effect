@@ -1,9 +1,9 @@
-import { assert } from "@effect/vitest"
 import type * as CryptoError from "effect/crypto/CryptoError"
 import * as WebCrypto from "effect/crypto/WebCrypto"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 
 export const encode = (text: string): Uint8Array => new TextEncoder().encode(text)
 
@@ -22,8 +22,8 @@ export const assertReason = (
   reason: CryptoError.CryptoErrorReason["_tag"],
   method?: string
 ) => {
-  assert.strictEqual(error.reason._tag, reason)
-  if (method !== undefined) assert.strictEqual(error.method, method)
+  Assert.strictEquals(error.reason._tag, reason)
+  if (method !== undefined) Assert.strictEquals(error.method, method)
 }
 
 // A `SubtleCrypto` whose key imports succeed and whose other methods are

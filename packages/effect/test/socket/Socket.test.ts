@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -6,6 +6,7 @@ import * as Latch from "effect/Latch"
 import * as Scope from "effect/Scope"
 import * as Socket from "effect/socket/Socket"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 type EventType = "open" | "message" | "error" | "close"
 
@@ -100,7 +101,7 @@ describe("Socket", () => {
         const { upgrade } = yield* socket.reader
         yield* upgrade()
 
-        assert.isTrue(wasUpgraded())
+        Assert.isTrue(wasUpgraded())
       }))
 
     it.effect("readerBytes maps pulls to bytes", () =>
@@ -110,7 +111,7 @@ describe("Socket", () => {
         const pull = yield* Socket.readerBytes(socket)
         const [message] = yield* pull
 
-        assert.deepStrictEqual(message, new TextEncoder().encode("hello"))
+        Assert.equals(message, new TextEncoder().encode("hello"))
       }))
 
     it.effect("readerString maps pulls to strings", () =>
@@ -120,7 +121,7 @@ describe("Socket", () => {
         const pull = yield* Socket.readerString(socket)
         const [message] = yield* pull
 
-        assert.strictEqual(message, "hello")
+        Assert.strictEquals(message, "hello")
       }))
 
     it.effect("readerString decodes characters split across pulls", () =>
@@ -129,8 +130,8 @@ describe("Socket", () => {
         const { socket } = stubSocket(Effect.sync(() => pulls.shift()!))
 
         const pull = yield* Socket.readerString(socket)
-        assert.deepStrictEqual(yield* pull, ["a"])
-        assert.deepStrictEqual(yield* pull, ["☕"])
+        Assert.equals(yield* pull, ["a"])
+        Assert.equals(yield* pull, ["☕"])
       }))
 
     it.effect("readerString flushes an incomplete character before a string frame", () =>
@@ -138,7 +139,7 @@ describe("Socket", () => {
         const { socket } = stubSocket(Effect.succeed([new Uint8Array([0x61, 0xe2]), "b"]))
 
         const pull = yield* Socket.readerString(socket)
-        assert.deepStrictEqual(yield* pull, ["a", "\ufffdb"])
+        Assert.equals(yield* pull, ["a", "\ufffdb"])
       }))
 
     it.effect("readerString flushes an incomplete character on a normal close", () =>
@@ -150,9 +151,9 @@ describe("Socket", () => {
         const { socket } = stubSocket(Effect.suspend(() => pulls.shift() ?? Effect.fail(close)))
 
         const pull = yield* Socket.readerString(socket)
-        assert.deepStrictEqual(yield* pull, ["a"])
-        assert.deepStrictEqual(yield* pull, ["\ufffd"])
-        assert.deepStrictEqual(yield* Effect.flip(pull), close)
+        Assert.equals(yield* pull, ["a"])
+        Assert.equals(yield* pull, ["\ufffd"])
+        Assert.equals(yield* Effect.flip(pull), close)
       }))
   })
 
@@ -169,8 +170,8 @@ describe("Socket", () => {
 
         const write = yield* Effect.flip(writer.write("later")).pipe(Effect.forkChild({ startImmediately: true }))
         const error = yield* Effect.flip(Scope.provide(socket.reader, scope))
-        assert.isTrue(Socket.isSocketError(error))
-        assert.strictEqual(yield* Fiber.join(write), error)
+        Assert.isTrue(Socket.isSocketError(error))
+        Assert.strictEquals(yield* Fiber.join(write), error)
       }))
 
     it.effect("removes the open listener when the socket closes while connecting", () =>
@@ -186,8 +187,8 @@ describe("Socket", () => {
         yield* openListenerAttached.await
         ws.dispatch("close", { code: 1006, reason: "closed while connecting" })
 
-        assert.isTrue(Exit.isFailure(yield* Fiber.join(reader)))
-        assert.strictEqual(ws.listenerCount("open"), 0)
+        Assert.isExitFailure(yield* Fiber.join(reader))
+        Assert.strictEquals(ws.listenerCount("open"), 0)
       }))
 
     it.effect("pauses at the highWaterMark and resumes after draining", () =>
@@ -199,15 +200,15 @@ describe("Socket", () => {
         const firstPull = yield* pull.pipe(Effect.forkChild({ startImmediately: true }))
 
         ws.dispatch("message", { data: "first" })
-        assert.deepStrictEqual(yield* Fiber.join(firstPull), ["first"])
+        Assert.equals(yield* Fiber.join(firstPull), ["first"])
 
         ws.dispatch("message", { data: "hello" })
-        assert.strictEqual(ws.pauseCount, 0)
+        Assert.strictEquals(ws.pauseCount, 0)
         ws.dispatch("message", { data: "world" })
-        assert.strictEqual(ws.pauseCount, 1)
+        Assert.strictEquals(ws.pauseCount, 1)
 
-        assert.deepStrictEqual(yield* pull, ["hello", "world"])
-        assert.strictEqual(ws.resumeCount, 1)
+        Assert.equals(yield* pull, ["hello", "world"])
+        Assert.strictEquals(ws.resumeCount, 1)
       }))
 
     it.effect("counts text frames toward the highWaterMark by UTF-8 byte length", () =>
@@ -219,8 +220,8 @@ describe("Socket", () => {
 
         ws.dispatch("message", { data: "€" })
 
-        assert.strictEqual(ws.pauseCount, 1)
-        assert.deepStrictEqual(yield* pull, ["€"])
+        Assert.strictEquals(ws.pauseCount, 1)
+        Assert.equals(yield* pull, ["€"])
       }))
 
     it.effect("uses the default highWaterMark for pausable sockets", () =>
@@ -232,9 +233,9 @@ describe("Socket", () => {
         const payload = "a".repeat(64 * 1024)
 
         ws.dispatch("message", { data: payload })
-        assert.strictEqual(ws.pauseCount, 1)
-        assert.deepStrictEqual(yield* pull, [payload])
-        assert.strictEqual(ws.resumeCount, 1)
+        Assert.strictEquals(ws.pauseCount, 1)
+        Assert.equals(yield* pull, [payload])
+        Assert.strictEquals(ws.resumeCount, 1)
       }))
 
     it.effect("counts empty frames toward the highWaterMark and never fails a pausable socket", () =>
@@ -246,13 +247,13 @@ describe("Socket", () => {
 
         ws.dispatch("message", { data: "" })
         ws.dispatch("message", { data: "" })
-        assert.strictEqual(ws.pauseCount, 1)
+        Assert.strictEquals(ws.pauseCount, 1)
         // frames already in flight when the transport paused
         ws.dispatch("message", { data: "abc" })
 
-        assert.deepStrictEqual(yield* pull, ["", "", "abc"])
-        assert.strictEqual(ws.resumeCount, 1)
-        assert.deepStrictEqual(ws.closes, [])
+        Assert.equals(yield* pull, ["", "", "abc"])
+        Assert.strictEquals(ws.resumeCount, 1)
+        Assert.equals(ws.closes, [])
       }))
 
     for (
@@ -282,14 +283,14 @@ describe("Socket", () => {
 
           for (const data of frames) ws.dispatch("message", { data })
 
-          assert.deepStrictEqual([...(yield* pull)], frames.slice(0, retained))
+          Assert.equals([...(yield* pull)], frames.slice(0, retained))
           const error = yield* Effect.flip(pull)
-          assert(error.reason._tag === "SocketReadError")
-          assert.strictEqual(
+          Assert.ok(error.reason._tag === "SocketReadError")
+          Assert.strictEquals(
             String(error.reason.cause),
             `Error: Socket highWaterMark of ${highWaterMark} bytes exceeded`
           )
-          assert.deepStrictEqual(ws.closes, closes ?? [[1008, "Inbound message buffer limit exceeded"]])
+          Assert.equals(ws.closes, closes ?? [[1008, "Inbound message buffer limit exceeded"]])
         }))
     }
   })
@@ -327,7 +328,7 @@ describe("Socket", () => {
           Effect.exit
         )
 
-        assert.deepStrictEqual(exit, Exit.fail(writeError))
+        Assert.equals(exit, Exit.fail(writeError))
       }))
   })
 })

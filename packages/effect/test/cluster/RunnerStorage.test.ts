@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Runner, RunnerAddress, RunnerStorage, ShardId } from "effect/cluster"
+import { Assert } from "effect/testing"
 
 describe("RunnerStorage", () => {
   it.effect("tracks runner health in memory", () =>
@@ -8,9 +9,9 @@ describe("RunnerStorage", () => {
       const storage = yield* RunnerStorage.makeMemory
       const address = RunnerAddress.make("localhost", 41001)
       yield* storage.register(Runner.make({ address, groups: ["default"], weight: 1 }), false)
-      assert.strictEqual((yield* storage.getRunners)[0][1], false)
+      Assert.strictEquals((yield* storage.getRunners)[0][1], false)
       yield* storage.setRunnerHealth(address, true)
-      assert.strictEqual((yield* storage.getRunners)[0][1], true)
+      Assert.strictEquals((yield* storage.getRunners)[0][1], true)
     }))
 
   it.effect("memory acquire accepts a one-shot iterable", () =>
@@ -25,7 +26,7 @@ describe("RunnerStorage", () => {
         })()
       )
 
-      assert.deepStrictEqual(acquired, shards)
-      assert.deepStrictEqual(yield* storage.refresh(address, []), shards)
+      Assert.equals(acquired, shards)
+      Assert.equals(yield* storage.refresh(address, []), shards)
     }))
 })

@@ -1,8 +1,7 @@
 import { describe, it } from "@effect/vitest"
-import { assertDefined, assertNone, assertSome, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { type Cause, Effect, Fiber, Latch, Option, Queue, Ref, Schema, Stream } from "effect"
 import { AiError, LanguageModel, Prompt, Response, ResponseIdTracker, Tool, Toolkit } from "effect/ai"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as TestUtils from "./utils.ts"
 
 const MyTool = Tool.make("MyTool", {
@@ -93,16 +92,16 @@ describe("LanguageModel", () => {
         }
         for (const result of ["first", "second"]) {
           const toolResult = yield* run(MyTool, result)
-          assertDefined(toolResult)
-          deepStrictEqual(toolResult.result, { testSuccess: result })
+          Assert.defined(toolResult)
+          Assert.equals(toolResult.result, { testSuccess: result })
         }
         yield* run(MyTool, "unused", true)
         const changed = MyTool.setParameters(
           Schema.Struct({ testParam: Schema.String.check(Schema.isPattern(/^changed$/)) })
         )
         const error = yield* run(changed, "unused", true).pipe(Effect.flip)
-        strictEqual(error.reason._tag, "InvalidOutputError")
-        strictEqual(error.isRetryable, true)
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.isRetryable, true)
       }).pipe(TestUtils.withLanguageModel({
         generateText: [{ type: "tool-call", id: "call", name: "MyTool", params: { testParam: "test-param" } }],
         streamText: [{ type: "tool-call", id: "call", name: "MyTool", params: { testParam: "test-param" } }]
@@ -130,8 +129,8 @@ describe("LanguageModel", () => {
             )
             : provide(LanguageModel.streamText({ prompt: "hi", toolkit }).pipe(Stream.runCollect)))
 
-          assertTrue(parts.some((part) => part.type === "tool-call" && part.id === "client-call"), reason)
-          deepStrictEqual(
+          Assert.isTrue(parts.some((part) => part.type === "tool-call" && part.id === "client-call"), reason)
+          Assert.equals(
             parts.flatMap((part) => part.type === "tool-result" ? [part.id] : []),
             ["server-call"],
             reason
@@ -145,10 +144,10 @@ describe("LanguageModel", () => {
       LanguageModel.generateText({ prompt: "hi" }).pipe(
         TestUtils.withLanguageModel({
           generateText: ({ span }) => {
-            strictEqual(span.kind, "client")
-            strictEqual(span.attributes.get("gen_ai.output.type"), "text")
-            strictEqual(span.attributes.get("effect.ai.tool_choice"), "auto")
-            strictEqual(span.attributes.get("effect.ai.concurrency"), "unbounded")
+            Assert.strictEquals(span.kind, "client")
+            Assert.strictEquals(span.attributes.get("gen_ai.output.type"), "text")
+            Assert.strictEquals(span.attributes.get("effect.ai.tool_choice"), "auto")
+            Assert.strictEquals(span.attributes.get("effect.ai.concurrency"), "unbounded")
             return []
           }
         })
@@ -162,7 +161,7 @@ describe("LanguageModel", () => {
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: ({ span }) => {
-            strictEqual(span.attributes.get("effect.ai.tool_choice"), JSON.stringify({ oneOf: ["MyTool"] }))
+            Assert.strictEquals(span.attributes.get("effect.ai.tool_choice"), JSON.stringify({ oneOf: ["MyTool"] }))
             return []
           }
         }),
@@ -198,19 +197,19 @@ describe("LanguageModel", () => {
             Effect.provide(handlers)
           )
 
-          strictEqual(response.finishReason, reason)
-          strictEqual(response.toolCalls.length, 1)
-          strictEqual(response.toolResults.length, 1)
+          Assert.strictEquals(response.finishReason, reason)
+          Assert.strictEquals(response.toolCalls.length, 1)
+          Assert.strictEquals(response.toolResults.length, 1)
 
           const toolResult = response.toolResults[0]!
-          strictEqual(toolResult.isFailure, true)
-          deepStrictEqual<unknown>(toolResult.result, {
+          Assert.strictEquals(toolResult.isFailure, true)
+          Assert.equals<unknown>(toolResult.result, {
             type: "execution-interrupted",
             reason: `Tool call execution was interrupted because the response finished with reason "${reason}"`
           })
         }
 
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("validates the complete response before resolving tool calls", () =>
@@ -242,8 +241,8 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("fails cleanly for a tool call with a missing params field", () =>
@@ -270,8 +269,8 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("validates encoded tool parameters when tool call resolution is disabled", () =>
@@ -293,7 +292,7 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }))
 
     it.effect("preserves encoded tool parameters when tool call resolution is disabled", () =>
@@ -305,14 +304,14 @@ describe("LanguageModel", () => {
         })
         const toolCall = response.toolCalls[0]!
 
-        strictEqual(toolCall.params, "21")
+        Assert.strictEquals(toolCall.params, "21")
 
         const toolkit = yield* TransformToolkit
         const results = yield* toolkit.handle(toolCall.name, toolCall.params).pipe(
           Effect.flatMap(Stream.runCollect)
         )
 
-        strictEqual(results[0].result, 42)
+        Assert.strictEquals(results[0].result, 42)
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: [{
@@ -342,7 +341,7 @@ describe("LanguageModel", () => {
           disableToolCallResolution: true
         })
 
-        deepStrictEqual(response.toolCalls[0]?.params as unknown, { at: "2026-01-01T00:00:00.000Z" })
+        Assert.equals(response.toolCalls[0]?.params as unknown, { at: "2026-01-01T00:00:00.000Z" })
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: [{
@@ -362,11 +361,11 @@ describe("LanguageModel", () => {
         })
 
         const toolCall = response.toolCalls[0]!
-        strictEqual(toolCall.params, "21")
+        Assert.strictEquals(toolCall.params, "21")
 
         const toolResult = response.toolResults[0]!
-        strictEqual(toolResult.isFailure, false)
-        strictEqual(toolResult.result, 42)
+        Assert.strictEquals(toolResult.isFailure, false)
+        Assert.strictEquals(toolResult.result, 42)
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: [{
@@ -395,15 +394,15 @@ describe("LanguageModel", () => {
           Effect.provide(toolkit.toLayer({ Screenshot: () => Effect.succeed({ path: "/home", png }) }))
         )
 
-        deepStrictEqual(response.toolResults[0]!.result, { path: "/home", png })
+        Assert.equals(response.toolResults[0]!.result, { path: "/home", png })
 
         const prompt = Prompt.fromResponseParts(response.content)
-        deepStrictEqual(Schema.decodeSync(Prompt.Prompt)(Schema.encodeSync(Prompt.Prompt)(prompt)), prompt)
+        Assert.equals(Schema.decodeSync(Prompt.Prompt)(Schema.encodeSync(Prompt.Prompt)(prompt)), prompt)
 
         const toolResult = prompt.content[1]!.content[0]
-        assertTrue(typeof toolResult === "object" && toolResult.type === "tool-result")
-        deepStrictEqual(toolResult.result, { path: "/home", png })
-        deepStrictEqual(toolResult.modelOutput, [
+        Assert.isTrue(typeof toolResult === "object" && toolResult.type === "tool-result")
+        Assert.equals(toolResult.result, { path: "/home", png })
+        Assert.equals(toolResult.modelOutput, [
           Prompt.textPart({ text: "Screenshot of /home" }),
           Prompt.filePart({ mediaType: "image/png", data: png })
         ])
@@ -435,7 +434,7 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: [{
@@ -470,7 +469,7 @@ describe("LanguageModel", () => {
           disableToolCallResolution: true
         })
 
-        deepStrictEqual(response.toolCalls[0]?.params as unknown, { signature: null })
+        Assert.equals(response.toolCalls[0]?.params as unknown, { signature: null })
       }).pipe(TestUtils.withLanguageModel({ generateText: () => responses.shift()! }))
     })
 
@@ -496,7 +495,7 @@ describe("LanguageModel", () => {
           disableToolCallResolution: true
         }).pipe(Effect.flip)
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: () => responses.shift()!
@@ -535,8 +534,8 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("accepts provider-executed tool calls with valid parameters", () =>
@@ -568,9 +567,9 @@ describe("LanguageModel", () => {
           Effect.provide(handlers)
         )
 
-        strictEqual(response.toolCalls.length, 1)
-        deepStrictEqual(response.toolCalls[0]!.params, { testParam: "test-param" })
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(response.toolCalls.length, 1)
+        Assert.equals(response.toolCalls[0]!.params, { testParam: "test-param" })
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("ignores deferred tool call validation when tool call resolution is enabled", () =>
@@ -587,7 +586,7 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }))
 
     it.effect("returns tool calls without a toolkit when tool call validation is deferred", () =>
@@ -602,7 +601,7 @@ describe("LanguageModel", () => {
           })
         )
 
-        deepStrictEqual(response.toolCalls.map(({ name, params }) => ({ name, params })), [
+        Assert.equals(response.toolCalls.map(({ name, params }) => ({ name, params })), [
           { name: "Write", params: { path: "a" } }
         ])
       }))
@@ -659,15 +658,15 @@ describe("LanguageModel", () => {
         yield* Fiber.join(fiber)
 
         yield* handlerInterrupted.await
-        deepStrictEqual(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
-        strictEqual(parts.find((part) => part.type === "finish")?.reason, "length")
+        Assert.equals(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
+        Assert.strictEquals(parts.find((part) => part.type === "finish")?.reason, "length")
 
         // The interrupted handler produced no result, so a synthesized
         // failure result resolves the tool call instead
         const toolResult = parts.find((part) => part.type === "tool-result")!
-        strictEqual(toolResult.id, "tool-interrupted")
-        strictEqual(toolResult.isFailure, true)
-        deepStrictEqual<unknown>(toolResult.result, {
+        Assert.strictEquals(toolResult.id, "tool-interrupted")
+        Assert.strictEquals(toolResult.isFailure, true)
+        Assert.equals<unknown>(toolResult.result, {
           type: "execution-interrupted",
           reason: `Tool call execution was interrupted because the response finished with reason "length"`
         })
@@ -703,17 +702,17 @@ describe("LanguageModel", () => {
             Effect.provide(handlers)
           )
 
-          deepStrictEqual(parts.map((part) => part.type), ["tool-call", "tool-result", "finish"])
+          Assert.equals(parts.map((part) => part.type), ["tool-call", "tool-result", "finish"])
 
           const toolResult = parts.find((part) => part.type === "tool-result")!
-          strictEqual(toolResult.isFailure, true)
-          deepStrictEqual<unknown>(toolResult.result, {
+          Assert.strictEquals(toolResult.isFailure, true)
+          Assert.equals<unknown>(toolResult.result, {
             type: "execution-interrupted",
             reason: `Tool call execution was interrupted because the response finished with reason "${reason}"`
           })
         }
 
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("does not start tool handlers when an incomplete finish arrives in the next chunk", () =>
@@ -751,12 +750,12 @@ describe("LanguageModel", () => {
         yield* Queue.end(providerQueue)
         const parts = yield* Fiber.join(fiber)
 
-        strictEqual(yield* Ref.get(calls), 0)
-        deepStrictEqual(parts.map((part) => part.type), ["tool-call", "tool-result", "finish"])
+        Assert.strictEquals(yield* Ref.get(calls), 0)
+        Assert.equals(parts.map((part) => part.type), ["tool-call", "tool-result", "finish"])
 
         const toolResult = parts.find((part) => part.type === "tool-result")!
-        strictEqual(toolResult.isFailure, true)
-        deepStrictEqual<unknown>(toolResult.result, {
+        Assert.strictEquals(toolResult.isFailure, true)
+        Assert.equals<unknown>(toolResult.result, {
           type: "execution-interrupted",
           reason: `Tool call execution was interrupted because the response finished with reason "length"`
         })
@@ -812,10 +811,10 @@ describe("LanguageModel", () => {
 
         // The completed handler keeps its real result and no synthesized
         // failure result is added for the same call
-        deepStrictEqual(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
+        Assert.equals(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
         const toolResult = parts.find((part) => part.type === "tool-result")!
-        strictEqual(toolResult.isFailure, false)
-        deepStrictEqual(toolResult.result, { testSuccess: "test-success" })
+        Assert.strictEquals(toolResult.isFailure, false)
+        Assert.equals(toolResult.result, { testSuccess: "test-success" })
       }))
 
     it.effect("does not synthesize results for tool calls awaiting approval on an incomplete finish", () =>
@@ -864,7 +863,7 @@ describe("LanguageModel", () => {
         yield* Fiber.join(fiber)
 
         // The approval request already resolves the call for this turn
-        deepStrictEqual(
+        Assert.equals(
           parts.map((part) => part.type),
           ["tool-call", "text-delta", "tool-approval-request", "finish"]
         )
@@ -890,7 +889,7 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }))
 
     it.effect("preserves encoded tool parameters when tool call resolution is disabled", () =>
@@ -902,14 +901,14 @@ describe("LanguageModel", () => {
         }).pipe(Stream.runCollect)
         const toolCall = parts.find((part) => part.type === "tool-call")!
 
-        strictEqual(toolCall.params, "21")
+        Assert.strictEquals(toolCall.params, "21")
 
         const toolkit = yield* TransformToolkit
         const results = yield* toolkit.handle(toolCall.name, toolCall.params).pipe(
           Effect.flatMap(Stream.runCollect)
         )
 
-        strictEqual(results[0].result, 42)
+        Assert.strictEquals(results[0].result, 42)
       }).pipe(
         TestUtils.withLanguageModel({
           streamText: [{
@@ -930,11 +929,11 @@ describe("LanguageModel", () => {
         }).pipe(Stream.runCollect)
 
         const toolCall = parts.find((part) => part.type === "tool-call")!
-        strictEqual(toolCall.params, "21")
+        Assert.strictEquals(toolCall.params, "21")
 
         const toolResult = parts.find((part) => part.type === "tool-result")!
-        strictEqual(toolResult.isFailure, false)
-        strictEqual(toolResult.result, 42)
+        Assert.strictEquals(toolResult.isFailure, false)
+        Assert.strictEquals(toolResult.result, 42)
       }).pipe(
         TestUtils.withLanguageModel({
           streamText: [
@@ -981,9 +980,9 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error._tag, "AiError")
-        strictEqual((error as AiError.AiError).reason._tag, "InvalidOutputError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals((error as AiError.AiError).reason._tag, "InvalidOutputError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("executes tool handlers once the stream moves past the tool call", () =>
@@ -1030,13 +1029,13 @@ describe("LanguageModel", () => {
 
         // The handler runs while the provider stream is still open
         yield* handlerCalled.await
-        strictEqual(yield* Ref.get(calls), 1)
+        Assert.strictEquals(yield* Ref.get(calls), 1)
 
         yield* Queue.offer(providerQueue, finishPart)
         yield* Queue.end(providerQueue)
         yield* Fiber.join(fiber)
 
-        deepStrictEqual(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
+        Assert.equals(parts.map((part) => part.type), ["tool-call", "text-delta", "tool-result", "finish"])
       }))
 
     it.effect("interrupts in-flight tool handlers when the provider stream fails", () =>
@@ -1086,7 +1085,7 @@ describe("LanguageModel", () => {
         yield* Queue.end(providerQueue)
 
         const error = yield* Fiber.join(fiber).pipe(Effect.flip)
-        strictEqual(error, providerError)
+        Assert.strictEquals(error, providerError)
         yield* handlerInterrupted.await
       }))
 
@@ -1121,9 +1120,9 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error._tag, "AiError")
-        strictEqual((error as AiError.AiError).reason._tag, "InvalidOutputError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals((error as AiError.AiError).reason._tag, "InvalidOutputError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("emits a failed tool result and keeps streaming when tool params are invalid and failure mode is return", () =>
@@ -1156,13 +1155,13 @@ describe("LanguageModel", () => {
         )
 
         const toolResults = parts.filter((part) => part.type === "tool-result")
-        strictEqual(toolResults.length, 1)
-        strictEqual(toolResults[0].isFailure, true)
+        Assert.strictEquals(toolResults.length, 1)
+        Assert.strictEquals(toolResults[0].isFailure, true)
         const result = toolResults[0].result as AiError.AiError
-        strictEqual(result._tag, "AiError")
-        strictEqual(result.reason._tag, "ToolParameterValidationError")
-        strictEqual(parts.some((part) => part.type === "finish"), true)
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(result._tag, "AiError")
+        Assert.strictEquals(result.reason._tag, "ToolParameterValidationError")
+        Assert.isTrue(parts.some((part) => part.type === "finish"))
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("fails the stream when tool params are invalid and failure mode is error", () =>
@@ -1195,9 +1194,9 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error._tag, "AiError")
-        strictEqual((error as AiError.AiError).reason._tag, "ToolParameterValidationError")
-        strictEqual(yield* Ref.get(calls), 0)
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals((error as AiError.AiError).reason._tag, "ToolParameterValidationError")
+        Assert.strictEquals(yield* Ref.get(calls), 0)
       }))
 
     it.effect("emits finish after resolved tool results", () =>
@@ -1234,16 +1233,16 @@ describe("LanguageModel", () => {
 
         yield* latch.await
 
-        strictEqual(parts[0]?.type, "tool-call")
-        strictEqual(parts.some((part) => part.type === "finish"), false)
+        Assert.strictEquals(parts[0]?.type, "tool-call")
+        Assert.isFalse(parts.some((part) => part.type === "finish"))
 
         yield* TestClock.adjust("10 seconds")
         yield* Fiber.join(fiber)
 
-        strictEqual(parts.length, 3)
-        strictEqual(parts[0]?.type, "tool-call")
-        strictEqual(parts[1]?.type, "tool-result")
-        strictEqual(parts[2]?.type, "finish")
+        Assert.strictEquals(parts.length, 3)
+        Assert.strictEquals(parts[0]?.type, "tool-call")
+        Assert.strictEquals(parts[1]?.type, "tool-result")
+        Assert.strictEquals(parts[2]?.type, "finish")
       }))
 
     it.effect("runs tool handlers sequentially with concurrency: 1", () =>
@@ -1296,14 +1295,14 @@ describe("LanguageModel", () => {
         )
 
         yield* started.await
-        strictEqual(yield* Ref.get(active), 1)
-        strictEqual(yield* Ref.get(maxActive), 1)
+        Assert.strictEquals(yield* Ref.get(active), 1)
+        Assert.strictEquals(yield* Ref.get(maxActive), 1)
 
         yield* release.open
         yield* Fiber.join(fiber)
 
-        strictEqual(yield* Ref.get(active), 0)
-        strictEqual(yield* Ref.get(maxActive), 1)
+        Assert.strictEquals(yield* Ref.get(active), 0)
+        Assert.strictEquals(yield* Ref.get(maxActive), 1)
       }))
 
     it.effect("allows tool handler overlap up to a bounded concurrency", () =>
@@ -1358,14 +1357,14 @@ describe("LanguageModel", () => {
         )
 
         yield* twoStarted.await
-        strictEqual(yield* Ref.get(active), 2)
-        strictEqual(yield* Ref.get(maxActive), 2)
+        Assert.strictEquals(yield* Ref.get(active), 2)
+        Assert.strictEquals(yield* Ref.get(maxActive), 2)
 
         yield* release.open
         yield* Fiber.join(fiber)
 
-        strictEqual(yield* Ref.get(active), 0)
-        strictEqual(yield* Ref.get(maxActive), 2)
+        Assert.strictEquals(yield* Ref.get(active), 0)
+        Assert.strictEquals(yield* Ref.get(maxActive), 2)
       }))
 
     it.effect("provides tool call IDs to concurrent identical tool handlers", () =>
@@ -1377,7 +1376,7 @@ describe("LanguageModel", () => {
         const handlers = MyToolkit.toLayer({
           MyTool: Effect.fnUntraced(function*(_, context) {
             const toolCallId = context.toolCallId
-            assertDefined(toolCallId)
+            Assert.defined(toolCallId)
             const ids = yield* Ref.updateAndGet(toolCallIds, (ids) => [...ids, toolCallId])
             if (ids.length === 2) {
               yield* twoStarted.open
@@ -1413,7 +1412,7 @@ describe("LanguageModel", () => {
         )
 
         yield* twoStarted.await
-        deepStrictEqual((yield* Ref.get(toolCallIds)).sort(), ["tool-1", "tool-2"])
+        Assert.equals((yield* Ref.get(toolCallIds)).sort(), ["tool-1", "tool-2"])
 
         yield* release.open
         yield* Fiber.join(fiber)
@@ -1469,14 +1468,14 @@ describe("LanguageModel", () => {
         )
 
         yield* started.await
-        strictEqual(yield* Ref.get(active), 1)
-        strictEqual(yield* Ref.get(maxActive), 1)
+        Assert.strictEquals(yield* Ref.get(active), 1)
+        Assert.strictEquals(yield* Ref.get(maxActive), 1)
 
         yield* release.open
         yield* Fiber.join(fiber)
 
-        strictEqual(yield* Ref.get(active), 0)
-        strictEqual(yield* Ref.get(maxActive), 1)
+        Assert.strictEquals(yield* Ref.get(active), 0)
+        Assert.strictEquals(yield* Ref.get(maxActive), 1)
       }))
 
     it.effect("validates provider-executed tool calls when tool call validation is deferred", () =>
@@ -1501,7 +1500,7 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "InvalidOutputError")
+        Assert.strictEquals(error.reason._tag, "InvalidOutputError")
       }))
   })
 
@@ -1513,7 +1512,7 @@ describe("LanguageModel", () => {
       }).pipe(
         TestUtils.withLanguageModel({
           generateText: ({ span }) => {
-            strictEqual(span.attributes.get("gen_ai.output.type"), "json")
+            Assert.strictEquals(span.attributes.get("gen_ai.output.type"), "json")
             return [{ type: "text", text: "{\"count\":1}" }]
           }
         })
@@ -1532,9 +1531,9 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(error.reason._tag, "StructuredOutputError")
+        Assert.strictEquals(error.reason._tag, "StructuredOutputError")
         if (error.reason._tag === "StructuredOutputError") {
-          strictEqual(error.reason.responseText, "{\"count\":\"oops\"}")
+          Assert.strictEquals(error.reason.responseText, "{\"count\":\"oops\"}")
         }
       }))
 
@@ -1546,7 +1545,7 @@ describe("LanguageModel", () => {
           allowEmpty: true
         }).pipe(TestUtils.withLanguageModel({ generateText: [{ type: "text", text: " \n\t" }] }))
 
-        assertNone(response.value)
+        Assert.isNone(response.value)
       }))
 
     it.effect("wraps generated values in some when empty output is allowed", () =>
@@ -1559,7 +1558,7 @@ describe("LanguageModel", () => {
           TestUtils.withLanguageModel({ generateText: [{ type: "text", text: "{\"count\":1}" }] })
         )
 
-        assertSome(response.value, { count: 1 })
+        Assert.some(response.value, { count: 1 })
       }))
 
     it("resolves the canonical top-level $ref for class schemas in defaultCodecTransformer", () => {
@@ -1569,7 +1568,7 @@ describe("LanguageModel", () => {
 
       const transformed = LanguageModel.defaultCodecTransformer(Person)
 
-      deepStrictEqual(transformed.jsonSchema, {
+      Assert.equals(transformed.jsonSchema, {
         type: "object",
         properties: {
           name: {
@@ -1610,9 +1609,9 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        strictEqual(capturedOptions.previousResponseId, undefined)
-        strictEqual(capturedOptions.incrementalPrompt, undefined)
+        Assert.defined(capturedOptions)
+        Assert.strictEquals(capturedOptions.previousResponseId, undefined)
+        Assert.strictEquals(capturedOptions.incrementalPrompt, undefined)
       }))
 
     it.effect("initialize incremental fields as undefined in generateObject", () =>
@@ -1637,9 +1636,9 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        strictEqual(capturedOptions.previousResponseId, undefined)
-        strictEqual(capturedOptions.incrementalPrompt, undefined)
+        Assert.defined(capturedOptions)
+        Assert.strictEquals(capturedOptions.previousResponseId, undefined)
+        Assert.strictEquals(capturedOptions.incrementalPrompt, undefined)
       }))
 
     it.effect("initialize incremental fields as undefined in streamText", () =>
@@ -1658,9 +1657,9 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        strictEqual(capturedOptions.previousResponseId, undefined)
-        strictEqual(capturedOptions.incrementalPrompt, undefined)
+        Assert.defined(capturedOptions)
+        Assert.strictEquals(capturedOptions.previousResponseId, undefined)
+        Assert.strictEquals(capturedOptions.incrementalPrompt, undefined)
       }))
 
     it.effect("falls back to full prompt in generateText when incremental request fails", () =>
@@ -1712,12 +1711,12 @@ describe("LanguageModel", () => {
           })
         )
 
-        strictEqual(calls.length, 2)
-        strictEqual(calls[0]!.previousResponseId, "resp_prev")
-        strictEqual(calls[0]!.incrementalPrompt, incrementalPrompt)
-        strictEqual(calls[1]!.previousResponseId, undefined)
-        strictEqual(calls[1]!.incrementalPrompt, undefined)
-        deepStrictEqual(calls[1]!.prompt, fullPrompt)
+        Assert.strictEquals(calls.length, 2)
+        Assert.strictEquals(calls[0]!.previousResponseId, "resp_prev")
+        Assert.strictEquals(calls[0]!.incrementalPrompt, incrementalPrompt)
+        Assert.strictEquals(calls[1]!.previousResponseId, undefined)
+        Assert.strictEquals(calls[1]!.incrementalPrompt, undefined)
+        Assert.equals(calls[1]!.prompt, fullPrompt)
       }))
 
     it.effect("falls back to full prompt in streamText when incremental request fails", () =>
@@ -1770,12 +1769,12 @@ describe("LanguageModel", () => {
           })
         )
 
-        strictEqual(calls.length, 2)
-        strictEqual(calls[0]!.previousResponseId, "resp_prev")
-        strictEqual(calls[0]!.incrementalPrompt, incrementalPrompt)
-        strictEqual(calls[1]!.previousResponseId, undefined)
-        strictEqual(calls[1]!.incrementalPrompt, undefined)
-        deepStrictEqual(calls[1]!.prompt, fullPrompt)
+        Assert.strictEquals(calls.length, 2)
+        Assert.strictEquals(calls[0]!.previousResponseId, "resp_prev")
+        Assert.strictEquals(calls[0]!.incrementalPrompt, incrementalPrompt)
+        Assert.strictEquals(calls[1]!.previousResponseId, undefined)
+        Assert.strictEquals(calls[1]!.incrementalPrompt, undefined)
+        Assert.equals(calls[1]!.prompt, fullPrompt)
       }))
 
     it.effect("does not retry an incremental stream after emitting a tool call", () =>
@@ -1826,8 +1825,8 @@ describe("LanguageModel", () => {
           Effect.flip
         )
 
-        strictEqual(providerCalls, 1)
-        strictEqual(yield* Ref.get(handlerCalls), 0)
+        Assert.strictEquals(providerCalls, 1)
+        Assert.strictEquals(yield* Ref.get(handlerCalls), 0)
       }))
 
     it.effect("uses tracker prepareUnsafe and markParts in generateText without toolkit", () =>
@@ -1878,14 +1877,14 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        assertDefined(preparedPrompt)
-        strictEqual(preparedPrompt, capturedOptions.prompt)
-        strictEqual(capturedOptions.previousResponseId, "resp_prev")
-        strictEqual(capturedOptions.incrementalPrompt, incrementalPrompt)
-        assertDefined(markedParts)
-        strictEqual(markedParts, capturedOptions.prompt.content)
-        strictEqual(markedResponseId, "resp_next")
+        Assert.defined(capturedOptions)
+        Assert.defined(preparedPrompt)
+        Assert.strictEquals(preparedPrompt, capturedOptions.prompt)
+        Assert.strictEquals(capturedOptions.previousResponseId, "resp_prev")
+        Assert.strictEquals(capturedOptions.incrementalPrompt, incrementalPrompt)
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, capturedOptions.prompt.content)
+        Assert.strictEquals(markedResponseId, "resp_next")
       }))
 
     it.effect("uses tracker prepareUnsafe and markParts in generateText with empty toolkit", () =>
@@ -1931,10 +1930,10 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        strictEqual(capturedOptions.previousResponseId, "resp_prev")
-        strictEqual(prepareCalls, 1)
-        strictEqual(markCalls, 1)
+        Assert.defined(capturedOptions)
+        Assert.strictEquals(capturedOptions.previousResponseId, "resp_prev")
+        Assert.strictEquals(prepareCalls, 1)
+        Assert.strictEquals(markCalls, 1)
       }))
 
     it.effect("calls tracker.prepareUnsafe after stripping resolved approvals in toolkit flow", () =>
@@ -2011,17 +2010,17 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(preparedPrompt)
+        Assert.defined(preparedPrompt)
         for (const msg of preparedPrompt.content) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
-        assertDefined(markedParts)
-        strictEqual(markedParts, preparedPrompt.content)
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, preparedPrompt.content)
       }))
 
     it.effect("uses tracker prepareUnsafe and markParts in streamText without toolkit", () =>
@@ -2073,14 +2072,14 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        assertDefined(preparedPrompt)
-        strictEqual(preparedPrompt, capturedOptions.prompt)
-        strictEqual(capturedOptions.previousResponseId, "resp_prev")
-        strictEqual(capturedOptions.incrementalPrompt, incrementalPrompt)
-        assertDefined(markedParts)
-        strictEqual(markedParts, capturedOptions.prompt.content)
-        strictEqual(markedResponseId, "resp_next")
+        Assert.defined(capturedOptions)
+        Assert.defined(preparedPrompt)
+        Assert.strictEquals(preparedPrompt, capturedOptions.prompt)
+        Assert.strictEquals(capturedOptions.previousResponseId, "resp_prev")
+        Assert.strictEquals(capturedOptions.incrementalPrompt, incrementalPrompt)
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, capturedOptions.prompt.content)
+        Assert.strictEquals(markedResponseId, "resp_next")
       }))
 
     it.effect("uses tracker prepareUnsafe and markParts in streamText with empty toolkit", () =>
@@ -2133,14 +2132,14 @@ describe("LanguageModel", () => {
           })
         )
 
-        assertDefined(capturedOptions)
-        assertDefined(preparedPrompt)
-        strictEqual(preparedPrompt, capturedOptions.prompt)
-        strictEqual(capturedOptions.previousResponseId, "resp_prev")
-        strictEqual(capturedOptions.incrementalPrompt, incrementalPrompt)
-        assertDefined(markedParts)
-        strictEqual(markedParts, capturedOptions.prompt.content)
-        strictEqual(markedResponseId, "resp_next")
+        Assert.defined(capturedOptions)
+        Assert.defined(preparedPrompt)
+        Assert.strictEquals(preparedPrompt, capturedOptions.prompt)
+        Assert.strictEquals(capturedOptions.previousResponseId, "resp_prev")
+        Assert.strictEquals(capturedOptions.incrementalPrompt, incrementalPrompt)
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, capturedOptions.prompt.content)
+        Assert.strictEquals(markedResponseId, "resp_next")
       }))
 
     it.effect("calls tracker.prepareUnsafe after stripping resolved approvals in streamText toolkit flow", () =>
@@ -2218,17 +2217,17 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(preparedPrompt)
+        Assert.defined(preparedPrompt)
         for (const msg of preparedPrompt.content) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
-        assertDefined(markedParts)
-        strictEqual(markedParts, preparedPrompt.content)
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, preparedPrompt.content)
       }))
 
     it.effect("uses tracker prepareUnsafe and markParts when disableToolCallResolution is true", () =>
@@ -2319,22 +2318,22 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedOptions)
-        assertDefined(preparedPrompt)
-        strictEqual(preparedPrompt, capturedOptions.prompt)
-        strictEqual(capturedOptions.previousResponseId, "resp_prev")
-        strictEqual(capturedOptions.incrementalPrompt, incrementalPrompt)
+        Assert.defined(capturedOptions)
+        Assert.defined(preparedPrompt)
+        Assert.strictEquals(preparedPrompt, capturedOptions.prompt)
+        Assert.strictEquals(capturedOptions.previousResponseId, "resp_prev")
+        Assert.strictEquals(capturedOptions.incrementalPrompt, incrementalPrompt)
         for (const msg of preparedPrompt.content) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
-        assertDefined(markedParts)
-        strictEqual(markedParts, capturedOptions.prompt.content)
-        strictEqual(markedResponseId, "resp_next")
+        Assert.defined(markedParts)
+        Assert.strictEquals(markedParts, capturedOptions.prompt.content)
+        Assert.strictEquals(markedResponseId, "resp_next")
       }))
   })
 
@@ -2407,20 +2406,20 @@ describe("LanguageModel", () => {
               }))
             )
 
-          deepStrictEqual(executed, ["pending-approved"])
-          assertDefined(capturedPrompt)
+          Assert.equals(executed, ["pending-approved"])
+          Assert.defined(capturedPrompt)
           const parts = capturedPrompt.content.flatMap<Prompt.AssistantMessagePart | Prompt.ToolMessagePart>((
             message
           ) => message.role === "assistant" || message.role === "tool" ? message.content : [])
-          deepStrictEqual(parts.filter((part) => part.type === "tool-approval-request"), [])
-          deepStrictEqual(parts.filter((part) => part.type === "tool-approval-response"), [])
-          deepStrictEqual(parts.filter((part) => part.type === "tool-call").map((part) => part.id), [
+          Assert.equals(parts.filter((part) => part.type === "tool-approval-request"), [])
+          Assert.equals(parts.filter((part) => part.type === "tool-approval-response"), [])
+          Assert.equals(parts.filter((part) => part.type === "tool-call").map((part) => part.id), [
             "previous-approved",
             "previous-denied",
             "pending-approved",
             "pending-denied"
           ])
-          deepStrictEqual(
+          Assert.equals(
             parts.filter((part) => part.type === "tool-result").map((part) => ({
               id: part.id,
               result: part.result,
@@ -2470,8 +2469,8 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        strictEqual(parts.length, 2)
-        deepStrictEqual(
+        Assert.strictEquals(parts.length, 2)
+        Assert.equals(
           parts[0],
           Response.makePart("tool-call", {
             id: toolCallId,
@@ -2482,10 +2481,10 @@ describe("LanguageModel", () => {
         )
 
         const approvalPart = parts[1]
-        strictEqual(approvalPart.type, "tool-approval-request")
+        Assert.strictEquals(approvalPart.type, "tool-approval-request")
         if (approvalPart.type === "tool-approval-request") {
-          strictEqual(approvalPart.toolCallId, toolCallId)
-          assertDefined(approvalPart.approvalId)
+          Assert.strictEquals(approvalPart.toolCallId, toolCallId)
+          Assert.defined(approvalPart.approvalId)
         }
       }))
 
@@ -2535,18 +2534,18 @@ describe("LanguageModel", () => {
         )
 
         // Verify the prompt sent to LLM contains pre-resolved tool result
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
         const lastMessage = messages[messages.length - 1]
-        strictEqual(lastMessage.role, "tool")
-        assertTrue(Array.isArray(lastMessage.content))
+        Assert.strictEquals(lastMessage.role, "tool")
+        Assert.isTrue(Array.isArray(lastMessage.content))
         const toolResults = (lastMessage.content as Array<Prompt.ToolMessagePart>).filter(
           (p): p is Prompt.ToolResultPart => p.type === "tool-result"
         )
-        strictEqual(toolResults.length, 1)
-        strictEqual(toolResults[0].id, toolCallId)
-        deepStrictEqual(toolResults[0].result, { result: "approved-result" })
-        strictEqual(toolResults[0].isFailure, false)
+        Assert.strictEquals(toolResults.length, 1)
+        Assert.strictEquals(toolResults[0].id, toolCallId)
+        Assert.equals(toolResults[0].result, { result: "approved-result" })
+        Assert.strictEquals(toolResults[0].isFailure, false)
       }))
 
     it.effect("pre-resolves denied tool calls with execution-denied before calling LLM", () =>
@@ -2596,20 +2595,20 @@ describe("LanguageModel", () => {
         )
 
         // Verify the prompt sent to LLM contains pre-resolved denial result
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
         const lastMessage = messages[messages.length - 1]
-        strictEqual(lastMessage.role, "tool")
-        assertTrue(Array.isArray(lastMessage.content))
+        Assert.strictEquals(lastMessage.role, "tool")
+        Assert.isTrue(Array.isArray(lastMessage.content))
         const toolResults = (lastMessage.content as Array<Prompt.ToolMessagePart>).filter(
           (p): p is Prompt.ToolResultPart => p.type === "tool-result"
         )
-        strictEqual(toolResults.length, 1)
-        strictEqual(toolResults[0].id, toolCallId)
+        Assert.strictEquals(toolResults.length, 1)
+        Assert.strictEquals(toolResults[0].id, toolCallId)
         const result = toolResults[0].result as { type: string; reason: string }
-        strictEqual(result.type, "execution-denied")
-        strictEqual(result.reason, "User declined")
-        strictEqual(toolResults[0].isFailure, true)
+        Assert.strictEquals(result.type, "execution-denied")
+        Assert.strictEquals(result.reason, "User declined")
+        Assert.strictEquals(toolResults[0].isFailure, true)
       }))
 
     it.effect("strips approved approval artifacts from prompt sent to provider (streamText)", () =>
@@ -2657,21 +2656,21 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         // Assistant message should retain tool-call but not tool-approval-request
         const assistantMsg = messages.find((m) => m.role === "assistant")
-        assertDefined(assistantMsg)
+        Assert.defined(assistantMsg)
         if (assistantMsg.role === "assistant") {
-          strictEqual(assistantMsg.content.filter((p) => p.type === "tool-approval-request").length, 0)
-          strictEqual(assistantMsg.content.filter((p) => p.type === "tool-call").length, 1)
+          Assert.strictEquals(assistantMsg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+          Assert.strictEquals(assistantMsg.content.filter((p) => p.type === "tool-call").length, 1)
         }
 
         // No tool message should contain tool-approval-response parts
         for (const msg of messages) {
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
       }))
@@ -2722,28 +2721,28 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         // Approval artifacts stripped
         for (const msg of messages) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
 
         // Denial result should still be present
         const lastMessage = messages[messages.length - 1]
-        strictEqual(lastMessage.role, "tool")
+        Assert.strictEquals(lastMessage.role, "tool")
         if (lastMessage.role === "tool") {
           const toolResults = lastMessage.content.filter(
             (p): p is Prompt.ToolResultPart => p.type === "tool-result"
           )
-          strictEqual(toolResults.length, 1)
-          strictEqual(toolResults[0].isFailure, true)
+          Assert.strictEquals(toolResults.length, 1)
+          Assert.strictEquals(toolResults[0].isFailure, true)
         }
       }))
 
@@ -2805,23 +2804,23 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         // The assistant message should have the resolved approval-request stripped
         // but the unresolved one preserved
         const assistantMsg = messages.find((m) => m.role === "assistant")
-        assertDefined(assistantMsg)
+        Assert.defined(assistantMsg)
         if (assistantMsg.role === "assistant") {
           const approvalRequests = assistantMsg.content.filter(
             (p) => p.type === "tool-approval-request"
           )
-          strictEqual(approvalRequests.length, 1)
+          Assert.strictEquals(approvalRequests.length, 1)
           if (approvalRequests[0].type === "tool-approval-request") {
-            strictEqual(approvalRequests[0].approvalId, unresolvedApprovalId)
+            Assert.strictEquals(approvalRequests[0].approvalId, unresolvedApprovalId)
           }
           // Both tool-calls should survive
-          strictEqual(assistantMsg.content.filter((p) => p.type === "tool-call").length, 2)
+          Assert.strictEquals(assistantMsg.content.filter((p) => p.type === "tool-call").length, 2)
         }
       }))
 
@@ -2869,16 +2868,16 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         for (const msg of messages) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
-            strictEqual(msg.content.filter((p) => p.type === "tool-call").length, 1)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-call").length, 1)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
       }))
@@ -2911,11 +2910,11 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        strictEqual(parts.length, 2)
-        strictEqual(parts[0].type, "tool-call")
-        strictEqual(parts[1].type, "tool-approval-request")
+        Assert.strictEquals(parts.length, 2)
+        Assert.strictEquals(parts[0].type, "tool-call")
+        Assert.strictEquals(parts[1].type, "tool-approval-request")
         if (parts[1].type === "tool-approval-request") {
-          strictEqual(parts[1].toolCallId, toolCallId)
+          Assert.strictEquals(parts[1].toolCallId, toolCallId)
         }
       }))
 
@@ -2947,11 +2946,11 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        strictEqual(parts.length, 2)
-        strictEqual(parts[0].type, "tool-call")
-        strictEqual(parts[1].type, "tool-result")
+        Assert.strictEquals(parts.length, 2)
+        Assert.strictEquals(parts[0].type, "tool-call")
+        Assert.strictEquals(parts[1].type, "tool-result")
         if (parts[1].type === "tool-result") {
-          deepStrictEqual(parts[1].result, { result: "dynamic-result" })
+          Assert.equals(parts[1].result, { result: "dynamic-result" })
         }
       }))
 
@@ -2992,11 +2991,11 @@ describe("LanguageModel", () => {
         yield* TestClock.adjust("10 seconds")
         yield* Fiber.join(fiber)
 
-        strictEqual(parts.length, 2)
-        strictEqual(parts[0].type, "tool-call")
-        strictEqual(parts[1].type, "tool-result")
+        Assert.strictEquals(parts.length, 2)
+        Assert.strictEquals(parts[0].type, "tool-call")
+        Assert.strictEquals(parts[1].type, "tool-result")
         if (parts[1].type === "tool-result") {
-          deepStrictEqual(parts[1].result, { testSuccess: "test-success" })
+          Assert.equals(parts[1].result, { testSuccess: "test-success" })
         }
       }))
 
@@ -3056,29 +3055,29 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         // Previous-round approval artifacts should be stripped
         for (const msg of messages) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
 
         // The tool-result and tool-call should be preserved
         const assistantMsg = messages.find((m) => m.role === "assistant")
-        assertDefined(assistantMsg)
+        Assert.defined(assistantMsg)
         if (assistantMsg.role === "assistant") {
-          strictEqual(assistantMsg.content.filter((p) => p.type === "tool-call").length, 1)
+          Assert.strictEquals(assistantMsg.content.filter((p) => p.type === "tool-call").length, 1)
         }
         const toolMsg = messages.find((m) => m.role === "tool")
-        assertDefined(toolMsg)
+        Assert.defined(toolMsg)
         if (toolMsg.role === "tool") {
-          strictEqual(toolMsg.content.filter((p) => p.type === "tool-result").length, 1)
+          Assert.strictEquals(toolMsg.content.filter((p) => p.type === "tool-result").length, 1)
         }
       }))
 
@@ -3134,15 +3133,15 @@ describe("LanguageModel", () => {
           Effect.provide(ApprovalToolkitLayer)
         )
 
-        assertDefined(capturedPrompt)
+        Assert.defined(capturedPrompt)
         const messages = capturedPrompt.content
 
         for (const msg of messages) {
           if (msg.role === "assistant") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-request").length, 0)
           }
           if (msg.role === "tool") {
-            strictEqual(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
+            Assert.strictEquals(msg.content.filter((p) => p.type === "tool-approval-response").length, 0)
           }
         }
       }))
@@ -3195,12 +3194,12 @@ describe("LanguageModel", () => {
 
         // Should contain the pre-resolved tool-result as a stream part
         const toolResultParts = parts.filter((p) => p.type === "tool-result")
-        strictEqual(toolResultParts.length, 1)
+        Assert.strictEquals(toolResultParts.length, 1)
         if (toolResultParts[0].type === "tool-result") {
-          strictEqual(toolResultParts[0].id, toolCallId)
-          strictEqual(toolResultParts[0].name, "ApprovalTool")
-          deepStrictEqual(toolResultParts[0].result, { result: "approved-result" })
-          strictEqual(toolResultParts[0].isFailure, false)
+          Assert.strictEquals(toolResultParts[0].id, toolCallId)
+          Assert.strictEquals(toolResultParts[0].name, "ApprovalTool")
+          Assert.equals(toolResultParts[0].result, { result: "approved-result" })
+          Assert.strictEquals(toolResultParts[0].isFailure, false)
         }
       }))
   })

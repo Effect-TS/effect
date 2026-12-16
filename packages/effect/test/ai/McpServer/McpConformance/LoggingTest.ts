@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { initializeHttpSession, makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader, readMcpHttpResponse } from "../TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "../TestUtils/McpServerLayer.ts"
@@ -48,7 +49,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           Effect.gen(function*() {
             const test = yield* McpConformance
             const initialized = yield* test.initialize({ server: "features" })
-            assert.property(initialized.message.result.capabilities, "logging")
+            Assert.hasProperty(initialized.message.result.capabilities, "logging")
           }))
       })
 
@@ -107,11 +108,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const messages: Array<unknown> = []
               while (true) {
                 const message = yield* response.take()
-                assert.strictEqual(message.method, "notifications/message")
+                Assert.strictEquals(message.method, "notifications/message")
                 messages.push(message.params)
                 if ((message.params as { data: string }).data === "sentinel") break
               }
-              assert.deepStrictEqual(
+              Assert.equals(
                 messages,
                 level === "debug" ?
                   [
@@ -123,7 +124,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               )
               yield* Deferred.succeed(release, undefined)
               assert.deepInclude(yield* response.take(), { id: "wait", result: { content: [] } })
-              assert.deepStrictEqual(yield* response.drain(), [])
+              Assert.equals(yield* response.drain(), [])
             }))
         }
 
@@ -181,11 +182,11 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               const messages: Array<unknown> = []
               while (true) {
                 const message = yield* response.take()
-                assert.strictEqual(message.method, "notifications/message")
+                Assert.strictEquals(message.method, "notifications/message")
                 messages.push(message.params)
                 if ((message.params as { data: string }).data === "sentinel") break
               }
-              assert.deepStrictEqual(
+              Assert.equals(
                 messages,
                 level === "debug" ?
                   [
@@ -199,7 +200,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             yield* Deferred.succeed(release, undefined)
             for (const { response } of responses) {
               assert.deepInclude(yield* response.take(), { id: "wait", result: { content: [] } })
-              assert.deepStrictEqual(yield* response.drain(), [])
+              Assert.equals(yield* response.drain(), [])
             }
           }))
 
@@ -208,13 +209,13 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             Effect.gen(function*() {
               const { response, test } = yield* setLevel(level)
               const result = yield* test.decodeResult(response)
-              assert.deepStrictEqual(result.result, {})
+              Assert.equals(result.result, {})
             }), { concurrency: 1 }))
         it.effect("MUST reject an unknown log level", () =>
           Effect.gen(function*() {
             const { response, test } = yield* setLevel("verbose")
             const error = yield* test.decodeError(response)
-            assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+            Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
           }))
         it.effect("SHOULD update the minimum level for subsequent operations", () =>
           Effect.gen(function*() {
@@ -228,14 +229,14 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const result = yield* test.decodeResult(response).pipe(
               Effect.flatMap((message) => Schema.decodeUnknownEffect(McpSchema.CallToolResult)(message.result))
             )
-            assert.deepStrictEqual(result.content, [{ type: "text", text: "Debug" }])
+            Assert.equals(result.content, [{ type: "text", text: "Debug" }])
           }))
         it.effect("SHOULD send notifications at the selected level and higher", () =>
           Effect.gen(function*() {
             const fixture = yield* makeMcpStdioHarness(protocol)
             yield* fixture.initialize()
             const response = yield* fixture.sendRequest("logging/setLevel", { level: "warning" }, 2)
-            assert.deepStrictEqual(response.result, {})
+            Assert.equals(response.result, {})
 
             yield* fixture.server.notifications["notifications/message"]({
               level: "warning",
@@ -246,7 +247,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const payload = yield* Schema.decodeUnknownEffect(
               McpSchema.LoggingMessageNotification.payloadSchema
             )(notification.params)
-            assert.deepStrictEqual(payload, {
+            Assert.equals(payload, {
               level: "warning",
               logger: "conformance",
               data: "at-threshold"
@@ -257,7 +258,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             const fixture = yield* makeMcpStdioHarness(protocol)
             yield* fixture.initialize()
             const response = yield* fixture.sendRequest("logging/setLevel", { level: "warning" }, 2)
-            assert.deepStrictEqual(response.result, {})
+            Assert.equals(response.result, {})
 
             yield* fixture.server.notifications["notifications/message"]({
               level: "debug",
@@ -294,7 +295,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               }
             })
 
-            assert.deepStrictEqual(payload, {
+            Assert.equals(payload, {
               level: "warning",
               logger: "database",
               data: {
@@ -318,7 +319,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
               level: "info",
               data
             }).pipe(
-              Effect.map((payload) => assert.deepStrictEqual(payload.data, data))
+              Effect.map((payload) => Assert.equals(payload.data, data))
             )))
         it.effect("MUST emit log messages as notifications without an identifier", () =>
           Effect.gen(function*() {
@@ -331,13 +332,13 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             })
 
             const notification = yield* fixture.awaitOutboundMethod("notifications/message")
-            assert.strictEqual(notification.jsonrpc, "2.0")
-            assert.strictEqual(notification.method, "notifications/message")
+            Assert.strictEquals(notification.jsonrpc, "2.0")
+            Assert.strictEquals(notification.method, "notifications/message")
             yield* Schema.decodeUnknownEffect(
               McpSchema.LoggingMessageNotification.payloadSchema
             )(notification.params)
-            assert.notProperty(notification, "id")
-            assert.notProperty(notification, "result")
+            Assert.notHasProperty(notification, "id")
+            Assert.notHasProperty(notification, "result")
           }))
         it.effect("SCENARIO does not corrupt the stdio protocol stream with log output", () =>
           Effect.gen(function*() {
@@ -353,8 +354,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
             const notificationFrame = yield* fixture.takeFrame
             const responseFrame = yield* fixture.takeFrame
-            assert.isObject(notificationFrame)
-            assert.isObject(responseFrame)
+            Assert.isObject(notificationFrame)
+            Assert.isObject(responseFrame)
             assert.deepInclude(notificationFrame, {
               method: "notifications/message"
             })
@@ -430,7 +431,7 @@ export const statelessModernSuite = (
             })
             const stream = makeMcpSseReader(response)
             yield* Effect.addFinalizer(() => stream.cancel)
-            assert.strictEqual((yield* stream.take()).method, "notifications/subscriptions/acknowledged")
+            Assert.strictEquals((yield* stream.take()).method, "notifications/subscriptions/acknowledged")
             const server = yield* Deferred.await(serverReady)
             if (source === "background") {
               yield* server.notifications["notifications/message"]({ level: "error", data: "private-log" })
@@ -461,12 +462,12 @@ export const statelessModernSuite = (
               })
               const completed = yield* originatingStream.take()
               assert.deepInclude(completed, { id: "originating-request" })
-              assert.property(completed, "result")
-              assert.deepStrictEqual(yield* originatingStream.drain(), [])
+              Assert.hasProperty(completed, "result")
+              Assert.equals(yield* originatingStream.drain(), [])
             }
             // Delivery is acknowledged before publishing the sentinel, so no timing window is needed.
             yield* server.notifications["notifications/tools/list_changed"]({})
-            assert.strictEqual((yield* stream.take()).method, "notifications/tools/list_changed")
+            Assert.strictEquals((yield* stream.take()).method, "notifications/tools/list_changed")
           }))
       }
 
@@ -476,7 +477,7 @@ export const statelessModernSuite = (
           const test = yield* McpConformance
           const discovered = yield* test.initialize({ server: "features" })
 
-          assert.property(discovered.message.result.capabilities, "logging")
+          Assert.hasProperty(discovered.message.result.capabilities, "logging")
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging#log-levels
@@ -487,7 +488,7 @@ export const statelessModernSuite = (
             const result = yield* test.decodeResult(response).pipe(
               Effect.flatMap((message) => Schema.decodeUnknownEffect(McpSchema.CallToolResult)(message.result))
             )
-            assert.deepStrictEqual(result.content, [{ type: "text", text: effectLevels[level] }])
+            Assert.equals(result.content, [{ type: "text", text: effectLevels[level] }])
           }), { concurrency: 1 }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging#log-levels
@@ -496,7 +497,7 @@ export const statelessModernSuite = (
           const { response, test } = yield* callLogLevelTool("verbose")
           const error = yield* test.decodeError(response)
 
-          assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+          Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
         }))
 
       // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging#log-message-notifications
@@ -510,7 +511,7 @@ export const statelessModernSuite = (
             data: { message: "slow query", durationMs: 120 }
           })
 
-          assert.deepStrictEqual(payload, {
+          Assert.equals(payload, {
             level: "warning",
             logger: "database",
             data: { message: "slow query", durationMs: 120 }

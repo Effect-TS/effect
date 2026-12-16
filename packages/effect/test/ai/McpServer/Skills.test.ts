@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -9,6 +9,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Scheduler from "effect/Scheduler"
+import { Assert } from "effect/testing"
 import { createHash } from "node:crypto"
 import { initializeHttpSession, makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
@@ -95,29 +96,29 @@ describe("McpServer skills", () => {
       Effect.gen(function*() {
         const harness = yield* modernHarness(Skills)
         const { message } = yield* call(harness, "server/discover")
-        assert.deepStrictEqual(message.result.capabilities.extensions, {
+        Assert.equals(message.result.capabilities.extensions, {
           "io.modelcontextprotocol/skills": { directoryRead: true }
         })
-        assert.isDefined(message.result.capabilities.resources)
+        Assert.defined(message.result.capabilities.resources)
       }))
 
     it.effect("lists every skill with a manifest of the bytes resources/read serves", () =>
       Effect.gen(function*() {
         const harness = yield* modernHarness(Skills)
         const { message } = yield* call(harness, "skills/list")
-        assert.strictEqual(message.result.resultType, "complete")
-        assert.strictEqual(message.result.ttlMs, 0)
-        assert.strictEqual(message.result.cacheScope, "private")
+        Assert.strictEquals(message.result.resultType, "complete")
+        Assert.strictEquals(message.result.ttlMs, 0)
+        Assert.strictEquals(message.result.cacheScope, "private")
 
         const refunds = message.result.skills.find((skill: any) => skill.frontmatter.name === "refunds")
-        assert.deepStrictEqual(refunds.uri, "skill://acme/billing/refunds/SKILL.md")
-        assert.deepStrictEqual(refunds.frontmatter, {
+        Assert.equals(refunds.uri, "skill://acme/billing/refunds/SKILL.md")
+        Assert.equals(refunds.frontmatter, {
           name: "refunds",
           description: "Process refunds using the billing tools",
           license: "Apache-2.0",
           metadata: { "acme-tools": "issue_refund" }
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           refunds.resources.map((resource: any) => resource.uri),
           [
             "skill://acme/billing/refunds/SKILL.md",
@@ -129,10 +130,10 @@ describe("McpServer skills", () => {
 
         for (const resource of refunds.resources) {
           const bytes = yield* readBytes(harness, resource.uri)
-          assert.strictEqual(resource.digest, sha256(bytes))
-          assert.strictEqual(resource.size, bytes.byteLength)
+          Assert.strictEquals(resource.digest, sha256(bytes))
+          Assert.strictEquals(resource.size, bytes.byteLength)
         }
-        assert.strictEqual(
+        Assert.strictEquals(
           (yield* readBytes(harness, "skill://acme/billing/refunds/SKILL.md")).toString("utf8"),
           REFUNDS_SKILL_MD
         )
@@ -158,9 +159,9 @@ describe("McpServer skills", () => {
         )
         const { message } = yield* call(harness, "skills/list")
         const [listed] = message.result.skills
-        assert.strictEqual(listed.uri, "skill://acme/billing/refunds/SKILL.md")
-        assert.deepStrictEqual(listed.frontmatter, refundsSkill.frontmatter)
-        assert.deepStrictEqual(
+        Assert.strictEquals(listed.uri, "skill://acme/billing/refunds/SKILL.md")
+        Assert.equals(listed.frontmatter, refundsSkill.frontmatter)
+        Assert.equals(
           listed.resources.map((resource: any) => resource.uri),
           [
             "skill://acme/billing/refunds/SKILL.md",
@@ -168,7 +169,7 @@ describe("McpServer skills", () => {
             "skill://acme/billing/refunds/references/policy.md"
           ]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* readBytes(harness, "skill://acme/billing/refunds/assets/logo.png"),
           Buffer.from(PNG)
         )
@@ -196,8 +197,8 @@ describe("McpServer skills", () => {
         for (const name of ["bytes.png", "buffer.png", "wrapped.png"]) {
           const uri = `skill://logo/${name}`
           const listed = message.result.skill.resources.find((resource: any) => resource.uri === uri)
-          assert.deepStrictEqual(new Uint8Array(yield* readBytes(harness, uri)), PNG, name)
-          assert.strictEqual(listed.digest, sha256(PNG), name)
+          Assert.equals(new Uint8Array(yield* readBytes(harness, uri)), PNG, name)
+          Assert.strictEquals(listed.digest, sha256(PNG), name)
         }
       }))
 
@@ -206,9 +207,9 @@ describe("McpServer skills", () => {
         const harness = yield* modernHarness(Skills)
         const { message: list } = yield* call(harness, "skills/list")
         const { message } = yield* call(harness, "skills/get", { uri: "skill://acme/billing/invoices/SKILL.md" })
-        assert.strictEqual(message.result.resultType, "complete")
-        assert.strictEqual(message.result.ttlMs, 0)
-        assert.deepStrictEqual(
+        Assert.strictEquals(message.result.resultType, "complete")
+        Assert.strictEquals(message.result.ttlMs, 0)
+        Assert.equals(
           message.result.skill,
           list.result.skills.find((skill: any) => skill.uri === "skill://acme/billing/invoices/SKILL.md")
         )
@@ -224,7 +225,7 @@ describe("McpServer skills", () => {
         const { message: list } = yield* call(harness, "resources/list")
         const listed = (uri: string) => list.result.resources.find((resource: any) => resource.uri === uri)
 
-        assert.deepStrictEqual(listed("skill://acme/billing/refunds/SKILL.md"), {
+        Assert.equals(listed("skill://acme/billing/refunds/SKILL.md"), {
           uri: "skill://acme/billing/refunds/SKILL.md",
           name: "refunds",
           description: "Process refunds using the billing tools",
@@ -233,20 +234,20 @@ describe("McpServer skills", () => {
         })
 
         const prefix = yield* read("skill://acme/billing")
-        assert.strictEqual(prefix.resultType, "complete")
-        assert.strictEqual(prefix.ttlMs, 0)
-        assert.deepStrictEqual(prefix.resources, [
+        Assert.strictEquals(prefix.resultType, "complete")
+        Assert.strictEquals(prefix.ttlMs, 0)
+        Assert.equals(prefix.resources, [
           directory("skill://acme/billing/invoices"),
           directory("skill://acme/billing/refunds")
         ])
-        assert.deepStrictEqual((yield* read("skill://acme")).resources, [directory("skill://acme/billing")])
-        assert.deepStrictEqual((yield* read("skill://acme/billing/refunds")).resources, [
+        Assert.equals((yield* read("skill://acme")).resources, [directory("skill://acme/billing")])
+        Assert.equals((yield* read("skill://acme/billing/refunds")).resources, [
           listed("skill://acme/billing/refunds/SKILL.md"),
           directory("skill://acme/billing/refunds/assets"),
           directory("skill://acme/billing/refunds/references"),
           directory("skill://acme/billing/refunds/scripts")
         ])
-        assert.deepStrictEqual((yield* read("skill://acme/billing/refunds/assets")).resources, [
+        Assert.equals((yield* read("skill://acme/billing/refunds/assets")).resources, [
           listed("skill://acme/billing/refunds/assets/logo.png")
         ])
       }))
@@ -265,7 +266,7 @@ describe("McpServer skills", () => {
           ] as const
         ) {
           const { message } = yield* call(harness, method, params)
-          assert.strictEqual(message.error.code, -32602, `${method} ${JSON.stringify(params)}`)
+          Assert.strictEquals(message.error.code, -32602, `${method} ${JSON.stringify(params)}`)
         }
       }))
 
@@ -284,8 +285,8 @@ describe("McpServer skills", () => {
           ] as const
         ) {
           const { message } = yield* call(harness, method, params)
-          assert.strictEqual(message.result.ttlMs, 60_000, method)
-          assert.strictEqual(message.result.cacheScope, "private", method)
+          Assert.strictEquals(message.result.ttlMs, 60_000, method)
+          Assert.strictEquals(message.result.cacheScope, "private", method)
         }
       }))
 
@@ -295,11 +296,11 @@ describe("McpServer skills", () => {
           McpServer.resource({ uri: "file:///readme", name: "Readme", content: Effect.succeed("readme") })
         )
         const { message: discovered } = yield* call(harness, "server/discover")
-        assert.isUndefined(discovered.result.capabilities.extensions)
+        Assert.isUndefined(discovered.result.capabilities.extensions)
         for (const method of ["skills/list", "skills/get", "resources/directory/read"]) {
           const { message, status } = yield* call(harness, method, { uri: "skill://acme" })
-          assert.strictEqual(status, 404, method)
-          assert.strictEqual(message.error.code, -32601, method)
+          Assert.strictEquals(status, 404, method)
+          Assert.strictEquals(message.error.code, -32601, method)
         }
       }))
   })
@@ -331,7 +332,7 @@ describe("McpServer skills", () => {
             }
           })
           const initialized = (yield* readMcpHttpResponse(initialize)) as any
-          assert.deepStrictEqual(initialized.result.capabilities.extensions, {
+          Assert.equals(initialized.result.capabilities.extensions, {
             "example/other": {},
             "io.modelcontextprotocol/skills": { directoryRead: true }
           })
@@ -344,23 +345,23 @@ describe("McpServer skills", () => {
             )
 
           const list = yield* post("skills/list", {})
-          assert.deepStrictEqual(Object.keys(list.result), ["skills"])
-          assert.strictEqual(list.result.skills.length, 2)
+          Assert.equals(Object.keys(list.result), ["skills"])
+          Assert.strictEquals(list.result.skills.length, 2)
 
           const get = yield* post("skills/get", { uri: "skill://acme/billing/refunds/SKILL.md" })
-          assert.deepStrictEqual(Object.keys(get.result), ["skill"])
-          assert.strictEqual(get.result.skill.frontmatter.name, "refunds")
+          Assert.equals(Object.keys(get.result), ["skill"])
+          Assert.strictEquals(get.result.skill.frontmatter.name, "refunds")
 
           for (const method of ["skills/list", "resources/directory/read"]) {
             const invalidCursor = yield* post(method, { uri: "skill://acme", cursor: "unknown" })
-            assert.strictEqual(invalidCursor.error.code, -32602)
+            Assert.strictEquals(invalidCursor.error.code, -32602)
           }
 
           const missing = yield* post("skills/get", { uri: "skill://acme/missing/SKILL.md" })
-          assert.strictEqual(missing.error.code, -32602)
+          Assert.strictEquals(missing.error.code, -32602)
 
           const directory = yield* post("resources/directory/read", { uri: "skill://acme" })
-          assert.deepStrictEqual(directory.result, {
+          Assert.equals(directory.result, {
             resources: [{ uri: "skill://acme/billing", name: "billing", mimeType: "inode/directory" }]
           })
         }))
@@ -402,33 +403,33 @@ describe("McpServer skills", () => {
         // Concurrently registered skills are listed in the order their registrations finish.
         const uris = (message: any) => message.result.skills.map((skill: any) => skill.uri).sort()
 
-        assert.deepStrictEqual(uris((yield* call(harness, "skills/list")).message), ["skill://acme/public/SKILL.md"])
-        assert.deepStrictEqual(uris((yield* call(harness, "skills/list", {}, admin)).message), [
+        Assert.equals(uris((yield* call(harness, "skills/list")).message), ["skill://acme/public/SKILL.md"])
+        Assert.equals(uris((yield* call(harness, "skills/list", {}, admin)).message), [
           "skill://acme/admin/SKILL.md",
           "skill://acme/public/SKILL.md"
         ])
 
         const hidden = yield* call(harness, "skills/get", { uri: "skill://acme/admin/SKILL.md" })
-        assert.strictEqual(hidden.message.error.code, -32602)
+        Assert.strictEquals(hidden.message.error.code, -32602)
         const shown = yield* call(harness, "skills/get", { uri: "skill://acme/admin/SKILL.md" }, admin)
-        assert.strictEqual(shown.message.result.skill.frontmatter.name, "admin")
+        Assert.strictEquals(shown.message.result.skill.frontmatter.name, "admin")
 
         const names = (message: any) => message.result.resources.map((child: any) => child.name)
-        assert.deepStrictEqual(
+        Assert.equals(
           names((yield* call(harness, "resources/directory/read", { uri: "skill://acme" })).message),
           ["public"]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           names((yield* call(harness, "resources/directory/read", { uri: "skill://acme" }, admin)).message),
           ["admin", "public"]
         )
         for (const uri of ["skill://acme/admin", "skill://acme/admin/notes"]) {
           const { message } = yield* call(harness, "resources/directory/read", { uri })
-          assert.strictEqual(message.error.code, -32602, uri)
+          Assert.strictEquals(message.error.code, -32602, uri)
         }
 
         const read = yield* call(harness, "resources/read", { uri: "skill://acme/admin/notes/secret.md" })
-        assert.strictEqual(read.message.error.code, -32602)
+        Assert.strictEquals(read.message.error.code, -32602)
       }))
 
     it.effect("passes the SKILL.md URI as the target, checking only skills that have the directory", () =>
@@ -439,7 +440,7 @@ describe("McpServer skills", () => {
         yield* call(harness, "skills/get", { uri: "skill://acme/admin/SKILL.md" })
         yield* call(harness, "resources/directory/read", { uri: "skill://acme/public" })
         yield* call(harness, "resources/directory/read", { uri: "skill://acme/admin/notes" })
-        assert.deepStrictEqual(calls, [
+        Assert.equals(calls, [
           "skills/list skill://acme/admin/SKILL.md",
           "skills/get skill://acme/admin/SKILL.md",
           "resources/directory/read skill://acme/admin/SKILL.md"
@@ -462,15 +463,13 @@ describe("McpServer skills", () => {
       skill("skill://refunds/SKILL.md", frontmatter, files)
 
     const assertRejected = (exit: Exit.Exit<void, unknown>, reason: RegExp) => {
-      assert.isTrue(Exit.isFailure(exit))
-      if (Exit.isFailure(exit)) assert.match(String(exit.cause), reason)
+      Assert.isExitFailure(exit)
+      if (Exit.isFailure(exit)) Assert.match(String(exit.cause), reason)
     }
 
     it.effect("accepts a valid skill, keeping frontmatter fields the Agent Skills specification does not define", () =>
       Effect.gen(function*() {
-        assert.isTrue(
-          Exit.isSuccess(yield* register(refunds("name: refunds\ndescription: Process refunds\nx-team: [billing]")))
-        )
+        Assert.isExitSuccess(yield* register(refunds("name: refunds\ndescription: Process refunds\nx-team: [billing]")))
       }))
 
     it.effect("rejects a name that differs from the last path segment", () =>
@@ -532,9 +531,7 @@ describe("McpServer skills", () => {
 
         // Sharing a prefix is not overlapping.
         const sibling = skill("skill://refunds-v2/SKILL.md", "name: refunds-v2\ndescription: Process refunds")
-        assert.isTrue(
-          Exit.isSuccess(yield* registerAll(McpServer.registerSkill(outer), McpServer.registerSkill(sibling)))
-        )
+        Assert.isExitSuccess(yield* registerAll(McpServer.registerSkill(outer), McpServer.registerSkill(sibling)))
       }))
 
     // A plain resource replacing a skill file would serve bytes that no longer match the manifest.
@@ -578,10 +575,10 @@ describe("McpServer skills", () => {
         while (tasks.length > 0) step()
         const resourceExit = yield* Fiber.join(resourceFiber)
 
-        assert.notStrictEqual(Exit.isSuccess(resourceExit), Exit.isSuccess(skillExit))
+        Assert.notStrictEquals(Exit.isSuccess(resourceExit), Exit.isSuccess(skillExit))
         const listed = server.resources.filter(({ resource }) => resource.uri === uri)
-        assert.strictEqual(listed.length, 1)
-        assert.strictEqual(listed[0].resource.name, Exit.isSuccess(skillExit) ? "refunds" : "Replacement")
+        Assert.strictEquals(listed.length, 1)
+        Assert.strictEquals(listed[0].resource.name, Exit.isSuccess(skillExit) ? "refunds" : "Replacement")
         const served = yield* server.findResource(uri).pipe(
           Effect.provideService(
             McpSchema.McpServerClient,
@@ -600,7 +597,7 @@ describe("McpServer skills", () => {
           )
         )
         const [content] = served.contents
-        assert.strictEqual(
+        Assert.strictEquals(
           "text" in content ? content.text : undefined,
           Exit.isSuccess(skillExit)
             ? skillMd("name: refunds\ndescription: Process refunds", "Refund carefully.\n")

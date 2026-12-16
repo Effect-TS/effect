@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse, HttpRouter } from "effect/http"
 import { OtlpProxy } from "effect/observability"
+import { Assert } from "effect/testing"
 
 const makeUpstream = (
   respond: (
@@ -68,24 +69,24 @@ describe("OtlpProxy", () => {
         })
       )
 
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(upstream.requests.length, 1)
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(upstream.requests.length, 1)
       const request = upstream.requests[0]
-      assert.strictEqual(request.method, "POST")
-      assert.strictEqual(request.url, "https://otlp.example/base/v1/traces")
-      assert.strictEqual(request.urlParams.params.length, 0)
+      Assert.strictEquals(request.method, "POST")
+      Assert.strictEquals(request.url, "https://otlp.example/base/v1/traces")
+      Assert.strictEquals(request.urlParams.params.length, 0)
       // No client credentials, cookies or trace context, and no trace context
       // from the proxy's own outbound span either. The response is requested
       // uncompressed so its body can be returned without a content-encoding.
-      assert.deepStrictEqual(Object.fromEntries(Object.entries(request.headers)), {
+      Assert.equals(Object.fromEntries(Object.entries(request.headers)), {
         "content-type": "application/x-protobuf",
         "content-encoding": "gzip",
         "content-length": "3",
         "accept-encoding": "identity",
         authorization: "Bearer server"
       })
-      assert.strictEqual(request.body._tag, "Uint8Array")
-      assert.deepStrictEqual(request.body._tag === "Uint8Array" && request.body.body, new Uint8Array([1, 2, 3]))
+      Assert.strictEquals(request.body._tag, "Uint8Array")
+      Assert.equals(request.body._tag === "Uint8Array" && request.body.body, new Uint8Array([1, 2, 3]))
     }))
 
   it.effect("returns the upstream status and body with only content-type and retry-after headers", () =>
@@ -110,13 +111,13 @@ describe("OtlpProxy", () => {
         post("/v1/logs", new Uint8Array([1]))
       )
 
-      assert.strictEqual(response.status, 429)
-      assert.strictEqual(response.headers.get("content-type"), "application/x-protobuf")
-      assert.strictEqual(response.headers.get("retry-after"), "5")
-      assert.strictEqual(response.headers.get("set-cookie"), null)
-      assert.strictEqual(response.headers.get("content-encoding"), null)
-      assert.strictEqual(response.headers.get("x-vendor"), null)
-      assert.deepStrictEqual(response.body, new Uint8Array([4, 5]))
+      Assert.strictEquals(response.status, 429)
+      Assert.strictEquals(response.headers.get("content-type"), "application/x-protobuf")
+      Assert.strictEquals(response.headers.get("retry-after"), "5")
+      Assert.isNull(response.headers.get("set-cookie"))
+      Assert.isNull(response.headers.get("content-encoding"))
+      Assert.isNull(response.headers.get("x-vendor"))
+      Assert.equals(response.body, new Uint8Array([4, 5]))
     }))
 
   it.effect("rejects unsupported content types with 415 without contacting upstream", () =>
@@ -128,8 +129,8 @@ describe("OtlpProxy", () => {
         post("/v1/metrics", new Uint8Array([1]), { "content-type": "text/plain" })
       )
 
-      assert.strictEqual(response.status, 415)
-      assert.strictEqual(upstream.requests.length, 0)
+      Assert.strictEquals(response.status, 415)
+      Assert.strictEquals(upstream.requests.length, 0)
     }))
 
   it.effect("accepts a body at maxBodySize and rejects larger ones with 413 without contacting upstream", () =>
@@ -140,8 +141,8 @@ describe("OtlpProxy", () => {
         upstream.client,
         post("/v1/traces", new Uint8Array([1, 2, 3, 4]), { "content-length": "4" })
       )
-      assert.strictEqual(atLimit.status, 200)
-      assert.strictEqual(upstream.requests.length, 1)
+      Assert.strictEquals(atLimit.status, 200)
+      Assert.strictEquals(upstream.requests.length, 1)
 
       const response = yield* serve(
         OtlpProxy.layer({ baseUrl: "https://otlp.example", maxBodySize: 4 }),
@@ -149,8 +150,8 @@ describe("OtlpProxy", () => {
         post("/v1/traces", new Uint8Array([1, 2, 3, 4, 5]))
       )
 
-      assert.strictEqual(response.status, 413)
-      assert.strictEqual(upstream.requests.length, 1)
+      Assert.strictEquals(response.status, 413)
+      Assert.strictEquals(upstream.requests.length, 1)
     }))
 
   it.effect("stops reading early when content-length understates the body", () =>
@@ -176,10 +177,10 @@ describe("OtlpProxy", () => {
         )
 
         // Overrunning the declared length is a parse error unless the body is also over the limit.
-        assert.strictEqual(response.status, status, `content-length: ${contentLength}`)
-        assert.strictEqual(upstream.requests.length, 0)
+        Assert.strictEquals(response.status, status, `content-length: ${contentLength}`)
+        Assert.strictEquals(upstream.requests.length, 0)
         // Reading stops once the declared length or limit is crossed instead of buffering all ten chunks.
-        assert.isAtMost(pulls, 4, `content-length: ${contentLength}`)
+        Assert.lessThanOrEqualTo(pulls, 4, `content-length: ${contentLength}`)
       }
     }))
 
@@ -193,7 +194,7 @@ describe("OtlpProxy", () => {
         failing.client,
         post("/v1/traces", new Uint8Array([1]))
       )
-      assert.strictEqual(failed.status, 502)
+      Assert.strictEquals(failed.status, 502)
 
       const hanging = makeUpstream(() => Effect.never)
       const timedOut = yield* serve(
@@ -201,7 +202,7 @@ describe("OtlpProxy", () => {
         hanging.client,
         post("/v1/traces", new Uint8Array([1]))
       )
-      assert.strictEqual(timedOut.status, 504)
+      Assert.strictEquals(timedOut.status, 504)
     }))
 
   it.effect("layerFromConfig resolves the upstream endpoint and headers per signal", () =>
@@ -221,7 +222,7 @@ describe("OtlpProxy", () => {
       yield* serve(proxy, upstream.client, post("/v1/logs", new Uint8Array([1])))
       yield* serve(proxy, upstream.client, post("/v1/metrics", new Uint8Array([1])))
 
-      assert.deepStrictEqual(
+      Assert.equals(
         upstream.requests.map((request) => [request.url, request.headers.authorization]),
         [
           ["http://logs.example/custom", "Basic bG9ncw=="],

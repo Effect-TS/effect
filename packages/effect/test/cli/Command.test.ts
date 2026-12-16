@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Exit, FileSystem, Layer, Option, Path, Redacted, Runtime, Schema, Stdio } from "effect"
 import {
   Argument,
@@ -13,7 +13,7 @@ import {
 } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import { ChildProcessSpawner } from "effect/process"
-import { TestConsole, TestTerminal } from "effect/testing"
+import { Assert, TestConsole, TestTerminal } from "effect/testing"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
 import * as TestActions from "./services/TestActions.ts"
@@ -65,8 +65,8 @@ describe("Command", () => {
       yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
       const logs = (yield* TestConsole.logLines).join("\n")
-      assert.include(logs, "$ greet --name Alice")
-      assert.notMatch(logs, new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`))
+      Assert.includes(logs, "$ greet --name Alice")
+      Assert.notMatch(logs, new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`))
     }).pipe(Effect.provide([TestLayer, Layer.succeed(Prompt.Theme, Prompt.makeTheme({ colors: false }))])))
 
   describe("annotations", () => {
@@ -94,10 +94,10 @@ describe("Command", () => {
           Effect.provideService(CliOutput.Formatter, formatter)
         )
 
-        assert.strictEqual(docs.length, 1)
+        Assert.strictEquals(docs.length, 1)
         const annotations = docs[0].annotations
-        assert.strictEqual(Context.get(annotations, Team), "runtime")
-        assert.strictEqual(Context.get(annotations, Priority), 2)
+        Assert.strictEquals(Context.get(annotations, Team), "runtime")
+        Assert.strictEquals(Context.get(annotations, Priority), 2)
       }))
 
     it.effect("should keep annotations when adding subcommands", () =>
@@ -131,9 +131,9 @@ describe("Command", () => {
           Effect.provideService(CliOutput.Formatter, formatter)
         )
 
-        assert.strictEqual(docs.length, 2)
-        assert.strictEqual(Context.get(docs[0].annotations, Scope), "root")
-        assert.strictEqual(Context.get(docs[1].annotations, Scope), "child")
+        Assert.strictEquals(docs.length, 2)
+        Assert.strictEquals(Context.get(docs[0].annotations, Scope), "root")
+        Assert.strictEquals(Context.get(docs[1].annotations, Scope), "child")
       }))
   })
 
@@ -154,7 +154,7 @@ describe("Command", () => {
         yield* TestTerminal.inputText("Alice\n2\n")
         yield* Command.runWith(command, { version: "1.0.0" })([])
 
-        assert.deepStrictEqual(captured, [["greet", "--name", "Alice", "--", "2"]])
+        Assert.equals(captured, [["greet", "--name", "Alice", "--", "2"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should run wizard-generated arguments with --wizard", () =>
@@ -167,17 +167,17 @@ describe("Command", () => {
         yield* TestTerminal.inputText("Alice Smith\n\n")
         yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
-        assert.deepStrictEqual(captured, ["Alice Smith"])
+        Assert.equals(captured, ["Alice Smith"])
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
-        assert.include(output, "Command wizard")
-        assert.include(output, "Build a command interactively. Press Ctrl+C to cancel.")
-        assert.include(output, "Current command")
-        assert.include(output, "ROOT")
-        assert.include(output, "FLAGS")
-        assert.include(output, "Name (--name)")
-        assert.include(output, "Command ready")
-        assert.include(output, "$ greet --name 'Alice Smith'")
-        assert.include(output, "Run this command?")
+        Assert.includes(output, "Command wizard")
+        Assert.includes(output, "Build a command interactively. Press Ctrl+C to cancel.")
+        Assert.includes(output, "Current command")
+        Assert.includes(output, "ROOT")
+        Assert.includes(output, "FLAGS")
+        Assert.includes(output, "Name (--name)")
+        Assert.includes(output, "Command ready")
+        Assert.includes(output, "$ greet --name 'Alice Smith'")
+        Assert.includes(output, "Run this command?")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should parse negative numbers as flag and argument values", () =>
@@ -191,7 +191,7 @@ describe("Command", () => {
 
         yield* Command.runWith(command, { version: "1.0.0" })(["--lat", "-40.41", "--lon", "-3.70", "-2"])
 
-        assert.deepStrictEqual(captured, [[-40.41, -3.7, -2]])
+        Assert.equals(captured, [[-40.41, -3.7, -2]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should run negative integer flag values with --wizard", () =>
@@ -204,9 +204,9 @@ describe("Command", () => {
         yield* TestTerminal.inputText("-2\n\n")
         yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
-        assert.deepStrictEqual(captured, [-2])
+        Assert.equals(captured, [-2])
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
-        assert.include(output, "$ demo --offset=-2")
+        Assert.includes(output, "$ demo --offset=-2")
       }).pipe(Effect.provide(TestLayer)))
 
     for (
@@ -230,9 +230,9 @@ describe("Command", () => {
           yield* TestTerminal.inputText(`${value}\n`)
           const args = yield* Command.wizard(command)
 
-          assert.deepStrictEqual(args, ["demo", ...expectedArgs])
+          Assert.equals(args, ["demo", ...expectedArgs])
           yield* Command.runWith(command, { version: "1.0.0" })(args.slice(1))
-          assert.deepStrictEqual(captured, [value])
+          Assert.equals(captured, [value])
         }).pipe(Effect.provide(TestLayer)))
     }
 
@@ -248,9 +248,9 @@ describe("Command", () => {
         yield* TestTerminal.inputText(`4\n${values.join("\n")}\n`)
         const args = yield* Command.wizard(command)
 
-        assert.deepStrictEqual(args, ["demo", "--value=-v", "--value", "plain", "--value=--name=x", "--value", ""])
+        Assert.equals(args, ["demo", "--value=-v", "--value", "plain", "--value=--name=x", "--value", ""])
         yield* Command.runWith(command, { version: "1.0.0" })(args.slice(1))
-        assert.deepStrictEqual(captured, [values])
+        Assert.equals(captured, [values])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should redact option-looking values in wizard command output", () =>
@@ -272,10 +272,10 @@ describe("Command", () => {
         const currentCommand = output.slice(output.indexOf("Current command"), output.indexOf("Command ready"))
         const commandReady = output.slice(output.indexOf("Command ready"))
 
-        assert.deepStrictEqual(captured, [[secret, "alice"]])
-        assert.include(currentCommand, "--password=<redacted>")
-        assert.include(commandReady, "--password=<redacted>")
-        assert.notInclude(output, secret)
+        Assert.equals(captured, [[secret, "alice"]])
+        Assert.includes(currentCommand, "--password=<redacted>")
+        Assert.includes(commandReady, "--password=<redacted>")
+        Assert.notIncludes(output, secret)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should print a message when wizard mode is cancelled", () =>
@@ -292,8 +292,8 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
-        assert.isFalse(invoked)
-        assert.include(output, "Wizard cancelled.")
+        Assert.isFalse(invoked)
+        Assert.includes(output, "Wizard cancelled.")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should render boolean wizard values consistently", () =>
@@ -307,10 +307,10 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"])
 
         const output = [...yield* TestConsole.logLines, ...yield* TestTerminal.output].join("\n")
-        assert.deepStrictEqual(captured, [true])
-        assert.include(output, "Dry run (--dry-run)")
-        assert.include(output, "deploy --dry-run true")
-        assert.notInclude(output, "on / off")
+        Assert.equals(captured, [true])
+        Assert.includes(output, "Dry run (--dry-run)")
+        Assert.includes(output, "deploy --dry-run true")
+        Assert.notIncludes(output, "on / off")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should start wizard mode at a selected subcommand", () =>
@@ -324,7 +324,7 @@ describe("Command", () => {
         yield* TestTerminal.inputText("selected\n\n")
         yield* Command.runWith(command, { version: "1.0.0" })(["child", "--wizard"])
 
-        assert.deepStrictEqual(captured, ["selected"])
+        Assert.equals(captured, ["selected"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should replace typed flags and arguments with wizard answers", () =>
@@ -343,7 +343,7 @@ describe("Command", () => {
           "--wizard"
         ])
 
-        assert.deepStrictEqual(captured, [["prompted", "prompted"]])
+        Assert.equals(captured, [["prompted", "prompted"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should preserve inherited clustered flags before a boolean-looking wizard answer", () =>
@@ -370,7 +370,7 @@ describe("Command", () => {
           "--wizard"
         ])
 
-        assert.deepStrictEqual(captured, [[true, true, "false"]])
+        Assert.equals(captured, [[true, true, "false"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject --completions without a shell", () =>
@@ -384,8 +384,8 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--completions"]).pipe(Effect.ignore)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isFalse(invoked)
-        assert.isTrue(
+        Assert.isFalse(invoked)
+        Assert.isTrue(
           stderr.some((line) =>
             String(line).includes(
               "Missing value for flag --completions. Expected: bash | zsh | fish | powershell | sh | pwsh"
@@ -401,7 +401,7 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--completions", "pwsh"])
 
         const stdout = (yield* TestConsole.logLines).join("\n")
-        assert.include(stdout, "Register-ArgumentCompleter -Native -CommandName 'demo'")
+        Assert.includes(stdout, "Register-ArgumentCompleter -Native -CommandName 'demo'")
       }).pipe(Effect.provide(TestLayer)))
 
     const missingValueCases: ReadonlyArray<{
@@ -427,8 +427,8 @@ describe("Command", () => {
           yield* Command.runWith(command, { version: "1.0.0" })([`--${name}`]).pipe(Effect.ignore)
 
           const stderr = yield* TestConsole.errorLines
-          assert.isFalse(invoked)
-          assert.isTrue(
+          Assert.isFalse(invoked)
+          Assert.isTrue(
             stderr.some((line) => String(line).includes(`Missing value for flag --${name}. Expected: ${expected}`))
           )
         }).pipe(Effect.provide(TestLayer)))
@@ -447,8 +447,8 @@ describe("Command", () => {
         yield* Command.runWith(command, { version: "1.0.0" })(["--size", "bogus"]).pipe(Effect.ignore)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isFalse(invoked)
-        assert.isTrue(
+        Assert.isFalse(invoked)
+        Assert.isTrue(
           stderr.some((line) =>
             String(line).includes(`Invalid value for flag --size: "bogus". Expected: "small" | "medium" | "large"`)
           )
@@ -473,7 +473,7 @@ describe("Command", () => {
           yield* run(["-w", "until-done"])
           yield* run(["--watch=until-done"])
 
-          assert.deepStrictEqual(captured, [
+          Assert.equals(captured, [
             { watch: "first-failure", files: ["until-done"] },
             { watch: "until-done", files: [] }
           ])
@@ -489,7 +489,7 @@ describe("Command", () => {
 
           yield* Command.runWith(command, { version: "1.0.0" })(["--no-watch", "false"])
 
-          assert.deepStrictEqual(captured, [{ watch: false, files: ["false"] }])
+          Assert.equals(captured, [{ watch: false, files: ["false"] }])
         }).pipe(Effect.provide(TestLayer)))
 
       it.effect("emits the wizard value inline", () =>
@@ -506,7 +506,7 @@ describe("Command", () => {
           yield* TestTerminal.inputKey("enter")
           yield* Command.runWith(command, { version: "1.0.0" })([])
 
-          assert.deepStrictEqual(captured, [["app", "--watch=until-done"]])
+          Assert.equals(captured, [["app", "--watch=until-done"]])
         }).pipe(Effect.provide(TestLayer)))
     })
 
@@ -519,8 +519,8 @@ describe("Command", () => {
         yield* Cli.run(["copy", "src.txt", "dest.txt", "--recursive", "--force"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "copy",
           details: {
             source: resolvedSrc,
@@ -541,8 +541,8 @@ describe("Command", () => {
         yield* Cli.run(["admin", "users", "create", username, email, "--role", role, "--notify"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "users create",
           details: { username, email: Option.some(email), role, notify: true }
         })
@@ -567,7 +567,7 @@ describe("Command", () => {
 
         yield* Command.runWith(command, { version: "1.0.0" })(["--name", "value", "--count", "2", "--format", "json"])
 
-        assert.deepStrictEqual(received, [{ name: "value", [nested]: { [count]: 2 }, [shared]: "json" }])
+        Assert.equals(received, [{ name: "value", [nested]: { [count]: 2 }, [shared]: "json" }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should work with effectful handlers", () =>
@@ -577,8 +577,8 @@ describe("Command", () => {
         yield* Cli.run(["remove", ...files, "--recursive", "--force", "--verbose"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "remove",
           details: {
             files,
@@ -597,8 +597,8 @@ describe("Command", () => {
         yield* Cli.run(["build", "-o", output, "-v", "-f", config])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "build",
           details: { output, verbose: true, config }
         })
@@ -626,7 +626,7 @@ describe("Command", () => {
           "cool=dude"
         ])
 
-        assert.deepStrictEqual(captured, [{ foo: "bar", cool: "dude" }])
+        Assert.equals(captured, [{ foo: "bar", cool: "dude" }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should merge key=value flags even when interleaved with other options", () =>
@@ -658,7 +658,7 @@ describe("Command", () => {
           "zip=zop"
         ])
 
-        assert.deepStrictEqual(captured, [{
+        Assert.equals(captured, [{
           env: { foo: "bar", cool: "dude", zip: "zop" },
           verbose: true,
           profile: "dev"
@@ -686,7 +686,7 @@ describe("Command", () => {
         yield* runCommand(["--region", "us-east-1"])
         yield* runCommand([])
 
-        assert.deepStrictEqual(captured, [Option.some("us-east-1"), Option.none()])
+        Assert.equals(captured, [Option.some("us-east-1"), Option.none()])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should expose setting global flags with Flag.withDefault", () =>
@@ -710,7 +710,7 @@ describe("Command", () => {
         yield* runCommand(["--region", "eu-west-1"])
         yield* runCommand([])
 
-        assert.deepStrictEqual(captured, ["eu-west-1", "us-west-2"])
+        Assert.equals(captured, ["eu-west-1", "us-west-2"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should configure built-in global flags per run", () =>
@@ -723,20 +723,20 @@ describe("Command", () => {
 
         yield* runCommand(["--help"]).pipe(Effect.provide(CliConfig.layer(config)))
         const configuredHelp = yield* TestConsole.logLines
-        assert.isFalse(configuredHelp.some((line) => String(line).includes("--log-level")))
+        Assert.isFalse(configuredHelp.some((line) => String(line).includes("--log-level")))
 
         yield* runCommand(["--log-level", "debug"]).pipe(
           Effect.provideService(CliConfig.CliConfig, config),
           Effect.ignore
         )
         const errors = yield* TestConsole.errorLines
-        assert.isTrue(errors.some((line) => String(line).includes("Unrecognized flag: --log-level")))
+        Assert.isTrue(errors.some((line) => String(line).includes("Unrecognized flag: --log-level")))
 
         const helpCountBeforeDefault = (yield* TestConsole.logLines).length
         yield* runCommand(["--help"])
         const allHelp = yield* TestConsole.logLines
         const defaultHelp = allHelp.slice(helpCountBeforeDefault)
-        assert.isTrue(defaultHelp.some((line) => String(line).includes("--log-level")))
+        Assert.isTrue(defaultHelp.some((line) => String(line).includes("--log-level")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should support mixed action and setting global flags", () =>
@@ -771,9 +771,9 @@ describe("Command", () => {
         yield* runCommand(["--format", "json"])
         yield* runCommand(["--verbose", "--format", "yaml"])
 
-        assert.deepStrictEqual(captured, ["json"])
-        assert.deepStrictEqual(actions, [true])
-        assert.strictEqual(handlerInvocations, 1)
+        Assert.equals(captured, ["json"])
+        Assert.equals(actions, [true])
+        Assert.strictEquals(handlerInvocations, 1)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject explicit values for canonical negated global flags", () =>
@@ -796,10 +796,10 @@ describe("Command", () => {
 
         yield* runCommand(["--no-verbose", "false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.isFalse(handlerInvoked)
+        Assert.isFalse(handlerInvoked)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("use --no-verbose by itself to set --verbose to false"))
+        Assert.isTrue(stderr.join("\n").includes("use --no-verbose by itself to set --verbose to false"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should expose setting global flags in Command.provide APIs", () =>
@@ -839,8 +839,8 @@ describe("Command", () => {
 
         yield* runCommand(["--region", "eu-west-1"])
 
-        assert.deepStrictEqual(capturedFromProvide, [Option.some("eu-west-1")])
-        assert.deepStrictEqual(capturedFromProvideEffect, [Option.some("eu-west-1")])
+        Assert.equals(capturedFromProvide, [Option.some("eu-west-1")])
+        Assert.equals(capturedFromProvideEffect, [Option.some("eu-west-1")])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject global flags that are out of scope for selected subcommand", () =>
@@ -874,12 +874,12 @@ describe("Command", () => {
         )
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(
+        Assert.isTrue(
           stderr.some((line) => String(line).includes("--region")),
           "expected CLI to report out-of-scope global flag"
         )
-        assert.isFalse(dbInvoked)
-        assert.isFalse(deployInvoked)
+        Assert.isFalse(dbInvoked)
+        Assert.isFalse(deployInvoked)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should show only path-active global flags in subcommand help", () =>
@@ -900,12 +900,12 @@ describe("Command", () => {
 
         yield* runCommand(["deploy", "--help"])
         const deployHelp = yield* TestConsole.logLines
-        assert.isTrue(deployHelp.some((line) => String(line).includes("--region")))
+        Assert.isTrue(deployHelp.some((line) => String(line).includes("--region")))
 
         yield* runCommand(["db", "--help"])
         const dbHelp = yield* TestConsole.logLines
         const dbSection = dbHelp.slice(deployHelp.length)
-        assert.isFalse(dbSection.some((line) => String(line).includes("--region")))
+        Assert.isFalse(dbSection.some((line) => String(line).includes("--region")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should fail for malformed key=value flags", () =>
@@ -929,12 +929,12 @@ describe("Command", () => {
         ]).pipe(Effect.ignore)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(
+        Assert.isTrue(
           stderr.some((line) => String(line).includes("Invalid key=value format")),
           "expected CLI to report invalid key=value format"
         )
 
-        assert.isFalse(invoked)
+        Assert.isFalse(invoked)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should handle parsing errors from run", () =>
@@ -947,14 +947,14 @@ describe("Command", () => {
 
         // Check that help text was shown to stdout
         const stdout = yield* TestConsole.logLines
-        assert.isTrue(stdout.some((line) => String(line).includes("DESCRIPTION")))
-        assert.isTrue(stdout.some((line) => String(line).includes("comprehensive CLI tool")))
+        Assert.isTrue(stdout.some((line) => String(line).includes("DESCRIPTION")))
+        Assert.isTrue(stdout.some((line) => String(line).includes("comprehensive CLI tool")))
 
         // Check that error was shown to stderr
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.some((line) => String(line).includes("ERROR")))
-        assert.isTrue(stderr.some((line) => String(line).includes("Unknown subcommand")))
-        assert.isTrue(stderr.some((line) => String(line).includes("invalid-command")))
+        Assert.isTrue(stderr.some((line) => String(line).includes("ERROR")))
+        Assert.isTrue(stderr.some((line) => String(line).includes("Unknown subcommand")))
+        Assert.isTrue(stderr.some((line) => String(line).includes("invalid-command")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should route built-in output through the configured presenter", () =>
@@ -976,9 +976,9 @@ describe("Command", () => {
           yield* Effect.flip(runEmpty([]))
         }).pipe(Effect.provide(PresenterLayer))
 
-        assert.deepStrictEqual(events, ["Help(Requested)", "Version", "InvalidInvocation", "Help(Implicit)"])
-        assert.deepStrictEqual(yield* TestConsole.logLines, [])
-        assert.deepStrictEqual(yield* TestConsole.errorLines, [])
+        Assert.equals(events, ["Help(Requested)", "Version", "InvalidInvocation", "Help(Implicit)"])
+        Assert.equals(yield* TestConsole.logLines, [])
+        Assert.equals(yield* TestConsole.errorLines, [])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should show help for invalid global flag values", () =>
@@ -993,16 +993,16 @@ describe("Command", () => {
 
         for (const flag of ["completions", "log-level", "region"]) {
           const error = yield* Effect.flip(runCommand(["deploy", `--${flag}`, "bad"]))
-          assert.instanceOf(error, CliError.ShowHelp)
-          assert.deepStrictEqual(error.commandPath, ["app", "deploy"])
-          assert.instanceOf(error.errors[0], CliError.InvalidValue)
+          Assert.instanceOf(error, CliError.ShowHelp)
+          Assert.equals(error.commandPath, ["app", "deploy"])
+          Assert.instanceOf(error.errors[0], CliError.InvalidValue)
         }
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should propagate handler errors from run", () =>
       Effect.gen(function*() {
         const result = yield* Effect.flip(Cli.run(["test-failing", "--input", "test"]))
-        assert.strictEqual(result, "Handler error")
+        Assert.strictEquals(result, "Handler error")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should render and rethrow UserError handler failures without help", () =>
@@ -1015,12 +1015,12 @@ describe("Command", () => {
 
         const error = yield* Effect.flip(Command.runWith(command, { version: "1.0.0" })([]))
 
-        assert.strictEqual(error, failure)
-        assert.isFalse(Runtime.getErrorReported(error))
+        Assert.strictEquals(error, failure)
+        Assert.isFalse(Runtime.getErrorReported(error))
         const stderr = yield* TestConsole.errorLines
-        assert.lengthOf(stderr, 1)
-        assert.strictEqual(String(stderr[0]), "\nERROR\n  Deployment failed")
-        assert.isEmpty(yield* TestConsole.logLines)
+        Assert.strictEquals(stderr.length, 1)
+        Assert.strictEquals(String(stderr[0]), "\nERROR\n  Deployment failed")
+        Assert.strictEquals((yield* TestConsole.logLines).length, 0)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should render tagged handler failures with a userMessage and rethrow the original error", () =>
@@ -1038,15 +1038,15 @@ describe("Command", () => {
 
         const error = yield* Effect.flip(Command.runWith(command, { version: "1.0.0" })([]))
 
-        assert.strictEqual(error, failure)
-        assert.isFalse(Runtime.getErrorReported(error))
+        Assert.strictEquals(error, failure)
+        Assert.isFalse(Runtime.getErrorReported(error))
         const stderr = yield* TestConsole.errorLines
-        assert.lengthOf(stderr, 1)
-        assert.strictEqual(
+        Assert.strictEquals(stderr.length, 1)
+        Assert.strictEquals(
           String(stderr[0]),
           "\nERROR\n  config.yaml already exists. Re-run with --force to replace it."
         )
-        assert.isEmpty(yield* TestConsole.logLines)
+        Assert.strictEquals((yield* TestConsole.logLines).length, 0)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should render UserError handler failures with the installed formatter", () =>
@@ -1064,7 +1064,7 @@ describe("Command", () => {
           Effect.provideService(CliOutput.Formatter, formatter)
         )
 
-        assert.deepStrictEqual(yield* TestConsole.errorLines, ["CUSTOM ERROR: Deployment failed"])
+        Assert.equals(yield* TestConsole.errorLines, ["CUSTOM ERROR: Deployment failed"])
       }))
 
     it.effect("should color built-in output from TerminalCapabilities", () =>
@@ -1079,8 +1079,8 @@ describe("Command", () => {
         )
 
         const [colored, custom] = yield* TestConsole.logLines
-        assert.include(String(colored), "\x1b[1mtool")
-        assert.strictEqual(String(custom), "tool v1.2.3")
+        Assert.includes(String(colored), "\x1b[1mtool")
+        Assert.strictEquals(String(custom), "tool v1.2.3")
       }).pipe(Effect.provide(TestLayerWithoutFormatter)))
 
     it.effect("should render UserError once when running wizard-generated arguments", () =>
@@ -1091,8 +1091,8 @@ describe("Command", () => {
         yield* TestTerminal.inputKey("enter")
         const error = yield* Command.runWith(command, { version: "1.0.0" })(["--wizard"]).pipe(Effect.flip)
 
-        assert.strictEqual(error, failure)
-        assert.deepStrictEqual(yield* TestConsole.errorLines, ["\nERROR\n  Deployment failed"])
+        Assert.strictEquals(error, failure)
+        Assert.equals(yield* TestConsole.errorLines, ["\nERROR\n  Deployment failed"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should render UserError argument failures with command help", () =>
@@ -1111,9 +1111,9 @@ describe("Command", () => {
 
         const error = yield* Effect.flip(Command.runWith(command, { version: "1.0.0" })(["invalid"]))
 
-        assert.instanceOf(error, CliError.ShowHelp)
-        assert.include((yield* TestConsole.errorLines).join("\n"), "Invalid deployment target")
-        assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
+        Assert.instanceOf(error, CliError.ShowHelp)
+        Assert.includes((yield* TestConsole.errorLines).join("\n"), "Invalid deployment target")
+        Assert.includes((yield* TestConsole.logLines).join("\n"), "USAGE")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should suppress automatic error rendering", () =>
@@ -1125,13 +1125,13 @@ describe("Command", () => {
         const handlerFailure = yield* Effect.flip(Command.runWith(command, config)([]))
         const parseFailure = yield* Effect.flip(Command.runWith(command, config)(["--unknown"]))
 
-        assert.strictEqual(handlerFailure, userError)
-        assert.isTrue(Runtime.getErrorReported(handlerFailure))
-        assert.strictEqual(Runtime.getErrorExitCode(handlerFailure), 1)
-        assert.instanceOf(parseFailure, CliError.ShowHelp)
-        assert.strictEqual(Runtime.getErrorExitCode(parseFailure), 2)
-        assert.isEmpty(yield* TestConsole.errorLines)
-        assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
+        Assert.strictEquals(handlerFailure, userError)
+        Assert.isTrue(Runtime.getErrorReported(handlerFailure))
+        Assert.strictEquals(Runtime.getErrorExitCode(handlerFailure), 1)
+        Assert.instanceOf(parseFailure, CliError.ShowHelp)
+        Assert.strictEquals(Runtime.getErrorExitCode(parseFailure), 2)
+        Assert.strictEquals((yield* TestConsole.errorLines).length, 0)
+        Assert.includes((yield* TestConsole.logLines).join("\n"), "USAGE")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should still render help when automatic error rendering is disabled", () =>
@@ -1143,11 +1143,11 @@ describe("Command", () => {
           Command.runWith(command, { version: "1.0.0", renderErrors: false })([])
         )
 
-        assert.instanceOf(error, CliError.ShowHelp)
-        assert.isEmpty(error.errors)
-        assert.strictEqual(Runtime.getErrorExitCode(error), 0)
-        assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
-        assert.isEmpty(yield* TestConsole.errorLines)
+        Assert.instanceOf(error, CliError.ShowHelp)
+        Assert.strictEquals(error.errors.length, 0)
+        Assert.strictEquals(Runtime.getErrorExitCode(error), 0)
+        Assert.includes((yield* TestConsole.logLines).join("\n"), "USAGE")
+        Assert.strictEquals((yield* TestConsole.errorLines).length, 0)
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -1175,15 +1175,15 @@ describe("Command", () => {
         yield* run(["--use-api"])
         const error = yield* Effect.flip(run(["--use-api", "--use-docker"]))
 
-        assert.deepStrictEqual(handled, [{ useApi: true, useDocker: false }])
-        assert.instanceOf(error, CliError.ShowHelp)
-        assert.lengthOf(error.errors, 1)
-        assert.instanceOf(error.errors[0], CliError.ValidationError)
-        assert.include(
+        Assert.equals(handled, [{ useApi: true, useDocker: false }])
+        Assert.instanceOf(error, CliError.ShowHelp)
+        Assert.strictEquals(error.errors.length, 1)
+        Assert.instanceOf(error.errors[0], CliError.ValidationError)
+        Assert.includes(
           (yield* TestConsole.errorLines).join("\n"),
           "--use-api and --use-docker are mutually exclusive"
         )
-        assert.include((yield* TestConsole.logLines).join("\n"), "USAGE")
+        Assert.includes((yield* TestConsole.logLines).join("\n"), "USAGE")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("keeps validators through withHandler and stops at the first failure", () =>
@@ -1214,8 +1214,8 @@ describe("Command", () => {
         yield* run([])
         const error = yield* Effect.flip(run(["--use-docker"]))
 
-        assert.deepStrictEqual(calls, ["first", "second", "handler", "first"])
-        assert.instanceOf(error, CliError.ShowHelp)
+        Assert.equals(calls, ["first", "second", "handler", "first"])
+        Assert.instanceOf(error, CliError.ShowHelp)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("sees only the input that exists where it is applied in the pipeline", () =>
@@ -1241,12 +1241,12 @@ describe("Command", () => {
         const leaf = seen.splice(0)
         yield* run(["--use-api", "deploy"])
 
-        assert.deepStrictEqual(leaf, [
+        Assert.equals(leaf, [
           ["before shared flags", ["dryRun"]],
           ["before subcommands", ["dryRun", "useApi"]],
           ["after subcommands", ["dryRun", "useApi"]]
         ])
-        assert.deepStrictEqual(seen, [["after subcommands", ["useApi"]]])
+        Assert.equals(seen, [["after subcommands", ["useApi"]]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("passes domain errors through like handler failures, without help", () =>
@@ -1274,19 +1274,19 @@ describe("Command", () => {
         const rendered = yield* Effect.flip(
           Command.runWith(command, { version: "1.0.0" })(["--use-api", "--use-docker"])
         )
-        assert.strictEqual(rendered, raised)
-        assert.isFalse(Runtime.getErrorReported(rendered))
-        assert.deepStrictEqual(yield* TestConsole.errorLines, [
+        Assert.strictEquals(rendered, raised)
+        Assert.isFalse(Runtime.getErrorReported(rendered))
+        Assert.equals(yield* TestConsole.errorLines, [
           "\nERROR\n  --use-api and --use-docker are mutually exclusive"
         ])
-        assert.isEmpty(yield* TestConsole.logLines)
+        Assert.strictEquals((yield* TestConsole.logLines).length, 0)
 
         const silent = yield* Effect.flip(
           Command.runWith(command, { version: "1.0.0", renderErrors: false })(["--use-api", "--use-docker"])
         )
-        assert.strictEqual(silent, raised)
-        assert.isTrue(Runtime.getErrorReported(silent))
-        assert.lengthOf(yield* TestConsole.errorLines, 1)
+        Assert.strictEquals(silent, raised)
+        Assert.isTrue(Runtime.getErrorReported(silent))
+        Assert.strictEquals((yield* TestConsole.errorLines).length, 1)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("fails a subcommand run with a parent's domain error, rendering nothing without userMessage", () =>
@@ -1308,11 +1308,11 @@ describe("Command", () => {
 
         const error = yield* Effect.flip(Command.runWith(db, { version: "1.0.0" })(["--linked", "--local", "push"]))
 
-        assert.instanceOf(error, LinkedAndLocal)
-        assert.isTrue(Runtime.getErrorReported(error))
-        assert.deepStrictEqual(handled, [])
-        assert.isEmpty(yield* TestConsole.errorLines)
-        assert.isEmpty(yield* TestConsole.logLines)
+        Assert.instanceOf(error, LinkedAndLocal)
+        Assert.isTrue(Runtime.getErrorReported(error))
+        Assert.equals(handled, [])
+        Assert.strictEquals((yield* TestConsole.errorLines).length, 0)
+        Assert.strictEquals((yield* TestConsole.logLines).length, 0)
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -1323,7 +1323,7 @@ describe("Command", () => {
         Command.withSubcommands([Command.make("child")])
       )
 
-      assert.isTrue(withChild.unlisted)
+      Assert.isTrue(withChild.unlisted)
     })
 
     it("preserves unlisted metadata when adding shared flags", () => {
@@ -1332,7 +1332,7 @@ describe("Command", () => {
         Command.withSharedFlags({ verbose: Flag.Boolean("verbose") })
       )
 
-      assert.isTrue(withShared.unlisted)
+      Assert.isTrue(withShared.unlisted)
     })
 
     it.effect("should execute parent handler when no subcommand provided", () =>
@@ -1342,8 +1342,8 @@ describe("Command", () => {
         yield* Cli.run([command, "--verbose"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], { command, details: { verbose: true } })
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], { command, details: { verbose: true } })
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should execute subcommand when provided", () =>
@@ -1355,8 +1355,8 @@ describe("Command", () => {
         yield* Cli.run([...command, repository, "--branch", branch])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: command.join(" "),
           details: { repository, branch }
         })
@@ -1374,7 +1374,7 @@ describe("Command", () => {
 
         yield* runRoot(["p"])
 
-        assert.deepStrictEqual(executed, ["plan"])
+        Assert.equals(executed, ["plan"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should accept grouped and ungrouped subcommands", () =>
@@ -1399,7 +1399,7 @@ describe("Command", () => {
         yield* runCli(["login"])
         yield* runCli(["status"])
 
-        assert.deepStrictEqual(executed, ["login", "status"])
+        Assert.equals(executed, ["login", "status"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should handle multiple subcommands correctly", () =>
@@ -1409,16 +1409,16 @@ describe("Command", () => {
         yield* Cli.run(["git", "status", "--short"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 3)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 3)
+        Assert.equals(actions[0], {
           command: "git clone",
           details: { repository: "repo1", branch: "main" }
         })
-        assert.deepStrictEqual(actions[1], {
+        Assert.equals(actions[1], {
           command: "git add",
           details: { files: "file1", update: true }
         })
-        assert.deepStrictEqual(actions[2], {
+        Assert.equals(actions[2], {
           command: "git status",
           details: { short: true }
         })
@@ -1446,8 +1446,8 @@ describe("Command", () => {
         ])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "deploy",
           details: {
             service,
@@ -1465,8 +1465,8 @@ describe("Command", () => {
         yield* Cli.run(["git", "--verbose"])
 
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 1)
-        assert.deepStrictEqual(actions[0], {
+        Assert.strictEquals(actions.length, 1)
+        Assert.equals(actions[0], {
           command: "git",
           details: { verbose: true }
         })
@@ -1507,7 +1507,7 @@ describe("Command", () => {
           "deploy"
         ])
 
-        assert.deepStrictEqual(messages, [
+        Assert.equals(messages, [
           "child: parent.verbose=true",
           "child: parent.config=prod.json",
           "child: action=deploy"
@@ -1539,7 +1539,7 @@ describe("Command", () => {
         yield* runNpm(["--global", "install", "--pkg", "cowsay"])
         yield* runNpm(["install", "--pkg", "cowsay", "--global"])
 
-        assert.deepStrictEqual(messages, [
+        Assert.equals(messages, [
           "install: global=true, pkg=cowsay",
           "install: global=true, pkg=cowsay"
         ])
@@ -1565,7 +1565,7 @@ describe("Command", () => {
         const runRoot = Command.runWith(root, { version: "1.0.0" })
         yield* runRoot(["--workspace", "docs", "--model", "gpt-4o"])
 
-        assert.deepStrictEqual(messages, ["root: workspace=docs, model=gpt-4o"])
+        Assert.equals(messages, ["root: workspace=docs, model=gpt-4o"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should allow child flags to reuse parent local flag names", () =>
@@ -1593,7 +1593,7 @@ describe("Command", () => {
 
         yield* runCli(["--workspace", "docs", "chat", "--model", "gpt-4o-mini"])
 
-        assert.deepStrictEqual(messages, ["chat: workspace=docs, model=gpt-4o-mini"])
+        Assert.equals(messages, ["chat: workspace=docs, model=gpt-4o-mini"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject parent local flags on subcommand paths", () =>
@@ -1619,7 +1619,7 @@ describe("Command", () => {
 
         const stderr = yield* TestConsole.errorLines
         const text = stderr.join("\n")
-        assert.isTrue(text.includes("Unrecognized flag: --model in command tool chat"))
+        Assert.isTrue(text.includes("Unrecognized flag: --model in command tool chat"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should allow direct accessing parent config in subcommands", () =>
@@ -1645,7 +1645,7 @@ describe("Command", () => {
         const runNpm = Command.runWith(npm, { version: "1.0.0" })
         yield* runNpm(["--global", "install", "--pkg", "effect"])
 
-        assert.deepStrictEqual(messages, [
+        Assert.equals(messages, [
           "install: global=true, pkg=effect"
         ])
       }).pipe(Effect.provide(TestLayer)))
@@ -1709,7 +1709,7 @@ describe("Command", () => {
           "1.0.0"
         ])
 
-        assert.deepStrictEqual(messages, [
+        Assert.equals(messages, [
           "deploy: root.env=production",
           "deploy: service.name=api",
           "deploy: target-version=1.0.0"
@@ -1755,7 +1755,7 @@ describe("Command", () => {
           "1.0.0"
         ])
 
-        assert.deepStrictEqual(messages, [
+        Assert.equals(messages, [
           "deploy: parent.verbose=true",
           "deploy: target-version=1.0.0"
         ])
@@ -1787,7 +1787,7 @@ describe("Command", () => {
 
         yield* runCli(["--verbose", "--format", "json", "run"])
 
-        assert.deepStrictEqual(messages, ["verbose=true, format=json"])
+        Assert.equals(messages, ["verbose=true, format=json"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should work with Command.provide when shared flags are present", () =>
@@ -1819,7 +1819,7 @@ describe("Command", () => {
         const runCli = Command.runWith(cli, { version: "1.0.0" })
         yield* runCli(["--env", "production", "deploy"])
 
-        assert.deepStrictEqual(messages, ["env=production, db=db://production.example.com"])
+        Assert.equals(messages, ["env=production, db=db://production.example.com"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject shared/child flag collisions when withSharedFlags is applied after withSubcommands", () =>
@@ -1828,7 +1828,7 @@ describe("Command", () => {
           verbose: Flag.Boolean("verbose")
         })
 
-        assert.throws(() =>
+        Assert.throws(() =>
           Command.make("tool").pipe(
             Command.withSubcommands([child]),
             Command.withSharedFlags({
@@ -1862,7 +1862,7 @@ describe("Command", () => {
         const runCli = Command.runWith(cli, { version: "1.0.0" })
         yield* runCli(["--verbose", "run"])
 
-        assert.deepStrictEqual(messages, ["verbose=true"])
+        Assert.equals(messages, ["verbose=true"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should treat tokens after -- as operands (no subcommand or flags)", () =>
@@ -1889,8 +1889,8 @@ describe("Command", () => {
 
         yield* runCli(["--", "child", "--value", "x"])
 
-        assert.isFalse(childInvoked)
-        assert.deepStrictEqual(captured, [["child", "--value", "x"]])
+        Assert.isFalse(childInvoked)
+        Assert.equals(captured, [["child", "--value", "x"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should pass trailing operands to the selected subcommand", () =>
@@ -1911,7 +1911,7 @@ describe("Command", () => {
           "-x"
         ])
 
-        assert.deepStrictEqual(captured, [["value", "--literal", "-x"]])
+        Assert.equals(captured, [["value", "--literal", "-x"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should pass trailing operands through nested subcommands", () =>
@@ -1926,7 +1926,7 @@ describe("Command", () => {
 
         yield* Command.runWith(cli, { version: "1.0.0" })(["group", "child", "--", "-literal"])
 
-        assert.deepStrictEqual(captured, ["-literal"])
+        Assert.equals(captured, ["-literal"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should allow no trailing operands after -- for a subcommand", () =>
@@ -1941,7 +1941,7 @@ describe("Command", () => {
 
         yield* Command.runWith(cli, { version: "1.0.0" })(["child", "--"])
 
-        assert.isTrue(invoked)
+        Assert.isTrue(invoked)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should preserve trailing operands for a leaf command", () =>
@@ -1954,7 +1954,7 @@ describe("Command", () => {
 
         yield* Command.runWith(command, { version: "1.0.0" })(["--", "--literal", "-x"])
 
-        assert.deepStrictEqual(captured, [["--literal", "-x"]])
+        Assert.equals(captured, [["--literal", "-x"]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should preserve inherited flags around a subcommand with trailing operands", () =>
@@ -1984,7 +1984,7 @@ describe("Command", () => {
           "-literal"
         ])
 
-        assert.deepStrictEqual(captured, [{ before: true, after: true, value: "-literal" }])
+        Assert.equals(captured, [{ before: true, after: true, value: "-literal" }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should coerce boolean flags to false when given falsey literals", () =>
@@ -2000,7 +2000,7 @@ describe("Command", () => {
         yield* runCmd(["--verbose", "false"])
         yield* runCmd(["--verbose", "0"])
 
-        assert.deepStrictEqual(captured, [false, false])
+        Assert.equals(captured, [false, false])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should parse required boolean flags when explicitly enabled or disabled", () =>
@@ -2016,7 +2016,7 @@ describe("Command", () => {
         yield* runCmd(["--verbose"])
         yield* runCmd(["--no-verbose"])
 
-        assert.deepStrictEqual(captured, [true, false])
+        Assert.equals(captured, [true, false])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should support optional boolean flags and --no-<flag> negation", () =>
@@ -2033,7 +2033,7 @@ describe("Command", () => {
         yield* runCmd(["--open"])
         yield* runCmd(["--no-open"])
 
-        assert.deepStrictEqual(captured, [
+        Assert.equals(captured, [
           Option.none(),
           Option.some(true),
           Option.some(false)
@@ -2056,10 +2056,10 @@ describe("Command", () => {
         yield* runCmd(["--unsafe"])
         yield* runCmd(["--no-unsafe"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.deepStrictEqual(captured, [true])
+        Assert.equals(captured, [true])
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("Unrecognized flag: --no-unsafe"))
+        Assert.isTrue(stderr.join("\n").includes("Unrecognized flag: --no-unsafe"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should negate boolean flags through a custom negation name", () =>
@@ -2079,10 +2079,10 @@ describe("Command", () => {
         yield* runCmd(["--skip-validate"])
         yield* runCmd(["--no-validate"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.deepStrictEqual(captured, [true, false])
+        Assert.equals(captured, [true, false])
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("Unrecognized flag: --no-validate"))
+        Assert.isTrue(stderr.join("\n").includes("Unrecognized flag: --no-validate"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject boolean flags that share a negation name", () =>
@@ -2099,8 +2099,8 @@ describe("Command", () => {
           foo: Flag.Boolean("foo").pipe(Flag.withNegation("no-bar"))
         })
 
-        assert.isTrue(Exit.hasDies(sharedCustom))
-        assert.isTrue(Exit.hasDies(customMatchesDefault))
+        Assert.isTrue(Exit.hasDies(sharedCustom))
+        Assert.isTrue(Exit.hasDies(customMatchesDefault))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should resolve a disabled negation name to a conflicting alias", () =>
@@ -2122,7 +2122,7 @@ describe("Command", () => {
 
         yield* runCmd(["--no-prompt"])
 
-        assert.deepStrictEqual(captured, [[true, true]])
+        Assert.equals(captured, [[true, true]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should prefer canonical negation over conflicting aliases", () =>
@@ -2141,7 +2141,7 @@ describe("Command", () => {
 
         yield* runCmd(["--no-prompt"])
 
-        assert.deepStrictEqual(captured, [[false, false]])
+        Assert.equals(captured, [[false, false]])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should reject explicit values for canonical negated flags", () =>
@@ -2160,10 +2160,10 @@ describe("Command", () => {
         yield* runCmd(["--no-open", "false"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
         yield* runCmd(["--no-open=true"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.isFalse(invoked)
+        Assert.isFalse(invoked)
 
         const stderr = yield* TestConsole.errorLines
-        assert.isTrue(stderr.join("\n").includes("use --no-open by itself to set --open to false"))
+        Assert.isTrue(stderr.join("\n").includes("use --no-open by itself to set --open to false"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should not leak a negated flag literal into subcommand parsing", () =>
@@ -2187,13 +2187,13 @@ describe("Command", () => {
 
         yield* runCmd(["--no-open", "false", "child"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.isFalse(parentInvoked)
-        assert.isFalse(childInvoked)
+        Assert.isFalse(parentInvoked)
+        Assert.isFalse(childInvoked)
 
         const stderr = yield* TestConsole.errorLines
         const output = stderr.join("\n")
-        assert.isTrue(output.includes("use --no-open by itself to set --open to false"))
-        assert.isFalse(output.includes("Unknown subcommand \"false\""))
+        Assert.isTrue(output.includes("use --no-open by itself to set --open to false"))
+        Assert.isFalse(output.includes("Unknown subcommand \"false\""))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should fail when a required flag value is missing", () =>
@@ -2211,10 +2211,10 @@ describe("Command", () => {
 
         yield* runCmd(["--pkg"]).pipe(Effect.catchTag("ShowHelp", () => Effect.void))
 
-        assert.isFalse(invoked)
+        Assert.isFalse(invoked)
         const stderr = yield* TestConsole.errorLines
-        assert.isAbove(stderr.length, 0)
-        assert.isTrue(stderr.join("\n").includes("--pkg"))
+        Assert.greaterThan(stderr.length, 0)
+        Assert.isTrue(stderr.join("\n").includes("--pkg"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should parse combined short flags including one that expects a value", () =>
@@ -2234,7 +2234,7 @@ describe("Command", () => {
 
         yield* runCmd(["-avp", "cowsay"])
 
-        assert.deepStrictEqual(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
+        Assert.equals(captured, [{ all: true, verbose: true, pkg: "cowsay" }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should honor -- while still applying parent flags", () =>
@@ -2255,7 +2255,7 @@ describe("Command", () => {
 
         yield* runCli(["--global", "--", "child", "--value", "x"])
 
-        assert.deepStrictEqual(captured, [{ global: true, rest: ["child", "--value", "x"] }])
+        Assert.equals(captured, [{ global: true, rest: ["child", "--value", "x"] }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should report unknown flag even when subcommand is unknown", () =>
@@ -2269,7 +2269,7 @@ describe("Command", () => {
 
         const stderr = yield* TestConsole.errorLines
         const text = stderr.join("\n")
-        assert.isTrue(text.includes("Unrecognized flag: --unknown"))
+        Assert.isTrue(text.includes("Unrecognized flag: --unknown"))
         // Parser may also surface the unknown subcommand; ensure at least one error is emitted.
       }).pipe(Effect.provide(TestLayer)))
 
@@ -2286,7 +2286,7 @@ describe("Command", () => {
 
         yield* runCmd(["a.txt", "b.txt", "--verbose", "c.txt"])
 
-        assert.deepStrictEqual(captured, [{ files: ["a.txt", "b.txt", "c.txt"], verbose: true }])
+        Assert.equals(captured, [{ files: ["a.txt", "b.txt", "c.txt"], verbose: true }])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should support options before, after, or between operands (relaxed POSIX Syntax Guideline No. 9)", () =>
@@ -2322,16 +2322,16 @@ describe("Command", () => {
 
         // Check all three commands worked
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 3)
+        Assert.strictEquals(actions.length, 3)
 
         for (let i = 0; i < 3; i++) {
-          assert.strictEqual(actions[i].command, "copy")
-          assert.strictEqual(actions[i].details.recursive, true)
-          assert.strictEqual(actions[i].details.force, true)
-          assert.strictEqual(actions[i].details.bufferSize, 64)
+          Assert.strictEquals(actions[i].command, "copy")
+          Assert.strictEquals(actions[i].details.recursive, true)
+          Assert.strictEquals(actions[i].details.force, true)
+          Assert.strictEquals(actions[i].details.bufferSize, 64)
           // Source and destination will be resolved paths - just check they contain the filenames
-          assert.isTrue(String(actions[i].details.source).includes("src.txt"))
-          assert.isTrue(String(actions[i].details.destination).includes("dest.txt"))
+          Assert.isTrue(String(actions[i].details.source).includes("src.txt"))
+          Assert.isTrue(String(actions[i].details.destination).includes("dest.txt"))
         }
       }).pipe(Effect.provide(TestLayer)))
 
@@ -2409,7 +2409,7 @@ describe("Command", () => {
 
         const output = yield* TestConsole.logLines
         const outputText = output.join("\n")
-        expect(outputText).toContain("1.0.0")
+        Assert.includes(outputText, "1.0.0")
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should print version and exit when --version appears before subcommand", () =>
@@ -2419,11 +2419,11 @@ describe("Command", () => {
 
         const output = yield* TestConsole.logLines
         const outputText = output.join("\n")
-        expect(outputText).toContain("1.0.0")
+        Assert.includes(outputText, "1.0.0")
 
         // Subcommand should NOT have run
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 0)
+        Assert.strictEquals(actions.length, 0)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should let global flags before subcommands override non-shared parent locals", () =>
@@ -2444,11 +2444,11 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "child"])
 
-        assert.deepStrictEqual(captured, [])
-        assert.isFalse(childInvoked)
+        Assert.equals(captured, [])
+        Assert.isFalse(childInvoked)
 
         const output = yield* TestConsole.logLines
-        assert.isTrue(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isTrue(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should keep shared flags before subcommands over globals", () =>
@@ -2469,14 +2469,14 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "child"])
 
-        assert.deepStrictEqual(captured, [true])
+        Assert.equals(captured, [true])
 
         const output = yield* TestConsole.logLines
-        assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
 
         yield* runCommand(["child", "--version"])
 
-        assert.deepStrictEqual(captured, [true, true])
+        Assert.equals(captured, [true, true])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should keep root local flags over globals when no subcommand is selected", () =>
@@ -2493,10 +2493,10 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "canary"])
 
-        assert.deepStrictEqual(captured, ["canary"])
+        Assert.equals(captured, ["canary"])
 
         const output = yield* TestConsole.logLines
-        assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should skip intervening local flag values before selecting subcommands", () =>
@@ -2518,11 +2518,11 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "--name", "child"])
 
-        assert.deepStrictEqual(captured, [{ name: "child", version: true }])
-        assert.isFalse(childInvoked)
+        Assert.equals(captured, [{ name: "child", version: true }])
+        Assert.isFalse(childInvoked)
 
         const output = yield* TestConsole.logLines
-        assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should stop looking for subcommands after the first positional argument", () =>
@@ -2544,11 +2544,11 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "file", "child"])
 
-        assert.deepStrictEqual(captured, [{ files: ["file", "child"], version: true }])
-        assert.isFalse(childInvoked)
+        Assert.equals(captured, [{ files: ["file", "child"], version: true }])
+        Assert.isFalse(childInvoked)
 
         const output = yield* TestConsole.logLines
-        assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should still select subcommands after skipped flag values", () =>
@@ -2570,11 +2570,11 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["--version", "--name", "value", "child"])
 
-        assert.deepStrictEqual(captured, [])
-        assert.isFalse(childInvoked)
+        Assert.equals(captured, [])
+        Assert.isFalse(childInvoked)
 
         const output = yield* TestConsole.logLines
-        assert.isTrue(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isTrue(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should let local flags override global flags on the selected command", () =>
@@ -2592,10 +2592,10 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["package", "release", "--version", "canary"])
 
-        assert.deepStrictEqual(captured, ["canary"])
+        Assert.equals(captured, ["canary"])
 
         const output = yield* TestConsole.logLines
-        assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
+        Assert.isFalse(output.some((line) => String(line).includes("1.0.0")))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should let local short aliases override global short aliases on the selected command", () =>
@@ -2624,7 +2624,7 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["report", "-o", "csv"])
 
-        assert.deepStrictEqual(captured, ["csv"])
+        Assert.equals(captured, ["csv"])
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should let local flags override scoped global flags from another command branch", () =>
@@ -2649,8 +2649,8 @@ describe("Command", () => {
         const runCommand = Command.runWith(command, { version: "1.0.0" })
         yield* runCommand(["status", "--region", "local"])
 
-        assert.deepStrictEqual(captured, ["local"])
-        assert.isFalse(deployInvoked)
+        Assert.equals(captured, ["local"])
+        Assert.isFalse(deployInvoked)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should print help when invoked with no arguments", () =>
@@ -2659,12 +2659,12 @@ describe("Command", () => {
 
         // Check that help text was shown to stdout
         const stdout = yield* TestConsole.logLines
-        assert.isTrue(stdout.some((line) => String(line).includes("DESCRIPTION")))
-        assert.isTrue(stdout.some((line) => String(line).includes("comprehensive CLI tool")))
+        Assert.isTrue(stdout.some((line) => String(line).includes("DESCRIPTION")))
+        Assert.isTrue(stdout.some((line) => String(line).includes("comprehensive CLI tool")))
 
         // Handler should NOT have run
         const actions = yield* TestActions.getActions
-        assert.strictEqual(actions.length, 0)
+        Assert.strictEquals(actions.length, 0)
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should use short descriptions in subcommand listings", () =>
@@ -2684,9 +2684,9 @@ describe("Command", () => {
         yield* runCommand(["--help"])
 
         const stdout = (yield* TestConsole.logLines).join("\n")
-        assert.isTrue(stdout.includes("Build artifacts"))
-        assert.isFalse(stdout.includes("Build the project and all artifacts"))
-        assert.isTrue(stdout.includes("Run the full test suite"))
+        Assert.isTrue(stdout.includes("Build artifacts"))
+        Assert.isFalse(stdout.includes("Build the project and all artifacts"))
+        Assert.isTrue(stdout.includes("Run the full test suite"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should keep full description on the command help page", () =>
@@ -2701,7 +2701,7 @@ describe("Command", () => {
         yield* runCommand(["build", "--help"])
 
         const stdout = (yield* TestConsole.logLines).join("\n")
-        assert.isTrue(stdout.includes("Build the project and all artifacts"))
+        Assert.isTrue(stdout.includes("Build the project and all artifacts"))
       }).pipe(Effect.provide(TestLayer)))
 
     it.effect("should include short description metadata in HelpDoc subcommands", () =>
@@ -2716,9 +2716,9 @@ describe("Command", () => {
         const helpDoc = toImpl(root).buildHelpDoc(["tool"])
         const listed = helpDoc.subcommands?.[0]?.commands[0]
 
-        assert.strictEqual(listed?.alias, "b")
-        assert.strictEqual(listed?.shortDescription, "Build artifacts")
-        assert.strictEqual(listed?.description, "Build the project and all artifacts")
+        Assert.strictEquals(listed?.alias, "b")
+        Assert.strictEquals(listed?.shortDescription, "Build artifacts")
+        Assert.strictEquals(listed?.description, "Build the project and all artifacts")
       }))
   })
 
@@ -2734,7 +2734,7 @@ describe("Command", () => {
 
         const helpDoc = toImpl(command).buildHelpDoc(["login"])
 
-        assert.deepStrictEqual(helpDoc.examples, [
+        Assert.equals(helpDoc.examples, [
           { command: "myapp login", description: "Log in with browser OAuth" },
           { command: "myapp login --token sbp_abc123", description: "Log in with a token" }
         ])
@@ -2751,7 +2751,7 @@ describe("Command", () => {
 
         const helpDoc = toImpl(root).buildHelpDoc(["root"])
 
-        assert.deepStrictEqual(helpDoc.examples, [
+        Assert.equals(helpDoc.examples, [
           { command: "myapp root", description: "Run root command" }
         ])
       }))
@@ -2769,12 +2769,12 @@ describe("Command", () => {
 
         yield* Command.runWith(deploy, { version: "1.0.0" })(["--help"])
         const standalone = (yield* TestConsole.logLines).join("\n").split("\n").map((line) => line.trim())
-        assert.include(standalone, "deploy --yes")
-        assert.notInclude(standalone, "tool deploy --yes")
+        Assert.contains(standalone, "deploy --yes")
+        Assert.notContains(standalone, "tool deploy --yes")
 
         yield* Command.runWith(tool, { version: "1.0.0" })(["deploy", "--help"])
         const mounted = (yield* TestConsole.logLines).join("\n").split("\n").map((line) => line.trim())
-        assert.include(mounted, "tool deploy --yes")
+        Assert.contains(mounted, "tool deploy --yes")
       }).pipe(Effect.provide(TestLayer)))
   })
 
@@ -2790,7 +2790,7 @@ describe("Command", () => {
 
         const helpDoc = toImpl(command).buildHelpDoc(["tool"])
 
-        assert.deepStrictEqual(helpDoc.flags, [
+        Assert.equals(helpDoc.flags, [
           {
             name: "mode",
             aliases: [],
@@ -2820,7 +2820,7 @@ describe("Command", () => {
         yield* runCommand(["--help"])
 
         const stdout = (yield* TestConsole.logLines).join("\n")
-        assert.isTrue(stdout.includes("Execution mode (choices: dev, prod)"))
+        Assert.isTrue(stdout.includes("Execution mode (choices: dev, prod)"))
       }).pipe(Effect.provide(TestLayer)))
   })
 })

@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { GraphQLClientError, GraphQLError, ResponseError, TransportError } from "effect/graphql/GraphQLClientError"
 import * as Headers from "effect/http/Headers"
+import { Assert } from "effect/testing"
 
 describe("GraphQLClientError", () => {
   it("decoding a GitHub error preserves its top-level type", () => {
@@ -11,7 +12,7 @@ describe("GraphQLClientError", () => {
       locations: [{ line: 1, column: 3 }],
       message: "Could not resolve to a Repository with the name 'Effect-TS/missing'."
     }
-    assert.deepStrictEqual(Schema.decodeUnknownSync(GraphQLError)(error), error)
+    Assert.equals(Schema.decodeUnknownSync(GraphQLError)(error), error)
   })
 
   it.effect("round trips both error headers as JSON records, encoding retryAfter as milliseconds", () =>
@@ -26,19 +27,19 @@ describe("GraphQLClientError", () => {
         const error = new GraphQLClientError({ operation: "Viewer", reason })
         const encoded = yield* Schema.encodeEffect(GraphQLClientError)(error)
         if (encoded.reason._tag !== "TransportError" && encoded.reason._tag !== "ResponseError") {
-          assert.fail("Expected an encoded transport or response error")
+          Assert.fail("Expected an encoded transport or response error")
         }
-        assert.deepStrictEqual(encoded.reason.headers, { "x-ratelimit-remaining": "0" })
+        Assert.equals(encoded.reason.headers, { "x-ratelimit-remaining": "0" })
         const decoded = yield* Schema.decodeUnknownEffect(GraphQLClientError)(JSON.parse(JSON.stringify(encoded)))
-        assert.strictEqual(decoded.reason._tag, reason._tag)
+        Assert.strictEquals(decoded.reason._tag, reason._tag)
         if (decoded.reason._tag !== "TransportError" && decoded.reason._tag !== "ResponseError") {
-          assert.fail("Expected a decoded transport or response error")
+          Assert.fail("Expected a decoded transport or response error")
         }
-        assert.isTrue(Headers.isHeaders(decoded.reason.headers))
-        assert.deepStrictEqual(decoded.reason.headers, headers)
+        Assert.isTrue(Headers.isHeaders(decoded.reason.headers))
+        Assert.equals(decoded.reason.headers, headers)
         if (reason._tag === "TransportError") {
-          assert.strictEqual((encoded.reason as { retryAfter?: number }).retryAfter, 30_000)
-          assert.deepStrictEqual(decoded.retryAfter, Duration.seconds(30))
+          Assert.strictEquals((encoded.reason as { retryAfter?: number }).retryAfter, 30_000)
+          Assert.equals(decoded.retryAfter, Duration.seconds(30))
         }
       }
     }))
@@ -46,14 +47,14 @@ describe("GraphQLClientError", () => {
   it("TransportError is retryable for 429, 5xx and non-fatal close codes", () => {
     const transport = (fields: { status?: number; closeCode?: number }) =>
       new TransportError({ description: "transport", ...fields }).isRetryable
-    assert.isTrue(transport({ status: 429 }))
-    assert.isTrue(transport({ status: 503 }))
-    assert.isFalse(transport({ status: 400 }))
-    assert.isFalse(transport({ status: 600 }))
-    assert.isTrue(transport({ closeCode: 1006 }))
-    assert.isFalse(transport({ closeCode: 4401 }))
-    assert.isFalse(transport({ closeCode: 4500 }))
-    assert.isFalse(transport({ closeCode: 1011 }))
+    Assert.isTrue(transport({ status: 429 }))
+    Assert.isTrue(transport({ status: 503 }))
+    Assert.isFalse(transport({ status: 400 }))
+    Assert.isFalse(transport({ status: 600 }))
+    Assert.isTrue(transport({ closeCode: 1006 }))
+    Assert.isFalse(transport({ closeCode: 4401 }))
+    Assert.isFalse(transport({ closeCode: 4500 }))
+    Assert.isFalse(transport({ closeCode: 1011 }))
   })
 
   it("a Retry-After that is neither whole seconds nor an HTTP date is ignored", () => {
@@ -63,8 +64,8 @@ describe("GraphQLClientError", () => {
         status: 400,
         headers: Headers.fromInput({ "retry-after": retryAfter })
       })
-      assert.isUndefined(reason.retryAfter, retryAfter)
-      assert.isFalse(reason.isRetryable, retryAfter)
+      Assert.isUndefined(reason.retryAfter, retryAfter)
+      Assert.isFalse(reason.isRetryable, retryAfter)
     }
   })
 
@@ -77,9 +78,9 @@ describe("GraphQLClientError", () => {
       ]
     ) {
       const error = new GraphQLClientError({ operation: "Viewer", reason })
-      assert.isTrue(error.isRetryable)
-      assert.strictEqual(error.status, 403)
-      assert.deepStrictEqual(error.headers, headers)
+      Assert.isTrue(error.isRetryable)
+      Assert.strictEquals(error.status, 403)
+      Assert.equals(error.headers, headers)
     }
   })
 })

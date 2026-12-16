@@ -1,8 +1,9 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import type { Layer } from "effect"
 import { Effect } from "effect"
 import * as Base64 from "effect/encoding/Base64"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { Assert } from "effect/testing"
 
 // Tests clear the shared store.
 export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueStore, unknown>) => {
@@ -16,13 +17,13 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
 
         yield* kv.set("key", "value")
 
-        assert.strictEqual(yield* kv.get("key"), "value")
-        assert.strictEqual(yield* kv.size, 1)
+        Assert.strictEquals(yield* kv.get("key"), "value")
+        Assert.strictEquals(yield* kv.size, 1)
 
         yield* kv.set("key", "value-2")
 
-        assert.strictEqual(yield* kv.get("key"), "value-2")
-        assert.strictEqual(yield* kv.size, 1)
+        Assert.strictEquals(yield* kv.get("key"), "value-2")
+        Assert.strictEquals(yield* kv.size, 1)
       }))
 
     it.effect("binary values", () =>
@@ -33,8 +34,8 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
 
         yield* kv.set("binary", bytes)
 
-        assert.strictEqual(yield* kv.get("binary"), Base64.encode(bytes))
-        assert.deepStrictEqual(yield* kv.getUint8Array("binary"), bytes)
+        Assert.strictEquals(yield* kv.get("binary"), Base64.encode(bytes))
+        Assert.equals(yield* kv.getUint8Array("binary"), bytes)
       }))
 
     it.effect("string values are not decoded as base64", () =>
@@ -45,8 +46,8 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
 
         yield* kv.set("string", value)
 
-        assert.strictEqual(yield* kv.get("string"), value)
-        assert.deepStrictEqual(yield* kv.getUint8Array("string"), new TextEncoder().encode(value))
+        Assert.strictEquals(yield* kv.get("string"), value)
+        Assert.equals(yield* kv.getUint8Array("string"), new TextEncoder().encode(value))
       }))
 
     it.effect("utf8 string values", () =>
@@ -57,20 +58,20 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
 
         yield* kv.set("utf8", value)
 
-        assert.strictEqual(yield* kv.get("utf8"), value)
-        assert.deepStrictEqual(yield* kv.getUint8Array("utf8"), new TextEncoder().encode(value))
+        Assert.strictEquals(yield* kv.get("utf8"), value)
+        Assert.equals(yield* kv.getUint8Array("utf8"), new TextEncoder().encode(value))
       }))
 
     it.effect("keys", () =>
       Effect.gen(function*() {
         const kv = yield* KeyValueStore.KeyValueStore
         yield* kv.clear
-        assert.deepStrictEqual(yield* kv.keys, [])
+        Assert.equals(yield* kv.keys, [])
 
         yield* kv.set("a", "1")
         yield* kv.set("b", new Uint8Array([1]))
 
-        assert.deepStrictEqual([...(yield* kv.keys)].sort(), ["a", "b"])
+        Assert.equals([...(yield* kv.keys)].sort(), ["a", "b"])
       }))
 
     it.effect("remove", () =>
@@ -81,8 +82,8 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
         yield* kv.set("a", "1")
         yield* kv.remove("a")
 
-        assert.strictEqual(yield* kv.get("a"), undefined)
-        assert.strictEqual(yield* kv.size, 0)
+        Assert.strictEquals(yield* kv.get("a"), undefined)
+        Assert.strictEquals(yield* kv.size, 0)
       }))
 
     it.effect("clear", () =>
@@ -94,9 +95,9 @@ export const suite = (name: string, layer: Layer.Layer<KeyValueStore.KeyValueSto
         yield* kv.set("b", "2")
         yield* kv.clear
 
-        assert.strictEqual(yield* kv.size, 0)
-        assert.strictEqual(yield* kv.get("a"), undefined)
-        assert.strictEqual(yield* kv.get("b"), undefined)
+        Assert.strictEquals(yield* kv.size, 0)
+        Assert.strictEquals(yield* kv.get("a"), undefined)
+        Assert.strictEquals(yield* kv.get("b"), undefined)
       }))
   })
 }
@@ -114,9 +115,9 @@ export const clearPrefixSuite = (name: string, layer: Layer.Layer<KeyValueStore.
           yield* kv.set("literalXtail", "unrelated")
           yield* kv.clearPrefix(prefix)
 
-          assert.strictEqual(yield* kv.get(prefix), undefined)
-          assert.strictEqual(yield* kv.get(`${prefix}tail`), undefined)
-          assert.strictEqual(yield* kv.get("literalXtail"), "unrelated")
+          Assert.strictEquals(yield* kv.get(prefix), undefined)
+          Assert.strictEquals(yield* kv.get(`${prefix}tail`), undefined)
+          Assert.strictEquals(yield* kv.get("literalXtail"), "unrelated")
         }
         yield* kv.clear
       }))
@@ -130,8 +131,8 @@ export const clearPrefixSuite = (name: string, layer: Layer.Layer<KeyValueStore.
 
         yield* kv.clearPrefix("scope/")
 
-        assert.strictEqual(yield* kv.get("scope/one"), undefined)
-        assert.strictEqual(yield* kv.get("SCOPE/two"), "unrelated")
+        Assert.strictEquals(yield* kv.get("scope/one"), undefined)
+        Assert.strictEquals(yield* kv.get("SCOPE/two"), "unrelated")
         yield* kv.clear
       }))
 
@@ -148,9 +149,9 @@ export const clearPrefixSuite = (name: string, layer: Layer.Layer<KeyValueStore.
           yield* kv.clearPrefix(prefix)
 
           for (const key of keys) {
-            assert.strictEqual(yield* kv.get(key), undefined)
+            Assert.strictEquals(yield* kv.get(key), undefined)
           }
-          assert.strictEqual(yield* kv.get("edgf"), "unrelated")
+          Assert.strictEquals(yield* kv.get("edgf"), "unrelated")
         }
         yield* kv.clear
       }))
@@ -167,9 +168,9 @@ export const clearPrefixSuite = (name: string, layer: Layer.Layer<KeyValueStore.
 
         yield* child.clear
 
-        assert.strictEqual(yield* child.get("key"), undefined)
-        assert.strictEqual(yield* parent.get("sibling/key"), "sibling")
-        assert.strictEqual(yield* kv.get("outside"), "unrelated")
+        Assert.strictEquals(yield* child.get("key"), undefined)
+        Assert.strictEquals(yield* parent.get("sibling/key"), "sibling")
+        Assert.strictEquals(yield* kv.get("outside"), "unrelated")
         yield* kv.clear
       }))
   })

@@ -1,6 +1,7 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { ConfigProvider, Effect } from "effect"
 import * as OtlpEnv from "effect/observability/internal/otlpEnv"
+import { Assert } from "effect/testing"
 
 it.effect("decodes percent-encoded OTLP header values", () =>
   Effect.gen(function*() {
@@ -12,7 +13,7 @@ it.effect("decodes percent-encoded OTLP header values", () =>
       })
     )
 
-    assert.deepStrictEqual(headers, {
+    Assert.equals(headers, {
       authorization: "Bearer token",
       "x-comma": "comma,value"
     })

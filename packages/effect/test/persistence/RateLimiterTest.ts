@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { Duration, Effect, type Layer } from "effect"
 import { RateLimiter } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 type OnExceeded = "fail" | "delay"
 
@@ -9,7 +9,7 @@ const options = (key: string, onExceeded?: OnExceeded) =>
   ({ algorithm: "token-bucket", window: "5 minutes", limit: 5, key, onExceeded }) as const
 
 const exceeded = (error: RateLimiter.RateLimiterError) =>
-  error.reason._tag === "RateLimitExceeded" ? error.reason : assert.fail("Expected RateLimitExceeded")
+  error.reason._tag === "RateLimitExceeded" ? error.reason : Assert.fail("Expected RateLimitExceeded")
 
 /**
  * Consumes `tokens`, runs `idle`, and asserts the bucket is back at capacity
@@ -27,19 +27,19 @@ export const restartsInterval = Effect.fnUntraced(function*<E, R>(
   yield* idle
   const result = yield* limiter.consume({ ...opts, tokens })
 
-  assert.strictEqual(result.remaining, 5 - tokens)
-  assert.deepStrictEqual(result.delay, Duration.zero)
-  assert.strictEqual(Duration.toMillis(result.resetAfter), tokens * 60_000)
+  Assert.strictEquals(result.remaining, 5 - tokens)
+  Assert.equals(result.delay, Duration.zero)
+  Assert.strictEquals(Duration.toMillis(result.resetAfter), tokens * 60_000)
 
   const excess = limiter.consume({ ...opts, tokens: 6 - tokens })
   if (onExceeded === "fail") {
     const error = exceeded(yield* Effect.flip(excess))
-    assert.strictEqual(Duration.toMillis(error.retryAfter), 60_000)
+    Assert.strictEquals(Duration.toMillis(error.retryAfter), 60_000)
   } else {
     const delayed = yield* excess
-    assert.strictEqual(delayed.remaining, -1)
-    assert.strictEqual(Duration.toMillis(delayed.delay), 60_000)
-    assert.strictEqual(Duration.toMillis(delayed.resetAfter), 360_000)
+    Assert.strictEquals(delayed.remaining, -1)
+    Assert.strictEquals(Duration.toMillis(delayed.delay), 60_000)
+    Assert.strictEquals(Duration.toMillis(delayed.resetAfter), 360_000)
   }
 })
 
@@ -78,9 +78,9 @@ export const suite = (
               onFailure: (error) => error.reason._tag
             })))
 
-          assert.deepStrictEqual(results, [...expected])
+          Assert.equals(results, [...expected])
           const available = yield* limiter.consume({ ...opts, tokens: 0 })
-          assert.strictEqual(available.remaining, expected[0])
+          Assert.strictEquals(available.remaining, expected[0])
         }))
     }
 
@@ -97,10 +97,10 @@ export const suite = (
             tokens: 0.75
           }))
 
-        assert.deepStrictEqual(results.slice(0, 2).map((result) => Duration.toMillis(result.delay)), [0, 0])
+        Assert.equals(results.slice(0, 2).map((result) => Duration.toMillis(result.delay)), [0, 0])
         // Redis TTLs use wall time rather than TestClock.
         assert.approximately(Duration.toMillis(results[2].delay), 60_000, 1_000)
-        assert.deepStrictEqual(results.map((result) => result.remaining), [0.25, -0.5, -1.25])
+        Assert.equals(results.map((result) => result.remaining), [0.25, -0.5, -1.25])
       }))
 
     it.effect("store caps a zero limit and leaves an undefined limit uncapped", () =>
@@ -108,9 +108,9 @@ export const suite = (
         const store = yield* RateLimiter.RateLimiterStore
         const opts = { key: "fixed-window-zero-limit", tokens: 1, refillRate: Duration.minutes(1), limit: 0 }
 
-        assert.deepStrictEqual(yield* store.fixedWindow(opts), [1, 0])
-        assert.deepStrictEqual(yield* store.fixedWindow(opts), [1, 0])
-        assert.deepStrictEqual(
+        Assert.equals(yield* store.fixedWindow(opts), [1, 0])
+        Assert.equals(yield* store.fixedWindow(opts), [1, 0])
+        Assert.equals(
           yield* store.fixedWindow({ ...opts, key: "fixed-window-undefined-limit", limit: undefined }),
           [1, 60_000]
         )
@@ -129,7 +129,7 @@ export const suite = (
         const results = yield* Effect.forEach([0, 1, 2, 3, 4], () => consume)
         const error = exceeded(yield* Effect.flip(consume))
 
-        assert.deepStrictEqual(results.map((result) => result.remaining), [4, 3, 2, 1, 0])
+        Assert.equals(results.map((result) => result.remaining), [4, 3, 2, 1, 0])
         // Redis TTLs use wall time rather than TestClock.
         for (const result of results) {
           assert.approximately(Duration.toMillis(result.resetAfter), 60_000, 1_000)
@@ -157,13 +157,13 @@ export const suite = (
 
             if (onExceeded === "fail") {
               const error = exceeded(yield* Effect.flip(limiter.consume({ ...opts, tokens })))
-              assert.strictEqual(Duration.toMillis(error.retryAfter), expected)
-              assert.strictEqual(error.remaining, 0)
+              Assert.strictEquals(Duration.toMillis(error.retryAfter), expected)
+              Assert.strictEquals(error.remaining, 0)
             } else {
               const result = yield* limiter.consume({ ...opts, tokens })
-              assert.strictEqual(Duration.toMillis(result.delay), expected)
-              assert.strictEqual(result.remaining, Math.floor(elapsed / 60_000) - tokens)
-              assert.strictEqual(Duration.toMillis(result.resetAfter), resetAfter)
+              Assert.strictEquals(Duration.toMillis(result.delay), expected)
+              Assert.strictEquals(result.remaining, Math.floor(elapsed / 60_000) - tokens)
+              Assert.strictEquals(Duration.toMillis(result.resetAfter), resetAfter)
             }
           }))
       }
@@ -173,18 +173,18 @@ export const suite = (
           const limiter = yield* RateLimiter.make
           const opts = options(`timing-allowed-${onExceeded}`, onExceeded)
           const initial = yield* limiter.consume({ ...opts, tokens: 4 })
-          assert.strictEqual(Duration.toMillis(initial.resetAfter), 240_000)
+          Assert.strictEquals(Duration.toMillis(initial.resetAfter), 240_000)
           yield* TestClock.adjust("59 seconds")
           const result = yield* limiter.consume(opts)
 
-          assert.deepStrictEqual(result.delay, Duration.zero)
-          assert.strictEqual(result.remaining, 0)
-          assert.strictEqual(Duration.toMillis(result.resetAfter), 241_000)
+          Assert.equals(result.delay, Duration.zero)
+          Assert.strictEquals(result.remaining, 0)
+          Assert.strictEquals(Duration.toMillis(result.resetAfter), 241_000)
 
           yield* TestClock.adjust("241 seconds")
           const full = yield* limiter.consume({ ...opts, tokens: 0 })
-          assert.strictEqual(full.remaining, 5)
-          assert.deepStrictEqual(full.resetAfter, Duration.zero)
+          Assert.strictEquals(full.remaining, 5)
+          Assert.equals(full.resetAfter, Duration.zero)
         }))
 
       for (const [tokens, idle] of [[1, "61 seconds"], [5, "359 seconds"]] as const) {
@@ -198,15 +198,15 @@ export const suite = (
         const limiter = yield* RateLimiter.make
         const opts = options("timing-zero-tokens")
         const initial = yield* limiter.consume({ ...opts, tokens: 0 })
-        assert.strictEqual(initial.remaining, 5)
-        assert.deepStrictEqual(initial.resetAfter, Duration.zero)
+        Assert.strictEquals(initial.remaining, 5)
+        Assert.equals(initial.resetAfter, Duration.zero)
 
         yield* TestClock.adjust("30 seconds")
         const result = yield* limiter.consume(opts)
 
-        assert.strictEqual(result.remaining, 4)
-        assert.deepStrictEqual(result.delay, Duration.zero)
-        assert.strictEqual(Duration.toMillis(result.resetAfter), 60_000)
+        Assert.strictEquals(result.remaining, 4)
+        Assert.equals(result.delay, Duration.zero)
+        Assert.strictEquals(Duration.toMillis(result.resetAfter), 60_000)
       }))
 
     for (const allowOverflow of [false, true]) {
@@ -223,7 +223,7 @@ export const suite = (
           const excess = yield* store.tokenBucket({ ...opts, tokens: 1 })
           const stored = yield* store.tokenBucket({ ...opts, tokens: 0 })
 
-          assert.deepStrictEqual([initial, excess, stored], [
+          Assert.equals([initial, excess, stored], [
             [0.5, 0],
             [-0.5, 0],
             [allowOverflow ? -0.5 : 0.5, 0]
@@ -235,7 +235,7 @@ export const suite = (
       Effect.gen(function*() {
         const results = yield* consumeFractionalCosts("fractional-accumulation")
 
-        assert.deepStrictEqual(
+        Assert.equals(
           results.map((result) => ({
             remaining: result.remaining,
             delay: Duration.toMillis(result.delay),
@@ -259,8 +259,8 @@ export const suite = (
         yield* limiter.consume({ ...opts, tokens: 4.5 })
 
         const error = exceeded(yield* Effect.flip(limiter.consume(opts)))
-        assert.strictEqual(error.remaining, 0)
-        assert.strictEqual(error.limit, 5)
+        Assert.strictEquals(error.remaining, 0)
+        Assert.strictEquals(error.limit, 5)
       }))
 
     for (const onExceeded of ["fail", "delay"] as const) {
@@ -274,8 +274,8 @@ export const suite = (
           yield* TestClock.adjust("15 seconds")
           const full = yield* limiter.consume({ ...opts, tokens: 0 })
 
-          assert.strictEqual(full.remaining, 5)
-          assert.deepStrictEqual(
+          Assert.strictEquals(full.remaining, 5)
+          Assert.equals(
             [initial, partial, full].map((result) => Duration.toMillis(result.resetAfter)),
             [60_000, 15_000, 0]
           )
@@ -294,12 +294,12 @@ export const suite = (
         yield* TestClock.adjust(1)
         const allowed = yield* limiter.consume(opts)
 
-        assert.deepStrictEqual(
+        Assert.equals(
           [first, beforeRefill].map((error) => Duration.toMillis(error.retryAfter)),
           [15_000, 1]
         )
-        assert.strictEqual(allowed.remaining, 0.5)
-        assert.deepStrictEqual(allowed.delay, Duration.zero)
+        Assert.strictEquals(allowed.remaining, 0.5)
+        Assert.equals(allowed.delay, Duration.zero)
       }))
 
     it.effect("fractional delay reservations wait for enough whole-token refills", () =>
@@ -315,7 +315,7 @@ export const suite = (
         yield* TestClock.adjust(1)
         const available = yield* limiter.consume({ ...opts, tokens: 0 })
 
-        assert.deepStrictEqual(
+        Assert.equals(
           [first, second, beforeRefill, available].map((result) => ({
             remaining: result.remaining,
             delay: Duration.toMillis(result.delay),
@@ -340,12 +340,12 @@ export const suite = (
           allowOverflow: true
         }
         const initial = yield* store.tokenBucket({ ...opts, tokens: 3 })
-        assert.deepStrictEqual(initial, [0, 0])
+        Assert.equals(initial, [0, 0])
         yield* TestClock.adjust(500)
         const [remaining, elapsedMillis] = yield* store.tokenBucket({ ...opts, tokens: 1 })
 
-        assert.strictEqual(remaining, 0)
-        assert.closeTo(elapsedMillis, 1_000 / 6, 0.000_001)
+        Assert.strictEquals(remaining, 0)
+        Assert.closeTo(elapsedMillis, 1_000 / 6, 0.000_001)
 
         const limiter = yield* RateLimiter.make
         const result = yield* limiter.consume({
@@ -355,9 +355,9 @@ export const suite = (
           limit: 3,
           key: opts.key
         })
-        assert.strictEqual(result.remaining, -1)
-        assert.closeTo(Duration.toMillis(result.delay), 1_000 / 6, 0.000_01)
-        assert.closeTo(Duration.toMillis(result.resetAfter), 7_000 / 6, 0.000_01)
+        Assert.strictEquals(result.remaining, -1)
+        Assert.closeTo(Duration.toMillis(result.delay), 1_000 / 6, 0.000_01)
+        Assert.closeTo(Duration.toMillis(result.resetAfter), 7_000 / 6, 0.000_01)
       }))
 
     it.effect("failed retries do not reserve tokens or move the refill boundary", () =>
@@ -372,9 +372,9 @@ export const suite = (
         yield* TestClock.adjust("1 second")
 
         const result = yield* limiter.consume(opts)
-        assert.deepStrictEqual(result.delay, Duration.zero)
-        assert.strictEqual(result.remaining, 0)
-        assert.strictEqual(Duration.toMillis(result.resetAfter), 300_000)
+        Assert.equals(result.delay, Duration.zero)
+        Assert.strictEquals(result.remaining, 0)
+        Assert.strictEquals(Duration.toMillis(result.resetAfter), 300_000)
       }))
 
     it.effect("accumulated delay reservations retain the partial refill interval", () =>
@@ -386,9 +386,9 @@ export const suite = (
         yield* limiter.consume(opts)
         const result = yield* limiter.consume(opts)
 
-        assert.strictEqual(Duration.toMillis(result.delay), 61_000)
-        assert.strictEqual(result.remaining, -2)
-        assert.strictEqual(Duration.toMillis(result.resetAfter), 361_000)
+        Assert.strictEquals(Duration.toMillis(result.delay), 61_000)
+        Assert.strictEquals(result.remaining, -2)
+        Assert.strictEquals(Duration.toMillis(result.resetAfter), 361_000)
       }))
   })
 
@@ -410,7 +410,7 @@ export const suite = (
         const second = yield* consume("isolation-refill:refill")
         const after = yield* consume("isolation-refill")
 
-        assert.deepStrictEqual({ drained, neighbour: [first, second], after }, {
+        Assert.equals({ drained, neighbour: [first, second], after }, {
           drained: [2, 1, 0, "RateLimitExceeded"],
           neighbour: [2, 1],
           after: "RateLimitExceeded"
@@ -428,7 +428,7 @@ export const suite = (
           fallbackWindow: Duration.minutes(1)
         })
 
-        assert.strictEqual(result.phase, "inactive")
+        Assert.strictEquals(result.phase, "inactive")
       }))
   })
 }

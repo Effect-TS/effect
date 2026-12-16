@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect"
 import { GraphQLClient, GraphQLProtocol } from "effect/graphql"
 import { TransportError } from "effect/graphql/GraphQLClientError"
@@ -6,7 +6,7 @@ import * as Headers from "effect/http/Headers"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as UrlParams from "effect/http/UrlParams"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { expectReason, graphqlResponse, httpClientLayer, IssuesGroup, IssueUpdated } from "./fixtures.ts"
 
 const url = "http://localhost/graphql"
@@ -57,14 +57,14 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
         seen = { headers: request.headers, body: JSON.parse(bodyText!), url }
         return eventStream([next(event("a")), next(event("b")), "event: complete\ndata:\n\n"])
       })).pipe(Stream.runCollect)
-      assert.deepStrictEqual(events, [
+      Assert.equals(events, [
         { body: event("a"), headers: Headers.fromInput({ "content-type": "text/event-stream" }) },
         { body: event("b"), headers: Headers.fromInput({ "content-type": "text/event-stream" }) }
       ])
-      assert.include(seen!.headers["accept"], "text/event-stream")
-      assert.strictEqual(seen!.headers["authorization"], "Bearer t")
-      assert.strictEqual(seen!.url.searchParams.get("preview"), "t")
-      assert.deepStrictEqual(seen!.body, {
+      Assert.includes(seen!.headers["accept"], "text/event-stream")
+      Assert.strictEquals(seen!.headers["authorization"], "Bearer t")
+      Assert.strictEquals(seen!.url.searchParams.get("preview"), "t")
+      Assert.equals(seen!.body, {
         query: IssueUpdated.document,
         operationName: "IssueUpdated",
         variables: { id: "I_1" }
@@ -76,8 +76,8 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
       const error = yield* subscribe(
         httpClientLayer(() => new Response(next(event("a")), { headers: { "content-type": "text/event-stream" } }))
       ).pipe(Stream.runDrain, Effect.flip)
-      assert.instanceOf(error, TransportError)
-      assert.isTrue(error.isRetryable)
+      Assert.instanceOf(error, TransportError)
+      Assert.isTrue(error.isRetryable)
     }))
 
   it.live("a complete event without a data: line ends the stream", () =>
@@ -87,7 +87,7 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
           Stream.runCollect,
           Effect.timeout("2 seconds")
         )
-      assert.deepStrictEqual(events.map((answer) => answer.body), [event("a")])
+      Assert.equals(events.map((answer) => answer.body), [event("a")])
     }))
 
   it.effect("a retry: line becomes retryAfter when the stream then fails", () =>
@@ -95,9 +95,9 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
       const error = yield* subscribe(
         httpClientLayer(() => eventStream([next(event("a")), "retry: 3000\n\n"], new Error("connection reset")))
       ).pipe(Stream.runDrain, Effect.flip)
-      assert.instanceOf(error, TransportError)
-      assert.isTrue(error.isRetryable)
-      assert.deepStrictEqual(error.retryAfter, Duration.seconds(3))
+      Assert.instanceOf(error, TransportError)
+      Assert.isTrue(error.isRetryable)
+      Assert.equals(error.retryAfter, Duration.seconds(3))
     }))
 
   it.effect("a GraphQL error response instead of a stream fails the client stream with ResponseError", () =>
@@ -112,8 +112,8 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
         Stream.runDrain,
         expectReason("ResponseError")
       )
-      assert.deepStrictEqual(reason.errors, [{ message: "denied" }])
-      assert.strictEqual(reason.status, 400)
+      Assert.equals(reason.errors, [{ message: "denied" }])
+      Assert.strictEquals(reason.status, 400)
     }))
 
   it.effect("a client stream refused with 403 and Retry-After reconnects after the delay", () =>
@@ -137,10 +137,10 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
         Effect.forkChild
       )
       yield* TestClock.adjust("1999 millis")
-      assert.strictEqual(attempts, 1)
+      Assert.strictEquals(attempts, 1)
       yield* TestClock.adjust("1 millis")
-      assert.deepStrictEqual(yield* Fiber.join(fiber), [{ issueUpdated: { title: "a" } }])
-      assert.strictEqual(attempts, 2)
+      Assert.equals(yield* Fiber.join(fiber), [{ issueUpdated: { title: "a" } }])
+      Assert.strictEquals(attempts, 2)
     }))
 
   it.effect("interrupting the stream aborts the request", () =>
@@ -160,8 +160,8 @@ describe("GraphQLProtocol.layerHttp subscriptions (graphql-sse distinct mode)", 
       )
       // Join too, so a stream that fails before its first event fails the test.
       yield* Deferred.await(received).pipe(Effect.raceFirst(Fiber.join(fiber)))
-      assert.isFalse(signal!.aborted)
+      Assert.isFalse(signal!.aborted)
       yield* Fiber.interrupt(fiber)
-      assert.isTrue(signal!.aborted)
+      Assert.isTrue(signal!.aborted)
     }))
 })

@@ -1,13 +1,14 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema, type SchemaRepresentation } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 describe("OpenApi representation v2 consumer", () => {
   it("uses canonical JSON codecs for additional declaration schemas", () => {
     const AdditionalDate = Schema.Date.annotate({ identifier: "AdditionalDate" })
     const Api = HttpApi.make("Api").annotate(HttpApi.AdditionalSchemas, [AdditionalDate])
 
-    assert.deepStrictEqual(OpenApi.fromApi(Api).components.schemas, {
+    Assert.equals(OpenApi.fromApi(Api).components.schemas, {
       AdditionalDate: { $ref: "#/components/schemas/AdditionalDateEncoded" },
       AdditionalDateEncoded: { type: "string" }
     })
@@ -22,10 +23,10 @@ describe("OpenApi representation v2 consumer", () => {
     )
     const spec = OpenApi.fromApi(Api, { referencePolicy: () => undefined })
 
-    assert.deepStrictEqual(spec.components.schemas, {
+    Assert.equals(spec.components.schemas, {
       AdditionalDate: { type: "string" }
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/date"]?.get?.responses[200]?.content?.["application/json"]?.schema,
       { type: "string" }
     )
@@ -39,11 +40,11 @@ describe("OpenApi representation v2 consumer", () => {
       )
     )
 
-    assert.deepStrictEqual(
+    Assert.equals(
       OpenApi.fromApi(Api, { includeAnnotationKey: (key) => key === "x-test-brand" }).components.schemas,
       { Value: { type: "string", "x-test-brand": "Value" } }
     )
-    assert.deepStrictEqual(OpenApi.fromApi(Api).components.schemas, {
+    Assert.equals(OpenApi.fromApi(Api).components.schemas, {
       Value: { type: "string" }
     })
   })
@@ -55,7 +56,7 @@ describe("OpenApi representation v2 consumer", () => {
       )
     )
 
-    assert.deepStrictEqual(
+    Assert.equals(
       OpenApi.fromApi(Api).paths["/date"]?.get?.responses[200]?.content?.["application/json"]?.schema,
       { type: "string" }
     )
@@ -73,7 +74,7 @@ describe("OpenApi representation v2 consumer", () => {
     )
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.components.schemas, {
+    Assert.equals(spec.components.schemas, {
       Nested: {
         type: "object",
         properties: { text: { type: "string" } },
@@ -108,7 +109,7 @@ describe("OpenApi representation v2 consumer", () => {
     )
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.components.schemas, {
+    Assert.equals(spec.components.schemas, {
       "Tool.Content": {
         type: "object",
         properties: { text: { type: "string" } },
@@ -121,11 +122,11 @@ describe("OpenApi representation v2 consumer", () => {
         contentSchema: { $ref: "#/components/schemas/Tool.Content" }
       }
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/content"]?.get?.responses[200]?.content?.["application/json"]?.schema,
       { $ref: "#/components/schemas/Tool.Content" }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/stream"]?.get?.responses[200]?.content?.["text/event-stream"]?.schema,
       {
         type: "object",
@@ -152,11 +153,11 @@ describe("OpenApi representation v2 consumer", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/create"]?.post?.requestBody?.content["application/json"]?.schema,
       { type: "string" }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/create"]?.post?.responses[200]?.content?.["application/json"]?.schema,
       { type: "string" }
     )
@@ -176,7 +177,7 @@ describe("OpenApi representation v2 consumer", () => {
       )
     )
 
-    assert.deepStrictEqual(
+    Assert.equals(
       OpenApi.fromApi(Api).paths["/create"]?.post?.requestBody?.content["application/json"]?.schema,
       {
         type: "string",
@@ -199,9 +200,9 @@ describe("OpenApi representation v2 consumer", () => {
     const first = OpenApi.fromApi(Api)
     const second = OpenApi.fromApi(Api)
 
-    assert.notStrictEqual(second, first)
-    assert.deepStrictEqual(second, first)
-    assert.deepStrictEqual(first.components.schemas.Shared, {
+    Assert.notStrictEquals(second, first)
+    Assert.equals(second, first)
+    Assert.equals(first.components.schemas.Shared, {
       type: "object",
       properties: { value: { type: "string" } },
       required: ["value"],
@@ -230,12 +231,12 @@ describe("OpenApi representation v2 consumer", () => {
 
       const spec = OpenApi.fromApi(Api)
 
-      assert.deepStrictEqual(Object.keys(spec.components.schemas), ["Widget"])
-      assert.deepStrictEqual(
+      Assert.equals(Object.keys(spec.components.schemas), ["Widget"])
+      Assert.equals(
         spec.paths["/widget"]?.get?.responses[200]?.content?.["application/json"]?.schema,
         { $ref: "#/components/schemas/Widget" }
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         spec.paths["/widget"]?.post?.responses[201]?.content?.["application/json"]?.schema,
         { $ref: "#/components/schemas/Widget" }
       )
@@ -253,10 +254,10 @@ describe("OpenApi representation v2 consumer", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/list"]?.get?.parameters, [
+    Assert.equals(spec.paths["/list"]?.get?.parameters, [
       { name: "filter", in: "query", required: true, schema: { $ref: "#/components/schemas/Filter" } }
     ])
-    assert.deepStrictEqual(spec.components.schemas, {
+    Assert.equals(spec.components.schemas, {
       Filter: {
         type: "object",
         properties: { value: { type: "string" } },
@@ -283,12 +284,12 @@ describe("OpenApi representation v2 consumer", () => {
 
     OpenApi.fromApi(Api, options)
     const callsAfterFirstGeneration = calls
-    assert.isAbove(callsAfterFirstGeneration, 0)
+    Assert.greaterThan(callsAfterFirstGeneration, 0)
 
     OpenApi.fromApi(Api, options)
-    assert.strictEqual(calls, callsAfterFirstGeneration)
+    Assert.strictEquals(calls, callsAfterFirstGeneration)
 
     OpenApi.fromApi(Api, { referencePolicy })
-    assert.isAbove(calls, callsAfterFirstGeneration)
+    Assert.greaterThan(calls, callsAfterFirstGeneration)
   })
 })

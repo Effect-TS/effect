@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as McpProtocol from "effect/ai/internal/mcpProtocol"
 import * as McpProtocolRegistry from "effect/ai/internal/mcpProtocolRegistry"
@@ -8,6 +8,7 @@ import type * as PublicMcpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Rpc from "effect/rpc/Rpc"
 import * as RpcGroup from "effect/rpc/RpcGroup"
+import { Assert } from "effect/testing"
 
 const makeTestProtocol = <
   const Version extends string,
@@ -84,8 +85,8 @@ describe("McpProtocolRegistry", () => {
 
       const error = yield* Effect.flip(McpProtocolRegistry.make(protocols))
 
-      assert.strictEqual(error._tag, "IllegalArgumentError")
-      assert.match(error.message, /at least one MCP protocol/)
+      Assert.strictEquals(error._tag, "IllegalArgumentError")
+      Assert.match(error.message, /at least one MCP protocol/)
     }))
 
   it.effect("should reject duplicate versions when distinct adapters declare the same version", () =>
@@ -95,8 +96,8 @@ describe("McpProtocolRegistry", () => {
 
       const error = yield* Effect.flip(McpProtocolRegistry.make([first, second]))
 
-      assert.strictEqual(error._tag, "IllegalArgumentError")
-      assert.match(error.message, /Duplicate MCP protocol version: test-a/)
+      Assert.strictEquals(error._tag, "IllegalArgumentError")
+      Assert.match(error.message, /Duplicate MCP protocol version: test-a/)
     }))
 
   it.effect("should select the matching adapter when the offered version is declared", () =>
@@ -106,7 +107,7 @@ describe("McpProtocolRegistry", () => {
       const registry = yield* McpProtocolRegistry.make([first, second])
       const selected: typeof first | typeof second = registry.select("test-b")
 
-      assert.strictEqual(selected, second)
+      Assert.strictEquals(selected, second)
     }))
 
   it.effect("should select the first declared adapter when the offered version is unsupported", () =>
@@ -115,7 +116,7 @@ describe("McpProtocolRegistry", () => {
       const second = makeTestProtocol("test-b", "b")
       const registry = yield* McpProtocolRegistry.make([first, second])
 
-      assert.strictEqual(registry.select("unsupported"), first)
+      Assert.strictEquals(registry.select("unsupported"), first)
     }))
 
   it.effect("should preserve declaration order when the source array mutates after registry creation", () =>
@@ -130,8 +131,8 @@ describe("McpProtocolRegistry", () => {
 
       protocols.reverse()
 
-      assert.strictEqual(registry.select("unsupported"), first)
-      assert.strictEqual(registry.select("test-b"), second)
+      Assert.strictEquals(registry.select("unsupported"), first)
+      Assert.strictEquals(registry.select("test-b"), second)
     }))
 
   it.effect("should route to only the selected namespace when protocol schemas are incompatible", () =>
@@ -150,21 +151,21 @@ describe("McpProtocolRegistry", () => {
         request({ protocol: "b", value: "other adapter" })
       )
 
-      assert.notStrictEqual(selectedRequest.tag, unselectedRequest.tag)
-      assert.notStrictEqual(selectedRequest.tag, "test/shape")
+      Assert.notStrictEquals(selectedRequest.tag, unselectedRequest.tag)
+      Assert.notStrictEquals(selectedRequest.tag, "test/shape")
 
       const selectedRpc = first.clientRpcs.requests.get("test/shape")
       const unselectedRpc = second.clientRpcs.requests.get("test/shape")
-      assert.isDefined(selectedRpc)
-      assert.isDefined(unselectedRpc)
+      Assert.defined(selectedRpc)
+      Assert.defined(unselectedRpc)
 
       const invalid = yield* Effect.exit(
         selected.payloadCodecs(selectedRpc).decode(selectedRequest.payload)
       )
 
-      assert.strictEqual(invalid._tag, "Failure")
+      Assert.strictEquals(invalid._tag, "Failure")
       const valid = yield* second.payloadCodecs(unselectedRpc).decode(unselectedRequest.payload)
-      assert.deepStrictEqual(valid, {
+      Assert.equals(valid, {
         protocol: "b",
         value: "other adapter"
       })
@@ -182,7 +183,7 @@ describe("MCP v2025-06-18 schema", () => {
       }
     })
 
-    assert.strictEqual(message.content.type, "resource_link")
+    Assert.strictEquals(message.content.type, "resource_link")
   })
 
   it("omits later core annotation fields", () => {
@@ -190,7 +191,7 @@ describe("MCP v2025-06-18 schema", () => {
       audience: ["user"],
       lastModified: "2026-07-26"
     })
-    assert.notProperty(annotations, "lastModified")
+    Assert.notHasProperty(annotations, "lastModified")
   })
 
   it("preserves enum properties in elicitation schemas", () => {
@@ -207,8 +208,8 @@ describe("MCP v2025-06-18 schema", () => {
     const payload = Schema.decodeUnknownSync(McpSchema2025_06_18.Elicit.payloadSchema)(input)
     const encoded = Schema.encodeSync(Schema.toCodecJson(McpSchema2025_06_18.Elicit.payloadSchema))(payload)
 
-    assert.deepStrictEqual(payload, input)
-    assert.deepStrictEqual(encoded, input)
+    Assert.equals(payload, input)
+    Assert.equals(encoded, input)
   })
 })
 
@@ -220,11 +221,11 @@ describe("McpProtocol errors", () => {
       protocolVersion: "2025-06-18",
       reason: "Client did not advertise roots"
     }
-    assert.strictEqual<unknown>(McpProtocol.reverseError("roots/list")(unsupported), unsupported)
+    Assert.strictEquals<unknown>(McpProtocol.reverseError("roots/list")(unsupported), unsupported)
 
     const cause = new Error("Transport failed")
     const wrapped = McpProtocol.reverseError("roots/list")(cause)
-    assert.strictEqual(wrapped._tag, "McpReverseOperationError")
-    assert.propertyVal(wrapped, "cause", cause)
+    Assert.strictEquals(wrapped._tag, "McpReverseOperationError")
+    Assert.propertyEquals(wrapped, "cause", cause)
   })
 })

@@ -1,7 +1,7 @@
-import { assert, it } from "@effect/vitest"
-import { Context, Duration, Effect, Exit, Fiber, Layer, Logger, Stream } from "effect"
+import { it } from "@effect/vitest"
+import { Context, Duration, Effect, Fiber, Layer, Logger, Stream } from "effect"
 import { CircuitBreaker, Redis } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { fail, held, rejection } from "./CircuitBreakerTest.ts"
 
 /**
@@ -76,7 +76,7 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
         // A can no longer renew, so its 300 millis lease lapses.
         flaky.partition.down = true
         yield* Effect.sleep("600 millis")
-        assert.deepStrictEqual(yield* b.state(key), {
+        Assert.equals(yield* b.state(key), {
           _tag: "HalfOpen",
           key,
           probing: false,
@@ -85,18 +85,18 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
 
         const probe = yield* held(b, key, Effect.void)
         flaky.partition.down = false
-        assert.isTrue(Exit.isFailure(yield* stale.release))
-        assert.deepStrictEqual(yield* b.state(key), {
+        Assert.isExitFailure(yield* stale.release)
+        Assert.equals(yield* b.state(key), {
           _tag: "HalfOpen",
           key,
           probing: true,
           consecutiveOpenings: 1
         })
 
-        assert.isTrue(Exit.isSuccess(yield* probe.release))
-        assert.deepStrictEqual(yield* b.state(key), { _tag: "Closed", key })
+        Assert.isExitSuccess(yield* probe.release)
+        Assert.equals(yield* b.state(key), { _tag: "Closed", key })
         // The takeover itself emits nothing.
-        assert.deepStrictEqual(yield* Fiber.join(transitionsB), [{ key, from: "HalfOpen", to: "Closed" }])
+        Assert.equals(yield* Fiber.join(transitionsB), [{ key, from: "HalfOpen", to: "Closed" }])
       }).pipe(TestClock.withLive))
 
     it.effect("a failed lease renewal is reported and retried without failing the probe", () => {
@@ -120,11 +120,11 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
         flaky.partition.down = false
         // Past the original 600 millis lease, so only a renewal keeps it.
         yield* Effect.sleep("500 millis")
-        assert.strictEqual((yield* rejection(Effect.void.pipe(b.execute({ key }))))._tag, "CircuitHalfOpen")
+        Assert.strictEquals((yield* rejection(Effect.void.pipe(b.execute({ key }))))._tag, "CircuitHalfOpen")
 
-        assert.isTrue(Exit.isSuccess(yield* probe.release))
-        assert.deepStrictEqual(yield* b.state(key), { _tag: "Closed", key })
-        assert.isAbove(reports.length, 0)
+        Assert.isExitSuccess(yield* probe.release)
+        Assert.equals(yield* b.state(key), { _tag: "Closed", key })
+        Assert.greaterThan(reports.length, 0)
       }).pipe(Effect.provide(layer), TestClock.withLive)
     })
 
@@ -141,7 +141,7 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
         yield* Effect.sleep("300 millis")
         yield* Effect.scoped(Effect.gen(function*() {
           const admission = yield* store.admit(key)
-          assert.isTrue(admission.probe)
+          Assert.isTrue(admission.probe)
           yield* store.record({
             key,
             generation: admission.generation,
@@ -153,7 +153,7 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
           // does while execute is still waiting on record. Its tick after 200
           // millis lands after the release.
           yield* Effect.sleep("350 millis")
-          assert.deepStrictEqual(yield* store.state(key), {
+          Assert.equals(yield* store.state(key), {
             _tag: "HalfOpen",
             key,
             probing: false,
@@ -178,39 +178,39 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
         const probe = yield* held(breaker, key, Effect.fail("boom"))
         // The remaining lease plus idleTimeToLive.
         const leased = yield* pttl
-        assert.isAbove(leased, 1000)
-        assert.isAtMost(leased, 1300)
+        Assert.greaterThan(leased, 1000)
+        Assert.lessThanOrEqualTo(leased, 1300)
 
         // Past idleTimeToLive, the first lease and the first expiry: only the
         // renewals keep the key and the probe's slot.
         yield* Effect.sleep("1500 millis")
-        assert.deepStrictEqual(yield* breaker.state(key), {
+        Assert.equals(yield* breaker.state(key), {
           _tag: "HalfOpen",
           key,
           probing: true,
           consecutiveOpenings: 1
         })
-        assert.isAbove(yield* pttl, 300)
+        Assert.greaterThan(yield* pttl, 300)
 
         // The probe's failure still counts as the second opening.
         yield* probe.release
         const reopened = yield* breaker.state(key)
-        assert.strictEqual(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
+        Assert.strictEquals(reopened._tag === "Open" && reopened.consecutiveOpenings, 2)
 
         // An interrupted probe frees the slot, so the key is back on
         // idleTimeToLive.
         yield* Effect.sleep("200 millis")
         const interrupted = yield* held(breaker, key, Effect.void)
         yield* Fiber.interrupt(interrupted.fiber)
-        assert.deepStrictEqual(yield* breaker.state(key), {
+        Assert.equals(yield* breaker.state(key), {
           _tag: "HalfOpen",
           key,
           probing: false,
           consecutiveOpenings: 2
         })
         const freed = yield* pttl
-        assert.isAbove(freed, 0)
-        assert.isAtMost(freed, 300)
+        Assert.greaterThan(freed, 0)
+        Assert.lessThanOrEqualTo(freed, 300)
       }).pipe(TestClock.withLive))
 
     it.effect("a duration Redis cannot represent is rejected before the script writes anything", () =>
@@ -224,8 +224,8 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
           Effect.provideService(CircuitBreaker.CircuitBreakerStore, idleStore)
         )
         const error = yield* Effect.flip(Effect.void.pipe(idle.execute({ key: "unrepresentable-idle" })))
-        assert.strictEqual(error.reason._tag, "CircuitBreakerStoreError")
-        assert.strictEqual(yield* redis.send<number>("EXISTS", "circuitbreaker:unrepresentable-idle"), 0)
+        Assert.strictEquals(error.reason._tag, "CircuitBreakerStoreError")
+        Assert.strictEquals(yield* redis.send<number>("EXISTS", "circuitbreaker:unrepresentable-idle"), 0)
 
         // record leaves the hash and its TTL as they were.
         const key = "unrepresentable-open"
@@ -237,9 +237,9 @@ export const suite = (name: string, redisLayer: Layer.Layer<Redis.Redis, unknown
         const before = yield* redis.send("HGETALL", `circuitbreaker:${key}`)
         yield* fail(breaker, key)
 
-        assert.deepStrictEqual(yield* redis.send("HGETALL", `circuitbreaker:${key}`), before)
-        assert.isAbove(yield* redis.send<number>("PTTL", `circuitbreaker:${key}`), 0)
-        assert.deepStrictEqual(yield* breaker.state(key), { _tag: "Closed", key })
+        Assert.equals(yield* redis.send("HGETALL", `circuitbreaker:${key}`), before)
+        Assert.greaterThan(yield* redis.send<number>("PTTL", `circuitbreaker:${key}`), 0)
+        Assert.equals(yield* breaker.state(key), { _tag: "Closed", key })
       }))
   })
 }

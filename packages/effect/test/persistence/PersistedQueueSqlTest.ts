@@ -1,9 +1,8 @@
-import { assert } from "@effect/vitest"
 import type { Vitest } from "@effect/vitest"
 import { Clock, type Duration, Effect, Fiber, Latch, Layer, Option, Predicate, Schedule, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
 import { SqlClient } from "effect/sql"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const makeQueue = Effect.fnUntraced(
   function*(tableName: string, { lockRefreshInterval, pollInterval = "10 millis", retrySchedule }: {
@@ -60,7 +59,7 @@ export const suiteWith = (
         yield* queue.offer("delayed", { delay: "1 second" })
         yield* queue.take(Effect.succeed)
 
-        assert.isAtLeast((yield* Clock.currentTimeMillis) - offeredAt, 1000 - clockTolerance)
+        Assert.greaterThanOrEqualTo((yield* Clock.currentTimeMillis) - offeredAt, 1000 - clockTolerance)
       }).pipe(TestClock.withLive), { timeout: 30000 })
 
     it.effect("never retries a failed job early at a second boundary", () =>
@@ -74,7 +73,7 @@ export const suiteWith = (
         ).pipe(Effect.catchIf(Predicate.isNumber, Effect.succeed))
         const retriedAt = yield* queue.take(() => Clock.currentTimeMillis)
 
-        assert.isAtLeast(retriedAt - failedAt, 1000 - clockTolerance)
+        Assert.greaterThanOrEqualTo(retriedAt - failedAt, 1000 - clockTolerance)
       }).pipe(TestClock.withLive), { timeout: 30000 })
 
     it.effect("measures the delay from an offer made inside a transaction", () =>
@@ -91,7 +90,7 @@ export const suiteWith = (
         }).pipe(sql.withTransaction)
         yield* queue.take(Effect.succeed)
 
-        assert.isAtLeast((yield* Clock.currentTimeMillis) - offeredAt, 3000 - clockTolerance)
+        Assert.greaterThanOrEqualTo((yield* Clock.currentTimeMillis) - offeredAt, 3000 - clockTolerance)
       }).pipe(TestClock.withLive), { timeout: 30000 })
 
     it.effect("wakes a waiting taker once an offer made inside a transaction commits", () =>
@@ -110,7 +109,7 @@ export const suiteWith = (
         )
 
         const value = yield* Fiber.join(taken).pipe(Effect.timeoutOption("5 seconds"))
-        assert.deepStrictEqual(value, Option.some("committed"))
+        Assert.equals(value, Option.some("committed"))
       }).pipe(TestClock.withLive), { timeout: 30000 })
   })
 
@@ -152,7 +151,7 @@ export const suiteWith = (
         }
         yield* Fiber.join(reoffer)
 
-        assert.strictEqual(yield* queue.take(Effect.succeed), "reoffer")
+        Assert.strictEquals(yield* queue.take(Effect.succeed), "reoffer")
       }).pipe(TestClock.withLive), { timeout: 30000 })
   })
 
@@ -200,13 +199,13 @@ export const suiteWith = (
             yield* Fiber.await(aFiber)
 
             // A cleared acquired_at would allow another take despite acquired_by.
-            assert.strictEqual((yield* liveLocks).length, 1)
+            Assert.strictEquals((yield* liveLocks).length, 1)
 
             // Refreshing the backdated lock proves the replacement is still registered.
             yield* expireLock
             let rounds = 0
             while ((yield* liveLocks).length === 0) {
-              assert.isBelow(rounds++, 100, "the replacement's lock was not refreshed")
+              Assert.lessThan(rounds++, 100, "the replacement's lock was not refreshed")
               yield* TestClock.adjust("100 millis")
               yield* Effect.sleep("50 millis").pipe(TestClock.withLive)
             }
@@ -217,7 +216,7 @@ export const suiteWith = (
               Effect.timeout("5 seconds"),
               TestClock.withLive
             )
-            assert.deepStrictEqual(redelivered, { value: "job", id: "job-1", attempts: 2 })
+            Assert.equals(redelivered, { value: "job", id: "job-1", attempts: 2 })
           }).pipe(Effect.provide(TestClock.layer())),
         { timeout: 30000 }
       )

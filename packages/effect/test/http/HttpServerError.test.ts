@@ -1,5 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertNone } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect } from "effect"
 import {
   causeResponseStripped,
@@ -15,6 +14,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as Respondable from "effect/http/HttpServerRespondable"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as UrlParams from "effect/http/UrlParams"
+import { Assert } from "effect/testing"
 
 const makeRequest = (method: string, url: string) => HttpServerRequest.fromWeb(new Request(url, { method }))
 const makeResponse = (status: number) => HttpServerResponse.empty({ status })
@@ -29,15 +29,15 @@ describe("HttpServerError", () => {
       })
       const routeNotFound = new RouteNotFound({ request })
 
-      assert.strictEqual(parseError.message, "RequestParseError (POST /widgets): invalid body")
-      assert.strictEqual(routeNotFound.message, "RouteNotFound (POST /widgets)")
+      Assert.strictEquals(parseError.message, "RequestParseError (POST /widgets): invalid body")
+      Assert.strictEquals(routeNotFound.message, "RouteNotFound (POST /widgets)")
     })
 
     it.effect("omits the query string", () =>
       Effect.gen(function*() {
         const request = makeRequest("GET", "http://example.com/widgets?token=token-secret&sig=sig-visible")
 
-        assert.strictEqual(
+        Assert.strictEquals(
           new RouteNotFound({ request }).message,
           "RouteNotFound (GET /widgets)"
         )
@@ -48,7 +48,7 @@ describe("HttpServerError", () => {
         url: "https://user:password@api.test/path?token=secret"
       })
 
-      assert.strictEqual(new RouteNotFound({ request }).message, "RouteNotFound (GET /path)")
+      Assert.strictEquals(new RouteNotFound({ request }).message, "RouteNotFound (GET /path)")
     })
 
     it("formats response reason messages", () => {
@@ -60,7 +60,7 @@ describe("HttpServerError", () => {
         description: "short and stout"
       })
 
-      assert.strictEqual(responseError.message, "ResponseError (418 GET /tea): short and stout")
+      Assert.strictEquals(responseError.message, "ResponseError (418 GET /tea): short and stout")
     })
   })
 
@@ -71,10 +71,10 @@ describe("HttpServerError", () => {
       const reason = new ResponseError({ request, response })
       const error = new HttpServerError({ reason })
 
-      assert.strictEqual(error.message, reason.message)
-      assert.strictEqual(error.request, request)
-      assert.strictEqual(error.response, response)
-      assert.strictEqual(error.reason, reason)
+      Assert.strictEquals(error.message, reason.message)
+      Assert.strictEquals(error.request, request)
+      Assert.strictEquals(error.response, response)
+      Assert.strictEquals(error.reason, reason)
     })
 
     it("forwards the reason cause", () => {
@@ -83,8 +83,8 @@ describe("HttpServerError", () => {
       const reason = new InternalError({ request, cause })
       const error = new HttpServerError({ reason })
 
-      assert.strictEqual(reason.cause, cause)
-      assert.strictEqual(error.cause, cause)
+      Assert.strictEquals(reason.cause, cause)
+      Assert.strictEquals(error.cause, cause)
     })
   })
 
@@ -103,7 +103,7 @@ describe("HttpServerError", () => {
 
         for (const [respondable, status] of cases) {
           const resolved = yield* Respondable.toResponse(respondable)
-          assert.strictEqual(resolved.status, status)
+          Assert.strictEquals(resolved.status, status)
         }
       }))
   })
@@ -115,10 +115,10 @@ describe("HttpServerError", () => {
         reason: new RouteNotFound({ request })
       })
 
-      assert.isTrue(isHttpServerError(wrapper))
-      assert.isFalse(isHttpServerError(new RouteNotFound({ request })))
-      assert.isFalse(isHttpServerError(new ServeError({ cause: new Error("boom") })))
-      assert.isFalse(isHttpServerError({ _tag: "HttpServerError" }))
+      Assert.isTrue(isHttpServerError(wrapper))
+      Assert.isFalse(isHttpServerError(new RouteNotFound({ request })))
+      Assert.isFalse(isHttpServerError(new ServeError({ cause: new Error("boom") })))
+      Assert.isFalse(isHttpServerError({ _tag: "HttpServerError" }))
     })
   })
 
@@ -126,15 +126,15 @@ describe("HttpServerError", () => {
     it("returns none cause for response defects", () => {
       const response = makeResponse(418)
       const [out, cause] = causeResponseStripped(Cause.die(response))
-      assert.strictEqual(out, response)
-      assertNone(cause)
+      Assert.strictEquals(out, response)
+      Assert.isNone(cause)
     })
 
     it("returns some cause for non-response failures", () => {
       const request = makeRequest("GET", "http://example.com/fail")
       const [out, cause] = causeResponseStripped(Cause.fail(new RouteNotFound({ request })))
-      assert.strictEqual(out.status, 500)
-      assert.strictEqual(cause._tag, "Some")
+      Assert.strictEquals(out.status, 500)
+      Assert.strictEquals(cause._tag, "Some")
     })
   })
 })

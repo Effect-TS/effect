@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema, Stream } from "effect"
 import type { JsonSchema } from "effect"
 import { HttpRouter } from "effect/http"
 import { OpenRpc, Rpc, RpcGroup, RpcMiddleware, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
+import { Assert } from "effect/testing"
 
 // oxlint-disable-next-line @typescript-eslint/no-require-imports
 const AjvDraft07 = require("ajv")
@@ -11,7 +12,7 @@ const options = { info: { title: "Contract tests", version: "1.0.0" } }
 
 const method = (document: OpenRpc.OpenRPCSpec, name: string) => {
   const result = document.methods.find((method) => method.name === name)
-  assert.isDefined(result, `Missing method ${name}`)
+  Assert.defined(result, `Missing method ${name}`)
   return result!
 }
 
@@ -32,17 +33,17 @@ describe("OpenRpc", () => {
       options
     )
     const convert = method(document, "convert")
-    assert.strictEqual(convert.paramStructure, "by-name")
-    assert.deepStrictEqual(convert.params, [
+    Assert.strictEquals(convert.paramStructure, "by-name")
+    Assert.equals(convert.params, [
       { name: "amount", required: true, schema: { type: "string" } },
       { name: "optional", required: false, schema: { type: "string" } }
     ])
     const params = convert["x-effect-params-schema"]!
-    assert.isTrue(accepts(document, params, { amount: "42" }))
-    assert.isFalse(accepts(document, params, { amount: 42 }))
-    assert.isFalse(accepts(document, params, { optional: "x" }))
-    assert.isTrue(accepts(document, convert.result.schema, "42"))
-    assert.isFalse(accepts(document, convert.result.schema, 42))
+    Assert.isTrue(accepts(document, params, { amount: "42" }))
+    Assert.isFalse(accepts(document, params, { amount: 42 }))
+    Assert.isFalse(accepts(document, params, { optional: "x" }))
+    Assert.isTrue(accepts(document, convert.result.schema, "42"))
+    Assert.isFalse(accepts(document, convert.result.schema, 42))
   })
 
   it("describes the fixed prefix of positional parameters", () => {
@@ -54,18 +55,18 @@ describe("OpenRpc", () => {
       options
     )
     const tuple = method(document, "tuple")
-    assert.strictEqual(tuple.paramStructure, "by-position")
-    assert.deepStrictEqual(tuple.params, [
+    Assert.strictEquals(tuple.paramStructure, "by-position")
+    Assert.equals(tuple.params, [
       { name: "0", required: true, schema: { type: "string" } },
       { name: "1", required: false, schema: { type: "boolean" } }
     ])
-    assert.isTrue(accepts(document, tuple["x-effect-params-schema"]!, ["1"]))
-    assert.isFalse(accepts(document, tuple["x-effect-params-schema"]!, ["1", false, true]))
+    Assert.isTrue(accepts(document, tuple["x-effect-params-schema"]!, ["1"]))
+    Assert.isFalse(accepts(document, tuple["x-effect-params-schema"]!, ["1", false, true]))
     const rest = method(document, "rest")
-    assert.strictEqual(rest.paramStructure, "by-position")
-    assert.deepStrictEqual(rest.params, [{ name: "0", required: true, schema: { type: "string" } }])
-    assert.isTrue(accepts(document, rest["x-effect-params-schema"]!, ["prefix", true, false]))
-    assert.isFalse(accepts(document, rest["x-effect-params-schema"]!, ["prefix", 1]))
+    Assert.strictEquals(rest.paramStructure, "by-position")
+    Assert.equals(rest.params, [{ name: "0", required: true, schema: { type: "string" } }])
+    Assert.isTrue(accepts(document, rest["x-effect-params-schema"]!, ["prefix", true, false]))
+    Assert.isFalse(accepts(document, rest["x-effect-params-schema"]!, ["prefix", 1]))
   })
 
   it("keeps the whole schema for union and record payloads", () => {
@@ -79,16 +80,16 @@ describe("OpenRpc", () => {
       options
     )
     const mixed = method(document, "mixed")
-    assert.strictEqual(mixed.paramStructure, "either")
-    assert.deepStrictEqual(mixed.params, [])
-    assert.isTrue(accepts(document, mixed["x-effect-params-schema"]!, { name: "Ada" }))
-    assert.isTrue(accepts(document, mixed["x-effect-params-schema"]!, ["Ada"]))
-    assert.isFalse(accepts(document, mixed["x-effect-params-schema"]!, "Ada"))
+    Assert.strictEquals(mixed.paramStructure, "either")
+    Assert.equals(mixed.params, [])
+    Assert.isTrue(accepts(document, mixed["x-effect-params-schema"]!, { name: "Ada" }))
+    Assert.isTrue(accepts(document, mixed["x-effect-params-schema"]!, ["Ada"]))
+    Assert.isFalse(accepts(document, mixed["x-effect-params-schema"]!, "Ada"))
     const record = method(document, "record")
-    assert.strictEqual(record.paramStructure, "by-name")
-    assert.deepStrictEqual(record.params, [])
-    assert.isTrue(accepts(document, record["x-effect-params-schema"]!, { any: "1" }))
-    assert.isFalse(accepts(document, record["x-effect-params-schema"]!, { any: 1 }))
+    Assert.strictEquals(record.paramStructure, "by-name")
+    Assert.equals(record.params, [])
+    Assert.isTrue(accepts(document, record["x-effect-params-schema"]!, { any: "1" }))
+    Assert.isFalse(accepts(document, record["x-effect-params-schema"]!, { any: 1 }))
   })
 
   it("shares definitions and keeps colliding recursive identifiers apart", () => {
@@ -117,13 +118,13 @@ describe("OpenRpc", () => {
     )
     const text = method(document, "text")
     const count = method(document, "count").result.schema
-    assert.isString(text.result.schema.$ref)
-    assert.strictEqual(text.params[0].schema.$ref, text.result.schema.$ref)
-    assert.notStrictEqual(count.$ref, text.result.schema.$ref)
-    assert.isTrue(accepts(document, text.result.schema, { value: "a", children: [{ value: "b", children: [] }] }))
-    assert.isFalse(accepts(document, text.result.schema, { value: "a", children: [{ value: 1, children: [] }] }))
-    assert.isTrue(accepts(document, count, { value: 1, children: [{ value: 2, children: [] }] }))
-    assert.isFalse(accepts(document, count, { value: 1, children: [{ value: "b", children: [] }] }))
+    Assert.isString(text.result.schema.$ref)
+    Assert.strictEquals(text.params[0].schema.$ref, text.result.schema.$ref)
+    Assert.notStrictEquals(count.$ref, text.result.schema.$ref)
+    Assert.isTrue(accepts(document, text.result.schema, { value: "a", children: [{ value: "b", children: [] }] }))
+    Assert.isFalse(accepts(document, text.result.schema, { value: "a", children: [{ value: 1, children: [] }] }))
+    Assert.isTrue(accepts(document, count, { value: 1, children: [{ value: 2, children: [] }] }))
+    Assert.isFalse(accepts(document, count, { value: 1, children: [{ value: "b", children: [] }] }))
   })
 
   it("keeps references into shared definitions valid after Draft 7 lowering", () => {
@@ -137,8 +138,8 @@ describe("OpenRpc", () => {
       options
     )
     const result = method(document, "first").result.schema
-    assert.isTrue(accepts(document, result, { value: "a" }))
-    assert.isFalse(accepts(document, result, { value: 1 }))
+    Assert.isTrue(accepts(document, result, { value: "a" }))
+    Assert.isFalse(accepts(document, result, { value: 1 }))
   })
 
   it("keeps external references in descriptors", () => {
@@ -146,7 +147,7 @@ describe("OpenRpc", () => {
       toJsonSchema: () => ({ $ref: "https://example.com/string.json" })
     }))
     const document = OpenRpc.fromRpcGroup(RpcGroup.make(Rpc.make("external", { success: External })), options)
-    assert.strictEqual(method(document, "external").result.schema.$ref, "https://example.com/string.json")
+    Assert.strictEquals(method(document, "external").result.schema.$ref, "https://example.com/string.json")
   })
 
   it("describes void calls with a null result and rejects scalar payloads", () => {
@@ -154,7 +155,7 @@ describe("OpenRpc", () => {
       ...options,
       servers: [{ name: "production", url: "https://example.com/rpc" }]
     })
-    assert.deepStrictEqual(document, {
+    Assert.equals(document, {
       openrpc: "1.3.2",
       info: options.info,
       servers: [{ name: "production", url: "https://example.com/rpc" }],
@@ -166,8 +167,11 @@ describe("OpenRpc", () => {
       }],
       components: { schemas: {} }
     })
-    assert.throws(
-      () => OpenRpc.fromRpcGroup(RpcGroup.make(Rpc.make("scalar", { payload: Schema.String })), options),
+    Assert.match(
+      Assert.throws(
+        () => OpenRpc.fromRpcGroup(RpcGroup.make(Rpc.make("scalar", { payload: Schema.String })), options),
+        Error
+      ).message,
       /"scalar"/
     )
   })
@@ -195,7 +199,7 @@ describe("OpenRpc", () => {
       .annotate(OpenRpc.ExternalDocs, { url: "https://example.com/default" })
     const document = OpenRpc.fromRpcGroup(group, options)
     const { name: _, ...inherited } = method(document, "inherited")
-    assert.deepStrictEqual(inherited, {
+    Assert.equals(inherited, {
       paramStructure: "by-name",
       params: [],
       result: { name: "result", schema: { type: "null" } },
@@ -208,13 +212,13 @@ describe("OpenRpc", () => {
       errors: [{ code: 7, message: "Unavailable" }]
     })
     const overridden = method(document, "overridden")
-    assert.strictEqual(overridden.summary, "Local summary")
-    assert.strictEqual(overridden.description, "Local description")
-    assert.deepStrictEqual(overridden.tags, [])
-    assert.deepStrictEqual(overridden.examples, [])
-    assert.deepStrictEqual(overridden.errors, [])
-    assert.strictEqual(overridden.deprecated, false)
-    assert.deepStrictEqual(overridden.externalDocs, { url: "https://example.com/local" })
+    Assert.strictEquals(overridden.summary, "Local summary")
+    Assert.strictEquals(overridden.description, "Local description")
+    Assert.equals(overridden.tags, [])
+    Assert.equals(overridden.examples, [])
+    Assert.equals(overridden.errors, [])
+    Assert.strictEquals(overridden.deprecated, false)
+    Assert.equals(overridden.externalDocs, { url: "https://example.com/local" })
   })
 
   it("derives literal error metadata on a best-effort basis", () => {
@@ -231,12 +235,12 @@ describe("OpenRpc", () => {
       ),
       options
     )
-    assert.deepStrictEqual(sortErrors(method(document, "derived").errors), [
+    Assert.equals(sortErrors(method(document, "derived").errors), [
       { code: 41, message: "Known" },
       { code: 42, message: "Unauthorized" }
     ])
-    assert.isUndefined(method(document, "dynamic").errors)
-    assert.deepStrictEqual(method(document, "explicit").errors, [{ code: 7, message: "Explicit" }])
+    Assert.isUndefined(method(document, "dynamic").errors)
+    Assert.equals(method(document, "explicit").errors, [{ code: 7, message: "Explicit" }])
   })
 
   it("ignores Never members when deriving literal errors", () => {
@@ -249,7 +253,7 @@ describe("OpenRpc", () => {
       })),
       options
     )
-    assert.deepStrictEqual(method(document, "never").errors, [{ code: 41, message: "Known" }])
+    Assert.equals(method(document, "never").errors, [{ code: 41, message: "Known" }])
   })
 
   it("describes streams for both stream constructors", () => {
@@ -267,21 +271,21 @@ describe("OpenRpc", () => {
     for (const name of ["flag", "schema"]) {
       const streaming = method(document, name)
       const stream = streaming["x-effect-stream"]!
-      assert.strictEqual(stream.encoding, "effect-jsonrpc")
-      assert.deepStrictEqual(streaming.result.schema, { type: "null" })
-      assert.isTrue(accepts(document, stream.itemSchema, { value: "1" }))
-      assert.isFalse(accepts(document, stream.itemSchema, { value: 1 }))
-      assert.isTrue(accepts(document, stream.chunkSchema, [{ value: "1" }]))
-      assert.isFalse(accepts(document, stream.chunkSchema, []))
+      Assert.strictEquals(stream.encoding, "effect-jsonrpc")
+      Assert.equals(streaming.result.schema, { type: "null" })
+      Assert.isTrue(accepts(document, stream.itemSchema, { value: "1" }))
+      Assert.isFalse(accepts(document, stream.itemSchema, { value: 1 }))
+      Assert.isTrue(accepts(document, stream.chunkSchema, [{ value: "1" }]))
+      Assert.isFalse(accepts(document, stream.chunkSchema, []))
       const error = { code: 21, message: "Stream failed" }
-      assert.isTrue(accepts(document, stream.errorSchema, error))
-      assert.isTrue(accepts(document, stream.causeSchema, [{ _tag: "Fail", error }]))
+      Assert.isTrue(accepts(document, stream.errorSchema, error))
+      Assert.isTrue(accepts(document, stream.causeSchema, [{ _tag: "Fail", error }]))
     }
-    assert.deepStrictEqual(sortErrors(method(document, "schema").errors), [
+    Assert.equals(sortErrors(method(document, "schema").errors), [
       { code: 21, message: "Stream failed" },
       { code: 22, message: "RPC failed" }
     ])
-    assert.isUndefined(method(document, "unary")["x-effect-stream"])
+    Assert.isUndefined(method(document, "unary")["x-effect-stream"])
   })
 
   it.effect("describes what the JSON-RPC serializer sends", () =>
@@ -320,25 +324,25 @@ describe("OpenRpc", () => {
       const spec = OpenRpc.fromRpcGroup(Rpcs, options)
 
       const params = { at: "1970-01-01T00:00:00.000Z", count: "42" }
-      assert.isTrue(accepts(spec, method(spec, "Convert")["x-effect-params-schema"]!, params))
+      Assert.isTrue(accepts(spec, method(spec, "Convert")["x-effect-params-schema"]!, params))
       const [converted] = yield* call("Convert", params)
-      assert.deepStrictEqual(converted.result, params)
-      assert.isTrue(accepts(spec, method(spec, "Convert").result.schema, converted.result))
+      Assert.equals(converted.result, params)
+      Assert.isTrue(accepts(spec, method(spec, "Convert").result.schema, converted.result))
 
       const [missing] = yield* call("Missing")
-      assert.deepStrictEqual(method(spec, "Missing").errors, [
+      Assert.equals(method(spec, "Missing").errors, [
         { code: missing.error.code, message: missing.error.message }
       ])
 
       const frames = yield* call("Values")
       const stream = method(spec, "Values")["x-effect-stream"]!
       const terminal = frames.pop()
-      assert.isTrue(frames.length > 0)
+      Assert.isTrue(frames.length > 0)
       for (const frame of frames) {
-        assert.isTrue(frame.chunk)
-        assert.isTrue(accepts(spec, stream.chunkSchema, frame.result))
+        Assert.isTrue(frame.chunk)
+        Assert.isTrue(accepts(spec, stream.chunkSchema, frame.result))
       }
-      assert.deepStrictEqual(frames.flatMap((frame) => frame.result), ["1", "2"])
-      assert.isTrue(accepts(spec, method(spec, "Values").result.schema, terminal.result))
+      Assert.equals(frames.flatMap((frame) => frame.result), ["1", "2"])
+      Assert.isTrue(accepts(spec, method(spec, "Values").result.schema, terminal.result))
     }))
 })

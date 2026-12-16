@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { type Context, Effect, Predicate, Schema, SchemaTransformation } from "effect"
 import {
   HttpApi,
@@ -9,6 +9,7 @@ import {
   HttpApiSecurity,
   OpenApi
 } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 class HeaderAuthA extends HttpApiMiddleware.Service<HeaderAuthA>()("HeaderAuthA", {
   security: {
@@ -87,8 +88,8 @@ describe("OpenApi", () => {
     )
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(Object.keys(spec.paths), ["/operations/{id}:wait"])
-    assert.deepStrictEqual(spec.paths["/operations/{id}:wait"]?.post?.parameters, [
+    Assert.equals(Object.keys(spec.paths), ["/operations/{id}:wait"])
+    Assert.equals(spec.paths["/operations/{id}:wait"]?.post?.parameters, [
       { name: "id", in: "path", required: true, schema: { type: "string" } }
     ])
   })
@@ -106,7 +107,7 @@ describe("OpenApi", () => {
     )
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(Object.keys(spec.paths), ["/users/{id}", "/previews/{id}preview"])
+    Assert.equals(Object.keys(spec.paths), ["/users/{id}", "/previews/{id}preview"])
   })
 
   it("keeps action paths literal when no parameter schema is declared", () => {
@@ -115,8 +116,8 @@ describe("OpenApi", () => {
     )
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(Object.keys(spec.paths), ["/offers:resolve"])
-    assert.deepStrictEqual(spec.paths["/offers:resolve"]?.post?.parameters, [])
+    Assert.equals(Object.keys(spec.paths), ["/offers:resolve"])
+    Assert.equals(spec.paths["/offers:resolve"]?.post?.parameters, [])
   })
 
   it("preserves parameter schemas when an endpoint transform reorders parameters", () => {
@@ -131,7 +132,7 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.deepStrictEqual(OpenApi.fromApi(Api).paths["/list"]?.get?.parameters, [
+    Assert.equals(OpenApi.fromApi(Api).paths["/list"]?.get?.parameters, [
       { name: "second", in: "query", required: true, schema: { type: "string", enum: ["second"] } },
       { name: "first", in: "query", required: true, schema: { type: "string", enum: ["first"] } }
     ])
@@ -156,7 +157,7 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.deepStrictEqual(OpenApi.fromApi(Api).paths["/list/{cursor}"]?.get?.parameters, [
+    Assert.equals(OpenApi.fromApi(Api).paths["/list/{cursor}"]?.get?.parameters, [
       { name: "cursor", in: "path", required: true, schema: { type: "string" } },
       { name: "x-page-size", in: "header", required: false, schema: { type: "string" } },
       { name: "limit", in: "query", required: false, schema: { type: "string" } },
@@ -190,10 +191,10 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/encoded"]?.get?.parameters, [
+    Assert.equals(spec.paths["/encoded"]?.get?.parameters, [
       { name: "value", in: "query", required: true, schema: { type: "string" } }
     ])
-    assert.deepStrictEqual(spec.paths["/unencoded"]?.get?.parameters, [
+    Assert.equals(spec.paths["/unencoded"]?.get?.parameters, [
       { name: "value", in: "query", required: true, schema: {} }
     ])
   })
@@ -211,18 +212,18 @@ describe("OpenApi", () => {
 
     const second = OpenApi.fromApi(Api)
 
-    assert.notStrictEqual(first, second)
-    assert.notStrictEqual(first.info, second.info)
-    assert.notStrictEqual(first.paths["/resource"]!.get, second.paths["/resource"]!.get)
-    assert.strictEqual(second.info.title, "Api")
-    assert.isUndefined(second.paths["/resource"]!.get!.summary)
+    Assert.notStrictEquals(first, second)
+    Assert.notStrictEquals(first.info, second.info)
+    Assert.notStrictEquals(first.paths["/resource"]!.get, second.paths["/resource"]!.get)
+    Assert.strictEquals(second.info.title, "Api")
+    Assert.isUndefined(second.paths["/resource"]!.get!.summary)
 
     second.info.title = "mutated again"
     second.paths["/resource"]!.get!.summary = "mutated again"
     const third = OpenApi.fromApi(Api)
 
-    assert.strictEqual(third.info.title, "Api")
-    assert.isUndefined(third.paths["/resource"]!.get!.summary)
+    Assert.strictEquals(third.info.title, "Api")
+    Assert.isUndefined(third.paths["/resource"]!.get!.summary)
   })
 
   it("preserves JSON.rawJSON values when cloning cached specs", () => {
@@ -237,8 +238,8 @@ describe("OpenApi", () => {
 
     const expected = `{"title":"Api","version":"0.0.1","x-raw":9223372036854775807}`
 
-    assert.strictEqual(JSON.stringify(OpenApi.fromApi(Api).info), expected)
-    assert.strictEqual(JSON.stringify(OpenApi.fromApi(Api).info), expected)
+    Assert.strictEquals(JSON.stringify(OpenApi.fromApi(Api).info), expected)
+    Assert.strictEquals(JSON.stringify(OpenApi.fromApi(Api).info), expected)
   })
 
   it("isolates the cached spec from external override mutations", () => {
@@ -250,7 +251,7 @@ describe("OpenApi", () => {
 
     const cached = OpenApi.fromApi(Api)
 
-    assert.strictEqual(cached.info.title, "Api")
+    Assert.strictEquals(cached.info.title, "Api")
   })
 
   it("preserves every declared payload content type for normalized equivalents", () => {
@@ -270,16 +271,16 @@ describe("OpenApi", () => {
     const spec = OpenApi.fromApi(Api)
     const content = spec.paths["/create"]?.post?.requestBody?.content
 
-    assert.isDefined(content)
-    assert.property(content, profileA)
-    assert.property(content, profileB)
-    assert.deepStrictEqual(content[profileA]?.schema, {
+    Assert.defined(content)
+    Assert.defined(content?.[profileA])
+    Assert.defined(content?.[profileB])
+    Assert.equals(content[profileA]?.schema, {
       type: "object",
       properties: { a: { type: "string" } },
       required: ["a"],
       additionalProperties: false
     })
-    assert.deepStrictEqual(content[profileB]?.schema, {
+    Assert.equals(content[profileB]?.schema, {
       type: "object",
       properties: { b: { type: "string" } },
       required: ["b"],
@@ -295,7 +296,7 @@ describe("OpenApi", () => {
           payload: Schema.String,
           success: Schema.Boolean
         }).annotate(OpenApi.Transform, (operation: Record<string, any>) => {
-          assert.deepStrictEqual(operation.requestBody.content["application/json"].schema, { type: "string" })
+          Assert.equals(operation.requestBody.content["application/json"].schema, { type: "string" })
           return { ...operation, summary: "Search" }
         })
       )
@@ -305,11 +306,11 @@ describe("OpenApi", () => {
     const pathItem = spec.paths["/search"]
     const query = pathItem["x-oai-additionalOperations"]?.QUERY
 
-    assert.strictEqual(spec.openapi, "3.1.0")
-    assert.deepStrictEqual(Object.keys(pathItem), ["get", "x-oai-additionalOperations"])
-    assert.strictEqual(query?.summary, "Search")
-    assert.deepStrictEqual(pathItem.get?.responses[200]?.content?.["application/json"]?.schema, { type: "number" })
-    assert.deepStrictEqual(query?.responses[200]?.content?.["application/json"]?.schema, { type: "boolean" })
+    Assert.strictEquals(spec.openapi, "3.1.0")
+    Assert.equals(Object.keys(pathItem), ["get", "x-oai-additionalOperations"])
+    Assert.strictEquals(query?.summary, "Search")
+    Assert.equals(pathItem.get?.responses[200]?.content?.["application/json"]?.schema, { type: "number" })
+    Assert.equals(query?.responses[200]?.content?.["application/json"]?.schema, { type: "boolean" })
   })
 
   it("emits buffered and stream successes with the same status", () => {
@@ -330,20 +331,20 @@ describe("OpenApi", () => {
     const spec = OpenApi.fromApi(Api)
     const content = spec.paths["/chat"]?.get?.responses[200]?.content
 
-    assert.isNotNull(content)
-    assert.property(content, "application/json")
-    assert.property(content, "text/event-stream")
+    Assert.notNull(content)
+    Assert.defined(content?.["application/json"])
+    Assert.defined(content?.["text/event-stream"])
     const streamExtension = content?.["text/event-stream"]?.["x-effect-stream"]
-    assert.isNotNull(streamExtension)
+    Assert.notNull(streamExtension)
     if (streamExtension?.encoding !== "sse") {
       throw new Error("Expected SSE stream extension")
     }
-    assert.strictEqual(
+    Assert.strictEquals(
       streamExtension.failureEvent,
       "effect/http-api/stream/failure"
     )
-    assert.property(streamExtension, "causeSchema")
-    assert.property(streamExtension, "errorSchema")
+    Assert.hasProperty(streamExtension, "causeSchema")
+    Assert.hasProperty(streamExtension, "errorSchema")
   })
 
   it("emits the encoded schema of text bodies", () => {
@@ -375,23 +376,23 @@ describe("OpenApi", () => {
     const spec = OpenApi.fromApi(Api)
     const operation = spec.paths["/create"]?.post
 
-    assert.deepStrictEqual(operation?.requestBody?.content["text/plain"]?.schema, {
+    Assert.equals(operation?.requestBody?.content["text/plain"]?.schema, {
       type: "string",
       pattern: "^[a-z]+$"
     })
-    assert.deepStrictEqual(operation?.responses[200]?.content?.["text/plain"]?.schema, {
+    Assert.equals(operation?.responses[200]?.content?.["text/plain"]?.schema, {
       type: "string",
       enum: ["Created"]
     })
-    assert.deepStrictEqual(operation?.responses[400]?.content?.["text/plain"]?.schema, {
+    Assert.equals(operation?.responses[400]?.content?.["text/plain"]?.schema, {
       type: "string",
       enum: ["Bad Request", "Invalid Cursor"]
     })
-    assert.deepStrictEqual(operation?.responses[404]?.content?.["text/plain"]?.schema, {
+    Assert.equals(operation?.responses[404]?.content?.["text/plain"]?.schema, {
       type: "string",
       $ref: "#/components/schemas/NotFoundEncoded"
     })
-    assert.deepStrictEqual(spec.components.schemas.NotFoundEncoded, { type: "string", enum: ["Not Found"] })
+    Assert.equals(spec.components.schemas.NotFoundEncoded, { type: "string", enum: ["Not Found"] })
   })
 
   it("keeps opaque text bodies as strings", () => {
@@ -408,9 +409,9 @@ describe("OpenApi", () => {
 
     const operation = OpenApi.fromApi(Api).paths["/create"]?.post
 
-    assert.deepStrictEqual(operation?.requestBody?.content["text/plain"]?.schema, { type: "string" })
-    assert.deepStrictEqual(operation?.responses[200]?.content?.["text/plain"]?.schema, { type: "string" })
-    assert.deepStrictEqual(operation?.responses[400]?.content?.["text/plain"]?.schema, { type: "string" })
+    Assert.equals(operation?.requestBody?.content["text/plain"]?.schema, { type: "string" })
+    Assert.equals(operation?.responses[200]?.content?.["text/plain"]?.schema, { type: "string" })
+    Assert.equals(operation?.responses[400]?.content?.["text/plain"]?.schema, { type: "string" })
   })
 
   it("constrains referenced opaque text bodies without changing shared JSON schemas", () => {
@@ -436,12 +437,12 @@ describe("OpenApi", () => {
     const jsonReference = { $ref: "#/components/schemas/OpaqueTextEncoded" }
     const textSchema = { type: "string" }
 
-    assert.deepStrictEqual(textOperation?.requestBody?.content["text/plain"]?.schema, textSchema)
-    assert.deepStrictEqual(textOperation?.responses[200]?.content?.["text/plain"]?.schema, textSchema)
-    assert.deepStrictEqual(textOperation?.responses[400]?.content?.["text/plain"]?.schema, textSchema)
-    assert.deepStrictEqual(jsonOperation?.requestBody?.content["application/json"]?.schema, jsonReference)
-    assert.deepStrictEqual(jsonOperation?.responses[200]?.content?.["application/json"]?.schema, jsonReference)
-    assert.deepStrictEqual(spec.components.schemas, { OpaqueTextEncoded: {} })
+    Assert.equals(textOperation?.requestBody?.content["text/plain"]?.schema, textSchema)
+    Assert.equals(textOperation?.responses[200]?.content?.["text/plain"]?.schema, textSchema)
+    Assert.equals(textOperation?.responses[400]?.content?.["text/plain"]?.schema, textSchema)
+    Assert.equals(jsonOperation?.requestBody?.content["application/json"]?.schema, jsonReference)
+    Assert.equals(jsonOperation?.responses[200]?.content?.["application/json"]?.schema, jsonReference)
+    Assert.equals(spec.components.schemas, { OpaqueTextEncoded: {} })
   })
 
   it("uses encoding-specific codecs for text, JSON, and form bodies", () => {
@@ -480,15 +481,15 @@ describe("OpenApi", () => {
       additionalProperties: false
     }
 
-    assert.deepStrictEqual(operation?.requestBody?.content["text/plain"]?.schema, { type: "string" })
-    assert.deepStrictEqual(operation?.responses[200]?.content?.["text/plain"]?.schema, { type: "string" })
-    assert.deepStrictEqual(operation?.requestBody?.content["application/json"]?.schema, objectSchema)
-    assert.deepStrictEqual(operation?.responses[200]?.content?.["application/json"]?.schema, objectSchema)
-    assert.deepStrictEqual(
+    Assert.equals(operation?.requestBody?.content["text/plain"]?.schema, { type: "string" })
+    Assert.equals(operation?.responses[200]?.content?.["text/plain"]?.schema, { type: "string" })
+    Assert.equals(operation?.requestBody?.content["application/json"]?.schema, objectSchema)
+    Assert.equals(operation?.responses[200]?.content?.["application/json"]?.schema, objectSchema)
+    Assert.equals(
       operation?.requestBody?.content["application/x-www-form-urlencoded"]?.schema,
       objectSchema
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       operation?.responses[200]?.content?.["application/x-www-form-urlencoded"]?.schema,
       objectSchema
     )
@@ -509,7 +510,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/success"]?.get?.responses[200]?.headers, {
+    Assert.equals(spec.paths["/success"]?.get?.responses[200]?.headers, {
       "x-count": {
         schema: { type: "string" },
         required: true
@@ -533,7 +534,7 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.deepStrictEqual(OpenApi.fromApi(Api).paths["/success"]?.get?.responses[200]?.headers, {
+    Assert.equals(OpenApi.fromApi(Api).paths["/success"]?.get?.responses[200]?.headers, {
       "x-total": {
         schema: { type: "string" },
         required: false
@@ -568,7 +569,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[404]?.headers, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[404]?.headers, {
       "x-error-id": {
         schema: { type: "string" },
         required: true
@@ -603,14 +604,14 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/encoded"]?.get?.responses[404]?.headers?.["x-error-id"]?.schema,
       {
         type: "string",
         pattern: "^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?$"
       }
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       spec.paths["/unencoded"]?.get?.responses[404]?.headers?.["x-error-id"]?.schema,
       {
         type: "integer",
@@ -634,7 +635,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[429]?.headers, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[429]?.headers, {
       "x-retry-after": {
         schema: {
           type: "string",
@@ -660,7 +661,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/ApiError" }
       }
@@ -685,7 +686,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/ApiError" }
       }
@@ -709,12 +710,12 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/codecs"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/codecs"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/ApiError" }
       }
     })
-    assert.deepStrictEqual(spec.paths["/raw"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/raw"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/ApiError" }
       }
@@ -737,7 +738,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: {
           anyOf: [
@@ -761,7 +762,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: {
           anyOf: [
@@ -792,12 +793,12 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[401]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[401]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/Unauthorized" }
       }
     })
-    assert.deepStrictEqual(spec.paths["/error"]?.get?.responses[500]?.content, {
+    Assert.equals(spec.paths["/error"]?.get?.responses[500]?.content, {
       "application/json": {
         schema: { $ref: "#/components/schemas/ServerError" }
       }
@@ -817,7 +818,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/stream"]?.get?.responses[200]?.headers, {
+    Assert.equals(spec.paths["/stream"]?.get?.responses[200]?.headers, {
       "x-stream-id": {
         schema: {
           type: "string",
@@ -852,7 +853,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/upload"]?.post?.requestBody, {
+    Assert.equals(spec.paths["/upload"]?.post?.requestBody, {
       content: {
         "application/octet-stream": {
           schema: { type: "string", format: "binary" },
@@ -861,7 +862,7 @@ describe("OpenApi", () => {
       },
       required: true
     })
-    assert.deepStrictEqual(spec.paths["/ingest"]?.post?.requestBody, {
+    Assert.equals(spec.paths["/ingest"]?.post?.requestBody, {
       content: {
         "application/x-ndjson": {
           schema: itemJsonSchema,
@@ -870,7 +871,7 @@ describe("OpenApi", () => {
       },
       required: true
     })
-    assert.deepStrictEqual(spec.paths["/export"]?.get?.responses[200]?.content, {
+    Assert.equals(spec.paths["/export"]?.get?.responses[200]?.content, {
       "application/x-ndjson": {
         schema: itemJsonSchema,
         "x-effect-stream": { encoding: "ndjson" }
@@ -903,15 +904,15 @@ describe("OpenApi", () => {
     } as const
     const ndjson = { schema: { type: "number" }, "x-effect-stream": { encoding: "ndjson" } } as const
     const logs = spec.paths["/logs"]?.get?.responses[200]?.content
-    assert.deepStrictEqual(logs, {
+    Assert.equals(logs, {
       "application/vnd.docker.raw-stream": bytes,
       "application/vnd.docker.multiplexed-stream": bytes
     })
-    assert.deepStrictEqual(Object.keys(logs ?? {}), [
+    Assert.equals(Object.keys(logs ?? {}), [
       "application/vnd.docker.raw-stream",
       "application/vnd.docker.multiplexed-stream"
     ])
-    assert.deepStrictEqual(spec.paths["/ingest"]?.post?.requestBody, {
+    Assert.equals(spec.paths["/ingest"]?.post?.requestBody, {
       content: { "application/jsonl": ndjson, "application/json": ndjson },
       required: true
     })
@@ -925,7 +926,10 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.throws(() => OpenApi.fromApi(Api), /Duplicate OpenAPI operation for GET \/shared/)
+    Assert.match(
+      Assert.throws(() => OpenApi.fromApi(Api), Error).message,
+      /Duplicate OpenAPI operation for GET \/shared/
+    )
   })
 
   it("rejects equivalent templated method and path pairs", () => {
@@ -936,7 +940,10 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.throws(() => OpenApi.fromApi(Api), /Duplicate OpenAPI operation for GET \/users\/\{userId\}/)
+    Assert.match(
+      Assert.throws(() => OpenApi.fromApi(Api), Error).message,
+      /Duplicate OpenAPI operation for GET \/users\/\{userId\}/
+    )
   })
 
   it("rejects duplicate operation identifiers", () => {
@@ -947,7 +954,7 @@ describe("OpenApi", () => {
       )
     )
 
-    assert.throws(() => OpenApi.fromApi(Api), /Duplicate OpenAPI operationId: shared/)
+    Assert.match(Assert.throws(() => OpenApi.fromApi(Api), Error).message, /Duplicate OpenAPI operationId: shared/)
   })
 
   it("allows operations without identifiers", () => {
@@ -967,10 +974,10 @@ describe("OpenApi", () => {
     const first = spec.paths["/first"]?.get
     const second = spec.paths["/second"]?.get
 
-    assert.isDefined(first)
-    assert.isDefined(second)
-    assert.isFalse(Object.hasOwn(first, "operationId"))
-    assert.isFalse(Object.hasOwn(second, "operationId"))
+    Assert.defined(first)
+    Assert.defined(second)
+    Assert.isFalse(Object.hasOwn(first, "operationId"))
+    Assert.isFalse(Object.hasOwn(second, "operationId"))
   })
 
   it("requires every stacked security middleware", () => {
@@ -983,17 +990,17 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.paths["/secured"]?.get?.security, [
+    Assert.equals(spec.paths["/secured"]?.get?.security, [
       { bearer: [], auth: [] },
       { apiKey: [], auth: [] }
     ])
-    assert.deepStrictEqual(spec.paths["/public"]?.get?.security, [])
+    Assert.equals(spec.paths["/public"]?.get?.security, [])
   })
 
   it("rejects incompatible security schemes with the same name", () => {
     const Api = makeSecurityApi(HeaderAuthA, QueryAuth)
 
-    assert.throws(() => OpenApi.fromApi(Api), /Conflicting OpenAPI security scheme: auth/)
+    Assert.match(Assert.throws(() => OpenApi.fromApi(Api), Error).message, /Conflicting OpenAPI security scheme: auth/)
   })
 
   it("deduplicates equivalent security schemes with the same name", () => {
@@ -1001,7 +1008,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.components.securitySchemes.auth, {
+    Assert.equals(spec.components.securitySchemes.auth, {
       type: "apiKey",
       name: "x-api-key",
       in: "header"
@@ -1013,7 +1020,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.components.securitySchemes.auth, {
+    Assert.equals(spec.components.securitySchemes.auth, {
       type: "apiKey",
       name: "X-API-Key",
       in: "header"
@@ -1025,7 +1032,7 @@ describe("OpenApi", () => {
 
     const spec = OpenApi.fromApi(Api)
 
-    assert.deepStrictEqual(spec.components.securitySchemes.auth, {
+    Assert.equals(spec.components.securitySchemes.auth, {
       type: "http",
       scheme: "Token"
     })
@@ -1041,10 +1048,10 @@ describe("OpenApi", () => {
     const spec = OpenApi.fromApi(Api)
     const schemes = spec.components.securitySchemes
 
-    assert.isTrue(Object.hasOwn(schemes, "__proto__"))
-    assert.deepStrictEqual(Object.keys(schemes), ["__proto__"])
-    assert.strictEqual(Object.getPrototypeOf(schemes), Object.prototype)
-    assert.deepStrictEqual(schemes["__proto__"], {
+    Assert.isTrue(Object.hasOwn(schemes, "__proto__"))
+    Assert.equals(Object.keys(schemes), ["__proto__"])
+    Assert.strictEquals(Object.getPrototypeOf(schemes), Object.prototype)
+    Assert.equals(schemes["__proto__"], {
       type: "apiKey",
       name: "x-api-key",
       in: "header"
@@ -1054,6 +1061,9 @@ describe("OpenApi", () => {
   it("rejects incompatible __proto__ security schemes", () => {
     const Api = makeSecurityApi(ProtoHeaderAuth, ProtoQueryAuth)
 
-    assert.throws(() => OpenApi.fromApi(Api), /Conflicting OpenAPI security scheme: __proto__/)
+    Assert.match(
+      Assert.throws(() => OpenApi.fromApi(Api), Error).message,
+      /Conflicting OpenAPI security scheme: __proto__/
+    )
   })
 })

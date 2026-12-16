@@ -1,7 +1,8 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { acquireEntity, aroundEntityType, isActive, releaseEntity } from "effect/cluster/internal/interruptors"
+import { Assert } from "effect/testing"
 
 const address = EntityAddress.make({
   shardId: ShardId.make("active-teardown-unit", 1),
@@ -11,18 +12,18 @@ const address = EntityAddress.make({
 
 it("releases entity keys so membership returns to baseline", () => {
   acquireEntity(address)
-  assert.isTrue(isActive(address))
+  Assert.isTrue(isActive(address))
   releaseEntity(address)
-  assert.isFalse(isActive(address))
+  Assert.isFalse(isActive(address))
 })
 
 it("refcounts overlapping acquires", () => {
   acquireEntity(address)
   acquireEntity(address)
   releaseEntity(address)
-  assert.isTrue(isActive(address))
+  Assert.isTrue(isActive(address))
   releaseEntity(address)
-  assert.isFalse(isActive(address))
+  Assert.isFalse(isActive(address))
 })
 
 it.effect("aroundEntityType restores the key after the effect", () =>
@@ -30,8 +31,8 @@ it.effect("aroundEntityType restores the key after the effect", () =>
     yield* aroundEntityType(
       "ActiveTeardownUnit",
       Effect.sync(() => {
-        assert.isTrue(isActive(address))
+        Assert.isTrue(isActive(address))
       })
     )
-    assert.isFalse(isActive(address))
+    Assert.isFalse(isActive(address))
   }))

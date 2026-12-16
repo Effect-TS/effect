@@ -1,8 +1,9 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect"
 import { EntityAddress, EntityId, EntityType, ShardId } from "effect/cluster"
 import { isActive } from "effect/cluster/internal/interruptors"
 import { ResourceRef } from "effect/cluster/internal/resourceRef"
+import { Assert } from "effect/testing"
 
 // A gate signals `reached` and then waits for `open`.
 const makeGate = Effect.fnUntraced(function*() {
@@ -59,23 +60,23 @@ it.effect("rebuilds only the current generation", () =>
     const parentScope = yield* Scope.make()
     const { acquire } = yield* makeAcquire()
     const ref = yield* ResourceRef.from(parentScope, acquire)
-    assert.strictEqual(ref.getUnsafe(), 1)
+    Assert.strictEquals(ref.getUnsafe(), 1)
 
     yield* ref.rebuildUnsafe({ from: 1 })!
-    assert.strictEqual(ref.getUnsafe(), 2)
+    Assert.strictEquals(ref.getUnsafe(), 2)
     // A replaced value can never replace its successor.
-    assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
+    Assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
 
     // Without `from`, an idle ref is rebuilt.
     yield* ref.rebuildUnsafe()!
-    assert.strictEqual(ref.getUnsafe(), 3)
-    assert.isUndefined(ref.rebuildUnsafe({ from: 2 }))
+    Assert.strictEquals(ref.getUnsafe(), 3)
+    Assert.isUndefined(ref.rebuildUnsafe({ from: 2 }))
 
     yield* Scope.close(parentScope, Exit.void)
-    assert.isUndefined(ref.getUnsafe())
-    assert.isUndefined(ref.rebuildUnsafe({ from: 3 }))
-    assert.isUndefined(ref.rebuildUnsafe())
-    assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(ref.await)))
+    Assert.isUndefined(ref.getUnsafe())
+    Assert.isUndefined(ref.rebuildUnsafe({ from: 3 }))
+    Assert.isUndefined(ref.rebuildUnsafe())
+    Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(ref.await)))
   }))
 
 it.effect("refuses a second rebuild of a generation without disturbing the accepted one", () =>
@@ -85,21 +86,21 @@ it.effect("refuses a second rebuild of a generation without disturbing the accep
     const ref = yield* ResourceRef.from(parentScope, acquire)
 
     const accepted = ref.rebuildUnsafe({ from: 1 })
-    assert.isDefined(accepted)
+    Assert.defined(accepted)
     // Admission closes as soon as the rebuild is accepted, before it runs.
-    assert.isUndefined(ref.getUnsafe())
-    assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
-    assert.isUndefined(ref.rebuildUnsafe())
+    Assert.isUndefined(ref.getUnsafe())
+    Assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
+    Assert.isUndefined(ref.rebuildUnsafe())
 
     const rebuild = yield* Effect.forkChild(accepted!)
     yield* Deferred.await(gate(2).reached)
-    assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
-    assert.isUndefined(ref.rebuildUnsafe())
+    Assert.isUndefined(ref.rebuildUnsafe({ from: 1 }))
+    Assert.isUndefined(ref.rebuildUnsafe())
 
     yield* Deferred.succeed(gate(2).open, void 0)
-    assert.deepStrictEqual(yield* Fiber.await(rebuild), Exit.void)
-    assert.strictEqual(ref.getUnsafe(), 2)
-    assert.strictEqual(yield* ref.await, 2)
+    Assert.equals(yield* Fiber.await(rebuild), Exit.void)
+    Assert.strictEquals(ref.getUnsafe(), 2)
+    Assert.strictEquals(yield* ref.await, 2)
   })))
 
 it.effect("interrupts prepare when its generation is replaced", () =>
@@ -121,19 +122,19 @@ it.effect("interrupts prepare when its generation is replaced", () =>
         })
       })!
     )
-    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(superseded)))
-    assert.isFalse(finishedPreparing, "prepare must be interrupted")
-    assert.isDefined(newer)
+    Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(superseded)))
+    Assert.isFalse(finishedPreparing, "prepare must be interrupted")
+    Assert.defined(newer)
 
     // The superseded value is never admitted.
     const waiter = yield* Effect.forkChild(ref.await)
     yield* Effect.yieldNow
-    assert.isUndefined(ref.getUnsafe())
-    assert.isUndefined(waiter.pollUnsafe())
+    Assert.isUndefined(ref.getUnsafe())
+    Assert.isUndefined(waiter.pollUnsafe())
 
     yield* newer!
-    assert.strictEqual(yield* Fiber.join(waiter), 3)
-    assert.strictEqual(ref.getUnsafe(), 3)
+    Assert.strictEquals(yield* Fiber.join(waiter), 3)
+    Assert.strictEquals(ref.getUnsafe(), 3)
   })))
 
 it.effect("closes a replaced generation whose rebuild never ran when the ref closes", () =>
@@ -143,17 +144,17 @@ it.effect("closes a replaced generation whose rebuild never ran when the ref clo
     const ref = yield* ResourceRef.from(parentScope, acquire)
 
     const rebuild = ref.rebuildUnsafe({ from: 1 })
-    assert.isDefined(rebuild)
+    Assert.defined(rebuild)
     const waiter = yield* Effect.forkChild(ref.await)
     yield* Effect.yieldNow
 
     yield* Scope.close(parentScope, Exit.void)
-    assert.strictEqual(releases(), 1, "the replaced generation must be closed")
-    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
+    Assert.strictEquals(releases(), 1, "the replaced generation must be closed")
+    Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
 
     // Running the abandoned rebuild afterwards acquires nothing.
-    assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(rebuild!)))
-    assert.strictEqual(acquisitions(), 1)
+    Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(rebuild!)))
+    Assert.strictEquals(acquisitions(), 1)
   }))
 
 it.effect("does not leak teardown membership when a rebuild is discarded", () =>
@@ -166,10 +167,10 @@ it.effect("does not leak teardown membership when a rebuild is discarded", () =>
     })
     const { acquire } = yield* makeAcquire()
     const ref = yield* ResourceRef.from(parentScope, acquire, address)
-    assert.isDefined(ref.rebuildUnsafe({ from: 1 }))
-    assert.isFalse(isActive(address))
+    Assert.defined(ref.rebuildUnsafe({ from: 1 }))
+    Assert.isFalse(isActive(address))
     yield* Scope.close(parentScope, Exit.void)
-    assert.isFalse(isActive(address))
+    Assert.isFalse(isActive(address))
   }))
 
 it.effect("does not leak teardown membership when a rebuild is interrupted", () =>
@@ -185,7 +186,7 @@ it.effect("does not leak teardown membership when a rebuild is interrupted", () 
     const fiber = yield* Effect.forkChild(ref.rebuildUnsafe({ from: 1 })!)
     yield* Fiber.interrupt(fiber)
     yield* Deferred.succeed(releaseGate(1).open, void 0)
-    assert.isFalse(isActive(address))
+    Assert.isFalse(isActive(address))
   })))
 
 it.effect("stays rebuildable when a failed replacement cannot be released", () =>
@@ -201,7 +202,7 @@ it.effect("stays rebuildable when a failed replacement cannot be released", () =
       // A deadline abandons the rebuild, whose replacement then cannot be released.
       rebuild.interruptUnsafe()
       yield* settle
-      assert.isDefined(ref.rebuildUnsafe(), "a hung release must not block the next rebuild")
+      Assert.defined(ref.rebuildUnsafe(), "a hung release must not block the next rebuild")
     }).pipe(Effect.ensuring(Deferred.succeed(releaseGate(2).open, void 0)))
   })))
 
@@ -217,11 +218,11 @@ it.effect("interrupts a rebuild that is acquiring when the ref closes", () =>
     yield* Scope.close(parentScope, Exit.void)
     yield* settle
     const exit = rebuild.pollUnsafe()
-    assert.isDefined(exit, "closing the ref must interrupt acquisition")
-    assert.isTrue(Exit.hasInterrupts(exit))
-    assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
+    Assert.defined(exit, "closing the ref must interrupt acquisition")
+    Assert.isTrue(Exit.hasInterrupts(exit))
+    Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
 
     yield* Deferred.succeed(gate(2).open, void 0)
     yield* settle
-    assert.strictEqual(completed(), 1, "acquisition must not continue after the close")
+    Assert.strictEquals(completed(), 1, "acquisition must not continue after the close")
   }))

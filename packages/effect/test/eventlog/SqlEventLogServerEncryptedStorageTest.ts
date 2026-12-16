@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Array as Arr, Clock, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect"
 import * as Digest from "effect/crypto/Digest"
 import * as EventJournal from "effect/eventlog/EventJournal"
@@ -9,7 +9,7 @@ import * as SqlEventLogServerEncrypted from "effect/eventlog/SqlEventLogServerEn
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
 import * as Statement from "effect/sql/Statement"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const storeId = "store-a" as StoreId
 let nextNamespace = 0
@@ -115,10 +115,10 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const retried = yield* storage.write(publicKey, storeId, [batch])
         const persisted = yield* storage.changes(publicKey, storeId, 0).pipe(Stream.take(1), Stream.runCollect)
 
-        assert.deepStrictEqual(ids(stored), ids([batch]))
-        assert.deepStrictEqual(retried, [])
-        assert.deepStrictEqual(ids(persisted), ids([batch]))
-        assert.strictEqual(persisted[0].sequence, stored[0].sequence)
+        Assert.equals(ids(stored), ids([batch]))
+        Assert.equals(retried, [])
+        Assert.equals(ids(persisted), ids([batch]))
+        Assert.strictEquals(persisted[0].sequence, stored[0].sequence)
       }), { timeout: 60_000 })
 
     it.effect("stores a competing write after its writer retries", () =>
@@ -126,9 +126,9 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const [a, b] = [EventJournal.makeEntryIdUnsafe(), EventJournal.makeEntryIdUnsafe()]
         const { persisted, stored } = yield* competingWrites(makeBatch(a), makeBatch(b))
 
-        assert.deepStrictEqual(ids(stored), ids([makeBatch(b)]))
-        assert.deepStrictEqual(ids(persisted), ids([makeBatch(a), makeBatch(b)]))
-        assert.deepStrictEqual(persisted.map((batch) => batch.sequence), [
+        Assert.equals(ids(stored), ids([makeBatch(b)]))
+        Assert.equals(ids(persisted), ids([makeBatch(a), makeBatch(b)]))
+        Assert.equals(persisted.map((batch) => batch.sequence), [
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
@@ -139,9 +139,9 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const [a, b] = [EventJournal.makeEntryIdUnsafe(), EventJournal.makeEntryIdUnsafe()]
         const { persisted, stored } = yield* competingWrites(makeBatch(a), makeBatch(b, a))
 
-        assert.deepStrictEqual(ids(stored), ids([makeBatch(b, a)]))
-        assert.deepStrictEqual(ids(persisted), ids([makeBatch(a), makeBatch(b, a)]))
-        assert.deepStrictEqual(persisted.map((batch) => batch.sequence), [
+        Assert.equals(ids(stored), ids([makeBatch(b, a)]))
+        Assert.equals(ids(persisted), ids([makeBatch(a), makeBatch(b, a)]))
+        Assert.equals(persisted.map((batch) => batch.sequence), [
           persisted[0].sequence,
           persisted[0].sequence + 1
         ])
@@ -279,10 +279,10 @@ const commitSnapshot = Effect.fnUntraced(function*(
   publicKey: string,
   kept: EventJournal.EntryId
 ) {
-  const compaction = storage.compaction ?? assert.fail("Storage does not provide compaction")
+  const compaction = storage.compaction ?? Assert.fail("Storage does not provide compaction")
   const { head } = yield* compaction.status(publicKey, storeId)
   const begun = yield* compaction.begin(publicKey, storeId, { through: head })
-  if (begun._tag !== "Started") return assert.fail(`expected Started, got ${begun._tag}`)
+  if (begun._tag !== "Started") return Assert.fail(`expected Started, got ${begun._tag}`)
   yield* compaction.stagePart(publicKey, storeId, begun.stageId, 0, [{
     entryIds: [kept],
     iv: new Uint8Array(12),
@@ -354,7 +354,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const storageB = yield* SqlEventLogServerEncrypted.makeStorage(options)
         const nothing = (storageA.firstSequence ?? 0) - 1
         const instances = [storageA, storageB].map((storage) =>
-          storage.compaction ?? assert.fail("Storage does not provide compaction")
+          storage.compaction ?? Assert.fail("Storage does not provide compaction")
         )
 
         const opened = yield* Effect.all(
@@ -371,12 +371,12 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const next = yield* storageB.write(publicKey, storeId, [makeBatch(entries[3])])
 
         const expected = { head: legacyLast, base: nothing, lagHead: nothing }
-        assert.deepStrictEqual(opened.map(({ base, head, lagHead }) => ({ head, base, lagHead })), [expected, expected])
-        assert.strictEqual(histories[0].length, 1)
-        assert.isTrue(histories[0][0].active)
-        assert.deepStrictEqual(histories[1], histories[0])
-        assert.deepStrictEqual(lagHeads, [legacyLast, legacyLast])
-        assert.deepStrictEqual(next.map((batch) => batch.sequence), [legacyLast + 1])
+        Assert.equals(opened.map(({ base, head, lagHead }) => ({ head, base, lagHead })), [expected, expected])
+        Assert.strictEquals(histories[0].length, 1)
+        Assert.isTrue(histories[0][0].active)
+        Assert.equals(histories[1], histories[0])
+        Assert.equals(lagHeads, [legacyLast, legacyLast])
+        Assert.equals(next.map((batch) => batch.sequence), [legacyLast + 1])
       }))
 
     it.effect("allocates sequences after an old instance's writes during a rolling deploy", () =>
@@ -397,9 +397,9 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const persisted = yield* storage.changes(publicKey, storeId, 0).pipe(Stream.take(5), Stream.runCollect)
 
         const first = sequences[0]
-        assert.deepStrictEqual(sequences, [first, first + 1, first + 3, first + 4, first + 5])
-        assert.deepStrictEqual(persisted.map((batch) => batch.sequence), sequences)
-        assert.deepStrictEqual(
+        Assert.equals(sequences, [first, first + 1, first + 3, first + 4, first + 5])
+        Assert.equals(persisted.map((batch) => batch.sequence), sequences)
+        Assert.equals(
           ids(persisted),
           ids([
             makeBatch(entries[0]),
@@ -431,15 +431,15 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const persisted = yield* storage.changes(publicKey, storeId, 0).pipe(Stream.take(3), Stream.runCollect)
 
         const first = written[0].sequence
-        assert.strictEqual(remaining, 0)
-        assert.deepStrictEqual(afterPrune.map((batch) => batch.sequence), [first + 3])
-        assert.deepStrictEqual(fromOther.map((batch) => batch.sequence), [first + 4])
+        Assert.strictEquals(remaining, 0)
+        Assert.equals(afterPrune.map((batch) => batch.sequence), [first + 3])
+        Assert.equals(fromOther.map((batch) => batch.sequence), [first + 4])
         // `T_ids` keeps the pruned ids as tombstones.
-        assert.sameDeepMembers(
+        Assert.sameMembers(
           acks.map((ack) => ack.sequence),
           [first, first + 1, first + 2, first + 3, first + 4]
         )
-        assert.deepStrictEqual(served(persisted), [
+        Assert.equals(served(persisted), [
           { sequence: first + 2, marker: snapshotMarker },
           { sequence: first + 3, marker: 1 },
           { sequence: first + 4, marker: 1 }
@@ -450,7 +450,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
       Effect.gen(function*() {
         const { options, publicKey } = yield* makeNamespace()
         const storage = yield* SqlEventLogServerEncrypted.makeStorage(options)
-        const compaction = storage.compaction ?? assert.fail("Storage does not provide compaction")
+        const compaction = storage.compaction ?? Assert.fail("Storage does not provide compaction")
         const snapshotBatch = (marker: number, ...entryIds: Array<EventJournal.EntryId>) => ({
           ...makeBatch(...entryIds),
           encryptedBatch: Uint8Array.of(marker)
@@ -462,7 +462,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           const { head } = yield* compaction.status(publicKey, storeId)
           const begun = yield* compaction.begin(publicKey, storeId, { through: head })
           if (begun._tag !== "Started") {
-            return assert.fail(`expected Started, got ${begun._tag}`)
+            return Assert.fail(`expected Started, got ${begun._tag}`)
           }
           yield* compaction.stagePart(
             publicKey,
@@ -495,12 +495,12 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(served(reappended), [
+        Assert.equals(served(reappended), [
           ...entries.map((_, i) => ({ sequence: head + 1 + i, marker: snapshotMarker })),
           { sequence: head + entries.length + 1, marker: 2 },
           { sequence: head + entries.length + 3, marker: 1 }
         ])
-        assert.deepStrictEqual(ids(reappended), ids([...originals, tail, makeBatch(after)]))
+        Assert.equals(ids(reappended), ids([...originals, tail, makeBatch(after)]))
       }), { timeout: 60_000 })
 
     it.effect("publishes nothing from a write whose outer transaction aborts", () =>
@@ -518,10 +518,10 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const next = yield* storage.write(publicKey, storeId, [makeBatch(after)])
         const published = yield* Fiber.join(live)
 
-        assert.isTrue(Exit.isFailure(aborted))
-        assert.deepStrictEqual(next.map((batch) => batch.sequence), [written.sequence + 1])
-        assert.deepStrictEqual(ids(published), ids([makeBatch(first), makeBatch(after)]))
-        assert.deepStrictEqual(published.map((batch) => batch.sequence), [written.sequence, written.sequence + 1])
+        Assert.isExitFailure(aborted)
+        Assert.equals(next.map((batch) => batch.sequence), [written.sequence + 1])
+        Assert.equals(ids(published), ids([makeBatch(first), makeBatch(after)]))
+        Assert.equals(published.map((batch) => batch.sequence), [written.sequence, written.sequence + 1])
       }))
 
     it.effect("publishes nothing from a rollback whose outer transaction aborts", () =>
@@ -529,7 +529,7 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const sql = yield* SqlClient.SqlClient
         const { options, publicKey } = yield* makeNamespace()
         const storage = yield* SqlEventLogServerEncrypted.makeStorage(options)
-        const compaction = storage.compaction ?? assert.fail("Storage does not provide compaction")
+        const compaction = storage.compaction ?? Assert.fail("Storage does not provide compaction")
         const [first, kept, after] = makeIds(3)
         yield* storage.write(publicKey, storeId, [makeBatch(first), makeBatch(kept)])
         yield* commitSnapshot(storage, publicKey, kept)
@@ -544,13 +544,13 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         const published = yield* Fiber.join(live)
         const history = yield* compaction.history(publicKey, storeId)
 
-        assert.isTrue(Exit.isFailure(aborted))
-        assert.deepStrictEqual(next.map((batch) => batch.sequence), [head + 1])
-        assert.deepStrictEqual(served(published), [
+        Assert.isExitFailure(aborted)
+        Assert.equals(next.map((batch) => batch.sequence), [head + 1])
+        Assert.equals(served(published), [
           { sequence: head, marker: snapshotMarker },
           { sequence: head + 1, marker: 1 }
         ])
-        assert.isTrue(history.find((activation) => activation.activationId === snapshot.activationId)!.active)
+        Assert.isTrue(history.find((activation) => activation.activationId === snapshot.activationId)!.active)
       }))
 
     it.effect("resumes a partially pruned snapshot after its sweeper dies without deleting originals", () =>
@@ -567,14 +567,14 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           Effect.provideService(Statement.CurrentTransformer, hangOnDelete(snapshotTable, reached, 2)),
           Scope.provide(scopeA)
         )
-        const compactionA = storageA.compaction ?? assert.fail("Storage does not provide compaction")
+        const compactionA = storageA.compaction ?? Assert.fail("Storage does not provide compaction")
         // More than two 200-row chunks, with one entry per snapshot row.
         const batches = makeIds(401).map((id) => makeBatch(id))
         const written = yield* storageA.write(publicKey, storeId, batches)
         const begun = yield* compactionA.begin(publicKey, storeId, { through: written[400].sequence })
-        if (begun._tag !== "Started") return assert.fail(`expected Started, got ${begun._tag}`)
+        if (begun._tag !== "Started") return Assert.fail(`expected Started, got ${begun._tag}`)
         yield* compactionA.stagePart(publicKey, storeId, begun.stageId, 0, [batches[0], ...batches.slice(1)])
-        assert.strictEqual(
+        Assert.strictEquals(
           yield* compactionA.commit(publicKey, storeId, begun.stageId, written.map((batch) => batch.sequence)),
           "Committed"
         )
@@ -585,10 +585,10 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
         // through that lock). sweepUntil bounds the missing-second-delete case.
         const interrupted = yield* sweepUntil(Deferred.isDone(reached), (done) => done)
         yield* Scope.close(scopeA, Exit.void)
-        assert.isTrue(interrupted, "snapshot pruning never reached a second DELETE")
+        Assert.isTrue(interrupted, "snapshot pruning never reached a second DELETE")
 
         const storageB = yield* SqlEventLogServerEncrypted.makeStorage(options)
-        const compactionB = storageB.compaction ?? assert.fail("Storage does not provide compaction")
+        const compactionB = storageB.compaction ?? Assert.fail("Storage does not provide compaction")
         const withdrawn = (yield* compactionB.history(publicKey, storeId)).find((activation) =>
           activation.activationId === snapshot.activationId
         )!
@@ -598,20 +598,20 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           ([row]) => Number(row.n)
         )
         const beforeB = yield* remainingRows
-        assert.isFalse(withdrawn.restorable)
-        assert.isAbove(beforeB, 0)
-        assert.isBelow(beforeB, batches.length)
+        Assert.isFalse(withdrawn.restorable)
+        Assert.greaterThan(beforeB, 0)
+        Assert.lessThan(beforeB, batches.length)
         // The originals, and their copies the rollback re-appended.
-        assert.strictEqual(yield* countRows(table), 2 * batches.length)
+        Assert.strictEquals(yield* countRows(table), 2 * batches.length)
 
-        assert.strictEqual(yield* sweepUntil(remainingRows, (count) => count === 0), 0)
-        assert.strictEqual(yield* countRows(table), 2 * batches.length)
+        Assert.strictEquals(yield* sweepUntil(remainingRows, (count) => count === 0), 0)
+        Assert.strictEquals(yield* countRows(table), 2 * batches.length)
         const persisted = yield* storageB.changes(publicKey, storeId, storageB.firstSequence ?? 0).pipe(
           Stream.take(batches.length),
           Stream.runCollect
         )
-        assert.deepStrictEqual(ids(persisted), ids(batches))
-        assert.deepStrictEqual(served(persisted), served(written))
+        Assert.equals(ids(persisted), ids(batches))
+        Assert.equals(served(persisted), served(written))
       }), { timeout: 60_000 })
 
     it.effect("finishes the prune of a sweeper that died in the middle of it", () =>
@@ -634,17 +634,17 @@ export const compactionSuite = (name: string, layer: Layer.Layer<SqlClient.SqlCl
           done)
         yield* Scope.close(scopeA, Exit.void)
         const storageB = yield* SqlEventLogServerEncrypted.makeStorage(options)
-        const compaction = storageB.compaction ?? assert.fail("Storage does not provide compaction")
+        const compaction = storageB.compaction ?? Assert.fail("Storage does not provide compaction")
         const [originals] = yield* compaction.history(publicKey, storeId)
         const beforeB = yield* countRows(table)
         const afterB = yield* sweepUntil(countRows(table), (count) =>
           count === 0)
         const persisted = yield* storageB.changes(publicKey, storeId, 0).pipe(Stream.take(1), Stream.runCollect)
 
-        assert.isTrue(died)
-        assert.isFalse(originals.restorable)
-        assert.strictEqual(beforeB, 2)
-        assert.strictEqual(afterB, 0)
-        assert.deepStrictEqual(served(persisted), [{ sequence: written[1].sequence, marker: snapshotMarker }])
+        Assert.isTrue(died)
+        Assert.isFalse(originals.restorable)
+        Assert.strictEquals(beforeB, 2)
+        Assert.strictEquals(afterB, 0)
+        Assert.equals(served(persisted), [{ sequence: written[1].sequence, marker: snapshotMarker }])
       }))
   })

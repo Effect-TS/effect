@@ -1,8 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
 import * as K8sHttpClient from "effect/cluster/K8sHttpClient"
 import { HttpClient, HttpClientResponse } from "effect/http"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 describe.concurrent("K8sHttpClient", () => {
   it.effect("uses the rotated token after the token cache expires", () => {
@@ -16,7 +16,7 @@ describe.concurrent("K8sHttpClient", () => {
       token = "token-2"
       yield* TestClock.adjust("61 seconds")
       yield* request
-      assert.deepStrictEqual(authorization, ["Bearer token-1", "Bearer token-2"])
+      Assert.equals(authorization, ["Bearer token-1", "Bearer token-2"])
     }).pipe(
       Effect.provide(K8sHttpClient.layer),
       Effect.provideService(
@@ -60,9 +60,9 @@ describe.concurrent("K8sHttpClient", () => {
           }
         })
 
-        assert.strictEqual(pod.status.conditions[0].lastTransitionTime, null)
-        assert.strictEqual(pod.isReady, false)
-        assert.strictEqual(pod.isReadyOrInitializing, true)
+        Assert.strictEquals(pod.status.conditions[0].lastTransitionTime, null)
+        Assert.strictEquals(pod.isReady, false)
+        Assert.strictEquals(pod.isReadyOrInitializing, true)
       }))
   })
 })

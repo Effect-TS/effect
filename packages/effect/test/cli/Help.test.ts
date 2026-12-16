@@ -1,9 +1,9 @@
-import { assert, describe, expect, it, vi } from "@effect/vitest"
+import { describe, expect, it, vi } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag, GlobalFlag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { TestConsole, TestTerminal } from "effect/testing"
+import { Assert, TestConsole, TestTerminal } from "effect/testing"
 import * as Cli from "./fixtures/ComprehensiveCli.ts"
 import * as TestActions from "./services/TestActions.ts"
 
@@ -54,23 +54,23 @@ describe("CliOutput.displayWidth", { concurrent: false }, () => {
     const segmenter = vi.spyOn(Intl, "Segmenter")
     try {
       const { displayWidth } = await import("effect/cli/CliOutput")
-      assert.strictEqual(segmenter.mock.calls.length, 0)
+      Assert.strictEquals(segmenter.mock.calls.length, 0)
       displayWidth("ファイル")
-      assert.strictEqual(segmenter.mock.calls.length, 1)
+      Assert.strictEquals(segmenter.mock.calls.length, 1)
       displayWidth("1️⃣")
-      assert.strictEqual(segmenter.mock.calls.length, 1)
+      Assert.strictEquals(segmenter.mock.calls.length, 1)
     } finally {
       segmenter.mockRestore()
     }
   })
 
   it("measures terminal cells", () => {
-    assert.strictEqual(CliOutput.displayWidth(""), 0)
-    assert.strictEqual(CliOutput.displayWidth("file"), 4)
-    assert.strictEqual(CliOutput.displayWidth("ファイル"), 8)
-    assert.strictEqual(CliOutput.displayWidth("e\u0301"), 1)
-    assert.strictEqual(CliOutput.displayWidth("1️⃣"), 2)
-    assert.strictEqual(CliOutput.displayWidth("\u001B[31mファイル\u001B[0m"), 8)
+    Assert.strictEquals(CliOutput.displayWidth(""), 0)
+    Assert.strictEquals(CliOutput.displayWidth("file"), 4)
+    Assert.strictEquals(CliOutput.displayWidth("ファイル"), 8)
+    Assert.strictEquals(CliOutput.displayWidth("e\u0301"), 1)
+    Assert.strictEquals(CliOutput.displayWidth("1️⃣"), 2)
+    Assert.strictEquals(CliOutput.displayWidth("\u001B[31mファイル\u001B[0m"), 8)
   })
 })
 
@@ -83,7 +83,7 @@ describe("Command help output", () => {
     })
     const help = toImpl(command).buildHelpDoc(["app"])
 
-    assert.deepStrictEqual(help.flags.map((flag) => flag.required), [true, false, false])
+    Assert.equals(help.flags.map((flag) => flag.required), [true, false, false])
   })
 
   it("renders the type of a flag with an optional value as optional", () => {
@@ -91,7 +91,7 @@ describe("Command help output", () => {
       watch: Flag.Literals("watch", ["first-failure", "until-done"]).pipe(Flag.withOptionalValue("first-failure"))
     })
     const help = toImpl(command).buildHelpDoc(["app"])
-    assert.deepStrictEqual(help.flags.map((flag) => flag.type), ["[=choice]"])
+    Assert.equals(help.flags.map((flag) => flag.type), ["[=choice]"])
   })
 
   it("marks omittable arguments as not required in structured help", () => {
@@ -105,7 +105,7 @@ describe("Command help output", () => {
       output: Argument.String("output").pipe(Argument.withDefault("output.txt"))
     })
 
-    assert.deepStrictEqual(
+    Assert.equals(
       [
         toImpl(requiredVariadic).buildHelpDoc(["app"]).args![0].required,
         toImpl(optionalVariadic).buildHelpDoc(["app"]).args![0].required,
@@ -169,9 +169,9 @@ describe("Command help output", () => {
       const shortLine = lines.find((line) => line.includes("--short"))
       const longLine = lines.find((line) => line.includes("--this-is-a-very-very-long-flag-name"))
 
-      expect(shortLine).toBeDefined()
-      expect(longLine).toBeDefined()
-      expect(shortLine!.indexOf("Short flag description")).toBe(longLine!.indexOf("Long flag description"))
+      Assert.defined(shortLine)
+      Assert.defined(longLine)
+      Assert.strictEquals(shortLine!.indexOf("Short flag description"), longLine!.indexOf("Long flag description"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("aligns flag descriptions when flag names contain wide graphemes", () =>
@@ -186,9 +186,9 @@ describe("Command help output", () => {
       yield* run(["--help"])
 
       const lines = (yield* TestConsole.logLines).join("\n").split("\n")
-      assert.include(lines, "  --ファイル    Wide flag description")
-      assert.include(lines, "  --👩‍💻          Emoji flag description")
-      assert.include(lines, "  --verbose     ASCII flag description")
+      Assert.contains(lines, "  --ファイル    Wide flag description")
+      Assert.contains(lines, "  --👩‍💻          Emoji flag description")
+      Assert.contains(lines, "  --verbose     ASCII flag description")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("aligns flag descriptions when flag names contain zero-width code points", () =>
@@ -203,9 +203,9 @@ describe("Command help output", () => {
       yield* run(["--help"])
 
       const lines = (yield* TestConsole.logLines).join("\n").split("\n")
-      assert.include(lines, "  --e\u0301       Combining flag description")
-      assert.include(lines, "  --a\u200Bb      Zero-width flag description")
-      assert.include(lines, "  --abcd    ASCII flag description")
+      Assert.contains(lines, "  --e\u0301       Combining flag description")
+      Assert.contains(lines, "  --a\u200Bb      Zero-width flag description")
+      Assert.contains(lines, "  --abcd    ASCII flag description")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("separates long subcommand and argument names from their descriptions", () =>
@@ -225,8 +225,8 @@ describe("Command help output", () => {
       const allHelp = yield* TestConsole.logLines
       const childHelp = allHelp.slice(rootHelp.length)
 
-      assert.isTrue(rootHelp.some((line) => String(line).includes("account:set-password Rewrite the credential hash")))
-      assert.isTrue(
+      Assert.isTrue(rootHelp.some((line) => String(line).includes("account:set-password Rewrite the credential hash")))
+      Assert.isTrue(
         childHelp.some((line) => String(line).includes("existing-account-identifier string Account to update"))
       )
     }).pipe(Effect.provide(TestLayer)))
@@ -245,9 +245,9 @@ describe("Command help output", () => {
       yield* run(["--help"])
 
       const helpText = (yield* TestConsole.logLines).join("\n")
-      expect(helpText).toContain("--visible")
-      expect(helpText).not.toContain("--experimental-foo")
-      expect(helpText).not.toContain("Should not appear")
+      Assert.includes(helpText, "--visible")
+      Assert.notIncludes(helpText, "--experimental-foo")
+      Assert.notIncludes(helpText, "Should not appear")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("hidden flag still parses on the command line", () =>
@@ -263,7 +263,7 @@ describe("Command help output", () => {
 
       yield* run(["--experimental-foo", "value"])
 
-      expect(captured).toBe("value")
+      Assert.strictEquals(captured, "value")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("hidden flag name does not leak through unrecognized-flag suggestions", () =>
@@ -279,7 +279,7 @@ describe("Command help output", () => {
 
       const errorText = (yield* TestConsole.errorLines).join("\n")
       const helpText = (yield* TestConsole.logLines).join("\n")
-      expect(errorText + helpText).not.toContain("experimental-foo")
+      Assert.notIncludes(errorText + helpText, "experimental-foo")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("summary replaces inherited and global flags with a pointer to the root help", () =>
@@ -287,11 +287,11 @@ describe("Command help output", () => {
       yield* runSharedFlagsApp(["deploy", "--help"])
       const deployHelp = (yield* TestConsole.logLines).join("\n")
 
-      expect(deployHelp).toContain("--target")
-      expect(deployHelp).toContain("Run 'app --help' for inherited flags")
-      expect(deployHelp).toContain("Run 'app --help' for global flags")
-      expect(deployHelp).not.toContain("--profile")
-      expect(deployHelp).not.toContain("--log-level")
+      Assert.includes(deployHelp, "--target")
+      Assert.includes(deployHelp, "Run 'app --help' for inherited flags")
+      Assert.includes(deployHelp, "Run 'app --help' for global flags")
+      Assert.notIncludes(deployHelp, "--profile")
+      Assert.notIncludes(deployHelp, "--log-level")
     }).pipe(withFormatter({ inheritedFlags: "summary", globalFlags: "summary" })))
 
   it.effect("none omits inherited and global flags, but the root help keeps its own and global flags", () =>
@@ -301,13 +301,13 @@ describe("Command help output", () => {
       yield* runSharedFlagsApp(["deploy", "--help"])
       const deployHelp = (yield* TestConsole.logLines).join("\n").slice(rootHelp.length)
 
-      expect(rootHelp).toContain("--profile")
-      expect(rootHelp).toContain("GLOBAL FLAGS")
-      expect(rootHelp).toContain("--log-level")
-      expect(deployHelp).toContain("--target")
-      expect(deployHelp).not.toContain("--profile")
-      expect(deployHelp).not.toContain("--log-level")
-      expect(deployHelp).not.toContain("Run 'app --help'")
+      Assert.includes(rootHelp, "--profile")
+      Assert.includes(rootHelp, "GLOBAL FLAGS")
+      Assert.includes(rootHelp, "--log-level")
+      Assert.includes(deployHelp, "--target")
+      Assert.notIncludes(deployHelp, "--profile")
+      Assert.notIncludes(deployHelp, "--log-level")
+      Assert.notIncludes(deployHelp, "Run 'app --help'")
     }).pipe(withFormatter({ inheritedFlags: "none", globalFlags: "none" })))
 
   it.effect("global flag summary points at the nearest command that declares global flags", () =>
@@ -330,9 +330,9 @@ describe("Command help output", () => {
       yield* run(["admin", "leaf", "--help"])
       const leafHelp = (yield* TestConsole.logLines).join("\n").slice(adminHelp.length)
 
-      expect(adminHelp).toContain("--region")
-      expect(leafHelp).not.toContain("--region")
-      expect(leafHelp).toContain("Run 'app admin --help' for global flags")
+      Assert.includes(adminHelp, "--region")
+      Assert.notIncludes(leafHelp, "--region")
+      Assert.includes(leafHelp, "Run 'app admin --help' for global flags")
     }).pipe(withFormatter({ globalFlags: "summary" })))
 
   it.effect("hides unlisted subcommands from help output", () =>
@@ -352,9 +352,9 @@ describe("Command help output", () => {
       yield* run(["--help"])
 
       const helpText = (yield* TestConsole.logLines).join("\n")
-      expect(helpText).toContain("visible")
-      expect(helpText).not.toContain("experimental-foo")
-      expect(helpText).not.toContain("Should not appear")
+      Assert.includes(helpText, "visible")
+      Assert.notIncludes(helpText, "experimental-foo")
+      Assert.notIncludes(helpText, "Should not appear")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("unlisted subcommand still parses on the command line", () =>
@@ -375,7 +375,7 @@ describe("Command help output", () => {
 
       yield* run(["experimental-foo"])
 
-      expect(invoked).toBe(true)
+      Assert.strictEquals(invoked, true)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("unlisted subcommand name does not leak through unknown-subcommand suggestions", () =>
@@ -392,7 +392,7 @@ describe("Command help output", () => {
 
       const errorText = (yield* TestConsole.errorLines).join("\n")
       const helpText = (yield* TestConsole.logLines).join("\n")
-      expect(errorText + helpText).not.toContain("experimental-foo")
+      Assert.notIncludes(errorText + helpText, "experimental-foo")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("subcommand group with only unlisted commands disappears entirely", () =>
@@ -406,8 +406,8 @@ describe("Command help output", () => {
       yield* run(["--help"])
 
       const helpText = (yield* TestConsole.logLines).join("\n")
-      expect(helpText).not.toContain("SUBCOMMANDS")
-      expect(helpText).not.toContain("<subcommand>")
+      Assert.notIncludes(helpText, "SUBCOMMANDS")
+      Assert.notIncludes(helpText, "<subcommand>")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders command examples", () =>
@@ -673,15 +673,15 @@ describe("Command help output", () => {
 
       yield* runRoot(["--help"])
       const rootHelp = yield* TestConsole.logLines
-      expect(rootHelp.some((line) => String(line).includes("--workspace"))).toBe(true)
-      expect(rootHelp.some((line) => String(line).includes("--model"))).toBe(true)
+      Assert.isTrue(rootHelp.some((line) => String(line).includes("--workspace")))
+      Assert.isTrue(rootHelp.some((line) => String(line).includes("--model")))
 
       yield* runRoot(["chat", "--help"])
       const allHelp = yield* TestConsole.logLines
       const chatHelp = allHelp.slice(rootHelp.length)
-      expect(chatHelp.some((line) => String(line).includes("--workspace"))).toBe(false)
-      expect(chatHelp.some((line) => String(line).includes("--model"))).toBe(true)
-      expect(chatHelp.some((line) => String(line).includes("--topic"))).toBe(true)
+      Assert.isFalse(chatHelp.some((line) => String(line).includes("--workspace")))
+      Assert.isTrue(chatHelp.some((line) => String(line).includes("--model")))
+      Assert.isTrue(chatHelp.some((line) => String(line).includes("--topic")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("includes inherited shared flags in subcommand completions", () =>
@@ -702,8 +702,8 @@ describe("Command help output", () => {
 
       const completionScript = (yield* TestConsole.logLines).join("\n")
       const chatCompletions = completionScript.slice(completionScript.indexOf("_tool_chat()"))
-      expect(chatCompletions).toContain(`_filtered_flags+=" --topic -t"`)
-      expect(chatCompletions).toContain(`_filtered_flags+=" --workspace -w"`)
+      Assert.includes(chatCompletions, `_filtered_flags+=" --topic -t"`)
+      Assert.includes(chatCompletions, `_filtered_flags+=" --workspace -w"`)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("renders grouped subcommands", () =>
@@ -813,6 +813,6 @@ describe("Command help output", () => {
 
       const completion = (yield* TestConsole.logLines).join("\n")
       const aliasContext = completion.split("_ctl_ls()")[1]?.split("\n}")[0] ?? ""
-      expect(aliasContext).toContain("--format")
+      Assert.includes(aliasContext, "--format")
     }).pipe(Effect.provide(TestLayer)))
 })

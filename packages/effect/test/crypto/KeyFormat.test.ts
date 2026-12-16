@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Aead from "effect/crypto/Aead"
 import * as Digest from "effect/crypto/Digest"
 import * as KeyAgreement from "effect/crypto/KeyAgreement"
@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Base64Url from "effect/encoding/Base64Url"
 import * as Layer from "effect/Layer"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
 import { assertReason, bytes, unreachable } from "../utils/crypto.ts"
@@ -72,7 +73,7 @@ describe("KeyFormat", () => {
   it.effect("reports the imported RSA PKCS#8 modulus rather than the generation default", () =>
     Effect.gen(function*() {
       const key = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.rsaPssSha256, der(rsa.privateKey, "pkcs8"))
-      assert.strictEqual(key.algorithm.modulusLength, 2048)
+      Assert.strictEquals(key.algorithm.modulusLength, 2048)
     }))
 
   it.effect("decodes and encodes SPKI and PKCS#8 for every asymmetric family", () =>
@@ -87,12 +88,12 @@ describe("KeyFormat", () => {
       ] as const
       for (const [algorithm, pair] of cases) {
         const publicKey = yield* KeyFormat.decodePublic(KeyFormat.spki, algorithm, der(pair.publicKey, "spki"))
-        assert.strictEqual(publicKey.algorithm, algorithm)
-        assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.spki, publicKey), der(pair.publicKey, "spki"))
+        Assert.strictEquals(publicKey.algorithm, algorithm)
+        Assert.equals(yield* KeyFormat.encode(KeyFormat.spki, publicKey), der(pair.publicKey, "spki"))
 
         const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, algorithm, der(pair.privateKey, "pkcs8"))
-        assert.strictEqual(privateKey.algorithm, algorithm)
-        assert.deepStrictEqual(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey)), jwk(pair.privateKey))
+        Assert.strictEquals(privateKey.algorithm, algorithm)
+        Assert.equals(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey)), jwk(pair.privateKey))
       }
 
       // Decoded keys hold the section 5 forms: an EC private key's PKCS#8 and
@@ -102,7 +103,7 @@ describe("KeyFormat", () => {
         Signature.ecdsaP256,
         der(p256.privateKey, "pkcs8")
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* Signature.toBytes(ecPrivate),
         yield* KeyFormat.encode(KeyFormat.pkcs8, ecPrivate)
       )
@@ -111,7 +112,7 @@ describe("KeyFormat", () => {
         Signature.ed25519,
         der(ed25519.privateKey, "pkcs8")
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* Signature.toBytes(edPrivate),
         Result.getOrThrow(Base64Url.decode(jwk(ed25519.privateKey).d!))
       )
@@ -123,10 +124,10 @@ describe("KeyFormat", () => {
     Effect.gen(function*() {
       const seedForm = Uint8Array.of(...bytes("3034020100300b0609608648016503040311042280"), 32, ...mlDsa44Seed)
       const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, mlDsa44Both)
-      assert.deepStrictEqual(yield* Signature.toBytes(privateKey), mlDsa44Seed)
-      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey), seedForm)
+      Assert.equals(yield* Signature.toBytes(privateKey), mlDsa44Seed)
+      Assert.equals(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey), seedForm)
       const fromSeedForm = yield* KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa44, seedForm)
-      assert.deepStrictEqual(yield* Signature.toBytes(fromSeedForm), mlDsa44Seed)
+      Assert.equals(yield* Signature.toBytes(fromSeedForm), mlDsa44Seed)
       assertReason(
         yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.pkcs8, Signature.mlDsa65, seedForm)),
         "InvalidKey",
@@ -135,12 +136,12 @@ describe("KeyFormat", () => {
 
       const publicKey = yield* (yield* Signature.Signature).publicKeyOf(privateKey)
       const encoded = yield* KeyFormat.encode(KeyFormat.spki, publicKey)
-      assert.strictEqual(
+      Assert.strictEquals(
         NodeCrypto.createHash("sha256").update(encoded).digest("hex"),
         "837832708c5236d951581f1fddf2b79991b3424a0486d16da1ddad0fd69701be"
       )
       const decoded = yield* KeyFormat.decodePublic(KeyFormat.spki, Signature.mlDsa44, encoded)
-      assert.deepStrictEqual(yield* Signature.toBytes(decoded), encoded.subarray(22))
+      Assert.equals(yield* Signature.toBytes(decoded), encoded.subarray(22))
 
       // A sequence holding the seed without the expanded key is neither form.
       const seedOnly = Uint8Array.of(...bytes("3036020100300b06096086480165030403110424302204"), 32, ...mlDsa44Seed)
@@ -226,12 +227,12 @@ describe("KeyFormat", () => {
   it.effect("imports PKCS#1 and SEC1 private keys, checking the SEC1 curve", () =>
     Effect.gen(function*() {
       const fromPkcs1 = yield* KeyFormat.decodePrivate(KeyFormat.pkcs1, rsaPss2048, der(rsa.privateKey, "pkcs1"))
-      assert.deepStrictEqual(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromPkcs1)), jwk(rsa.privateKey))
+      Assert.equals(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromPkcs1)), jwk(rsa.privateKey))
 
       // node:crypto writes SEC1 with the `[0]` curve parameters and `[1]` point.
       for (const algorithm of [Signature.ecdsaP256, KeyAgreement.ecdhP256]) {
         const fromSec1 = yield* KeyFormat.decodePrivate(KeyFormat.sec1, algorithm, der(p256.privateKey, "sec1"))
-        assert.deepStrictEqual(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromSec1)), jwk(p256.privateKey))
+        Assert.equals(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromSec1)), jwk(p256.privateKey))
       }
       assertReason(
         yield* Effect.flip(KeyFormat.decodePrivate(KeyFormat.sec1, Signature.ecdsaP384, der(p256.privateKey, "sec1"))),
@@ -268,7 +269,7 @@ describe("KeyFormat", () => {
       const spkiPem = pem(rsa.publicKey, "spki")
       const publicKey = yield* KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), rsaPss2048, spkiPem)
       // One block with 64-column lines, as node:crypto writes it.
-      assert.strictEqual((yield* KeyFormat.encode(KeyFormat.pem(KeyFormat.spki), publicKey)).trim(), spkiPem.trim())
+      Assert.strictEquals((yield* KeyFormat.encode(KeyFormat.pem(KeyFormat.spki), publicKey)).trim(), spkiPem.trim())
 
       const cases = [
         [KeyFormat.pem(KeyFormat.pkcs8), pem(rsa.privateKey, "pkcs8")],
@@ -276,14 +277,14 @@ describe("KeyFormat", () => {
       ] as const
       for (const [format, data] of cases) {
         const privateKey = yield* KeyFormat.decodePrivate(format, rsaPss2048, data)
-        assert.deepStrictEqual(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey)), jwk(rsa.privateKey))
+        Assert.equals(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, privateKey)), jwk(rsa.privateKey))
       }
       const fromSec1 = yield* KeyFormat.decodePrivate(
         KeyFormat.pem(KeyFormat.sec1),
         Signature.ecdsaP256,
         pem(p256.privateKey, "sec1")
       )
-      assert.deepStrictEqual(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromSec1)), jwk(p256.privateKey))
+      Assert.equals(nodeJwk(yield* KeyFormat.encode(KeyFormat.pkcs8, fromSec1)), jwk(p256.privateKey))
 
       // The label must match, and there must be exactly one block.
       for (const data of [pem(rsa.privateKey, "pkcs8"), spkiPem + spkiPem, "not a key"]) {
@@ -304,9 +305,9 @@ describe("KeyFormat", () => {
         // JOSE members other than kty, crv and alg are ignored on import.
         const decorated = { ...publicJwk, use: "sig", kid: "1", key_ops: ["verify"], ext: true }
         const publicKey = yield* KeyFormat.decodePublic(KeyFormat.jwk, algorithm, decorated)
-        assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, publicKey), publicJwk)
+        Assert.equals(yield* KeyFormat.encode(KeyFormat.jwk, publicKey), publicJwk)
         const privateKey = yield* KeyFormat.decodePrivate(KeyFormat.jwk, algorithm, privateJwk)
-        assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, privateKey), privateJwk)
+        Assert.equals(yield* KeyFormat.encode(KeyFormat.jwk, privateKey), privateJwk)
 
         // `d` decides the role.
         assertReason(
@@ -323,7 +324,7 @@ describe("KeyFormat", () => {
 
       // alg, crv and kty are checked when present.
       const p256Jwk = jwk(p256.publicKey)
-      assert.strictEqual(
+      Assert.strictEquals(
         (yield* KeyFormat.decodePublic(KeyFormat.jwk, Signature.ecdsaP256, { ...p256Jwk, alg: "ES256" })).algorithm,
         Signature.ecdsaP256
       )
@@ -337,15 +338,15 @@ describe("KeyFormat", () => {
 
       const secret = { kty: "oct", k: Base64Url.encode(new Uint8Array(32).fill(7)) }
       const macKey = yield* KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, { ...secret, alg: "HS256" })
-      assert.deepStrictEqual(yield* Mac.toBytes(macKey), new Uint8Array(32).fill(7))
-      assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, macKey), secret)
+      Assert.equals(yield* Mac.toBytes(macKey), new Uint8Array(32).fill(7))
+      Assert.equals(yield* KeyFormat.encode(KeyFormat.jwk, macKey), secret)
       assertReason(
         yield* Effect.flip(KeyFormat.decodeSecret(KeyFormat.jwk, Mac.hmacSha256, { ...secret, alg: "HS512" })),
         "InvalidKey",
         "decodeSecret"
       )
       const kek = yield* KeyFormat.decodeSecret(KeyFormat.jwk, KeyWrap.aes256Kw, secret)
-      assert.deepStrictEqual(yield* KeyWrap.toBytes(kek), new Uint8Array(32).fill(7))
+      Assert.equals(yield* KeyWrap.toBytes(kek), new Uint8Array(32).fill(7))
     }))
 
   it.effect("handles ChaCha JWK without subtle", () =>
@@ -353,9 +354,9 @@ describe("KeyFormat", () => {
       const secret = { kty: "oct", k: Base64Url.encode(new Uint8Array(32).fill(7)) }
       for (const algorithm of [Aead.chacha20Poly1305, Aead.xchacha20Poly1305]) {
         const key = yield* KeyFormat.decodeSecret(KeyFormat.jwk, algorithm, secret)
-        assert.strictEqual(key.algorithm, algorithm)
-        assert.deepStrictEqual(yield* Aead.toBytes(key), new Uint8Array(32).fill(7))
-        assert.deepStrictEqual(yield* KeyFormat.encode(KeyFormat.jwk, key), secret)
+        Assert.strictEquals(key.algorithm, algorithm)
+        Assert.equals(yield* Aead.toBytes(key), new Uint8Array(32).fill(7))
+        Assert.equals(yield* KeyFormat.encode(KeyFormat.jwk, key), secret)
       }
       for (const bad of [{ ...secret, kty: "RSA" }, { kty: "oct", k: Base64Url.encode(new Uint8Array(16)) }]) {
         assertReason(

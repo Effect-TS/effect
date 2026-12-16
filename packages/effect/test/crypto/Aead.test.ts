@@ -1,10 +1,11 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Aead from "effect/crypto/Aead"
 import * as Cipher from "effect/crypto/Cipher"
 import * as SecureRandom from "effect/crypto/SecureRandom"
 import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
 import { assertReason, bytes, encode, unreachable, view } from "../utils/crypto.ts"
@@ -84,8 +85,8 @@ describe("Aead", () => {
   it.effect("isKey accepts Aead keys and rejects Cipher keys", () =>
     Effect.gen(function*() {
       const bytes = new Uint8Array(32)
-      assert.isTrue(Aead.isKey(yield* Aead.key(Aead.aes256Gcm, bytes)))
-      assert.isFalse(Aead.isKey(yield* Cipher.key(Cipher.aes256Ctr, bytes)))
+      Assert.isTrue(Aead.isKey(yield* Aead.key(Aead.aes256Gcm, bytes)))
+      Assert.isFalse(Aead.isKey(yield* Cipher.key(Cipher.aes256Ctr, bytes)))
     }))
 
   it.effect("encrypts and decrypts the published vectors", () =>
@@ -93,10 +94,10 @@ describe("Aead", () => {
       const aead = yield* Aead.Aead
       for (const vector of vectors) {
         const key = yield* Aead.key(vector.algorithm, bytes(vector.key))
-        assert.strictEqual(key.algorithm, vector.algorithm)
+        Assert.strictEquals(key.algorithm, vector.algorithm)
         const options = { nonce: view(bytes(vector.nonce)), aad: view(bytes(vector.aad)) }
-        assert.strictEqual(Hex.encode(yield* aead.encrypt(key, view(vector.plaintext), options)), vector.sealed)
-        assert.deepStrictEqual(yield* aead.decrypt(key, view(bytes(vector.sealed)), options), vector.plaintext)
+        Assert.strictEquals(Hex.encode(yield* aead.encrypt(key, view(vector.plaintext), options)), vector.sealed)
+        Assert.equals(yield* aead.decrypt(key, view(bytes(vector.sealed)), options), vector.plaintext)
       }
     }).pipe(Effect.provide(layer)))
 
@@ -124,13 +125,13 @@ describe("Aead", () => {
         ] as const
         for (const [data, aad] of cases) {
           const error = yield* Effect.flip(aead.decrypt(key, data, { nonce, aad }))
-          assert.strictEqual(error.module, "Aead")
+          Assert.strictEquals(error.module, "Aead")
           assertReason(error, "DecryptionFailed", "decrypt")
-          assert.isUndefined(error.cause)
+          Assert.isUndefined(error.cause)
           messages.add(error.message)
         }
       }
-      assert.strictEqual(messages.size, 1)
+      Assert.strictEquals(messages.size, 1)
     }).pipe(Effect.provide(layer)))
 
   // Web Crypto and noble report other lengths with the same error as a tag
@@ -183,8 +184,8 @@ describe("Aead", () => {
       ]
       for (const [algorithm, length, wrongLengths] of cases) {
         const key = yield* aead.generateKey(algorithm)
-        assert.strictEqual(key.algorithm, algorithm)
-        assert.deepStrictEqual(yield* Aead.toBytes(key), new Uint8Array(length).fill(7))
+        Assert.strictEquals(key.algorithm, algorithm)
+        Assert.equals(yield* Aead.toBytes(key), new Uint8Array(length).fill(7))
         for (const wrong of wrongLengths) {
           assertReason(yield* Effect.flip(Aead.key(algorithm, new Uint8Array(wrong))), "InvalidKey", "key")
         }
@@ -199,7 +200,7 @@ describe("Aead", () => {
       const byteKey = yield* Aead.key(Aead.aes256Gcm, new Uint8Array(32).fill(1))
       const options = { nonce: new Uint8Array(12), aad: encode("aad") }
       const sealed = yield* aead.encrypt(key, sunscreen, options)
-      assert.deepStrictEqual(yield* aead.decrypt(byteKey, sealed, options), sunscreen)
+      Assert.equals(yield* aead.decrypt(byteKey, sealed, options), sunscreen)
       assertReason(yield* Effect.flip(Aead.toBytes(key)), "NotExtractable", "toBytes")
 
       const mismatched = [
@@ -249,15 +250,15 @@ describe("Aead", () => {
         const vector = vectors[2]
         const key = yield* Aead.key(vector.algorithm, bytes(vector.key))
         const options = { nonce: bytes(vector.nonce), aad: bytes(vector.aad) }
-        assert.strictEqual(Hex.encode(yield* aead.encrypt(key, vector.plaintext, options)), vector.sealed)
-        assert.deepStrictEqual(yield* aead.decrypt(key, bytes(vector.sealed), options), vector.plaintext)
-        assert.deepStrictEqual(calls, ["encrypt", "decrypt"])
+        Assert.strictEquals(Hex.encode(yield* aead.encrypt(key, vector.plaintext, options)), vector.sealed)
+        Assert.equals(yield* aead.decrypt(key, bytes(vector.sealed), options), vector.plaintext)
+        Assert.equals(calls, ["encrypt", "decrypt"])
 
         const cryptoKey = yield* Aead.fromCryptoKey(Aead.aes256Gcm, yield* importAes("AES-GCM", 256))
         const gcmOptions = { nonce: new Uint8Array(12), aad: encode("aad") }
         const sealed = yield* aead.encrypt(cryptoKey, sunscreen, gcmOptions)
-        assert.deepStrictEqual(yield* aead.decrypt(cryptoKey, sealed, gcmOptions), sunscreen)
-        assert.deepStrictEqual(calls, ["encrypt", "decrypt"])
+        Assert.equals(yield* aead.decrypt(cryptoKey, sealed, gcmOptions), sunscreen)
+        Assert.equals(calls, ["encrypt", "decrypt"])
       }).pipe(Effect.provide(layer.pipe(Layer.provide(seeded))))
     })
 
@@ -286,7 +287,7 @@ describe("Aead", () => {
         }).pipe(Effect.provide(layer.pipe(Layer.provide(Layer.mergeAll(seeded, unreachable)))))
       return Effect.gen(function*() {
         const expected = yield* failures(Aead.layerWebCrypto)
-        assert.deepStrictEqual(expected.map(([method, reason]) => [method, reason]), [
+        Assert.equals(expected.map(([method, reason]) => [method, reason]), [
           ["encrypt", "InvalidArgument"],
           ["decrypt", "InvalidArgument"],
           ["decrypt", "DecryptionFailed"],
@@ -294,8 +295,8 @@ describe("Aead", () => {
           ["decrypt", "InvalidArgument"],
           ["decrypt", "DecryptionFailed"]
         ])
-        assert.deepStrictEqual(yield* failures(layer), expected)
-        assert.deepStrictEqual(calls, [])
+        Assert.equals(yield* failures(layer), expected)
+        Assert.equals(calls, [])
       })
     })
   })
@@ -318,8 +319,8 @@ describe("Aead", () => {
 
           const key = yield* Aead.key(Aead.chacha20Poly1305, keyBytes)
           const sealed = yield* aead.encrypt(key, plaintext, { nonce, aad })
-          assert.strictEqual(Hex.encode(sealed), Hex.encode(expected), inputs)
-          assert.deepStrictEqual(yield* aead.decrypt(key, expected, { nonce, aad }), new Uint8Array(plaintext), inputs)
+          Assert.strictEquals(Hex.encode(sealed), Hex.encode(expected), inputs)
+          Assert.equals(yield* aead.decrypt(key, expected, { nonce, aad }), new Uint8Array(plaintext), inputs)
         }
       }).pipe(Effect.provide(layer))
   )

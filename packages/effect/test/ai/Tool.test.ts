@@ -1,5 +1,4 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue, deepStrictEqual, strictEqual, throws } from "@effect/vitest/utils"
 import {
   Cause,
   Context,
@@ -15,7 +14,7 @@ import {
   Stream
 } from "effect"
 import { AiError, LanguageModel, Prompt, Response, Tool, Toolkit } from "effect/ai"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as TestUtils from "./utils.ts"
 
 describe("Tool", () => {
@@ -43,7 +42,7 @@ describe("Tool", () => {
         const results = yield* Stream.runCollect(stream).pipe(
           Effect.provideService(Decoder, { value: 1 })
         )
-        strictEqual(results[0]?.result, 42)
+        Assert.strictEquals(results[0]?.result, 42)
       }))
 
     it.effect("decodes parameters from their JSON encoding", () =>
@@ -58,7 +57,7 @@ describe("Tool", () => {
         const results = yield* handlers.handle("Schedule", { at: "2026-01-01T00:00:00.000Z" }).pipe(
           Effect.flatMap(Stream.runCollect)
         )
-        strictEqual(results[0]?.result, 1767225600000)
+        Assert.strictEquals(results[0]?.result, 1767225600000)
       }))
 
     it.effect("encodes results to their JSON encoding", () =>
@@ -80,10 +79,10 @@ describe("Tool", () => {
         const success = yield* handlers.handle("Schedule", {}).pipe(Effect.flatMap(Stream.runCollect))
         const failure = yield* handlers.handle("Reject", {}).pipe(Effect.flatMap(Stream.runCollect))
 
-        deepStrictEqual(success[0]?.result, { at, count: 1n })
-        deepStrictEqual(success[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z", count: "1" })
-        deepStrictEqual(failure[0]?.result, { at })
-        deepStrictEqual(failure[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z" })
+        Assert.equals(success[0]?.result, { at, count: 1n })
+        Assert.equals(success[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z", count: "1" })
+        Assert.equals(failure[0]?.result, { at })
+        Assert.equals(failure[0]?.encodedResult, { at: "2026-01-01T00:00:00.000Z" })
       }))
 
     it.effect("encodes a void result to null", () =>
@@ -92,8 +91,8 @@ describe("Tool", () => {
         const handlers = yield* toolkit.pipe(Effect.provide(toolkit.toLayer({ Notify: () => Effect.void })))
         const results = yield* handlers.handle("Notify", {}).pipe(Effect.flatMap(Stream.runCollect))
 
-        strictEqual(results[0]?.result, undefined)
-        strictEqual(results[0]?.encodedResult, null)
+        Assert.strictEquals(results[0]?.result, undefined)
+        Assert.strictEquals(results[0]?.encodedResult, null)
       }))
 
     it.effect("rejects a non-JSON result for a dynamic tool without a success schema", () =>
@@ -104,8 +103,8 @@ describe("Tool", () => {
         })))
         const error = yield* handlers.handle("Now", {}).pipe(Effect.flatMap(Stream.runCollect), Effect.flip)
 
-        strictEqual(error._tag, "AiError")
-        strictEqual(error.reason._tag, "ToolResultEncodingError")
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals(error.reason._tag, "ToolResultEncodingError")
       }))
 
     it.effect("should return tool call handler successes", () =>
@@ -135,7 +134,7 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             isFailure: false,
@@ -175,7 +174,7 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             name: toolName,
@@ -200,7 +199,7 @@ describe("Tool", () => {
         })))
         const results = yield* handlers.handle("FailureEncoding", {}).pipe(Effect.flatMap(Stream.runCollect))
 
-        strictEqual(results[0].encodedResult, "404")
+        Assert.strictEquals(results[0].encodedResult, "404")
       }))
 
     it.effect("should fail the extracted return-mode stream on invalid result encoding", () =>
@@ -215,10 +214,10 @@ describe("Tool", () => {
         const inner = yield* handlers.handle("Positive", {})
         const error = yield* Stream.runCollect(inner).pipe(Effect.flip)
 
-        strictEqual(error._tag, "AiError")
-        strictEqual(error.module, "Toolkit")
-        strictEqual(error.method, "Positive.handle")
-        strictEqual(error.reason._tag, "ToolResultEncodingError")
+        Assert.strictEquals(error._tag, "AiError")
+        Assert.strictEquals(error.module, "Toolkit")
+        Assert.strictEquals(error.method, "Positive.handle")
+        Assert.strictEquals(error.reason._tag, "ToolResultEncodingError")
       }))
 
     it.effect("should raise an error on tool call handler failures when failure mode is error", () =>
@@ -249,7 +248,7 @@ describe("Tool", () => {
           Effect.flip
         )
 
-        deepStrictEqual(response, toolResult)
+        Assert.equals(response, toolResult)
       }))
 
     it.effect("should preserve every reason and its annotations when failure mode is error", () =>
@@ -265,8 +264,8 @@ describe("Tool", () => {
 
         const exit = yield* handlers.handle("Lookup", {}).pipe(Effect.flatMap(Stream.runCollect), Effect.exit)
 
-        assertTrue(Exit.isFailure(exit))
-        deepStrictEqual(
+        Assert.isExitFailure(exit)
+        Assert.equals(
           exit.cause.reasons.map((reason) => {
             const annotations = Cause.reasonAnnotations(reason)
             return [
@@ -307,7 +306,7 @@ describe("Tool", () => {
         )
 
         const description = `Missing key\n  at ["testParam"]`
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.toolResultPart({
             id: toolCallId,
             name: toolName,
@@ -362,12 +361,12 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        strictEqual(response.toolResults.length, 1)
+        Assert.strictEquals(response.toolResults.length, 1)
         const toolResult = response.toolResults[0]
-        strictEqual(toolResult.isFailure, true)
+        Assert.strictEquals(toolResult.isFailure, true)
         const result = toolResult.result as AiError.AiError
-        strictEqual(result._tag, "AiError")
-        strictEqual(result.reason._tag, "ToolParameterValidationError")
+        Assert.strictEquals(result._tag, "AiError")
+        Assert.strictEquals(result.reason._tag, "ToolParameterValidationError")
       }))
 
     it.effect("should raise an error when tool call parameters are invalid and failure mode is error", () =>
@@ -397,7 +396,7 @@ describe("Tool", () => {
           Effect.flip
         )
 
-        deepStrictEqual(
+        Assert.equals(
           response,
           AiError.make({
             module: "Toolkit",
@@ -437,7 +436,7 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.toolResultPart({
             id: toolCallId,
             name: toolName,
@@ -487,7 +486,7 @@ describe("Tool", () => {
           Effect.flip
         )
 
-        deepStrictEqual(
+        Assert.equals(
           response,
           AiError.make({
             module: "Toolkit",
@@ -535,18 +534,18 @@ describe("Tool", () => {
           const handlers = yield* makeHandlers
 
           const lookup = yield* handlers.handle("Lookup", { mode: "override" }).pipe(Effect.flatMap(Stream.runCollect))
-          strictEqual(lookup.length, 2)
-          assertTrue(lookup[0]!.preliminary)
-          strictEqual(lookup[0]!.modelOutput, undefined)
-          deepStrictEqual(lookup[1]?.modelOutput, [Prompt.textPart({ text: "second" })])
-          deepStrictEqual(lookup[1]?.result, { id: 1 })
-          deepStrictEqual(lookup[1]?.encodedResult, { id: "1" })
+          Assert.strictEquals(lookup.length, 2)
+          Assert.isTrue(lookup[0]!.preliminary)
+          Assert.strictEquals(lookup[0]!.modelOutput, undefined)
+          Assert.equals(lookup[1]?.modelOutput, [Prompt.textPart({ text: "second" })])
+          Assert.equals(lookup[1]?.result, { id: 1 })
+          Assert.equals(lookup[1]?.encodedResult, { id: "1" })
 
           const plain = yield* handlers.handle("Plain", { override: true }).pipe(Effect.flatMap(Stream.runCollect))
-          strictEqual(plain.length, 1)
-          deepStrictEqual(plain[0]?.modelOutput, [Prompt.textPart({ text: "from handler" })])
-          deepStrictEqual(plain[0]?.result, { id: "b" })
-          deepStrictEqual(plain[0]?.encodedResult, { id: "b" })
+          Assert.strictEquals(plain.length, 1)
+          Assert.equals(plain[0]?.modelOutput, [Prompt.textPart({ text: "from handler" })])
+          Assert.equals(plain[0]?.result, { id: "b" })
+          Assert.equals(plain[0]?.encodedResult, { id: "b" })
         }))
 
       it.effect("ignores modelOutput on failure and falls back per call when unset", () =>
@@ -554,17 +553,17 @@ describe("Tool", () => {
           const handlers = yield* makeHandlers
 
           const failed = yield* handlers.handle("Lookup", { mode: "fail" }).pipe(Effect.flatMap(Stream.runCollect))
-          strictEqual(failed.length, 1)
-          assertTrue(failed[0]!.isFailure)
-          strictEqual(failed[0]!.modelOutput, undefined)
-          strictEqual(failed[0]!.encodedResult, "nope")
+          Assert.strictEquals(failed.length, 1)
+          Assert.isTrue(failed[0]!.isFailure)
+          Assert.strictEquals(failed[0]!.modelOutput, undefined)
+          Assert.strictEquals(failed[0]!.encodedResult, "nope")
 
           const lookup = yield* handlers.handle("Lookup", { mode: "default" }).pipe(Effect.flatMap(Stream.runCollect))
-          deepStrictEqual(lookup[0]?.modelOutput, [Prompt.textPart({ text: "mapped 1" })])
-          deepStrictEqual(lookup[0]?.encodedResult, { id: "1" })
+          Assert.equals(lookup[0]?.modelOutput, [Prompt.textPart({ text: "mapped 1" })])
+          Assert.equals(lookup[0]?.encodedResult, { id: "1" })
 
           const plain = yield* handlers.handle("Plain", { override: false }).pipe(Effect.flatMap(Stream.runCollect))
-          strictEqual(plain[0]?.modelOutput, undefined)
+          Assert.strictEquals(plain[0]?.modelOutput, undefined)
         }))
     })
 
@@ -583,8 +582,8 @@ describe("Tool", () => {
           const results = yield* handlers.handle("Progress", {}).pipe(
             Effect.flatMap((stream) => stream.pipe(Stream.take(1), Stream.runCollect))
           )
-          strictEqual(results.length, 1)
-          assertTrue(Latch.isOpen(interrupted))
+          Assert.strictEquals(results.length, 1)
+          Assert.isTrue(Latch.isOpen(interrupted))
         }))
 
       it.effect("should die with every handler finalizer defect on early stop", () =>
@@ -606,8 +605,8 @@ describe("Tool", () => {
             Effect.exit
           )
 
-          assertTrue(Exit.isFailure(exit))
-          deepStrictEqual(
+          Assert.isExitFailure(exit)
+          Assert.equals(
             exit.cause.reasons.map((reason) => Cause.isDieReason(reason) ? reason.defect : reason._tag),
             ["first", "second"]
           )
@@ -618,8 +617,8 @@ describe("Tool", () => {
           const { done, handlers, state } = yield* makeProgressHandlers
           const stream = yield* handlers.handle("Progress", {})
           yield* done.await
-          strictEqual(state.accepted, 64)
-          strictEqual((yield* Stream.runCollect(stream)).length, 65)
+          Assert.strictEquals(state.accepted, 64)
+          Assert.strictEquals((yield* Stream.runCollect(stream)).length, 65)
         }))
 
       it.effect("should backpressure preliminary results with a PreliminaryBuffer capacity", () =>
@@ -630,10 +629,10 @@ describe("Tool", () => {
           )
           yield* started.await
           yield* Effect.yieldNow
-          strictEqual(state.accepted, 16)
+          Assert.strictEquals(state.accepted, 16)
 
           const results = yield* Stream.runCollect(stream)
-          deepStrictEqual(
+          Assert.equals(
             results.map(({ isFailure, preliminary, result }) => ({ isFailure, preliminary, result })),
             [
               ...Array.from({ length: 64 }, (_, result) => ({ isFailure: false, preliminary: true, result })),
@@ -651,7 +650,7 @@ describe("Tool", () => {
               Effect.provideService(Toolkit.PreliminaryBuffer, capacity),
               Effect.exit
             )
-            assertTrue(Exit.isFailure(exit) && String(Cause.squash(exit.cause)).includes("PreliminaryBuffer"))
+            Assert.isTrue(Exit.isFailure(exit) && String(Cause.squash(exit.cause)).includes("PreliminaryBuffer"))
           })
       )
 
@@ -690,8 +689,8 @@ describe("Tool", () => {
             return part.type === "tool-result" && part.preliminary === true
           })
 
-          assertFalse(hasPreliminaryResults)
-          deepStrictEqual(
+          Assert.isFalse(hasPreliminaryResults)
+          Assert.equals(
             response.content[1],
             Response.toolResultPart({
               id: toolCallId,
@@ -737,7 +736,7 @@ describe("Tool", () => {
             Effect.provide(handlers)
           )
 
-          deepStrictEqual(
+          Assert.equals(
             response[1],
             Response.toolResultPart({
               id: toolCallId,
@@ -750,7 +749,7 @@ describe("Tool", () => {
             })
           )
 
-          deepStrictEqual(
+          Assert.equals(
             response[2],
             Response.toolResultPart({
               id: toolCallId,
@@ -799,20 +798,20 @@ describe("Tool", () => {
           const toolResults = response.filter((part) => part.type === "tool-result")
 
           // Should have 3 preliminary + 1 final = 4 results
-          strictEqual(toolResults.length, 4)
+          Assert.strictEquals(toolResults.length, 4)
 
           // Verify ordering and preliminary flags
-          strictEqual(toolResults[0].preliminary, true)
-          deepStrictEqual(toolResults[0].result, { status: "loading", progress: 0 })
+          Assert.strictEquals(toolResults[0].preliminary, true)
+          Assert.equals(toolResults[0].result, { status: "loading", progress: 0 })
 
-          strictEqual(toolResults[1].preliminary, true)
-          deepStrictEqual(toolResults[1].result, { status: "processing", progress: 50 })
+          Assert.strictEquals(toolResults[1].preliminary, true)
+          Assert.equals(toolResults[1].result, { status: "processing", progress: 50 })
 
-          strictEqual(toolResults[2].preliminary, true)
-          deepStrictEqual(toolResults[2].result, { status: "finalizing", progress: 90 })
+          Assert.strictEquals(toolResults[2].preliminary, true)
+          Assert.equals(toolResults[2].result, { status: "finalizing", progress: 90 })
 
-          strictEqual(toolResults[3].preliminary, false)
-          deepStrictEqual(toolResults[3].result, { status: "complete" })
+          Assert.strictEquals(toolResults[3].preliminary, false)
+          Assert.equals(toolResults[3].result, { status: "complete" })
         }))
 
       it.effect("should handle preliminary results for long-running tools", () =>
@@ -841,12 +840,12 @@ describe("Tool", () => {
               if (part.type === "tool-result") {
                 if (!assertions.preliminary) {
                   yield* terminalLatch.open
-                  strictEqual(part.preliminary, true)
-                  deepStrictEqual(part.result, { status: "loading", progress: 0 })
+                  Assert.strictEquals(part.preliminary, true)
+                  Assert.equals(part.result, { status: "loading", progress: 0 })
                   assertions.preliminary = true
                 } else {
-                  strictEqual(part.preliminary, false)
-                  deepStrictEqual(part.result, { status: "complete" })
+                  Assert.strictEquals(part.preliminary, false)
+                  Assert.equals(part.result, { status: "complete" })
                   assertions.terminal = true
                 }
               }
@@ -868,11 +867,11 @@ describe("Tool", () => {
           yield* TestClock.adjust("5 seconds")
           const response = yield* Fiber.join(fiber)
 
-          assertTrue(Object.values(assertions).every(identity))
+          Assert.isTrue(Object.values(assertions).every(identity))
 
           // Should have 1 preliminary + 1 final = 2 results
           const toolResults = response.filter((part) => part.type === "tool-result")
-          strictEqual(toolResults.length, 2)
+          Assert.strictEquals(toolResults.length, 2)
         }))
 
       it.effect("should emit preliminary results before failure when handler fails", () =>
@@ -909,21 +908,21 @@ describe("Tool", () => {
           const toolResults = response.filter((part) => part.type === "tool-result")
 
           // Should have 2 preliminary + 1 final (failure) = 3 results
-          strictEqual(toolResults.length, 3)
+          Assert.strictEquals(toolResults.length, 3)
 
           // Preliminary results emitted before failure
-          strictEqual(toolResults[0].preliminary, true)
-          strictEqual(toolResults[0].isFailure, false)
-          deepStrictEqual(toolResults[0].result, { status: "loading" })
+          Assert.strictEquals(toolResults[0].preliminary, true)
+          Assert.strictEquals(toolResults[0].isFailure, false)
+          Assert.equals(toolResults[0].result, { status: "loading" })
 
-          strictEqual(toolResults[1].preliminary, true)
-          strictEqual(toolResults[1].isFailure, false)
-          deepStrictEqual(toolResults[1].result, { status: "processing" })
+          Assert.strictEquals(toolResults[1].preliminary, true)
+          Assert.strictEquals(toolResults[1].isFailure, false)
+          Assert.equals(toolResults[1].result, { status: "processing" })
 
           // Final result is the failure
-          strictEqual(toolResults[2].preliminary, false)
-          strictEqual(toolResults[2].isFailure, true)
-          deepStrictEqual(toolResults[2].result, { error: "Something went wrong" })
+          Assert.strictEquals(toolResults[2].preliminary, false)
+          Assert.strictEquals(toolResults[2].isFailure, true)
+          Assert.equals(toolResults[2].result, { error: "Something went wrong" })
         }))
 
       it.effect("should interleave results from concurrent tools with preliminary results", () =>
@@ -982,27 +981,27 @@ describe("Tool", () => {
           yield* Effect.yieldNow
 
           // Initially both preliminary results should be emitted immediately
-          strictEqual(toolResults.length, 2)
-          strictEqual(toolResults[0].preliminary, true)
-          deepStrictEqual(toolResults[0].result, { status: "loading", job: "fast", progress: 50 })
-          strictEqual(toolResults[1].preliminary, true)
-          deepStrictEqual(toolResults[1].result, { status: "loading", job: "slow", progress: 50 })
+          Assert.strictEquals(toolResults.length, 2)
+          Assert.strictEquals(toolResults[0].preliminary, true)
+          Assert.equals(toolResults[0].result, { status: "loading", job: "fast", progress: 50 })
+          Assert.strictEquals(toolResults[1].preliminary, true)
+          Assert.equals(toolResults[1].result, { status: "loading", job: "slow", progress: 50 })
 
           // After 1 second, fast tool completes
           yield* TestClock.adjust("1 second")
           yield* Effect.yieldNow
-          strictEqual(toolResults.length, 3)
-          strictEqual(toolResults[2].preliminary, false)
-          deepStrictEqual(toolResults[2].result, { status: "complete", job: "fast" })
+          Assert.strictEquals(toolResults.length, 3)
+          Assert.strictEquals(toolResults[2].preliminary, false)
+          Assert.equals(toolResults[2].result, { status: "complete", job: "fast" })
 
           // After 2 more seconds (3 total), slow tool completes
           yield* TestClock.adjust("2 seconds")
           yield* Effect.yieldNow
           yield* Fiber.join(fiber)
 
-          strictEqual(toolResults.length, 4)
-          strictEqual(toolResults[3].preliminary, false)
-          deepStrictEqual(toolResults[3].result, { status: "complete", job: "slow" })
+          Assert.strictEquals(toolResults.length, 4)
+          Assert.strictEquals(toolResults[3].preliminary, false)
+          Assert.equals(toolResults[3].result, { status: "complete", job: "slow" })
         }))
     })
   })
@@ -1043,7 +1042,7 @@ describe("Tool", () => {
           })
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             name: tool.name,
@@ -1091,7 +1090,7 @@ describe("Tool", () => {
           })
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             name: tool.name,
@@ -1138,7 +1137,7 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             name: tool.name,
@@ -1186,7 +1185,7 @@ describe("Tool", () => {
           Effect.provide(handlers)
         )
 
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.makePart("tool-result", {
             id: toolCallId,
             name: tool.name,
@@ -1234,7 +1233,7 @@ describe("Tool", () => {
           Effect.flip
         )
 
-        deepStrictEqual(response, toolResult)
+        Assert.equals(response, toolResult)
       }))
 
     it.effect("should return a failed tool result when tool call parameters are invalid and failure mode is return", () =>
@@ -1273,7 +1272,7 @@ describe("Tool", () => {
         )
 
         const description = `Missing key\n  at ["testParam"]`
-        deepStrictEqual(response.toolResults, [
+        Assert.equals(response.toolResults, [
           Response.toolResultPart({
             id: toolCallId,
             name: tool.name,
@@ -1306,27 +1305,27 @@ describe("Tool", () => {
       it("preserves the provider-defined tool identity", () => {
         const tool = HandlerRequired({ testArg: "test-arg" })
         const withDep = tool.addDependency(TestDependency)
-        assertTrue(Tool.isProviderDefined(withDep))
-        assertFalse(Tool.isUserDefined(withDep))
-        assertFalse(Tool.isDynamic(withDep))
+        Assert.isTrue(Tool.isProviderDefined(withDep))
+        Assert.isFalse(Tool.isUserDefined(withDep))
+        Assert.isFalse(Tool.isDynamic(withDep))
       })
 
       it("preserves the provider-defined tool id", () => {
         const tool = HandlerRequired({ testArg: "test-arg" })
         const withDep = tool.addDependency(TestDependency)
-        strictEqual(withDep.id, "test.handler_required")
+        Assert.strictEquals(withDep.id, "test.handler_required")
       })
     })
 
     it("getStrictMode returns undefined without throwing", () => {
       const tool = NoHandlerRequired({ testArg: "test-arg" })
-      strictEqual(Tool.getStrictMode(tool), undefined)
+      Assert.isUndefined(Tool.getStrictMode(tool))
     })
 
     it("annotate preserves the provider-defined tool identity", () => {
       const tool = NoHandlerRequired({ testArg: "test-arg" }).annotate(Tool.Strict, false)
-      assertTrue(Tool.isProviderDefined(tool))
-      strictEqual(Tool.getStrictMode(tool), false)
+      Assert.isTrue(Tool.isProviderDefined(tool))
+      Assert.isFalse(Tool.getStrictMode(tool))
     })
   })
 })
@@ -1458,8 +1457,8 @@ describe("setNeedsApproval", () => {
     const tool = Tool.make("TestTool", { needsApproval: true })
     const updated = tool.setNeedsApproval(false)
 
-    strictEqual(tool.needsApproval, true)
-    strictEqual(updated.needsApproval, false)
+    Assert.strictEquals(tool.needsApproval, true)
+    Assert.strictEquals(updated.needsApproval, false)
   })
 
   it("sets a dynamic approval requirement", () => {
@@ -1468,7 +1467,7 @@ describe("setNeedsApproval", () => {
       parameters: Schema.Struct({ dangerous: Schema.Boolean })
     }).setNeedsApproval(needsApproval)
 
-    strictEqual(tool.needsApproval, needsApproval)
+    Assert.strictEquals(tool.needsApproval, needsApproval)
   })
 
   it("preserves dynamic tool identity", () => {
@@ -1476,8 +1475,8 @@ describe("setNeedsApproval", () => {
       parameters: { type: "object", properties: {} }
     }).setNeedsApproval(true)
 
-    assertTrue(Tool.isDynamic(tool))
-    strictEqual(tool.needsApproval, true)
+    Assert.isTrue(Tool.isDynamic(tool))
+    Assert.strictEquals(tool.needsApproval, true)
   })
 })
 
@@ -1491,7 +1490,7 @@ describe("Dynamic", () => {
       }
     }).setParameters(Schema.Struct({ count: Schema.Number }))
 
-    deepStrictEqual(Tool.getJsonSchema(tool).required, ["count"], "expected the replacement schema")
+    Assert.equals(Tool.getJsonSchema(tool).required, ["count"], "expected the replacement schema")
   })
 
   describe("isDynamic", () => {
@@ -1500,7 +1499,7 @@ describe("Dynamic", () => {
         const tool = Tool.dynamic("TestTool", {
           parameters: Schema.Struct({ query: Schema.String })
         })
-        assertTrue(Tool.isDynamic(tool))
+        Assert.isTrue(Tool.isDynamic(tool))
       }))
 
     it.effect("returns true for dynamic tools with JSON Schema", () =>
@@ -1508,7 +1507,7 @@ describe("Dynamic", () => {
         const tool = Tool.dynamic("TestTool", {
           parameters: { type: "object", properties: {} }
         })
-        assertTrue(Tool.isDynamic(tool))
+        Assert.isTrue(Tool.isDynamic(tool))
       }))
 
     it.effect("returns false for user-defined tools", () =>
@@ -1516,7 +1515,7 @@ describe("Dynamic", () => {
         const tool = Tool.make("TestTool", {
           parameters: Schema.Struct({ query: Schema.String })
         })
-        assertFalse(Tool.isDynamic(tool))
+        Assert.isFalse(Tool.isDynamic(tool))
       }))
 
     it.effect("returns false for provider-defined tools", () =>
@@ -1526,15 +1525,15 @@ describe("Dynamic", () => {
           customName: "ProviderTool",
           providerName: "provider_tool"
         })()
-        assertFalse(Tool.isDynamic(tool))
+        Assert.isFalse(Tool.isDynamic(tool))
       }))
 
     it.effect("returns false for non-tool values", () =>
       Effect.gen(function*() {
-        assertFalse(Tool.isDynamic(null))
-        assertFalse(Tool.isDynamic(undefined))
-        assertFalse(Tool.isDynamic({}))
-        assertFalse(Tool.isDynamic({ name: "fake" }))
+        Assert.isFalse(Tool.isDynamic(null))
+        Assert.isFalse(Tool.isDynamic(undefined))
+        Assert.isFalse(Tool.isDynamic({}))
+        Assert.isFalse(Tool.isDynamic({ name: "fake" }))
       }))
   })
 
@@ -1544,8 +1543,8 @@ describe("Dynamic", () => {
         const withEmpty = Tool.make("A", { parameters: Tool.EmptyParams })
         const withoutParams = Tool.make("B")
         const withEmptyJsonSchema = Tool.getJsonSchema(withEmpty)
-        deepStrictEqual(withEmptyJsonSchema, Tool.getJsonSchema(withoutParams))
-        deepStrictEqual(withEmptyJsonSchema, {
+        Assert.equals(withEmptyJsonSchema, Tool.getJsonSchema(withoutParams))
+        Assert.equals(withEmptyJsonSchema, {
           "type": "object",
           "additionalProperties": false
         })
@@ -1562,10 +1561,10 @@ describe("Dynamic", () => {
 
         const jsonSchema = Tool.getJsonSchema(tool)
 
-        strictEqual(jsonSchema.type, "object")
-        deepStrictEqual(jsonSchema.required, ["query"])
-        assertTrue("properties" in jsonSchema && "query" in (jsonSchema.properties as object))
-        assertTrue("properties" in jsonSchema && "limit" in (jsonSchema.properties as object))
+        Assert.strictEquals(jsonSchema.type, "object")
+        Assert.equals(jsonSchema.required, ["query"])
+        Assert.isTrue("properties" in jsonSchema && "query" in (jsonSchema.properties as object))
+        Assert.isTrue("properties" in jsonSchema && "limit" in (jsonSchema.properties as object))
       }))
 
     it.effect("returns JSON Schema directly when provided as parameters", () =>
@@ -1583,7 +1582,7 @@ describe("Dynamic", () => {
         const tool = Tool.dynamic("TestTool", { parameters: inputSchema })
         const jsonSchema = Tool.getJsonSchema(tool)
 
-        deepStrictEqual(jsonSchema, inputSchema)
+        Assert.equals(jsonSchema, inputSchema)
       }))
 
     it.effect("preserves complex JSON Schema features like $ref and oneOf", () =>
@@ -1602,7 +1601,7 @@ describe("Dynamic", () => {
         const tool = Tool.dynamic("TestTool", { parameters: inputSchema })
         const jsonSchema = Tool.getJsonSchema(tool)
 
-        deepStrictEqual(jsonSchema, inputSchema)
+        Assert.equals(jsonSchema, inputSchema)
       }))
   })
 
@@ -1638,7 +1637,7 @@ describe("Dynamic", () => {
           Effect.provide(layer)
         )
 
-        deepStrictEqual(response.toolResults[0].result, ["test-0", "test-1", "test-2"])
+        Assert.equals(response.toolResults[0].result, ["test-0", "test-1", "test-2"])
       }))
 
     it.effect("passes parameters through as unknown with JSON Schema", () =>
@@ -1675,7 +1674,7 @@ describe("Dynamic", () => {
           Effect.provide(layer)
         )
 
-        deepStrictEqual(response.toolResults[0].result, ["test-0", "test-1", "test-2"])
+        Assert.equals(response.toolResults[0].result, ["test-0", "test-1", "test-2"])
       }))
 
     it.effect("encodes success result using success schema", () =>
@@ -1707,32 +1706,32 @@ describe("Dynamic", () => {
         )
 
         const toolResult = response.toolResults[0]
-        assertTrue(!toolResult.isFailure, "expected a successful tool result")
-        deepStrictEqual(toolResult.result.timestamp, DateTime.makeUnsafe(new Date(1000)))
+        Assert.isTrue(!toolResult.isFailure, "expected a successful tool result")
+        Assert.equals(toolResult.result.timestamp, DateTime.makeUnsafe(new Date(1000)))
       }))
   })
 
   describe("Strict", () => {
     it("defaults to undefined", () => {
       const tool = Tool.make("TestTool")
-      strictEqual(Tool.getStrictMode(tool), undefined)
+      Assert.isUndefined(Tool.getStrictMode(tool))
     })
 
     it("can be set to true", () => {
       const tool = Tool.make("TestTool").annotate(Tool.Strict, true)
-      strictEqual(Tool.getStrictMode(tool), true)
+      Assert.isTrue(Tool.getStrictMode(tool))
     })
 
     it("can be set to false", () => {
       const tool = Tool.make("TestTool").annotate(Tool.Strict, false)
-      strictEqual(Tool.getStrictMode(tool), false)
+      Assert.isFalse(Tool.getStrictMode(tool))
     })
 
     it("works with dynamic tools", () => {
       const tool = Tool.dynamic("TestTool", {
         parameters: { type: "object", properties: {} }
       }).annotate(Tool.Strict, false)
-      strictEqual(Tool.getStrictMode(tool), false)
+      Assert.isFalse(Tool.getStrictMode(tool))
     })
 
     it("works with provider-defined tools", () => {
@@ -1741,19 +1740,28 @@ describe("Dynamic", () => {
         customName: "ProviderTool",
         providerName: "provider_tool"
       })().annotate(Tool.Strict, false)
-      strictEqual(Tool.getStrictMode(tool), false)
+      Assert.isFalse(Tool.getStrictMode(tool))
     })
   })
 })
 
 describe("unsafeSecureJsonParse", () => {
   it("rejects Unicode-escaped prototype keys", () => {
-    const error = new SyntaxError("Object contains forbidden prototype property")
-    throws(() => Tool.unsafeSecureJsonParse(`{"\\u005f_proto__":{"polluted":true}}`), error)
-    throws(() => Tool.unsafeSecureJsonParse(`{"\\u0063onstructor":{"prototype":{"polluted":true}}}`), error)
+    const message = "Object contains forbidden prototype property"
+    Assert.strictEquals(
+      Assert.throws(() => Tool.unsafeSecureJsonParse(`{"\\u005f_proto__":{"polluted":true}}`), SyntaxError).message,
+      message
+    )
+    Assert.strictEquals(
+      Assert.throws(
+        () => Tool.unsafeSecureJsonParse(`{"\\u0063onstructor":{"prototype":{"polluted":true}}}`),
+        SyntaxError
+      ).message,
+      message
+    )
   })
 
   it("accepts Unicode-escaped constructor keys with null values", () => {
-    deepStrictEqual(Tool.unsafeSecureJsonParse(`{"\\u0063onstructor":null}`), { constructor: null })
+    Assert.equals(Tool.unsafeSecureJsonParse(`{"\\u0063onstructor":null}`), { constructor: null })
   })
 })

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import {
   type AgUiSchema,
@@ -11,6 +11,7 @@ import {
 } from "effect/ai"
 import { Etag, HttpPlatform, HttpRouter } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiGroup, OpenApi } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 const TestServices = Layer.mergeAll(
   Path.layer,
@@ -59,10 +60,10 @@ const post = (handler: (request: Request) => Promise<Response>, body: unknown) =
 const readEvents = (response: Response) =>
   Effect.promise(() => response.text()).pipe(
     Effect.map((text) => {
-      assert.isTrue(text.endsWith("\n\n"))
+      Assert.isTrue(text.endsWith("\n\n"))
       return text.slice(0, -2).split("\n\n").map((frame) => {
-        assert.isTrue(frame.startsWith("data: "), frame)
-        assert.notInclude(frame, "\n", frame)
+        Assert.isTrue(frame.startsWith("data: "), frame)
+        Assert.notIncludes(frame, "\n", frame)
         return JSON.parse(frame.slice("data: ".length))
       })
     })
@@ -150,10 +151,10 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const response = yield* post(handler, input)
 
-          assert.strictEqual(response.status, 200)
-          assert.isTrue(response.headers.get("content-type")?.startsWith("text/event-stream"))
-          assert.strictEqual(response.headers.get("cache-control"), "no-cache")
-          assert.deepStrictEqual(yield* readEvents(response), [
+          Assert.strictEquals(response.status, 200)
+          Assert.isTrue(response.headers.get("content-type")?.startsWith("text/event-stream"))
+          Assert.strictEquals(response.headers.get("cache-control"), "no-cache")
+          Assert.equals(yield* readEvents(response), [
             { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1", protocolVersion: "1.0" },
             { type: "TEXT_MESSAGE_START", messageId: "run-1", role: "assistant" },
             { type: "TEXT_MESSAGE_CONTENT", messageId: "run-1", delta: "tools: 0" },
@@ -177,8 +178,8 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const response = yield* post(handler, input)
 
-          assert.strictEqual(response.status, 200)
-          assert.deepStrictEqual(yield* readEvents(response), [
+          Assert.strictEquals(response.status, 200)
+          Assert.equals(yield* readEvents(response), [
             { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1", protocolVersion: "1.0" },
             { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-1" }
           ])
@@ -193,8 +194,8 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const response = yield* post(handler, { threadId: "thread-1" })
 
-          assert.strictEqual(response.status, 400)
-          assert.isFalse(response.headers.get("content-type")?.startsWith("text/event-stream") ?? false)
+          Assert.strictEquals(response.status, 400)
+          Assert.isFalse(response.headers.get("content-type")?.startsWith("text/event-stream") ?? false)
         })
     ))
 
@@ -206,15 +207,15 @@ describe("AgUiServer", () => {
           const response = yield* post(handler, input)
           const events = yield* readEvents(response)
 
-          assert.strictEqual(response.status, 200)
-          assert.deepStrictEqual(events[0], {
+          Assert.strictEquals(response.status, 200)
+          Assert.equals(events[0], {
             type: "RUN_STARTED",
             threadId: "thread-1",
             runId: "run-1",
             protocolVersion: "1.0"
           })
-          assert.strictEqual(events.length, 2)
-          assert.strictEqual(events[1].type, "RUN_ERROR")
+          Assert.strictEquals(events.length, 2)
+          Assert.strictEquals(events[1].type, "RUN_ERROR")
         })
     ))
 
@@ -225,9 +226,9 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const events = yield* post(handler, input).pipe(Effect.flatMap(readEvents))
 
-          assert.strictEqual(events.length, 2)
-          assert.strictEqual(events[0].type, "RUN_STARTED")
-          assert.strictEqual(events[1].type, "RUN_ERROR")
+          Assert.strictEquals(events.length, 2)
+          Assert.strictEquals(events[0].type, "RUN_STARTED")
+          Assert.strictEquals(events[1].type, "RUN_ERROR")
         })
     ))
 
@@ -239,9 +240,9 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const events = yield* post(handler, input).pipe(Effect.flatMap(readEvents))
 
-          assert.strictEqual(events.length, 2)
-          assert.strictEqual(events[0].type, "RUN_STARTED")
-          assert.strictEqual(events[1].type, "RUN_ERROR")
+          Assert.strictEquals(events.length, 2)
+          Assert.strictEquals(events[0].type, "RUN_STARTED")
+          Assert.strictEquals(events[1].type, "RUN_ERROR")
         })
     ))
 
@@ -263,10 +264,10 @@ describe("AgUiServer", () => {
           const events = yield* post(handler, input).pipe(Effect.flatMap(readEvents))
           const last = events[events.length - 1]
 
-          assert.strictEqual(events[0].type, "RUN_STARTED")
-          assert.include(["RUN_FINISHED", "RUN_ERROR"], last.type)
+          Assert.strictEquals(events[0].type, "RUN_STARTED")
+          Assert.contains(["RUN_FINISHED", "RUN_ERROR"], last.type)
           for (const event of events.filter((event) => event.type === "CUSTOM")) {
-            assert.deepStrictEqual(event, { type: "CUSTOM", name: "progress", value: { done: 1 } })
+            Assert.equals(event, { type: "CUSTOM", name: "progress", value: { done: 1 } })
           }
         })
     )
@@ -289,10 +290,10 @@ describe("AgUiServer", () => {
 
           // The server's system prompt comes first, ahead of the client's
           // conversation
-          assert.strictEqual(requests.length, 2)
-          assert.deepStrictEqual(requests[0].prompt.content.map((message) => message.role), ["system", "user"])
-          assert.deepStrictEqual(requests[0].prompt.content[0].content, "Be brief")
-          assert.deepStrictEqual(stableIds(events), [
+          Assert.strictEquals(requests.length, 2)
+          Assert.equals(requests[0].prompt.content.map((message) => message.role), ["system", "user"])
+          Assert.equals(requests[0].prompt.content[0].content, "Be brief")
+          Assert.equals(stableIds(events), [
             { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1", protocolVersion: "1.0" },
             { type: "STEP_STARTED", stepName: "step-1" },
             { type: "TOOL_CALL_START", toolCallId: "call-1", toolCallName: "Lookup" },
@@ -331,10 +332,10 @@ describe("AgUiServer", () => {
             }]
           }).pipe(Effect.flatMap(readEvents))
 
-          assert.strictEqual(requests.length, 1)
-          assert.deepStrictEqual(requests[0].tools, ["Lookup", "confirm"])
-          assert.isFalse(events.some((event) => event.type === "TOOL_CALL_RESULT"))
-          assert.deepStrictEqual(events[events.length - 1], {
+          Assert.strictEquals(requests.length, 1)
+          Assert.equals(requests[0].tools, ["Lookup", "confirm"])
+          Assert.isFalse(events.some((event) => event.type === "TOOL_CALL_RESULT"))
+          Assert.equals(events[events.length - 1], {
             type: "RUN_FINISHED",
             threadId: "thread-1",
             runId: "run-1",
@@ -356,7 +357,7 @@ describe("AgUiServer", () => {
         Effect.gen(function*() {
           const events = yield* post(handler, input).pipe(Effect.flatMap(readEvents))
 
-          assert.deepStrictEqual(events[events.length - 1].outcome, { type: "success", pendingToolCallIds: ["call-1"] })
+          Assert.equals(events[events.length - 1].outcome, { type: "success", pendingToolCallIds: ["call-1"] })
         }))
     })
 
@@ -380,8 +381,8 @@ describe("AgUiServer", () => {
       return withLayer(layer, (handler) =>
         Effect.gen(function*() {
           const events = yield* post(handler, input).pipe(Effect.flatMap(readEvents))
-          assert.strictEqual(events[0].type, "RUN_STARTED")
-          assert.deepStrictEqual(events[events.length - 1], {
+          Assert.strictEquals(events[0].type, "RUN_STARTED")
+          Assert.equals(events[events.length - 1], {
             type: "RUN_FINISHED",
             threadId: "thread-1",
             runId: "run-1",
@@ -390,8 +391,8 @@ describe("AgUiServer", () => {
 
           // Validation still answers before the stream opens
           const rejected = yield* post(handler, { ...input, tools: [{ name: "Lookup", description: "Shadows" }] })
-          assert.strictEqual(rejected.status, 400)
-          assert.strictEqual(requests.length, 1)
+          Assert.strictEquals(rejected.status, 400)
+          Assert.strictEquals(requests.length, 1)
         }))
     })
 
@@ -404,8 +405,8 @@ describe("AgUiServer", () => {
             tools: [{ name: "Lookup", description: "Shadows the server tool" }]
           })
 
-          assert.strictEqual(response.status, 400)
-          assert.strictEqual(requests.length, 0)
+          Assert.strictEquals(response.status, 400)
+          Assert.strictEquals(requests.length, 0)
         }))
     })
   })
@@ -445,8 +446,8 @@ describe("AgUiServer", () => {
       return problems
     }
 
-    assert.isDefined(payload.properties.messages.items)
-    assert.deepStrictEqual(findProblems(payload), [])
+    Assert.defined(payload.properties.messages.items)
+    Assert.equals(findProblems(payload), [])
 
     // The check must catch the fallback branch surviving union flattening,
     // at the top of a union and nested inside one
@@ -459,10 +460,13 @@ describe("AgUiServer", () => {
       payload.properties.messages.items.anyOf
         .find((message: any) => message.properties.role.enum?.includes("user"))
         .properties.content.anyOf.find((content: any) => content.type === "array").items
-    assert.isNotEmpty(injected((payload) => payload.properties.messages.items.anyOf.push({ anyOf: [] })))
-    assert.isNotEmpty(injected((payload) => userContentParts(payload).anyOf.push({ oneOf: [] })))
-    assert.isNotEmpty(injected((payload) => {
-      payload.properties.resume.items = { anyOf: [] }
-    }))
+    Assert.greaterThan((injected((payload) => payload.properties.messages.items.anyOf.push({ anyOf: [] }))).length, 0)
+    Assert.greaterThan((injected((payload) => userContentParts(payload).anyOf.push({ oneOf: [] }))).length, 0)
+    Assert.greaterThan(
+      (injected((payload) => {
+        payload.properties.resume.items = { anyOf: [] }
+      })).length,
+      0
+    )
   })
 })

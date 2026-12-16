@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import type * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
+import { Assert } from "effect/testing"
 import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 
 export const suite = (
@@ -19,7 +20,7 @@ export const suite = (
               const test = yield* McpConformance
               const { message } = yield* test.initialize({ server: "features" })
 
-              assert.strictEqual(message.result.instructions, "Follow the test server instructions.")
+              Assert.strictEquals(message.result.instructions, "Follow the test server instructions.")
             }))
 
           it.effect("MUST reject non-ping requests before initialize", () =>
@@ -32,7 +33,7 @@ export const suite = (
                 params: {}
               })
 
-              assert.strictEqual(response.status, 400)
+              Assert.strictEquals(response.status, 400)
             }))
 
           it.effect("MUST reject initialized notifications before initialize", () =>
@@ -40,7 +41,7 @@ export const suite = (
               const test = yield* McpConformance
               const response = yield* test.post(test.initializedNotification)
 
-              assert.strictEqual(response.status, 400)
+              Assert.strictEquals(response.status, 400)
             }))
 
           it.effect("SCHEMA requires protocolVersion, capabilities, and clientInfo", () =>
@@ -70,9 +71,9 @@ export const suite = (
                 })
                 const error = yield* test.decodeError(response)
 
-                assert.strictEqual(error.id, index + 1)
-                assert.strictEqual(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-                assert.isNull(response.headers.get("Mcp-Session-Id"))
+                Assert.strictEquals(error.id, index + 1)
+                Assert.strictEquals(error.error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+                Assert.isNull(response.headers.get("Mcp-Session-Id"))
               }
             }))
 
@@ -81,24 +82,24 @@ export const suite = (
               const test = yield* McpConformance
               const { message, response, sessionId } = yield* test.initialize()
 
-              assert.strictEqual(response.status, 200)
-              assert.strictEqual(message.id, 1)
-              assert.isObject(message.result.capabilities)
-              assert.deepStrictEqual(message.result.serverInfo, test.serverInfo)
-              assert.isNotNull(sessionId)
-              assert.match(sessionId, /^[\x21-\x7e]+$/)
+              Assert.strictEquals(response.status, 200)
+              Assert.strictEquals(message.id, 1)
+              Assert.isObject(message.result.capabilities)
+              Assert.equals(message.result.serverInfo, test.serverInfo)
+              Assert.notNull(sessionId)
+              Assert.match(sessionId, /^[\x21-\x7e]+$/)
             }))
 
           it.effect("MUST accept initialized after a successful initialize response", () =>
             Effect.gen(function*() {
               const test = yield* McpConformance
               const initialized = yield* test.initialize()
-              assert.isNotNull(initialized.sessionId)
+              Assert.notNull(initialized.sessionId)
 
               const response = yield* test.notifyInitialized(initialized)
 
-              assert.strictEqual(response.status, 202)
-              assert.strictEqual(yield* Effect.promise(() => response.text()), "")
+              Assert.strictEquals(response.status, 202)
+              Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
             }))
         })
 
@@ -108,7 +109,7 @@ export const suite = (
               const test = yield* McpConformance
               const { message } = yield* test.initialize()
 
-              assert.strictEqual(message.result.protocolVersion, protocol.protocolVersion)
+              Assert.strictEquals(message.result.protocolVersion, protocol.protocolVersion)
             }))
 
           it.effect("SHOULD negotiate an unsupported requested version to a supported version", () =>
@@ -118,7 +119,7 @@ export const suite = (
                 protocolVersion: "unsupported-version"
               })
 
-              assert.strictEqual(message.result.protocolVersion, protocol.protocolVersion)
+              Assert.strictEquals(message.result.protocolVersion, protocol.protocolVersion)
             }))
         })
 
@@ -128,12 +129,12 @@ export const suite = (
               const test = yield* McpConformance
               const { message } = yield* test.initialize({ server: "features" })
 
-              assert.deepStrictEqual(message.result.capabilities.prompts, { listChanged: true })
-              assert.deepStrictEqual(message.result.capabilities.resources, {
+              Assert.equals(message.result.capabilities.prompts, { listChanged: true })
+              Assert.equals(message.result.capabilities.resources, {
                 listChanged: true,
                 subscribe: false
               })
-              assert.deepStrictEqual(message.result.capabilities.tools, { listChanged: true })
+              Assert.equals(message.result.capabilities.tools, { listChanged: true })
             }))
         })
 
@@ -142,12 +143,12 @@ export const suite = (
             Effect.gen(function*() {
               const test = yield* McpConformance
               const initialized = yield* test.initialize()
-              assert.isNotNull(initialized.sessionId)
+              Assert.notNull(initialized.sessionId)
 
               const response = yield* test.ping(initialized)
 
-              assert.strictEqual(response.status, 200)
-              assert.strictEqual(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
+              Assert.strictEquals(response.status, 200)
+              Assert.strictEquals(response.headers.get("Mcp-Protocol-Version"), protocol.protocolVersion)
             }))
         })
       })

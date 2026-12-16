@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import * as McpSchema from "effect/ai/McpSchema"
+import { Assert } from "effect/testing"
 
 describe("McpSchema", () => {
   // Property schemas may be objects or booleans.
@@ -10,11 +11,11 @@ describe("McpSchema", () => {
       type: "object" as const,
       properties: { forbidden: false, anything: true, text: { type: "string" } }
     }
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.encodeSync(McpSchema.ToolJson)(Schema.decodeUnknownSync(McpSchema.ToolJson)(inputSchema)),
       inputSchema
     )
-    assert.throws(() => Schema.decodeUnknownSync(McpSchema.ToolJson)({ type: "object", properties: { invalid: null } }))
+    Assert.throws(() => Schema.decodeUnknownSync(McpSchema.ToolJson)({ type: "object", properties: { invalid: null } }))
   })
 
   it("should preserve custom metadata when a request is decoded and encoded", () => {
@@ -24,32 +25,32 @@ describe("McpSchema", () => {
       const request = {
         _meta: { ...progress, marker: "request", custom: { values: [null, true, 42, "value"] } }
       }
-      assert.deepStrictEqual(encode(decode(request)), request)
+      Assert.equals(encode(decode(request)), request)
     }
   })
 
   it("should check the digest and size of a skill resource", () => {
     const decode = Schema.decodeUnknownSync(McpSchema.SkillResource)
     const valid = { uri: "skill://refunds/SKILL.md", digest: `sha256:${"0".repeat(64)}`, size: 0 }
-    assert.doesNotThrow(() => decode(valid))
+    Assert.doesNotThrow(() => decode(valid))
     for (
       const invalid of [{ ...valid, digest: `sha256:${"A".repeat(64)}` }, { ...valid, digest: "sha256:0" }, {
         ...valid,
         size: -1
       }]
     ) {
-      assert.throws(() => decode(invalid), undefined, undefined, JSON.stringify(invalid))
+      Assert.throws(() => decode(invalid), undefined, JSON.stringify(invalid))
     }
   })
 
   const decodeCreateMessage = Schema.decodeUnknownSync(McpSchema.CreateMessage.payloadSchema)
 
   it("allows create-message metadata to be omitted", () => {
-    assert.doesNotThrow(() => decodeCreateMessage({ messages: [], maxTokens: 1 }))
+    Assert.doesNotThrow(() => decodeCreateMessage({ messages: [], maxTokens: 1 }))
   })
 
   it("requires create-message metadata to be an object", () => {
-    assert.throws(() => decodeCreateMessage({ messages: [], maxTokens: 1, metadata: "invalid" }))
+    Assert.throws(() => decodeCreateMessage({ messages: [], maxTokens: 1, metadata: "invalid" }))
   })
 
   // SEP-1330: https://modelcontextprotocol.io/seps/1330-elicitation-enum-schema-improvements-and-standards
@@ -88,12 +89,12 @@ describe("McpSchema", () => {
     }
     const decoded = Schema.decodeUnknownSync(McpSchema.ElicitRequestFormParams)(input)
 
-    assert.deepStrictEqual(Schema.encodeSync(McpSchema.ElicitRequestFormParams)(decoded), input)
+    Assert.equals(Schema.encodeSync(McpSchema.ElicitRequestFormParams)(decoded), input)
   })
 
   it("round-trips an implementation with icons", () => {
     const implementation = { name: "server", version: "1.0.0", icons: [{ src: "https://example.com/icon.png" }] }
-    assert.deepStrictEqual(
+    Assert.equals(
       Schema.encodeSync(McpSchema.Implementation)(Schema.decodeUnknownSync(McpSchema.Implementation)(implementation)),
       implementation
     )

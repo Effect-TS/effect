@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Prompt, Tokenizer } from "effect/ai"
+import { Assert } from "effect/testing"
 
 describe("Tokenizer", () => {
   it.effect("truncate accounts for costs between messages", () =>
@@ -18,7 +19,7 @@ describe("Tokenizer", () => {
 
       const output = yield* tokenizer.truncate(input, 2)
 
-      assert.deepStrictEqual(output.content, [input.content[1]])
-      assert.isAtMost((yield* tokenizer.tokenize(output)).length, 2)
+      Assert.equals(output.content, [input.content[1]])
+      Assert.lessThanOrEqualTo((yield* tokenizer.tokenize(output)).length, 2)
     }))
 })

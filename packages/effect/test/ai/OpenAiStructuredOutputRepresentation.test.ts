@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { type JsonSchema, Schema } from "effect"
 import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput"
-import { TestSchema } from "effect/testing"
+import { Assert, TestSchema } from "effect/testing"
 
 function getValueSchema(jsonSchema: JsonSchema.JsonSchema): JsonSchema.JsonSchema {
   return (jsonSchema.properties as Record<string, JsonSchema.JsonSchema>).value
@@ -13,7 +13,7 @@ function toValueSchema(schema: Schema.Constraint): JsonSchema.JsonSchema {
 
 describe("OpenAiStructuredOutput representation v2", () => {
   it("projects the encoded side before JSON Schema generation", () => {
-    assert.strictEqual(toValueSchema(Schema.FiniteFromString).type, "string")
+    Assert.strictEquals(toValueSchema(Schema.FiniteFromString).type, "string")
   })
 
   it("keeps supported custom JSON Schema filters with a description", () => {
@@ -26,7 +26,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ pattern: "^a" })
     }))
 
-    assert.deepStrictEqual(toValueSchema(schema), {
+    Assert.equals(toValueSchema(schema), {
       type: "string",
       description: "starts with a",
       pattern: "^a"
@@ -44,7 +44,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
     }))
 
     const result = toCodecOpenAI(Schema.Struct({ value: schema }))
-    assert.deepStrictEqual(getValueSchema(result.jsonSchema), {
+    Assert.equals(getValueSchema(result.jsonSchema), {
       type: "string",
       description: "at least two characters"
     })
@@ -64,7 +64,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ pattern: "^a" })
     }))
 
-    assert.deepStrictEqual(toValueSchema(schema), {
+    Assert.equals(toValueSchema(schema), {
       type: "string",
       pattern: "^a"
     })
@@ -79,7 +79,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    assert.deepStrictEqual(toValueSchema(schema), {
+    Assert.equals(toValueSchema(schema), {
       type: "string"
     })
   })
@@ -94,18 +94,18 @@ describe("OpenAiStructuredOutput representation v2", () => {
       },
       toJsonSchema: ({ type, schemas }) => {
         invocations++
-        assert.strictEqual(type, "string")
-        assert.strictEqual(schemas.length, 1)
-        assert.strictEqual(schemas[0].type, "number")
+        Assert.strictEquals(type, "string")
+        Assert.strictEquals(schemas.length, 1)
+        Assert.strictEquals(schemas[0].type, "number")
         return { pattern: "^a" }
       }
     }))
 
-    assert.deepStrictEqual(toValueSchema(schema), {
+    Assert.equals(toValueSchema(schema), {
       type: "string",
       pattern: "^a"
     })
-    assert.strictEqual(invocations, 1)
+    Assert.strictEquals(invocations, 1)
   })
 
   it("compiles custom callbacks after structural transformations", () => {
@@ -118,16 +118,16 @@ describe("OpenAiStructuredOutput representation v2", () => {
         },
         toJsonSchema: ({ type }) => {
           invocations++
-          assert.strictEqual(type, "array")
+          Assert.strictEquals(type, "array")
           return { minItems: 1 }
         }
       })
     )
 
     const jsonSchema = toValueSchema(schema)
-    assert.strictEqual(jsonSchema.type, "array")
-    assert.strictEqual(jsonSchema.minItems, 1)
-    assert.strictEqual(invocations, 1)
+    Assert.strictEquals(jsonSchema.type, "array")
+    Assert.strictEquals(jsonSchema.minItems, 1)
+    Assert.strictEquals(invocations, 1)
   })
 
   it("keeps property names that match unsupported keywords", () => {
@@ -139,7 +139,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    assert.deepStrictEqual(toCodecOpenAI(Schema.Struct({ minLength: unsupported })).jsonSchema, {
+    Assert.equals(toCodecOpenAI(Schema.Struct({ minLength: unsupported })).jsonSchema, {
       type: "object",
       properties: { minLength: {} },
       required: ["minLength"],
@@ -160,7 +160,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       })
     }))
 
-    assert.deepStrictEqual(toCodecOpenAI(schema).jsonSchema, {
+    Assert.equals(toCodecOpenAI(schema).jsonSchema, {
       type: "object",
       properties: { fixed: { type: "string" } },
       required: ["fixed"],
@@ -182,7 +182,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
       })
     }))
 
-    assert.deepStrictEqual(toCodecOpenAI(schema).jsonSchema, {
+    Assert.equals(toCodecOpenAI(schema).jsonSchema, {
       type: "object",
       properties: { fixed: { type: "string" } },
       required: ["fixed"],
@@ -192,7 +192,7 @@ describe("OpenAiStructuredOutput representation v2", () => {
 
   it("keeps the original codec on the unchanged fast path", () => {
     const schema = Schema.Struct({ value: Schema.String })
-    assert.strictEqual(toCodecOpenAI(schema).codec, schema)
+    Assert.strictEquals(toCodecOpenAI(schema).codec, schema)
   })
 
   it("keeps declaration fallback validation in the codec", () => {
@@ -203,12 +203,12 @@ describe("OpenAiStructuredOutput representation v2", () => {
       expected: "Opaque"
     })
     const result = toCodecOpenAI(Schema.Struct({ value: schema }))
-    assert.ok(Object.keys(getValueSchema(result.jsonSchema)).length > 0)
-    assert.strictEqual(Schema.decodeUnknownExit(result.codec)({ value: {} })._tag, "Failure")
+    Assert.ok(Object.keys(getValueSchema(result.jsonSchema)).length > 0)
+    Assert.strictEquals(Schema.decodeUnknownExit(result.codec)({ value: {} })._tag, "Failure")
   })
 
   it("merges repeated lower bounds conservatively", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       toValueSchema(Schema.Finite.check(
         Schema.isGreaterThan(1),
         Schema.isGreaterThanOrEqualTo(2),
@@ -231,20 +231,20 @@ describe("OpenAiStructuredOutput representation v2", () => {
         Schema.isMaxLength(4)
       )
     )
-    assert.strictEqual(jsonSchema.minItems, 2)
-    assert.strictEqual(jsonSchema.maxItems, 4)
+    Assert.strictEquals(jsonSchema.minItems, 2)
+    Assert.strictEquals(jsonSchema.maxItems, 4)
   })
 
   it("transports only sound record size bounds to entry arrays", () => {
     const maximum = toValueSchema(
       Schema.Record(Schema.String, Schema.Finite).check(Schema.isMaxProperties(3))
     )
-    assert.isUndefined(maximum.maxItems)
+    Assert.isUndefined(maximum.maxItems)
 
     const between = toValueSchema(
       Schema.Record(Schema.String, Schema.Finite).check(Schema.isBetweenProperties(1, 3))
     )
-    assert.strictEqual(between.minItems, 1)
-    assert.isUndefined(between.maxItems)
+    Assert.strictEquals(between.minItems, 1)
+    Assert.isUndefined(between.maxItems)
   })
 })

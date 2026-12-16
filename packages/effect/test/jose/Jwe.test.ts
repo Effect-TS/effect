@@ -1,7 +1,8 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import { Jwe, Jwk } from "effect/jose"
 import * as Redacted from "effect/Redacted"
+import { Assert } from "effect/testing"
 import * as jose from "jose"
 import { assertReason, layer, secret, secretJwk, text, utf8 } from "./utils.ts"
 
@@ -16,11 +17,11 @@ it.effect("encrypts and decrypts compact dir/A256GCM tokens interoperably", () =
       enc: "A128GCM"
     } as unknown as Jwe.Header)
     const theirs = yield* Effect.promise(() => jose.compactDecrypt(Redacted.value(ours), secret))
-    assert.strictEqual(text(theirs.plaintext), "private message")
-    assert.deepStrictEqual(theirs.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", ...header })
+    Assert.strictEquals(text(theirs.plaintext), "private message")
+    Assert.equals(theirs.protectedHeader, { alg: "dir", enc: "A256GCM", kid: "enc-1", ...header })
 
     const again = yield* Jwe.encrypt(utf8("private message"), key)
-    assert.notStrictEqual(Redacted.value(again), Redacted.value(ours))
+    Assert.notStrictEquals(Redacted.value(again), Redacted.value(ours))
 
     const token = yield* Effect.promise(() =>
       new jose.CompactEncrypt(utf8("from jose"))
@@ -28,9 +29,9 @@ it.effect("encrypts and decrypts compact dir/A256GCM tokens interoperably", () =
         .encrypt(secret)
     )
     const decrypted = yield* Jwe.decrypt(token, key)
-    assert.strictEqual(text(decrypted.plaintext), "from jose")
-    assert.deepStrictEqual(decrypted.protectedHeader, { alg: "dir", enc: "A256GCM", ...header })
-    assert.strictEqual(decrypted.key, key)
+    Assert.strictEquals(text(decrypted.plaintext), "from jose")
+    Assert.equals(decrypted.protectedHeader, { alg: "dir", enc: "A256GCM", ...header })
+    Assert.strictEquals(decrypted.key, key)
   }).pipe(Effect.provide(layer)))
 
 it.effect("rejects tampered ciphertext, other content encryption, and foreign keys", () =>
@@ -85,13 +86,13 @@ it.effect("resolves current and previous keys by kid and preserves lookup failur
     for (const key of [previous, current]) {
       const token = yield* Jwe.encrypt(utf8("private message"), key)
       const decrypted = yield* Jwe.decrypt(token, resolve)
-      assert.strictEqual(text(decrypted.plaintext), "private message")
-      assert.strictEqual(decrypted.protectedHeader.kid, key.kid)
-      assert.strictEqual(decrypted.key, key)
+      Assert.strictEquals(text(decrypted.plaintext), "private message")
+      Assert.strictEquals(decrypted.protectedHeader.kid, key.kid)
+      Assert.strictEquals(decrypted.key, key)
     }
 
     const unknown = yield* Jwe.encrypt(utf8("private message"), current, { kid: "unknown" })
-    assert.strictEqual(yield* Jwe.decrypt(unknown, resolve).pipe(Effect.flip), missing)
+    Assert.strictEquals(yield* Jwe.decrypt(unknown, resolve).pipe(Effect.flip), missing)
   }).pipe(Effect.provide(layer)))
 
 it.effect("rejects malformed tokens before resolving a key", () =>
@@ -123,5 +124,5 @@ it.effect("rejects malformed tokens before resolving a key", () =>
     ) {
       assertReason(yield* Jwe.decrypt(invalid, resolve).pipe(Effect.flip), "InvalidToken")
     }
-    assert.strictEqual(resolutions, 0)
+    Assert.strictEquals(resolutions, 0)
   }).pipe(Effect.provide(layer)))

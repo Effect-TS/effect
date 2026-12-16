@@ -1,5 +1,5 @@
-import { assert, describe, it } from "@effect/vitest"
-import { Cause, Effect, ErrorReporter, Exit, FileSystem, Layer, Path, Schema } from "effect"
+import { describe, it } from "@effect/vitest"
+import { Cause, Effect, ErrorReporter, FileSystem, Layer, Path, Schema } from "effect"
 import { Etag, HttpPlatform, HttpRouter } from "effect/http"
 import {
   HttpApi,
@@ -12,6 +12,7 @@ import {
   HttpApiTest,
   OpenApi
 } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 const TestServices = Layer.mergeAll(
   Path.layer,
@@ -62,9 +63,9 @@ const PurchaseGroup = HttpApiBuilder.group(
 describe("HttpApiError.Problem", () => {
   it("responds with the declared status and a problem+json body", async () => {
     const response = await fetchWith(HttpApiBuilder.layer(PurchaseApi).pipe(Layer.provide(PurchaseGroup)), "/purchase")
-    assert.strictEqual(response.status, 403)
-    assert.strictEqual(response.headers.get("content-type"), "application/problem+json")
-    assert.deepStrictEqual(await response.json(), {
+    Assert.strictEquals(response.status, 403)
+    Assert.strictEquals(response.headers.get("content-type"), "application/problem+json")
+    Assert.equals(await response.json(), {
       type: "https://example.com/probs/out-of-credit",
       status: 403,
       title: "You do not have enough credit.",
@@ -77,15 +78,15 @@ describe("HttpApiError.Problem", () => {
       Effect.gen(function*() {
         const client = yield* HttpApiTest.groups(PurchaseApi, ["test"]).pipe(Effect.provide(PurchaseGroup))
         const error = yield* Effect.flip(client.test.purchase())
-        assert.instanceOf(error, OutOfCredit)
-        assert.strictEqual(error._tag, "OutOfCredit")
-        assert.strictEqual(error.balance, 30)
+        Assert.instanceOf(error, OutOfCredit)
+        Assert.strictEquals(error._tag, "OutOfCredit")
+        Assert.strictEquals(error.balance, 30)
       }))
   })
 
   it("lists application/problem+json under the status in the OpenAPI spec", () => {
     const content = OpenApi.fromApi(PurchaseApi).paths["/purchase"]?.get?.responses[403]?.content
-    assert.isDefined(content?.["application/problem+json"])
+    Assert.defined(content?.["application/problem+json"])
   })
 
   it("discriminates decoding by type and keeps the declared status", () => {
@@ -95,10 +96,10 @@ describe("HttpApiError.Problem", () => {
       { balance: Schema.Number }
     ) {}
     const body = { type: "https://example.com/probs/banned", status: 999, title: "wire", balance: 1 }
-    assert.isTrue(Exit.isFailure(Schema.decodeUnknownExit(OutOfCredit)(body)))
+    Assert.isExitFailure(Schema.decodeUnknownExit(OutOfCredit)(body))
     const decoded = Schema.decodeUnknownSync(Schema.Union([OutOfCredit, Banned]))(body)
-    assert.instanceOf(decoded, Banned)
-    assert.strictEqual(decoded.status, 403)
+    Assert.instanceOf(decoded, Banned)
+    Assert.strictEquals(decoded.status, 403)
   })
 })
 
@@ -121,8 +122,8 @@ describe("HttpApiMiddleware.ProblemDetails", () => {
 
   it("keeps the empty 400 without the middleware", async () => {
     const response = await fetchWith(HttpApiBuilder.layer(PlainApi).pipe(Layer.provide(PlainGroup)), "/list")
-    assert.strictEqual(response.status, 400)
-    assert.strictEqual(await response.text(), "")
+    Assert.strictEquals(response.status, 400)
+    Assert.strictEquals(await response.text(), "")
   })
 
   it("renders a generic problem+json 400 without details", async () => {
@@ -133,9 +134,9 @@ describe("HttpApiMiddleware.ProblemDetails", () => {
       ),
       "/list"
     )
-    assert.strictEqual(response.status, 400)
-    assert.strictEqual(response.headers.get("content-type"), "application/problem+json")
-    assert.deepStrictEqual(await response.json(), {
+    Assert.strictEquals(response.status, 400)
+    Assert.strictEquals(response.headers.get("content-type"), "application/problem+json")
+    Assert.equals(await response.json(), {
       type: "about:blank",
       title: "Bad Request",
       status: 400,
@@ -151,17 +152,17 @@ describe("HttpApiMiddleware.ProblemDetails", () => {
       ),
       "/list"
     )
-    assert.strictEqual(response.status, 400)
+    Assert.strictEquals(response.status, 400)
     const body = Schema.decodeUnknownSync(HttpApiError.BadRequestProblem)(await response.json())
-    assert.isArray(body.errors)
-    assert.strictEqual(body.errors?.[0]?.path[0], "query")
-    assert.isString(body.errors?.[0]?.message)
+    Assert.isArray(body.errors)
+    Assert.strictEquals(body.errors?.[0]?.path[0], "query")
+    Assert.isString(body.errors?.[0]?.message)
   })
 
   it("adds a problem+json 400 to the OpenAPI spec", () => {
-    assert.isUndefined(OpenApi.fromApi(PlainApi).paths["/list"]?.get?.responses[400])
+    Assert.isUndefined(OpenApi.fromApi(PlainApi).paths["/list"]?.get?.responses[400])
     const content = OpenApi.fromApi(ProblemApi).paths["/list"]?.get?.responses[400]?.content
-    assert.isDefined(content?.["application/problem+json"])
+    Assert.defined(content?.["application/problem+json"])
   })
 
   describe("response encoding failure", () => {
@@ -185,17 +186,17 @@ describe("HttpApiMiddleware.ProblemDetails", () => {
         "/count",
         ErrorReporter.layer([reporter])
       )
-      assert.strictEqual(response.status, 500)
-      assert.strictEqual(response.headers.get("content-type"), "application/problem+json")
-      assert.deepStrictEqual(await response.json(), {
+      Assert.strictEquals(response.status, 500)
+      Assert.strictEquals(response.headers.get("content-type"), "application/problem+json")
+      Assert.equals(await response.json(), {
         type: "about:blank",
         title: "Internal Server Error",
         status: 500
       })
-      assert.strictEqual(reports.length, 1)
+      Assert.strictEquals(reports.length, 1)
       const reported = Cause.squash(reports[0])
-      assert.isTrue(HttpApiError.HttpApiSchemaError.is(reported))
-      assert.strictEqual((reported as HttpApiError.HttpApiSchemaError).kind, "Body")
+      Assert.isTrue(HttpApiError.HttpApiSchemaError.is(reported))
+      Assert.strictEquals((reported as HttpApiError.HttpApiSchemaError).kind, "Body")
     })
 
     it.layer(TestServices)("client", (it) => {
@@ -205,13 +206,13 @@ describe("HttpApiMiddleware.ProblemDetails", () => {
             Effect.provide(EncodeGroup.pipe(Layer.provideMerge(HttpApiMiddleware.layerProblemDetails())))
           )
           const error = yield* Effect.flip(client.test.count())
-          assert.instanceOf(error, HttpApiError.InternalServerErrorProblem)
+          Assert.instanceOf(error, HttpApiError.InternalServerErrorProblem)
         }))
     })
 
     it("adds a problem+json 500 to the OpenAPI spec", () => {
       const content = OpenApi.fromApi(EncodeApi).paths["/count"]?.get?.responses[500]?.content
-      assert.isDefined(content?.["application/problem+json"])
+      Assert.defined(content?.["application/problem+json"])
     })
   })
 })
@@ -232,9 +233,9 @@ describe("HttpApiSchema.asProblem", () => {
       (handlers) => handlers.handle("user", () => Effect.fail(new HttpApiError.NotFound()))
     )
     const response = await fetchWith(HttpApiBuilder.layer(Api).pipe(Layer.provide(Group)), "/user")
-    assert.strictEqual(response.status, 404)
-    assert.strictEqual(response.headers.get("content-type"), "application/problem+json")
-    assert.deepStrictEqual(await response.json(), { type: "about:blank", title: "Not Found", status: 404 })
+    Assert.strictEquals(response.status, 404)
+    Assert.strictEquals(response.headers.get("content-type"), "application/problem+json")
+    Assert.equals(await response.json(), { type: "about:blank", title: "Not Found", status: 404 })
   })
 
   it("rejects a body with a different type", () => {
@@ -243,6 +244,6 @@ describe("HttpApiSchema.asProblem", () => {
       title: "Not Found",
       status: 404
     })
-    assert.isTrue(Exit.isFailure(exit))
+    Assert.isExitFailure(exit)
   })
 })

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule"
 import * as Scope from "effect/Scope"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as NodeFs from "node:fs"
 import { inspect } from "node:util"
@@ -77,8 +78,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "portable")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "portable")
             }))
 
           it.effect("should keep output when spawn is passed as a callback", () =>
@@ -86,7 +87,7 @@ export const suite = (
               const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
               const [handle] = yield* Effect.forEach([ChildProcess.make("sh", ["-c", "echo err >&2"])], spawner.spawn)
 
-              assert.strictEqual(yield* decodeByteStream(handle.stderr), "err")
+              Assert.strictEquals(yield* decodeByteStream(handle.stderr), "err")
             }))
 
           it.effect("should spawn echo command", () =>
@@ -95,8 +96,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "hello world")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "hello world")
             }))
 
           it.effect("should spawn with template literal", () =>
@@ -105,8 +106,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "spawned")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "spawned")
             }))
         })
 
@@ -117,9 +118,9 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
               // On macOS, /tmp is a symlink to /private/tmp
-              assert.isTrue(output.includes("tmp"))
+              Assert.isTrue(output.includes("tmp"))
             }))
 
           it.effect("should use cwd with template literal form", () =>
@@ -128,8 +129,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.isTrue(output.includes("tmp"))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.isTrue(output.includes("tmp"))
             }))
         })
 
@@ -143,8 +144,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "test_value")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "test_value")
             }))
 
           it.effect("should handle multiple environment variables", () =>
@@ -156,8 +157,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "one-two-three")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "one-two-three")
             }))
 
           it.effect("should use only env by default", () =>
@@ -167,7 +168,7 @@ export const suite = (
               })
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "test_value-unset")
+              Assert.strictEquals(output, "test_value-unset")
             }))
 
           it.effect("should remove variables set to undefined", () =>
@@ -178,7 +179,7 @@ export const suite = (
               })
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "unset")
+              Assert.strictEquals(output, "unset")
             }))
 
           it.effect("should pass Redacted arguments and environment values", () =>
@@ -189,7 +190,7 @@ export const suite = (
               })
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "arg-env")
+              Assert.strictEquals(output, "arg-env")
             }))
 
           it.effect("should merge environment variables with setEnv", () =>
@@ -202,8 +203,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "one-override-three")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "one-override-three")
             }))
         })
 
@@ -218,8 +219,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "expanded")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "expanded")
             }))
 
           it.effect("should not expand variables without shell", () =>
@@ -228,9 +229,9 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
               // Without shell, $HOME should not be expanded
-              assert.strictEqual(output, "$HOME")
+              Assert.strictEquals(output, "$HOME")
             }))
 
           it.effect("should run the command as a shell script", () =>
@@ -238,14 +239,14 @@ export const suite = (
               const handle = yield* ChildProcess.make("echo hello | tr a-z A-Z", { shell: true })
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "HELLO")
+              Assert.strictEquals(output, "HELLO")
             }))
 
           it.effect("should reject arguments together with shell", () =>
             Effect.gen(function*() {
               const error = yield* Effect.flip(ChildProcess.make("echo", ["a b"], { shell: true }))
 
-              assert.strictEqual(error.reason._tag, "BadArgument")
+              Assert.strictEquals(error.reason._tag, "BadArgument")
             }))
 
           it.effect("should allow piping with shell", () =>
@@ -254,8 +255,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "HELLO")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "HELLO")
             }))
         })
 
@@ -265,7 +266,7 @@ export const suite = (
               const handle = yield* ChildProcess.make`printf %s- "a  b" ${"c d"}`
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "a  b-c d-")
+              Assert.strictEquals(output, "a  b-c d-")
             }))
 
           it.effect("should work with template literal form", () =>
@@ -274,8 +275,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "hello")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "hello")
             }))
 
           it.effect("should handle string interpolation", () =>
@@ -285,8 +286,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "hello world")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "hello world")
             }))
 
           it.effect("should handle number interpolation", () =>
@@ -296,8 +297,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "count is 42")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "count is 42")
             }))
 
           it.effect("should handle array interpolation", () =>
@@ -313,8 +314,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.isTrue(output.includes("array-interpolation.txt"))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.isTrue(output.includes("array-interpolation.txt"))
             }))
 
           it.effect("should handle multiple interpolations", () =>
@@ -325,8 +326,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "hello world")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "hello world")
             }))
 
           it.effect("should handle options with template literal", () =>
@@ -336,8 +337,8 @@ export const suite = (
               const output = yield* decodeByteStream(handle.stdout)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(output, "test.txt")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(output, "test.txt")
             }))
         })
 
@@ -348,8 +349,8 @@ export const suite = (
               const stderr = yield* decodeByteStream(handle.stderr)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stderr, "error message")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stderr, "error message")
             }))
 
           it.effect("should capture both stdout and stderr", () =>
@@ -361,9 +362,9 @@ export const suite = (
               ], { concurrency: "unbounded" })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stdout, "stdout")
-              assert.strictEqual(stderr, "stderr")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stdout, "stdout")
+              Assert.strictEquals(stderr, "stderr")
             }))
 
           it.effect("should handle more stdout than stderr", () =>
@@ -379,9 +380,9 @@ export const suite = (
               ], { concurrency: "unbounded" })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stdout, ["line1", "line2", "line3", "line4", "line5"].join("\n"))
-              assert.strictEqual(stderr, "error")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stdout, ["line1", "line2", "line3", "line4", "line5"].join("\n"))
+              Assert.strictEquals(stderr, "error")
             }))
 
           it.effect("should handle more stderr than stdout", () =>
@@ -397,9 +398,9 @@ export const suite = (
               ], { concurrency: "unbounded" })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stdout, "output")
-              assert.strictEqual(stderr, ["err1", "err2", "err3", "err4", "err5"].join("\n"))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stdout, "output")
+              Assert.strictEquals(stderr, ["err1", "err2", "err3", "err4", "err5"].join("\n"))
             }))
 
           it.effect("should allow reading only stdout when stderr is empty", () =>
@@ -412,9 +413,9 @@ export const suite = (
               ], { concurrency: "unbounded" })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stdout, "only stdout")
-              assert.strictEqual(stderr, "")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stdout, "only stdout")
+              Assert.strictEquals(stderr, "")
             }))
 
           it.effect("should allow reading only stderr when stdout is empty", () =>
@@ -427,9 +428,9 @@ export const suite = (
               ], { concurrency: "unbounded" })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(stdout, "")
-              assert.strictEqual(stderr, "only stderr")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(stdout, "")
+              Assert.strictEquals(stderr, "only stderr")
             }))
         })
 
@@ -453,11 +454,11 @@ export const suite = (
               const all = yield* decodeByteStream(handle.all)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
               const lines = all.split("\n")
-              assert.strictEqual(lines.length, 4)
-              assert.deepStrictEqual(lines.filter((line) => line.startsWith("stdout")), ["stdout1", "stdout2"])
-              assert.deepStrictEqual(lines.filter((line) => line.startsWith("stderr")), ["stderr1", "stderr2"])
+              Assert.strictEquals(lines.length, 4)
+              Assert.equals(lines.filter((line) => line.startsWith("stdout")), ["stdout1", "stdout2"])
+              Assert.equals(lines.filter((line) => line.startsWith("stderr")), ["stderr1", "stderr2"])
             }))
 
           it.effect("should capture only stdout via .all when no stderr", () =>
@@ -466,8 +467,8 @@ export const suite = (
               const all = yield* decodeByteStream(handle.all)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(all, "hello from stdout")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(all, "hello from stdout")
             }))
 
           it.effect("should capture only stderr via .all when no stdout", () =>
@@ -476,8 +477,8 @@ export const suite = (
               const all = yield* decodeByteStream(handle.all)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(all, "hello from stderr")
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(all, "hello from stderr")
             }))
 
           it.effect("should handle many lines of interspersed output via .all", () =>
@@ -490,14 +491,14 @@ export const suite = (
               const all = yield* decodeByteStream(handle.all)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
               const lines = all.split("\n")
-              assert.strictEqual(lines.length, 10)
-              assert.deepStrictEqual(
+              Assert.strictEquals(lines.length, 10)
+              Assert.equals(
                 lines.filter((line) => line.startsWith("stdout")),
                 ["stdout1", "stdout2", "stdout3", "stdout4", "stdout5"]
               )
-              assert.deepStrictEqual(
+              Assert.equals(
                 lines.filter((line) => line.startsWith("stderr")),
                 ["stderr1", "stderr2", "stderr3", "stderr4", "stderr5"]
               )
@@ -512,8 +513,8 @@ export const suite = (
               const all = yield* decodeByteStream(handle.all)
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(all, ["out", "err"].join("\n"))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(all, ["out", "err"].join("\n"))
             }))
         })
 
@@ -523,7 +524,7 @@ export const suite = (
               const handle = yield* ChildProcess.make("echo", ["streaming output"])
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, "streaming output")
+              Assert.strictEquals(output, "streaming output")
             }))
 
           it.effect("should stream multiple lines", () =>
@@ -531,7 +532,7 @@ export const suite = (
               const handle = yield* ChildProcess.make("sh", ["-c", "echo line1; echo line2; echo line3"])
               const output = yield* decodeByteStream(handle.stdout)
 
-              assert.strictEqual(output, ["line1", "line2", "line3"].join("\n"))
+              Assert.strictEquals(output, ["line1", "line2", "line3"].join("\n"))
             }))
         })
 
@@ -542,13 +543,13 @@ export const suite = (
               const handle = yield* ChildProcess.make("sh", ["-c", "printf hello"], { stdout: sink })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(received.bytes, 0)
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(received.bytes, 0)
 
               const emitted = yield* Stream.runCollect(handle.stdout)
 
-              assert.strictEqual(received.bytes, 5)
-              assert.deepStrictEqual(emitted, [result])
+              Assert.strictEquals(received.bytes, 5)
+              Assert.equals(emitted, [result])
             }))
 
           it.effect("should only run a stderr sink while handle.stderr is consumed", () =>
@@ -557,13 +558,13 @@ export const suite = (
               const handle = yield* ChildProcess.make("sh", ["-c", "printf hello >&2"], { stderr: sink })
               const exitCode = yield* handle.exitCode
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-              assert.strictEqual(received.bytes, 0)
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(received.bytes, 0)
 
               const emitted = yield* Stream.runCollect(handle.stderr)
 
-              assert.strictEqual(received.bytes, 5)
-              assert.deepStrictEqual(emitted, [result])
+              Assert.strictEquals(received.bytes, 5)
+              Assert.equals(emitted, [result])
             }))
         })
 
@@ -576,7 +577,7 @@ export const suite = (
 
               // After killing, exitCode should eventually resolve (with signal error)
               const exit = yield* Effect.exit(handle.exitCode)
-              assert.isTrue(exit._tag === "Failure")
+              Assert.isTrue(exit._tag === "Failure")
             }))
 
           it.effect("should kill with specific signal", () =>
@@ -586,7 +587,7 @@ export const suite = (
               yield* handle.kill({ killSignal: "SIGKILL" })
 
               const exit = yield* Effect.exit(handle.exitCode)
-              assert.isTrue(exit._tag === "Failure")
+              Assert.isTrue(exit._tag === "Failure")
             }))
 
           it.effect("should force kill a process after the initial signal times out", () =>
@@ -621,8 +622,8 @@ export const suite = (
                 forceKillAfter: "50 millis"
               }).pipe(TestClock.withLive)
 
-              assert.isFalse(yield* handle.isRunning)
-              assert.isTrue(Exit.isFailure(yield* Effect.exit(handle.exitCode)))
+              Assert.isFalse(yield* handle.isRunning)
+              Assert.isExitFailure(yield* Effect.exit(handle.exitCode))
             }))
 
           it.effect("should force kill a process when its scope closes", () =>
@@ -660,7 +661,7 @@ export const suite = (
                 TestClock.withLive
               )
 
-              assert.isTrue(completed)
+              Assert.isTrue(completed)
             }))
         })
       })
@@ -674,8 +675,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO WORLD")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO WORLD")
           }))
 
         it.effect("should spawn a three-stage pipeline", () =>
@@ -687,8 +688,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO-WORLD")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO-WORLD")
           }))
 
         it.effect("should pipe grep output", () =>
@@ -699,8 +700,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "line2")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "line2")
           }))
 
         it.effect("should handle mixed command forms in pipeline", () =>
@@ -711,8 +712,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO")
           }))
       })
 
@@ -726,8 +727,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "error")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "error")
           }))
 
         it.effect("should pipe combined output with { from: 'all' }", () =>
@@ -742,11 +743,11 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
             const lines = output.split("\n")
-            assert.strictEqual(lines.length, 3)
-            assert.deepStrictEqual(lines.filter((line) => line.startsWith("out")), ["out1", "out2"])
-            assert.deepStrictEqual(lines.filter((line) => line.startsWith("err")), ["err1"])
+            Assert.strictEquals(lines.length, 3)
+            Assert.equals(lines.filter((line) => line.startsWith("out")), ["out1", "out2"])
+            Assert.equals(lines.filter((line) => line.startsWith("err")), ["err1"])
           }))
 
         it.effect("should default to stdout when no options provided", () =>
@@ -758,9 +759,9 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
             // Only stdout should be piped (default behavior)
-            assert.strictEqual(output, "stdout")
+            Assert.strictEquals(output, "stdout")
           }))
 
         it.effect("should work with empty options object", () =>
@@ -771,8 +772,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO")
           }))
 
         it.effect("should work with explicit { from: 'stdout' }", () =>
@@ -783,8 +784,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO")
           }))
 
         it.effect("should work with explicit { to: 'stdin' }", () =>
@@ -795,8 +796,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "HELLO")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "HELLO")
           }))
 
         it.effect("should support chained pipes with different options", () =>
@@ -810,8 +811,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, "error")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, "error")
           }))
 
         it.effect("should not block on large unforwarded output from earlier stages", () =>
@@ -823,7 +824,7 @@ export const suite = (
               ChildProcess.pipeTo(ChildProcess.make`cat`, { from: "stderr" })
             )
 
-            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+            Assert.strictEquals(yield* decodeByteStream(handle.stdout), "payload")
           }))
 
         it.effect("should feed an unforwarded output sink after the forwarded output ends", () =>
@@ -838,7 +839,7 @@ export const suite = (
               stderr: sink
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
-            assert.strictEqual(yield* decodeByteStream(handle.stdout), "")
+            Assert.strictEquals(yield* decodeByteStream(handle.stdout), "")
             yield* Deferred.await(received)
           }))
 
@@ -848,8 +849,8 @@ export const suite = (
               stderr: Sink.succeed(new Uint8Array())
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
-            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
-            assert.strictEqual(yield* handle.exitCode, 0)
+            Assert.strictEquals(yield* decodeByteStream(handle.stdout), "payload")
+            Assert.strictEquals(yield* handle.exitCode, 0)
           }))
 
         it.effect("should fail the pipeline when an unforwarded output sink fails after the last stage exits", () =>
@@ -861,8 +862,8 @@ export const suite = (
               stderr: sink
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
-            assert.deepStrictEqual(yield* Effect.flip(handle.exitCode), sourceError)
-            assert.deepStrictEqual(yield* Effect.flip(handle.exitStatus), sourceError)
+            Assert.equals(yield* Effect.flip(handle.exitCode), sourceError)
+            Assert.equals(yield* Effect.flip(handle.exitStatus), sourceError)
           }))
 
         it.effect("should report a sink defect without waiting for other sinks", () =>
@@ -873,7 +874,7 @@ export const suite = (
             )
 
             const defect = yield* Effect.catchDefect(Effect.as(handle.exitCode, undefined), Effect.succeed)
-            assert.strictEqual(defect, "sink-defect")
+            Assert.strictEquals(defect, "sink-defect")
           }))
 
         it.effect("should keep a settled pipeline status when an earlier stage fails later", () =>
@@ -883,10 +884,10 @@ export const suite = (
               stdin: Stream.unwrap(Effect.as(Deferred.await(gate), Stream.fail(sourceError)))
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
-            assert.strictEqual(yield* handle.exitCode, 0)
+            Assert.strictEquals(yield* handle.exitCode, 0)
             yield* Deferred.succeed(gate, undefined)
             yield* TestClock.withLive(Effect.sleep("100 millis"))
-            assert.strictEqual(yield* handle.exitCode, 0)
+            Assert.strictEquals(yield* handle.exitCode, 0)
           }))
       })
 
@@ -896,7 +897,7 @@ export const suite = (
             const handle = yield* ChildProcess.make("sh", ["-c", "exit 1"])
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(1))
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(1))
           }))
 
         it.effect("should fail for invalid command", () =>
@@ -905,7 +906,7 @@ export const suite = (
               ChildProcess.make("nonexistent-command-12345")
             )
 
-            assert.isTrue(exit._tag === "Failure")
+            Assert.isTrue(exit._tag === "Failure")
           }))
 
         it.effect("should not expose Redacted values in errors", () =>
@@ -922,9 +923,9 @@ export const suite = (
                 return yield* command()
               })))
 
-              assert.strictEqual(error.reason._tag, reason)
-              assert.notInclude(inspect(error, { depth: Infinity }), "hunter2")
-              assert.notInclude(JSON.stringify(error), "hunter2")
+              Assert.strictEquals(error.reason._tag, reason)
+              Assert.notIncludes(inspect(error, { depth: Infinity }), "hunter2")
+              Assert.notIncludes(JSON.stringify(error), "hunter2")
             }
           }))
 
@@ -934,7 +935,7 @@ export const suite = (
               ChildProcess.make("echo", ["test"], { cwd: "/nonexistent/directory/path" })
             )
 
-            assert.isTrue(exit._tag === "Failure")
+            Assert.isTrue(exit._tag === "Failure")
           }))
 
         it.effect("should throw permission denied as a typed error", () =>
@@ -945,9 +946,9 @@ export const suite = (
             const command = ChildProcess.make({ cwd })`./no-permissions.sh`
             const result = yield* Effect.flip(command)
 
-            assert.strictEqual(result.reason._tag, "PermissionDenied")
-            assert.strictEqual(result.reason.module, "ChildProcess")
-            assert.strictEqual(result.reason.method, "spawn")
+            Assert.strictEquals(result.reason._tag, "PermissionDenied")
+            Assert.strictEquals(result.reason.module, "ChildProcess")
+            Assert.strictEquals(result.reason.method, "spawn")
           }))
       })
 
@@ -960,8 +961,8 @@ export const suite = (
             const output = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.deepStrictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(output, input)
+            Assert.equals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(output, input)
           }))
 
         it.effect("fails the command when the stdin stream fails", () =>
@@ -969,7 +970,7 @@ export const suite = (
             const handle = yield* ChildProcess.make("cat", { stdin: failingInput })
             const exit = yield* Effect.exit(handle.exitCode)
 
-            assert.deepStrictEqual(exit, Exit.fail(sourceError))
+            Assert.equals(exit, Exit.fail(sourceError))
           }))
 
         it.effect("fails the command when the stdin stream fails and stdin is kept open", () =>
@@ -977,7 +978,7 @@ export const suite = (
             const handle = yield* ChildProcess.make("cat", { stdin: { stream: failingInput, endOnDone: false } })
             const exit = yield* Effect.exit(handle.exitCode)
 
-            assert.deepStrictEqual(exit, Exit.fail(sourceError))
+            Assert.equals(exit, Exit.fail(sourceError))
           }))
       })
 
@@ -993,8 +994,8 @@ export const suite = (
             const fd3Output = yield* decodeByteStream(handle.getOutputFd(3))
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(fd3Output, "hello from fd3")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(fd3Output, "hello from fd3")
           }))
 
         it.effect("should only run an output fd sink while the fd stream is consumed", () =>
@@ -1005,13 +1006,13 @@ export const suite = (
             })
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(received.bytes, 0)
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(received.bytes, 0)
 
             const emitted = yield* Stream.runCollect(handle.getOutputFd(3))
 
-            assert.strictEqual(received.bytes, 5)
-            assert.deepStrictEqual(emitted, [result])
+            Assert.strictEquals(received.bytes, 5)
+            Assert.equals(emitted, [result])
           }))
 
         it.effect("should write data to an input fd (fd3)", () =>
@@ -1031,8 +1032,8 @@ export const suite = (
             const stdout = yield* decodeByteStream(handle.stdout)
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(stdout, inputData)
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(stdout, inputData)
           }))
 
         it.effect("fails the command when an input fd stream fails", () =>
@@ -1043,7 +1044,7 @@ export const suite = (
             })
             const exit = yield* Effect.exit(handle.exitCode)
 
-            assert.deepStrictEqual(exit, Exit.fail(sourceError))
+            Assert.equals(exit, Exit.fail(sourceError))
           }))
 
         it.effect("should handle multiple additional fds", () =>
@@ -1064,9 +1065,9 @@ export const suite = (
             const fd4Output = yield* decodeByteStream(handle.getOutputFd(4))
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(fd3Output, "output on fd3")
-            assert.strictEqual(fd4Output, "output on fd4")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(fd3Output, "output on fd3")
+            Assert.strictEquals(fd4Output, "output on fd4")
           }))
 
         it.effect("should handle fd gaps (e.g., fd3 and fd5 without fd4)", () =>
@@ -1087,9 +1088,9 @@ export const suite = (
             const fd5Output = yield* decodeByteStream(handle.getOutputFd(5))
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(fd3Output, "on fd3")
-            assert.strictEqual(fd5Output, "on fd5")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(fd3Output, "on fd3")
+            Assert.strictEquals(fd5Output, "on fd5")
           }))
 
         it.effect("should return empty stream for unconfigured output fd", () =>
@@ -1100,8 +1101,8 @@ export const suite = (
             const fd3Output = yield* decodeByteStream(handle.getOutputFd(3))
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(fd3Output, "")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(fd3Output, "")
           }))
 
         it.effect("should handle bidirectional communication via separate fds", () =>
@@ -1124,8 +1125,8 @@ export const suite = (
             const fd4Output = yield* decodeByteStream(handle.getOutputFd(4))
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(fd4Output, "HELLO")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(fd4Output, "HELLO")
           }))
 
         it.effect("should work alongside normal stdin/stdout/stderr", () =>
@@ -1144,10 +1145,10 @@ export const suite = (
             ], { concurrency: "unbounded" })
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-            assert.strictEqual(stdout, "stdout")
-            assert.strictEqual(stderr, "stderr")
-            assert.strictEqual(fd3Output, "fd3")
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(stdout, "stdout")
+            Assert.strictEquals(stderr, "stderr")
+            Assert.strictEquals(fd3Output, "fd3")
           }))
 
         it.effect("should not block on large unforwarded fds from an earlier stage", () =>
@@ -1159,7 +1160,7 @@ export const suite = (
               additionalFds: { fd3: { type: "output" }, fd4: { type: "duplex" } }
             }).pipe(ChildProcess.pipeTo(ChildProcess.make`cat`))
 
-            assert.strictEqual(yield* decodeByteStream(handle.stdout), "payload")
+            Assert.strictEquals(yield* decodeByteStream(handle.stdout), "payload")
           }))
 
         describe("duplex", () => {
@@ -1179,8 +1180,8 @@ export const suite = (
 
               const response = yield* decodeByteStream(handle.getOutputFd(3))
 
-              assert.strictEqual(response, "pong:ping")
-              assert.strictEqual(yield* handle.exitCode, ChildProcessSpawner.ExitCode(0))
+              Assert.strictEquals(response, "pong:ping")
+              Assert.strictEquals(yield* handle.exitCode, ChildProcessSpawner.ExitCode(0))
             }))
 
           it.effect("should report a write failure to a later reader without an uncaught error", () =>
@@ -1205,9 +1206,9 @@ export const suite = (
                 Stream.runDrain(handle.getOutputFd(3)).pipe(Effect.timeout("2 seconds"), TestClock.withLive)
               )
 
-              assert.strictEqual(writeError._tag, "PlatformError")
-              assert.deepStrictEqual(uncaught, [])
-              assert.strictEqual(readError._tag, "PlatformError")
+              Assert.strictEquals(writeError._tag, "PlatformError")
+              Assert.equals(uncaught, [])
+              Assert.strictEquals(readError._tag, "PlatformError")
             }))
         })
       })
@@ -1259,11 +1260,11 @@ export const suite = (
               Effect.timeout("2 seconds"),
               TestClock.withLive
             )
-            assert.strictEqual(readyCount, 7, "all seven processes must report readiness before stdout closes")
+            Assert.strictEquals(readyCount, 7, "all seven processes must report readiness before stdout closes")
 
             // Verify the main process is running
             const isRunningBeforeKill = yield* handle.isRunning
-            assert.isTrue(isRunningBeforeKill)
+            Assert.isTrue(isRunningBeforeKill)
 
             // Count processes before killing - should be at least 7 (1 parent + 3 children + 3 grandchildren)
             const beforeKillHandle = yield* ChildProcess.make("bash", [
@@ -1274,14 +1275,14 @@ export const suite = (
               Effect.map((s) => Number.parseInt(s.trim())),
               Effect.orElseSucceed(() => 0)
             )
-            assert.isAtLeast(beforeKill, 7)
+            Assert.greaterThanOrEqualTo(beforeKill, 7)
 
             // Kill the main process
             yield* handle.kill()
 
             // Verify the main process is no longer running
             const isRunningAfterKill = yield* handle.isRunning
-            assert.isFalse(isRunningAfterKill)
+            Assert.isFalse(isRunningAfterKill)
 
             // Give a moment for cleanup to complete
             yield* TestClock.withLive(Effect.sleep("100 millis"))
@@ -1295,7 +1296,7 @@ export const suite = (
               Effect.map((s) => Number.parseInt(s.trim())),
               Effect.orElseSucceed(() => 0)
             )
-            assert.strictEqual(afterKill, 0)
+            Assert.strictEquals(afterKill, 0)
           }))
 
         it.effect.skipIf(!options.processGroups)(
@@ -1314,7 +1315,7 @@ export const suite = (
                 Effect.map((s) => Number.parseInt(s.trim())),
                 Effect.orElseSucceed(() => 0)
               )
-              assert.strictEqual(beforeRun, 0)
+              Assert.strictEquals(beforeRun, 0)
 
               // Run command in a separate scope so cleanup happens before we check
               const exitCode = yield* Effect.scoped(Effect.gen(function*() {
@@ -1322,7 +1323,7 @@ export const suite = (
                 return yield* handle.exitCode
               }))
 
-              assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(1))
+              Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(1))
 
               // Allow cleanup to occur
               yield* TestClock.withLive(Effect.sleep("100 millis"))
@@ -1336,7 +1337,7 @@ export const suite = (
                 Effect.orElseSucceed(() => 0)
               )
               // Child processes should be cleaned up after non-zero exit
-              assert.strictEqual(afterExit, 0)
+              Assert.strictEquals(afterExit, 0)
             })
         )
 
@@ -1356,7 +1357,7 @@ export const suite = (
               yield* TestClock.withLive(Effect.sleep("100 millis"))
 
               const isRunning = yield* handle.isRunning
-              assert.isTrue(isRunning)
+              Assert.isTrue(isRunning)
             }).pipe(Effect.ensuring(Effect.ignore(handle.kill({ killSignal: "SIGKILL" }))))
           }).pipe(Effect.provide(layer)))
 
@@ -1375,7 +1376,7 @@ export const suite = (
             yield* TestClock.withLive(Effect.sleep("100 millis"))
 
             const isRunning = yield* handle.isRunning
-            assert.isFalse(isRunning)
+            Assert.isFalse(isRunning)
           }).pipe(Effect.provide(layer)))
 
         it.effect("should resolve exitCode after closing the original scope of an unrefed process", () =>
@@ -1394,7 +1395,7 @@ export const suite = (
             yield* Scope.close(scope, Exit.void)
 
             const exitCode = yield* handle.exitCode
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
           }).pipe(Effect.provide(layer)))
 
         it.effect.skipIf(!options.processGroups)(
@@ -1424,19 +1425,19 @@ export const suite = (
                 yield* Stream.run(Stream.make(new TextEncoder().encode("\n")), handle.stdin)
 
                 const exitCode = yield* handle.exitCode
-                assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(1))
+                Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(1))
 
                 yield* TestClock.withLive(Effect.sleep("100 millis"))
 
-                assert.isAbove(yield* countLiveGroupMembers, 0)
+                Assert.greaterThan(yield* countLiveGroupMembers, 0)
 
                 yield* Scope.close(scope, Exit.void)
 
-                assert.isAbove(yield* countLiveGroupMembers, 0)
+                Assert.greaterThan(yield* countLiveGroupMembers, 0)
               }).pipe(Effect.ensuring(Effect.ignore(handle.kill({ killSignal: "SIGKILL" }))))
 
               // `handle.kill` still signals the unref'ed group
-              assert.strictEqual(yield* countLiveGroupMembers, 0)
+              Assert.strictEquals(yield* countLiveGroupMembers, 0)
             }).pipe(Effect.provide(layer))
         )
 
@@ -1470,8 +1471,8 @@ export const suite = (
 
               const rootCount = yield* countMatchingProcesses(rootMarker)
               const tailCount = yield* countMatchingProcesses(tailMarker)
-              assert.strictEqual(rootCount, 1)
-              assert.strictEqual(tailCount, 1)
+              Assert.strictEquals(rootCount, 1)
+              Assert.strictEquals(tailCount, 1)
             }).pipe(
               Effect.ensuring(Effect.ignore(Effect.all([
                 killMatchingProcesses(rootMarker),
@@ -1488,7 +1489,7 @@ export const suite = (
               ChildProcess.make("sh", ["-c", "sh -c 'while :; do sleep 0.1; done' \"$0\" &", marker])
             ).pipe(Effect.ensuring(Effect.ignore(killMatchingProcesses(marker))))
 
-            assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+            Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
           }).pipe(Effect.provide(layer)))
       })
 
@@ -1505,11 +1506,11 @@ export const suite = (
           )
           const exitCode = yield* handle.exitCode
 
-          assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+          Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
           const lines = output.trim().split("\n")
-          assert.strictEqual(lines.length, 100000)
-          assert.strictEqual(lines[0], "1")
-          assert.strictEqual(lines[99999], "100000")
+          Assert.strictEquals(lines.length, 100000)
+          Assert.strictEquals(lines[0], "1")
+          Assert.strictEquals(lines[99999], "100000")
         }), { timeout: 10_000 })
 
       it.effect("ChildProcess.string should not deadlock on large output", () =>
@@ -1517,23 +1518,23 @@ export const suite = (
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
           const output = yield* spawner.string(ChildProcess.make("sh", ["-c", "seq 1 100000"]))
           const lines = output.trim().split("\n")
-          assert.strictEqual(lines.length, 100000)
-          assert.strictEqual(lines[0], "1")
-          assert.strictEqual(lines[99999], "100000")
+          Assert.strictEquals(lines.length, 100000)
+          Assert.strictEquals(lines[0], "1")
+          Assert.strictEquals(lines[99999], "100000")
         }), { timeout: 10_000 })
 
       it.effect("ChildProcess.exitCode should not deadlock on large output", () =>
         Effect.gen(function*() {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
           const exitCode = yield* spawner.exitCode(ChildProcess.make("sh", ["-c", "seq 1 100000; seq 1 100000 >&2"]))
-          assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
+          Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
         }), { timeout: 10_000 })
 
       it.effect("ChildProcess.string should not deadlock on large stderr output", () =>
         Effect.gen(function*() {
           const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
           const output = yield* spawner.string(ChildProcess.make("sh", ["-c", "seq 1 100000 >&2; printf done"]))
-          assert.strictEqual(output, "done")
+          Assert.strictEquals(output, "done")
         }), { timeout: 10_000 })
     })
     exitStatusSuite(layer)
@@ -1557,7 +1558,7 @@ export const exitStatusSuite = (
           const handle = yield* exitCommand(42)
           const status = yield* handle.exitStatus
 
-          assert.deepStrictEqual(status, {
+          Assert.equals(status, {
             _tag: "Exited",
             code: ChildProcessSpawner.ExitCode(42)
           })
@@ -1570,7 +1571,7 @@ export const exitStatusSuite = (
           yield* handle.kill({ killSignal: "SIGTERM" })
 
           const status = yield* handle.exitStatus
-          assert.deepStrictEqual(status, {
+          Assert.equals(status, {
             _tag: "Signaled",
             signal: "SIGTERM"
           })
@@ -1610,16 +1611,16 @@ export const inheritedFdSuite = (
             })
             const exitCode = yield* handle.exitCode
 
-            assert.strictEqual((yield* fs.readFileString(logPath)).trim(), "out\nerr")
-            assert.strictEqual(yield* fs.readFileString(extraPath), "hello fd3")
-            assert.strictEqual(yield* decodeByteStream(handle.all), "")
-            assert.strictEqual(yield* decodeByteStream(handle.getOutputFd(3)), "")
+            Assert.strictEquals((yield* fs.readFileString(logPath)).trim(), "out\nerr")
+            Assert.strictEquals(yield* fs.readFileString(extraPath), "hello fd3")
+            Assert.strictEquals(yield* decodeByteStream(handle.all), "")
+            Assert.strictEquals(yield* decodeByteStream(handle.getOutputFd(3)), "")
             return exitCode
           }))
 
-          assert.strictEqual(exitCode, ChildProcessSpawner.ExitCode(0))
-          assert.doesNotThrow(() => NodeFs.fstatSync(logFd))
-          assert.doesNotThrow(() => NodeFs.fstatSync(extraFd))
+          Assert.strictEquals(exitCode, ChildProcessSpawner.ExitCode(0))
+          Assert.doesNotThrow(() => NodeFs.fstatSync(logFd))
+          Assert.doesNotThrow(() => NodeFs.fstatSync(extraFd))
         }))
 
       it.effect("fails with BadArgument for invalid numeric file descriptors", () =>
@@ -1632,7 +1633,7 @@ export const inheritedFdSuite = (
           ]
           for (const command of commands) {
             const error = yield* Effect.flip(Effect.scoped(command))
-            assert.strictEqual(error.reason._tag, "BadArgument")
+            Assert.strictEquals(error.reason._tag, "BadArgument")
           }
         }))
 
@@ -1641,8 +1642,8 @@ export const inheritedFdSuite = (
           const error = yield* Effect.flip(
             Effect.scoped(ChildProcess.make("echo", ["test"], { stdout: 99999 }))
           )
-          assert.strictEqual(error._tag, "PlatformError")
-          assert.strictEqual(error.reason.method, "spawn")
+          Assert.strictEquals(error._tag, "PlatformError")
+          Assert.strictEquals(error.reason.method, "spawn")
         }))
     })
   })

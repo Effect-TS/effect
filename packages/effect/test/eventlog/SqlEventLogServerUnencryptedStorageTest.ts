@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Stream } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
 import type { StoreId } from "effect/eventlog/EventLogMessage"
@@ -6,6 +6,7 @@ import type * as EventLogServerUnencrypted from "effect/eventlog/EventLogServerU
 import * as SqlEventLogServerUnencrypted from "effect/eventlog/SqlEventLogServerUnencrypted"
 import { Reactivity } from "effect/reactivity"
 import * as SqlClient from "effect/sql/SqlClient"
+import { Assert } from "effect/testing"
 
 let nextNamespace = 0
 
@@ -55,8 +56,8 @@ const assertEntries = (
   expected: ReadonlyArray<EventJournal.Entry>,
   startSequence: number
 ) => {
-  assert.deepStrictEqual(rows.map((row) => row.remoteSequence), expected.map((_, index) => startSequence + index))
-  assert.deepStrictEqual(rows.map((row) => row.entry.idString), expected.map((entry) => entry.idString))
+  Assert.equals(rows.map((row) => row.remoteSequence), expected.map((_, index) => startSequence + index))
+  Assert.equals(rows.map((row) => row.entry.idString), expected.map((entry) => entry.idString))
 }
 
 /**
@@ -94,7 +95,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const idA = yield* storageA.getId
         const idB = yield* storageB.getId
 
-        assert.deepStrictEqual(idA, idB)
+        Assert.equals(idA, idB)
       }))
 
     it.effect("starts over existing entries with long primary keys", () =>
@@ -139,7 +140,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const storage = yield* makeStorage(options)
         const written = yield* storage.write(makeStoreId("long_keys"), [makeEntry("Grace", { primaryKey: longKey() })])
 
-        assert.deepStrictEqual(written.map((entry) => entry.remoteSequence), [1])
+        Assert.equals(written.map((entry) => entry.remoteSequence), [1])
       }))
 
     it.effect("replays backlog and then streams live changes without startup duplication", () =>
@@ -155,17 +156,17 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         const changes = yield* openChanges(storage, storeId)
         const replayed = yield* Queue.takeAll(changes)
 
-        assert.deepStrictEqual(replayed.map((entry) => entry.remoteSequence), [1, 2])
-        assert.deepStrictEqual(replayed.map((entry) => entry.entry.idString), [entryA.idString, entryB.idString])
+        Assert.equals(replayed.map((entry) => entry.remoteSequence), [1, 2])
+        Assert.equals(replayed.map((entry) => entry.entry.idString), [entryA.idString, entryB.idString])
 
         yield* storage.write(storeId, [entryC])
 
         const next = yield* Queue.take(changes)
-        assert.strictEqual(next.remoteSequence, 3)
-        assert.strictEqual(next.entry.idString, entryC.idString)
+        Assert.strictEquals(next.remoteSequence, 3)
+        Assert.strictEquals(next.entry.idString, entryC.idString)
 
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
       }))
 
     it.effect("handles the changes startup race without losing or duplicating rows", () =>
@@ -186,18 +187,18 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           const first = yield* Queue.take(changes)
           const second = yield* Queue.take(changes)
 
-          assert.deepStrictEqual(
+          Assert.equals(
             [first.remoteSequence, second.remoteSequence],
             [1, 2],
             `iteration ${iteration} should deliver exactly the backlog row and the raced row`
           )
-          assert.deepStrictEqual(
+          Assert.equals(
             [first.entry.idString, second.entry.idString],
             [backlogEntry.idString, racedEntry.idString]
           )
 
           yield* Effect.yieldNow
-          assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+          Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
         }
       }))
 
@@ -216,17 +217,17 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
 
         const changesA = yield* openChanges(storage, storeA)
         const backlogA = yield* Queue.takeAll(changesA)
-        assert.deepStrictEqual(backlogA.map((entry) => entry.entry.idString), [entryA1.idString])
+        Assert.equals(backlogA.map((entry) => entry.entry.idString), [entryA1.idString])
 
         yield* storage.write(storeB, [entryB2])
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changesA)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changesA)))
 
         yield* storage.write(storeA, [entryA2])
         const nextA = yield* Queue.take(changesA)
 
-        assert.strictEqual(nextA.remoteSequence, 2)
-        assert.strictEqual(nextA.entry.idString, entryA2.idString)
+        Assert.strictEquals(nextA.remoteSequence, 2)
+        Assert.strictEquals(nextA.entry.idString, entryA2.idString)
       }))
 
     it.effect("commits outer writes but discards a caught nested rollback and its notifications", () =>
@@ -248,14 +249,14 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
             yield* storage.write(storeId, [rolledBack])
             return yield* Effect.fail("nested rollback")
           })).pipe(Effect.flip)
-          assert.strictEqual(error, "nested rollback")
+          Assert.strictEquals(error, "nested rollback")
           yield* storage.write(storeId, [after])
         }))
         // The sentinel exposes leaked notifications without sleeps.
         yield* storage.write(storeId, [sentinel])
         assertEntries(yield* Queue.takeN(changes, 3), [before, after, sentinel], 2)
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
 
         const persisted = yield* Queue.takeAll(yield* openChanges(storage, storeId))
         assertEntries(persisted, [backlog, before, after, sentinel], 1)
@@ -286,7 +287,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         yield* storage.write(storeId, [sentinel])
         assertEntries(yield* Queue.takeN(changes, 5), [outer, nested, deepest, after, sentinel], 2)
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
 
         const persisted = yield* Queue.takeAll(yield* openChanges(storage, storeId))
         assertEntries(persisted, [backlog, outer, nested, deepest, after, sentinel], 1)
@@ -341,7 +342,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         yield* storage.write(storeId, [sentinel])
         const rows = yield* Queue.takeN(changes, 3)
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
         assertEntries(yield* Queue.takeAll(yield* openChanges(storage, storeId)), [backlog, first, second, sentinel], 1)
         assertEntries(rows, [first, second, sentinel], 2)
       }))
@@ -366,12 +367,12 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         yield* Deferred.await(written)
         yield* Fiber.interrupt(writer)
         const exit = yield* Fiber.await(writer)
-        assert.strictEqual(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause), true)
+        Assert.strictEquals(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause), true)
 
         yield* storage.write(storeId, [sentinel])
         assertEntries([yield* Queue.take(changes)], [sentinel], 2)
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
         assertEntries(yield* Queue.takeAll(yield* openChanges(storage, storeId)), [backlog, sentinel], 1)
       }))
 
@@ -392,12 +393,12 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
           yield* storage.withTransaction(storage.write(storeId, [nested]))
           return yield* Effect.fail("rollback")
         })).pipe(Effect.flip)
-        assert.strictEqual(error, "rollback")
+        Assert.strictEquals(error, "rollback")
 
         yield* storage.write(storeId, [sentinel])
         assertEntries([yield* Queue.take(changes)], [sentinel], 2)
         yield* Effect.yieldNow
-        assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+        Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
 
         const persisted = yield* Queue.takeAll(yield* openChanges(storage, storeId))
         assertEntries(persisted, [backlog, sentinel], 1)
@@ -421,7 +422,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
         yield* sql.withTransaction(Effect.gen(function*() {
           yield* storage.write(storeId, [committed])
           yield* Effect.yieldNow
-          assert.strictEqual(Option.isNone(yield* Queue.poll(changes)), true)
+          Assert.isTrue(Option.isNone(yield* Queue.poll(changes)))
         }))
         assertEntries([yield* Queue.take(changes)], [committed], 2)
       }))
@@ -441,7 +442,7 @@ export const suite = (name: string, layer: Layer.Layer<SqlClient.SqlClient, unkn
             events: new Set(["UserNameSet"]),
             effect: ({ entries }) =>
               Effect.sync(() => {
-                assert.deepStrictEqual(entries.map((entry) => entry.idString), [folded.idString])
+                Assert.equals(entries.map((entry) => entry.idString), [folded.idString])
               }).pipe(Effect.andThen(Deferred.succeed(compacted, undefined)))
           }]])
         }).pipe(Stream.toQueue({ capacity: "unbounded" }))

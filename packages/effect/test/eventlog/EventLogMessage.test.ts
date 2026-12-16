@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import * as SchemaBinary from "effect/encoding/SchemaBinary"
 import { Entry, RemoteEntry } from "effect/eventlog/EventJournal"
 import { ChangesRpc, ChunkedMessage, StoreId, WriteEntriesUnencrypted } from "effect/eventlog/EventLogMessage"
+import { Assert } from "effect/testing"
 
 const fromHex = (hex: string) => new Uint8Array(Buffer.from(hex, "hex"))
 const toHex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
@@ -39,7 +40,7 @@ const wire = {
 
 describe("EventLogMessage", () => {
   it("splits empty data into one chunk", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       ChunkedMessage.split(1, new Uint8Array()),
       [new ChunkedMessage({ id: 1, part: [0, 1], data: new Uint8Array() })]
     )
@@ -53,9 +54,9 @@ describe("EventLogMessage", () => {
       data: new Uint8Array([1])
     })
 
-    assert.isUndefined(ChunkedMessage.join(state, chunk))
-    assert.isUndefined(ChunkedMessage.join(state, chunk))
-    assert.deepStrictEqual(
+    Assert.isUndefined(ChunkedMessage.join(state, chunk))
+    Assert.isUndefined(ChunkedMessage.join(state, chunk))
+    Assert.equals(
       ChunkedMessage.join(
         state,
         new ChunkedMessage({
@@ -72,9 +73,9 @@ describe("EventLogMessage", () => {
     it.effect("entry frames", () =>
       Effect.gen(function*() {
         const decoded = yield* Entry.decodeArray(wire.entries.map(fromHex))
-        assert.deepStrictEqual(decoded, entries)
-        assert.instanceOf(decoded[0], Entry)
-        assert.deepStrictEqual((yield* Entry.encodeArray(entries)).map(toHex), wire.entries)
+        Assert.equals(decoded, entries)
+        Assert.instanceOf(decoded[0], Entry)
+        Assert.equals((yield* Entry.encodeArray(entries)).map(toHex), wire.entries)
       }))
 
     it.effect("unencrypted changes frame", () =>
@@ -84,19 +85,19 @@ describe("EventLogMessage", () => {
           new RemoteEntry({ remoteSequence: 8, entry: entries[1] })
         ] as const
         const decoded = yield* ChangesRpc.decodeUnencrypted(fromHex(wire.changes))
-        assert.deepStrictEqual(decoded, remoteEntries)
-        assert.instanceOf(decoded[0], RemoteEntry)
-        assert.instanceOf(decoded[0].entry, Entry)
-        assert.strictEqual(toHex(yield* ChangesRpc.encodeUnencrypted(remoteEntries)), wire.changes)
+        Assert.equals(decoded, remoteEntries)
+        Assert.instanceOf(decoded[0], RemoteEntry)
+        Assert.instanceOf(decoded[0].entry, Entry)
+        Assert.strictEquals(toHex(yield* ChangesRpc.encodeUnencrypted(remoteEntries)), wire.changes)
       }))
 
     it.effect("unencrypted write frame", () =>
       Effect.gen(function*() {
         const request = new WriteEntriesUnencrypted({ publicKey: "pk", storeId: StoreId.make("store"), entries })
         const decoded = yield* WriteEntriesUnencrypted.decode(fromHex(wire.write))
-        assert.deepStrictEqual(decoded, request)
-        assert.instanceOf(decoded.entries[0], Entry)
-        assert.strictEqual(toHex(yield* request.encoded), wire.write)
+        Assert.equals(decoded, request)
+        Assert.instanceOf(decoded.entries[0], Entry)
+        Assert.strictEquals(toHex(yield* request.encoded), wire.write)
       }))
 
     it.effect("decoders forward parse options", () =>
@@ -107,9 +108,9 @@ describe("EventLogMessage", () => {
         const emptyRemoteEntries = Schema.encodeSync(SchemaBinary.toCodec(Schema.Array(Schema.Struct({}))))([{}])
 
         const write = yield* Effect.flip(WriteEntriesUnencrypted.decode(emptyStruct, { errors: "all" }))
-        assert.deepStrictEqual(missingKeys(write), [`["entries"]`, `["publicKey"]`, `["storeId"]`])
+        Assert.equals(missingKeys(write), [`["entries"]`, `["publicKey"]`, `["storeId"]`])
         const changes = yield* Effect.flip(ChangesRpc.decodeUnencrypted(emptyRemoteEntries, { errors: "all" }))
-        assert.deepStrictEqual(missingKeys(changes), [`[0]["entry"]`, `[0]["remoteSequence"]`])
+        Assert.equals(missingKeys(changes), [`[0]["entry"]`, `[0]["remoteSequence"]`])
       }))
   })
 })

@@ -1,5 +1,5 @@
-import { assert, describe, it } from "@effect/vitest"
-import * as testAssert from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
+
 import {
   Cause,
   Clock,
@@ -16,8 +16,8 @@ import {
   SchemaIssue
 } from "effect"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import { TestClock, TestSchema } from "effect/testing"
-import { AssertionError } from "node:assert"
+import { Assert, TestClock, TestSchema } from "effect/testing"
+import { AssertionError, rejects } from "node:assert"
 import { withIgnoredProperties } from "../utils/structFields.ts"
 
 describe("TestSchema", () => {
@@ -29,21 +29,21 @@ describe("TestSchema", () => {
       const fields = () => ({ field: Schema.Literal("value"), [key]: Schema.Literal("value") })
       const left = fields()
       const right = fields()
-      assert.notStrictEqual(left[key], right[key])
+      Assert.notStrictEquals(left[key], right[key])
       equals(left, right)
     })
 
     it("rejects missing or structurally different symbol fields", () => {
       const key = Symbol("field")
-      assert.throws(() => equals({ [key]: Schema.Literal("left") }, { [key]: Schema.Literal("right") }))
-      assert.throws(() => equals({ [key]: Schema.Literal("value") }, {}))
-      assert.throws(() =>
+      Assert.throws(() => equals({ [key]: Schema.Literal("left") }, { [key]: Schema.Literal("right") }))
+      Assert.throws(() => equals({ [key]: Schema.Literal("value") }, {}))
+      Assert.throws(() =>
         equals(
           { [key]: Schema.Literal("value").annotate({ title: "Field" }) },
           { [key]: Schema.Literal("value") }
         )
       )
-      assert.throws(() =>
+      Assert.throws(() =>
         equals({ [key]: Schema.optionalKey(Schema.Literal("value")) }, { [key]: Schema.Literal("value") })
       )
     })
@@ -52,18 +52,18 @@ describe("TestSchema", () => {
       const left: symbol = Symbol("field")
       const right: symbol = Symbol("field")
       const schema = Schema.Literal("value")
-      assert.notStrictEqual(left, right)
-      assert.throws(() => equals({ [left]: schema }, { [right]: schema }))
+      Assert.notStrictEquals(left, right)
+      Assert.throws(() => equals({ [left]: schema }, { [right]: schema }))
     })
 
     it("preserves own __proto__ and constructor fields", () => {
       const fields = () => ({ ["__proto__"]: Schema.Literal("proto"), constructor: Schema.Literal("ctor") })
       const left = fields()
-      assert.isTrue(Object.hasOwn(left, "__proto__"))
-      assert.isTrue(Object.hasOwn(left, "constructor"))
+      Assert.isTrue(Object.hasOwn(left, "__proto__"))
+      Assert.isTrue(Object.hasOwn(left, "constructor"))
       equals(left, fields())
-      assert.throws(() => equals(left, { constructor: Schema.Literal("ctor") }))
-      assert.throws(() => equals(left, { ["__proto__"]: Schema.Literal("other"), constructor: Schema.Literal("ctor") }))
+      Assert.throws(() => equals(left, { constructor: Schema.Literal("ctor") }))
+      Assert.throws(() => equals(left, { ["__proto__"]: Schema.Literal("other"), constructor: Schema.Literal("ctor") }))
     })
 
     it("ignores non-enumerable and inherited field definitions on both sides", () => {
@@ -145,23 +145,23 @@ describe("TestSchema", () => {
     )
     const asserts = new TestSchema.Asserts(schema)
 
-    await testAssert.throwsAsync(
-      () => asserts.verifyRoundTrip({ runs: 20, seed: "lossy" }),
-      (error) => {
-        assert.instanceOf(error, Error)
-        assert.match(error.message, /Property falsified/)
-        assert.match(error.message, /Shrunk input:/)
-        assert.match(error.message, /Replay:/)
-      }
-    )
+    await rejects(() => asserts.verifyRoundTrip({ runs: 20, seed: "lossy" }), (error: unknown) => {
+      Assert.instanceOf(error, Error)
+      Assert.match(error.message, /Property falsified/)
+      Assert.match(error.message, /Shrunk input:/)
+      Assert.match(error.message, /Replay:/)
+
+      return true
+    })
   })
 
   it("verifyGeneration bounds residual discards", () => {
     const schema = Schema.Null.check(Schema.makeFilter(() => false))
     const asserts = new TestSchema.Asserts(schema)
 
-    assert.throws(
-      () => asserts.arbitrary().verifyGeneration({ runs: 1, maxDiscards: 2, seed: "exhausted" }),
+    Assert.match(
+      Assert.throws(() => asserts.arbitrary().verifyGeneration({ runs: 1, maxDiscards: 2, seed: "exhausted" }), Error)
+        .message,
       /Property exhausted after 0 run\(s\) and 3 discard\(s\)/
     )
   })
@@ -178,12 +178,12 @@ describe("TestSchema", () => {
           const assertions = new TestSchema.Asserts(schema)[method]()
           const success = assertions.succeedEffect("ok")
           const failure = assertions.failEffect("bad", "Expected ok")
-          assert.strictEqual(calls, 0)
+          Assert.strictEquals(calls, 0)
 
           yield* success
           yield* success
           yield* failure
-          assert.strictEqual(calls, 3)
+          Assert.strictEquals(calls, 3)
         }))
 
       it.effect("preserves explicit undefined and reports mismatches as defects", () =>
@@ -192,13 +192,13 @@ describe("TestSchema", () => {
           yield* assertions.succeedEffect("value")
           yield* assertions.succeedEffect(undefined)
           const exit = yield* Effect.exit(assertions.succeedEffect("value", undefined))
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (Exit.isFailure(exit)) {
-            assert.isFalse(Cause.hasFails(exit.cause))
+            Assert.isFalse(Cause.hasFails(exit.cause))
             const error = Cause.squash(exit.cause)
-            assert.instanceOf(error, AssertionError)
-            assert.deepStrictEqual(error.actual, Result.succeed("value"))
-            assert.deepStrictEqual(error.expected, Result.succeed(undefined))
+            Assert.instanceOf(error, AssertionError)
+            Assert.equals(error.actual, Result.succeed("value"))
+            Assert.equals(error.expected, Result.succeed(undefined))
           }
 
           const strings = new TestSchema.Asserts(
@@ -212,10 +212,10 @@ describe("TestSchema", () => {
             ]
           ) {
             const exit = yield* Effect.exit(effect)
-            assert.isTrue(Exit.isFailure(exit))
+            Assert.isExitFailure(exit)
             if (Exit.isFailure(exit)) {
-              assert.isFalse(Cause.hasFails(exit.cause))
-              assert.instanceOf(Cause.squash(exit.cause), AssertionError)
+              Assert.isFalse(Cause.hasFails(exit.cause))
+              Assert.instanceOf(Cause.squash(exit.cause), AssertionError)
             }
           }
         }))
@@ -223,14 +223,18 @@ describe("TestSchema", () => {
       it("preserves Promise assertion errors and explicit undefined", async () => {
         const assertions = new TestSchema.Asserts(Schema.Unknown)[method]()
         await assertions.succeed("value")
-        await testAssert.throwsAsync(() => assertions.succeed("value", undefined), (error) => {
-          assert.instanceOf(error, AssertionError)
-          assert.deepStrictEqual(error.actual, Result.succeed("value"))
-          assert.deepStrictEqual(error.expected, Result.succeed(undefined))
-          assert.strictEqual(error.operator, "deepStrictEqual")
+        await rejects(() => assertions.succeed("value", undefined), (error: unknown) => {
+          Assert.instanceOf(error, AssertionError)
+          Assert.equals(error.actual, Result.succeed("value"))
+          Assert.equals(error.expected, Result.succeed(undefined))
+          Assert.strictEquals(error.operator, "deepStrictEqual")
+
+          return true
         })
-        await testAssert.throwsAsync(() => assertions.fail("value", "wrong message"), (error) => {
-          assert.instanceOf(error, AssertionError)
+        await rejects(() => assertions.fail("value", "wrong message"), (error: unknown) => {
+          Assert.instanceOf(error, AssertionError)
+
+          return true
         })
       })
 
@@ -254,8 +258,8 @@ describe("TestSchema", () => {
           const success = assertions.succeedEffect("value")
           const failure = assertions.failEffect("value", "schema defect")
 
-          assert.deepStrictEqual(yield* Effect.exit(success), Exit.die(defect))
-          assert.deepStrictEqual(yield* Effect.exit(failure), Exit.die(defect))
+          Assert.equals(yield* Effect.exit(success), Exit.die(defect))
+          Assert.equals(yield* Effect.exit(failure), Exit.die(defect))
         }))
     })
   }
@@ -301,26 +305,25 @@ describe("TestSchema", () => {
           ]
         ) {
           const exit = yield* Effect.exit(effect)
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (Exit.isFailure(exit)) {
-            assert.deepStrictEqual(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
+            Assert.equals(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
             const [validation, cleanup] = exit.cause.reasons
-            assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
-            assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
+            Assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
+            Assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
           }
         }
 
         const asserts = new TestSchema.Asserts(schema)
         yield* Effect.promise(() =>
-          testAssert.throwsAsync(
-            () =>
-              method === "decoding"
-                ? asserts.decoding().fail(123, "Expected string")
-                : asserts.encoding().fail(123, "Expected string"),
-            (error) => {
-              assert.isTrue(SchemaIssue.isIssue(error))
-            }
-          )
+          rejects(() =>
+            method === "decoding"
+              ? asserts.decoding().fail(123, "Expected string")
+              : asserts.encoding().fail(123, "Expected string"), (error: unknown) => {
+            Assert.isTrue(SchemaIssue.isIssue(error))
+
+            return true
+          })
         )
       }))
 
@@ -346,16 +349,16 @@ describe("TestSchema", () => {
           ]
         ) {
           const exit = yield* Effect.exit(effect)
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (Exit.isFailure(exit)) {
-            assert.deepStrictEqual(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Interrupt"])
+            Assert.equals(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Interrupt"])
             const [validation, interruption] = exit.cause.reasons
-            assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
+            Assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
             if (Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect)) {
-              assert.strictEqual(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
+              Assert.strictEquals(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
             }
-            assert.strictEqual(Context.getOrUndefined(Cause.reasonAnnotations(validation), Metadata), "validation")
-            assert.deepStrictEqual(interruption, interrupt)
+            Assert.strictEquals(Context.getOrUndefined(Cause.reasonAnnotations(validation), Metadata), "validation")
+            Assert.equals(interruption, interrupt)
           }
         }
       }))
@@ -370,15 +373,15 @@ describe("TestSchema", () => {
           : Schema.String.pipe(Schema.middlewareEncoding(() => failure))
 
         const exit = yield* Effect.exit(new TestSchema.Asserts(schema).verifyRoundTripEffect({ runs: 1, seed: 1 }))
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
-          assert.deepStrictEqual(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
+          Assert.equals(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
           const [validation, cleanup] = exit.cause.reasons
-          assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
+          Assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
           if (Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect)) {
-            assert.strictEqual(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
+            Assert.strictEquals(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
           }
-          assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
+          Assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
         }
       }))
 
@@ -427,15 +430,15 @@ describe("TestSchema", () => {
       const assertions = new TestSchema.Asserts(schema).make()
 
       const exit = yield* Effect.exit(assertions.failEffect({}, "schema issue"))
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.isExitFailure(exit)
       if (Exit.isFailure(exit)) {
-        assert.deepStrictEqual(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
+        Assert.equals(exit.cause.reasons.map((reason) => reason._tag), ["Die", "Die"])
         const [validation, cleanup] = exit.cause.reasons
-        assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
+        Assert.isTrue(Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect))
         if (Cause.isDieReason(validation) && SchemaIssue.isIssue(validation.defect)) {
-          assert.include(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
+          Assert.includes(SchemaIssue.defaultFormatter(validation.defect), "schema issue")
         }
-        assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
+        Assert.isTrue(Cause.isDieReason(cleanup) && cleanup.defect === defect)
       }
     }))
 
@@ -457,11 +460,11 @@ describe("TestSchema", () => {
         const fiber = yield* Effect.forkChild(effect)
         yield* Deferred.await(started)
         yield* Fiber.interrupt(fiber)
-        assert.isTrue(yield* Ref.get(finalized))
+        Assert.isTrue(yield* Ref.get(finalized))
         const exit = yield* Fiber.await(fiber)
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
-          assert.isTrue(Cause.hasInterruptsOnly(exit.cause))
+          Assert.isTrue(Cause.hasInterruptsOnly(exit.cause))
         }
       }))
   }
@@ -481,14 +484,14 @@ describe("TestSchema", () => {
       const decoding = yield* Ref.make(0)
       const encoding = yield* Ref.make(0)
       const assertion = new TestSchema.Asserts(schema).verifyRoundTripEffect({ runs: 3, seed: 1 })
-      assert.strictEqual(yield* Ref.get(decoding), 0)
-      assert.strictEqual(yield* Ref.get(encoding), 0)
+      Assert.strictEquals(yield* Ref.get(decoding), 0)
+      Assert.strictEquals(yield* Ref.get(encoding), 0)
       yield* assertion.pipe(Effect.provide(Layer.mergeAll(
         Layer.succeed(Decoding, decoding),
         Layer.succeed(Encoding, encoding)
       )))
-      assert.strictEqual(yield* Ref.get(decoding), 3)
-      assert.strictEqual(yield* Ref.get(encoding), 3)
+      Assert.strictEquals(yield* Ref.get(decoding), 3)
+      Assert.strictEquals(yield* Ref.get(encoding), 3)
     }))
 
   it.effect("round-trip assertion defects report shrunk inputs and replay", () =>
@@ -500,13 +503,13 @@ describe("TestSchema", () => {
       const exit = yield* Effect.exit(
         new TestSchema.Asserts(schema).verifyRoundTripEffect({ runs: 20, seed: "lossy" })
       )
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.isExitFailure(exit)
       if (Exit.isFailure(exit)) {
         const error = Cause.squash(exit.cause)
-        assert.instanceOf(error, AssertionError)
-        assert.match(error.message, /Property falsified/)
-        assert.match(error.message, /Shrunk input:/)
-        assert.match(error.message, /Replay:/)
+        Assert.instanceOf(error, AssertionError)
+        Assert.match(error.message, /Property falsified/)
+        Assert.match(error.message, /Shrunk input:/)
+        Assert.match(error.message, /Replay:/)
       }
     }))
 
@@ -518,6 +521,6 @@ describe("TestSchema", () => {
         encode: SchemaGetter.checkEffect(() => Effect.die(defect))
       }))
       const assertion = new TestSchema.Asserts(schema).verifyRoundTripEffect({ runs: 1, seed: 1 })
-      assert.deepStrictEqual(yield* Effect.exit(assertion), Exit.die(defect))
+      Assert.equals(yield* Effect.exit(assertion), Exit.die(defect))
     }))
 })

@@ -1,7 +1,7 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, Fiber, Layer, Schedule, Schema } from "effect"
 import { PersistedQueue } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as PersistedQueueTest from "./PersistedQueueTest.ts"
 
 PersistedQueueTest.suite("memory", PersistedQueue.layerStoreMemory, { virtualTime: true })
@@ -33,19 +33,19 @@ it.layer(
 
       const fiber = yield* takeFail.pipe(Effect.forkScoped)
       yield* TestClock.adjust(500)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust(500)
-      assert.strictEqual(yield* Fiber.join(fiber), "boom")
+      Assert.strictEquals(yield* Fiber.join(fiber), "boom")
 
       // attempt 2 failed at t=1s: the schedule must not restart at 1s, the
       // next delay is 2s
       const fiber2 = yield* takeFail.pipe(Effect.forkScoped)
       yield* TestClock.adjust(1500)
-      assert.isUndefined(fiber2.pollUnsafe())
+      Assert.isUndefined(fiber2.pollUnsafe())
       yield* TestClock.adjust(600)
-      assert.strictEqual(yield* Fiber.join(fiber2), "boom")
+      Assert.strictEquals(yield* Fiber.join(fiber2), "boom")
 
-      assert.deepStrictEqual(attempts, [1, 2, 3])
+      Assert.equals(attempts, [1, 2, 3])
     }))
 })
 
@@ -68,12 +68,12 @@ it.layer(
       yield* queue.offer({ n: 2n }, { id: "cleanup-layer-id" })
       const fiber = yield* queue.take(Effect.succeed).pipe(Effect.forkScoped)
       yield* TestClock.adjust(1000)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
 
       // after the ttl a cleanup run prunes the entry and the id can be reused
       yield* TestClock.adjust("2 hours")
       yield* queue.offer({ n: 3n }, { id: "cleanup-layer-id" })
       yield* TestClock.adjust(1000)
-      assert.deepStrictEqual(yield* Fiber.join(fiber), { n: 3n })
+      Assert.equals(yield* Fiber.join(fiber), { n: 3n })
     }))
 })

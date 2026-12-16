@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ByteSize, Effect, FileSystem, Layer, Option, Stream } from "effect"
 import { HttpPlatform } from "effect/http"
+import { Assert } from "effect/testing"
 
 describe("HttpPlatform", () => {
   const oversized = 9007199254740993n
@@ -18,7 +19,7 @@ describe("HttpPlatform", () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileResponse("script.js")
-      assert.strictEqual(response.headers["content-type"], "text/javascript")
+      Assert.strictEquals(response.headers["content-type"], "text/javascript")
     }).pipe(Effect.provide(layer)))
 
   it.effect("fileResponse honors contentType over a conflicting header", () =>
@@ -28,7 +29,7 @@ describe("HttpPlatform", () => {
         contentType: "application/custom",
         headers: { "content-type": "application/header" }
       })
-      assert.strictEqual(response.headers["content-type"], "application/custom")
+      Assert.strictEquals(response.headers["content-type"], "application/custom")
     }).pipe(Effect.provide(layer)))
 
   it.effect("fileWebResponse honors contentType over the file type", () =>
@@ -37,14 +38,14 @@ describe("HttpPlatform", () => {
       const response = yield* platform.fileWebResponse(new File([], "script.js", { type: "text/plain" }), {
         contentType: "text/javascript"
       })
-      assert.strictEqual(response.headers["content-type"], "text/javascript")
+      Assert.strictEquals(response.headers["content-type"], "text/javascript")
     }).pipe(Effect.provide(layer)))
 
   it.effect("serves a whole oversized file with an exact content-length header", () =>
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileResponse("file.bin")
-      assert.strictEqual(response.headers["content-length"], oversized.toString())
+      Assert.strictEquals(response.headers["content-length"], oversized.toString())
     }).pipe(Effect.provide(layer)))
 
   for (
@@ -59,7 +60,7 @@ describe("HttpPlatform", () => {
       Effect.gen(function*() {
         const platform = yield* HttpPlatform.HttpPlatform
         const error = yield* Effect.flip(platform.fileResponse("file.bin", options))
-        assert.strictEqual(error.reason._tag, "BadArgument")
+        Assert.strictEquals(error.reason._tag, "BadArgument")
       }).pipe(Effect.provide(layer)))
   }
 
@@ -75,11 +76,11 @@ describe("HttpPlatform", () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(file, { offset: 1, bytesToRead: 2 })
-      assert.strictEqual(response.body._tag, "Stream")
+      Assert.strictEquals(response.body._tag, "Stream")
       if (response.body._tag === "Stream") {
-        assert.strictEqual(response.body.contentLength, 2)
+        Assert.strictEquals(response.body.contentLength, 2)
         const bytes = yield* Stream.mkUint8Array(response.body.stream)
-        assert.deepStrictEqual(Array.from(bytes), [2, 3])
+        Assert.equals(Array.from(bytes), [2, 3])
       }
     }).pipe(
       Effect.provide(HttpPlatform.layer),
@@ -99,10 +100,10 @@ describe("HttpPlatform", () => {
       Effect.gen(function*() {
         const platform = yield* HttpPlatform.HttpPlatform
         const response = yield* platform.fileWebResponse(file, { offset, bytesToRead })
-        assert.strictEqual(response.body._tag, "Stream")
+        Assert.strictEquals(response.body._tag, "Stream")
         if (response.body._tag === "Stream") {
           const bytes = yield* Stream.mkUint8Array(response.body.stream)
-          assert.deepStrictEqual(
+          Assert.equals(
             {
               contentLength: response.body.contentLength,
               header: response.headers["content-length"],
@@ -121,11 +122,11 @@ describe("HttpPlatform", () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(file, { offset: 0, bytesToRead: 4, chunkSize: 2 })
-      assert.strictEqual(response.body._tag, "Stream")
+      Assert.strictEquals(response.body._tag, "Stream")
       if (response.body._tag === "Stream") {
-        assert.strictEqual(response.body.contentLength, 4)
+        Assert.strictEquals(response.body.contentLength, 4)
         const chunks = yield* Stream.runCollect(response.body.stream)
-        assert.deepStrictEqual(chunks.map((chunk) => Array.from(chunk)), [[1, 2], [3, 4]])
+        Assert.equals(chunks.map((chunk) => Array.from(chunk)), [[1, 2], [3, 4]])
       }
     }).pipe(
       Effect.provide(HttpPlatform.layer),
@@ -136,10 +137,10 @@ describe("HttpPlatform", () => {
     Effect.gen(function*() {
       const platform = yield* HttpPlatform.HttpPlatform
       const response = yield* platform.fileWebResponse(file)
-      assert.strictEqual(response.body._tag, "Stream")
+      Assert.strictEquals(response.body._tag, "Stream")
       if (response.body._tag === "Stream") {
         const chunks = yield* Stream.runCollect(response.body.stream)
-        assert.deepStrictEqual(chunks.map((chunk) => Array.from(chunk)), [[1, 2, 3, 4]])
+        Assert.equals(chunks.map((chunk) => Array.from(chunk)), [[1, 2, 3, 4]])
       }
     }).pipe(
       Effect.provide(HttpPlatform.layer),

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Cause,
   Clock,
@@ -16,7 +16,7 @@ import {
   Schema,
   Scope
 } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
 import { collectGarbage } from "../utils/gc.ts"
 
@@ -83,17 +83,17 @@ describe("deferred self-completion", () => {
           if (!failure) {
             yield* cleanup.await
             for (let i = 0; i < 20; i++) yield* Effect.yieldNow
-            assert.deepStrictEqual(events, ["start-1", "cleanup-start"], "replay must wait for cleanup")
+            Assert.equals(events, ["start-1", "cleanup-start"], "replay must wait for cleanup")
             yield* release.open
           }
           const result = yield* Fiber.join(execution)
           if (failure) {
-            assert.ok(Exit.isFailure(result))
-            assert.ok(result.cause.reasons.length > 0)
-            assert.ok(result.cause.reasons.every((reason) => Cause.isFailReason(reason) && reason.error === "boom"))
+            Assert.ok(Exit.isFailure(result))
+            Assert.ok(result.cause.reasons.length > 0)
+            Assert.ok(result.cause.reasons.every((reason) => Cause.isFailReason(reason) && reason.error === "boom"))
           } else {
-            assert.deepStrictEqual(result, Exit.succeed("ok"))
-            assert.deepStrictEqual(events, ["start-1", "cleanup-start", "cleanup-end", "end-1", "start-2", "end-2"])
+            Assert.equals(result, Exit.succeed("ok"))
+            Assert.equals(events, ["start-1", "cleanup-start", "cleanup-end", "end-1", "start-2", "end-2"])
           }
         }).pipe(Effect.provide(layer))
       }), 5_000)
@@ -126,8 +126,8 @@ describe("WorkflowEngine", () => {
       yield* Effect.gen(function*() {
         yield* workflow.execute({}, { discard: true })
         for (let i = 0; i < 1000 && !woke.isOpen(); i++) yield* TestClock.adjust(1)
-        assert.isTrue(woke.isOpen(), "timer must resume the workflow")
-        assert.isFalse(finalized, "timer wake must not finalize the workflow")
+        Assert.isTrue(woke.isOpen(), "timer must resume the workflow")
+        Assert.isFalse(finalized, "timer wake must not finalize the workflow")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -179,9 +179,9 @@ describe("WorkflowEngine", () => {
       const result = yield* IncrementWorkflow.execute({ value: 1 })
       const polled = yield* IncrementWorkflow.poll(executionId)
 
-      assert.strictEqual(result, 2)
-      assert(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isSuccess(polled.value.exit))
-      assert.strictEqual(polled.value.exit.value, 2)
+      Assert.strictEquals(result, 2)
+      Assert.ok(Option.isSome(polled) && polled.value._tag === "Complete" && Exit.isSuccess(polled.value.exit))
+      Assert.strictEquals(polled.value.exit.value, 2)
     }).pipe(
       Effect.provide(IncrementWorkflowLayer.pipe(
         Layer.provideMerge(WorkflowEngine.layerMemory)
@@ -243,10 +243,10 @@ describe("WorkflowEngine", () => {
               yield* Effect.yieldNow
               result = yield* Parent.poll(executionId)
             }
-            assert.deepStrictEqual([...started].sort(), Array.from({ length: expected }, (_, index) => index))
-            assert.strictEqual(released, activityRuns)
-            assert.isAtMost(activityRuns, parentRuns)
-            if (expected === waves[0]) assert.strictEqual(parentRuns, 1)
+            Assert.equals([...started].sort(), Array.from({ length: expected }, (_, index) => index))
+            Assert.strictEquals(released, activityRuns)
+            Assert.lessThanOrEqualTo(activityRuns, parentRuns)
+            if (expected === waves[0]) Assert.strictEquals(parentRuns, 1)
             yield* TestClock.adjust("2 seconds")
           }
           let result = yield* Parent.poll(executionId)
@@ -254,12 +254,12 @@ describe("WorkflowEngine", () => {
             yield* Effect.yieldNow
             result = yield* Parent.poll(executionId)
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             result.value,
             new Workflow.Complete({ exit: Exit.succeed(Array.from({ length: childCount }, (_, index) => index)) })
           )
-          assert.isAtLeast(parentRuns, waves.length + 1)
-          assert.isAtMost(activityRuns, parentRuns)
+          Assert.greaterThanOrEqualTo(parentRuns, waves.length + 1)
+          Assert.lessThanOrEqualTo(activityRuns, parentRuns)
         }).pipe(
           Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
         )
@@ -317,9 +317,9 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           polled = yield* Probe.poll(executionId)
         }
-        assert.deepStrictEqual(polled.value.exit, Exit.succeed("ended"))
-        assert.strictEqual(executions, 3)
-        assert.strictEqual(writes, 2)
+        Assert.equals(polled.value.exit, Exit.succeed("ended"))
+        Assert.strictEquals(executions, 3)
+        Assert.strictEquals(writes, 2)
       }).pipe(Effect.provide(layer))
     }))
 
@@ -361,7 +361,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Parent.poll(executionId)
         }
-        assert.deepStrictEqual(
+        Assert.equals(
           result.value,
           new Workflow.Complete({ exit: Exit.succeed([0, 1]) })
         )
@@ -411,14 +411,14 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           child = yield* Child.poll(childId)
         }
-        assert.deepStrictEqual(child.value, new Workflow.Complete({ exit: Exit.void }))
+        Assert.equals(child.value, new Workflow.Complete({ exit: Exit.void }))
         for (let i = 0; i < 100; i++) yield* Effect.yieldNow
-        assert.strictEqual(failures, 1, "only an explicit resume may replay the failed activity")
+        Assert.strictEquals(failures, 1, "only an explicit resume may replay the failed activity")
 
         yield* Parent.resume(executionId)
         // eslint-disable-next-line no-unmodified-loop-condition
         while (failures < 2) yield* Effect.yieldNow
-        assert.strictEqual(failures, 2)
+        Assert.strictEquals(failures, 2)
       }).pipe(
         Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
       )
@@ -462,7 +462,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Parent.poll(executionId)
         }
-        assert.deepStrictEqual(result.value, new Workflow.Complete({ exit: Exit.succeed(2) }))
+        Assert.equals(result.value, new Workflow.Complete({ exit: Exit.succeed(2) }))
       }).pipe(
         Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
       )
@@ -499,7 +499,7 @@ describe("WorkflowEngine", () => {
         yield* release.open
         // eslint-disable-next-line no-unmodified-loop-condition
         while (failures < 2) yield* Effect.yieldNow
-        assert.strictEqual(failures, 2, "the explicit resume must replay the failed activity")
+        Assert.strictEquals(failures, 2, "the explicit resume must replay the failed activity")
       }).pipe(Effect.provide(FailingLayer.pipe(Layer.provideMerge(WorkflowEngine.layerMemory))))
     }))
 
@@ -543,7 +543,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           child = yield* Child.poll(childId)
         }
-        assert.deepStrictEqual(child.value, new Workflow.Complete({ exit: Exit.void }))
+        Assert.equals(child.value, new Workflow.Complete({ exit: Exit.void }))
       }).pipe(
         Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
       )
@@ -559,7 +559,7 @@ describe("WorkflowEngine", () => {
       yield* Effect.yieldNow
       result = yield* workflow.poll(executionId)
     }
-    assert(
+    Assert.ok(
       Option.isSome(result) && result.value._tag === tag,
       `workflow must reach ${tag}, got ${Option.isSome(result) ? result.value._tag : "None"}`
     )
@@ -595,11 +595,11 @@ describe("WorkflowEngine", () => {
             yield* pollUntil(Parent, parentId, "Suspended")
             yield* Child.interrupt(childId)
             const parent = yield* pollUntil(Parent, parentId, "Complete")
-            assert(parent._tag === "Complete")
+            Assert.ok(parent._tag === "Complete")
             if (recover) {
-              assert.deepStrictEqual(parent.exit, Exit.void)
+              Assert.equals(parent.exit, Exit.void)
             } else {
-              assert(Exit.hasDies(parent.exit) && !Exit.hasInterrupts(parent.exit))
+              Assert.ok(Exit.hasDies(parent.exit) && !Exit.hasInterrupts(parent.exit))
             }
             yield* pollUntil(Child, siblingId, "Suspended")
           }).pipe(
@@ -657,14 +657,14 @@ describe("WorkflowEngine", () => {
             yield* Effect.yieldNow
             result = yield* Parent.poll(executionId)
           }
-          assert.deepStrictEqual([...started], [0])
+          Assert.equals([...started], [0])
           yield* TestClock.adjust("2 seconds")
           result = yield* Parent.poll(executionId)
           while (Option.isNone(result) || result.value._tag !== "Complete") {
             yield* Effect.yieldNow
             result = yield* Parent.poll(executionId)
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             result.value,
             new Workflow.Complete({ exit: Exit.succeed([0, -1]) })
           )
@@ -699,7 +699,7 @@ describe("WorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* Parent.execute({}, { discard: true })
         yield* pollUntil(Parent, executionId, "Suspended")
-        assert.isTrue(childStarted, "the discarded child must be dispatched")
+        Assert.isTrue(childStarted, "the discarded child must be dispatched")
       }).pipe(
         Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
       )
@@ -737,14 +737,14 @@ describe("WorkflowEngine", () => {
           yield* Effect.gen(function*() {
             const executionId = yield* Parent.execute({}, { discard: true })
             yield* pollUntil(Parent, executionId, "Suspended")
-            assert.strictEqual(started, indexes.length)
+            Assert.strictEquals(started, indexes.length)
             yield* DurableDeferred.succeed(Gate, {
               token: DurableDeferred.tokenFromExecutionId(Gate, { workflow: Parent, executionId }),
               value: void 0
             })
             const result = yield* pollUntil(Parent, executionId, "Complete")
-            assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.void }))
-            assert.strictEqual(started, indexes.length)
+            Assert.equals(result, new Workflow.Complete({ exit: Exit.void }))
+            Assert.strictEquals(started, indexes.length)
           }).pipe(
             Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
           )
@@ -771,7 +771,7 @@ describe("WorkflowEngine", () => {
         }))
         yield* Effect.gen(function*() {
           const result = yield* Parent.execute({})
-          assert.strictEqual(result, undefined)
+          Assert.strictEquals(result, undefined)
         }).pipe(
           Effect.provide(ParentLayer.pipe(Layer.provideMerge(WorkflowEngine.layerMemory)))
         )
@@ -784,7 +784,7 @@ describe("WorkflowEngine", () => {
       const executionId = yield* IncrementWorkflow.executionId({ value: 1 })
       const discardedExecutionId = yield* IncrementWorkflow.execute({ value: 1 }, { discard: true })
 
-      assert.strictEqual(discardedExecutionId, executionId)
+      Assert.strictEquals(discardedExecutionId, executionId)
     }).pipe(
       Effect.provide(IncrementWorkflowLayer.pipe(
         Layer.provideMerge(WorkflowEngine.layerMemory)
@@ -812,9 +812,9 @@ describe("WorkflowEngine", () => {
         const leftId = yield* left.executionId({ key: leftKey, value: 1 })
         const rightId = yield* right.executionId({ key: rightKey, value: 1 })
 
-        assert.notStrictEqual(leftId, rightId)
-        assert.strictEqual(yield* left.executionId({ key: leftKey, value: 1 }), leftId)
-        assert.strictEqual(yield* left.executionId({ key: leftKey, value: 2 }), leftId)
+        Assert.notStrictEquals(leftId, rightId)
+        Assert.strictEquals(yield* left.executionId({ key: leftKey, value: 1 }), leftId)
+        Assert.strictEquals(yield* left.executionId({ key: leftKey, value: 2 }), leftId)
       }
     }))
 
@@ -822,8 +822,8 @@ describe("WorkflowEngine", () => {
     Effect.gen(function*() {
       const result = yield* ClassWorkflow.execute({ value: 1 })
 
-      assert.strictEqual(ClassWorkflow._tag, "WorkflowEngine/ClassWorkflow")
-      assert.strictEqual(result, 2)
+      Assert.strictEquals(ClassWorkflow._tag, "WorkflowEngine/ClassWorkflow")
+      Assert.strictEquals(result, 2)
     }).pipe(
       Effect.provide(ClassWorkflowLayer.pipe(
         Layer.provideMerge(WorkflowEngine.layerMemory)
@@ -855,10 +855,10 @@ describe("WorkflowEngine", () => {
 
       // Let the caller's suspended-retry loop pick up a replayed result.
       yield* TestClock.adjust("1 second")
-      assert.strictEqual(yield* Fiber.join(fiber), "signal")
+      Assert.strictEquals(yield* Fiber.join(fiber), "signal")
       // Usually the completion preempts the parked run (2 runs); under load
       // it can land before the branch parks and is read directly (1 run).
-      assert(deferredRaceRuns === 1 || deferredRaceRuns === 2)
+      Assert.ok(deferredRaceRuns === 1 || deferredRaceRuns === 2)
     }).pipe(
       Effect.provide(DeferredRaceWorkflowLayer.pipe(
         Layer.provideMerge(WorkflowEngine.layerMemory)
@@ -880,7 +880,7 @@ describe("WorkflowEngine", () => {
         const executionId = yield* workflow.executionId({})
         const fiber = yield* workflow.execute({}).pipe(Effect.forkChild({ startImmediately: true }))
         for (let i = 0; i < 1000 && !retrying.isOpen(); i++) yield* TestClock.adjust(1)
-        assert(retrying.isOpen(), "caller must wait on its retry schedule")
+        Assert.ok(retrying.isOpen(), "caller must wait on its retry schedule")
         yield* DurableDeferred.succeed(gate, {
           token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
           value: "done"
@@ -890,10 +890,10 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           polled = yield* workflow.poll(executionId)
         }
-        assert(Option.isSome(polled) && polled.value._tag === "Complete", "workflow must complete")
+        Assert.ok(Option.isSome(polled) && polled.value._tag === "Complete", "workflow must complete")
         for (let i = 0; i < 1000 && fiber.pollUnsafe() === undefined; i++) yield* TestClock.adjust(1)
-        assert(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
-        assert.strictEqual(yield* Fiber.join(fiber), "done")
+        Assert.ok(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
+        Assert.strictEquals(yield* Fiber.join(fiber), "done")
       }).pipe(
         Effect.provide(
           workflow.toLayer(() => DurableDeferred.await(gate)).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
@@ -926,7 +926,7 @@ describe("WorkflowEngine", () => {
         const executionId = yield* workflow.executionId({})
         const fiber = yield* workflow.execute({}).pipe(Effect.forkChild({ startImmediately: true }))
         for (let i = 0; i < 1000 && !retrying.isOpen(); i++) yield* TestClock.adjust(1)
-        assert(retrying.isOpen(), "caller must wait on its retry schedule")
+        Assert.ok(retrying.isOpen(), "caller must wait on its retry schedule")
         yield* complete(first, executionId, "first")
         const replayed = () => runs === 2
         let polled = yield* workflow.poll(executionId)
@@ -934,11 +934,11 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           polled = yield* workflow.poll(executionId)
         }
-        assert(replayed() && Option.isSome(polled) && polled.value._tag === "Suspended", "replay must suspend again")
+        Assert.ok(replayed() && Option.isSome(polled) && polled.value._tag === "Suspended", "replay must suspend again")
         yield* complete(second, executionId, "second")
         for (let i = 0; i < 1000 && fiber.pollUnsafe() === undefined; i++) yield* TestClock.adjust(1)
-        assert(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
-        assert.strictEqual(yield* Fiber.join(fiber), "first/second")
+        Assert.ok(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
+        Assert.strictEquals(yield* Fiber.join(fiber), "first/second")
       }).pipe(
         Effect.provide(
           workflow.toLayer(() =>
@@ -970,19 +970,19 @@ describe("WorkflowEngine", () => {
       }).annotate(Workflow.CaptureDefects, false)
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.executionId({})
-        assert(Exit.isFailure(yield* Effect.exit(workflow.execute({}))), "first run must die")
+        Assert.ok(Exit.isFailure(yield* Effect.exit(workflow.execute({}))), "first run must die")
         yield* workflow.resume(executionId)
         const fiber = yield* workflow.execute({}).pipe(Effect.forkChild({ startImmediately: true }))
         for (let i = 0; i < 1000 && !retrying.isOpen(); i++) yield* TestClock.adjust(1)
-        assert(retrying.isOpen(), "caller must wait on its retry schedule")
-        assert.isUndefined(fiber.pollUnsafe(), "the died run must not wake the caller")
+        Assert.ok(retrying.isOpen(), "caller must wait on its retry schedule")
+        Assert.isUndefined(fiber.pollUnsafe(), "the died run must not wake the caller")
         yield* DurableDeferred.succeed(gate, {
           token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
           value: "done"
         })
         for (let i = 0; i < 1000 && fiber.pollUnsafe() === undefined; i++) yield* TestClock.adjust(1)
-        assert(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
-        assert.strictEqual(yield* Fiber.join(fiber), "done")
+        Assert.ok(fiber.pollUnsafe() !== undefined, "completion must wake the caller")
+        Assert.strictEquals(yield* Fiber.join(fiber), "done")
       }).pipe(
         Effect.provide(
           workflow.toLayer(() => Effect.suspend(() => ++runs === 1 ? Effect.die("boom") : DurableDeferred.await(gate)))
@@ -1012,7 +1012,7 @@ describe("WorkflowEngine", () => {
       // Shutting down must interrupt the caller, not report a suspension.
       yield* Scope.close(scope, Exit.void)
       const exit = yield* Fiber.await(fiber)
-      assert(Exit.hasInterrupts(exit))
+      Assert.ok(Exit.hasInterrupts(exit))
     }))
 
   it.effect("layerMemory runs compensations when the engine is shut down", () =>
@@ -1045,8 +1045,8 @@ describe("WorkflowEngine", () => {
       yield* Scope.close(scope, Exit.void)
       const exit = yield* Fiber.await(fiber)
 
-      assert(Exit.hasInterrupts(exit))
-      assert.deepStrictEqual(compensated, ["a"])
+      Assert.ok(Exit.hasInterrupts(exit))
+      Assert.equals(compensated, ["a"])
     }))
 
   it.effect("layerMemory compensates a completed activity only once after replay", () =>
@@ -1083,7 +1083,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Order.poll(executionId)
         }
-        assert.deepStrictEqual(events, ["charge"])
+        Assert.equals(events, ["charge"])
 
         yield* Order.resume(executionId)
         result = yield* Order.poll(executionId)
@@ -1091,8 +1091,8 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Order.poll(executionId)
         }
-        assert.strictEqual(runs, 2)
-        assert.deepStrictEqual(events, ["charge"])
+        Assert.strictEquals(runs, 2)
+        Assert.equals(events, ["charge"])
 
         const token = DurableDeferred.tokenFromExecutionId(gate, { workflow: Order, executionId })
         yield* DurableDeferred.fail(gate, { token, error: "rejected" })
@@ -1101,13 +1101,13 @@ describe("WorkflowEngine", () => {
           result = yield* Order.poll(executionId)
         }
 
-        assert(Exit.isFailure(result.value.exit))
-        assert.strictEqual(result.value.exit.cause.reasons.length, 1)
+        Assert.ok(Exit.isFailure(result.value.exit))
+        Assert.strictEquals(result.value.exit.cause.reasons.length, 1)
         const reason = result.value.exit.cause.reasons[0]
-        assert(Cause.isFailReason(reason))
-        assert.strictEqual(reason.error, "rejected")
-        assert.strictEqual(runs, 3)
-        assert.deepStrictEqual(events, ["charge", "refund ch_1"])
+        Assert.ok(Cause.isFailReason(reason))
+        Assert.strictEquals(reason.error, "rejected")
+        Assert.strictEquals(runs, 3)
+        Assert.equals(events, ["charge", "refund ch_1"])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1141,7 +1141,7 @@ describe("WorkflowEngine", () => {
         yield* DurableDeferred.succeed(gate, { token, value: void 0 })
         yield* Suspends.execute(payload)
 
-        assert.deepStrictEqual(finalized, [2, 1])
+        Assert.equals(finalized, [2, 1])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1194,7 +1194,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Suspends.poll(executionId)
         }
-        assert.strictEqual(runs, 2)
+        Assert.strictEquals(runs, 2)
 
         const token = DurableDeferred.tokenFromExecutionId(gate, { workflow: Suspends, executionId })
         yield* DurableDeferred.succeed(gate, { token, value: void 0 })
@@ -1204,9 +1204,9 @@ describe("WorkflowEngine", () => {
           exit = yield* Effect.exit(Suspends.poll(executionId))
         }
 
-        assert.strictEqual(runs, 3)
-        assert(Exit.hasDies(exit))
-        assert.deepStrictEqual(finalized, [3, 2, 1])
+        Assert.strictEquals(runs, 3)
+        Assert.ok(Exit.hasDies(exit))
+        Assert.equals(finalized, [3, 2, 1])
 
         // The parent is woken despite the dying finalizer and observes the defect.
         parent = yield* Parent.poll(parentId)
@@ -1214,8 +1214,8 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           parent = yield* Parent.poll(parentId)
         }
-        assert(Option.isSome(parent) && parent.value._tag === "Complete", "the parent must be woken")
-        assert(Exit.hasDies(parent.value.exit))
+        Assert.ok(Option.isSome(parent) && parent.value._tag === "Complete", "the parent must be woken")
+        Assert.ok(Exit.hasDies(parent.value.exit))
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1239,7 +1239,7 @@ describe("WorkflowEngine", () => {
 
       yield* Effect.gen(function*() {
         const executionId = yield* Replays.executionId({})
-        assert(Exit.isFailure(yield* Effect.exit(Replays.execute({}))), "first run must die")
+        Assert.ok(Exit.isFailure(yield* Effect.exit(Replays.execute({}))), "first run must die")
 
         yield* Replays.resume(executionId)
         let result = yield* Replays.poll(executionId)
@@ -1247,12 +1247,12 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           result = yield* Replays.poll(executionId)
         }
-        assert.deepStrictEqual(finalized, [], "a suspended replay must keep its finalizers")
+        Assert.equals(finalized, [], "a suspended replay must keep its finalizers")
 
         const token = DurableDeferred.tokenFromExecutionId(gate, { workflow: Replays, executionId })
         yield* DurableDeferred.succeed(gate, { token, value: void 0 })
         yield* Replays.execute({})
-        assert.deepStrictEqual(finalized, [3, 2])
+        Assert.equals(finalized, [3, 2])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1286,7 +1286,7 @@ describe("WorkflowEngine", () => {
           result = yield* Suspends.poll(executionId)
         }
 
-        assert.deepStrictEqual(yield* Ref.get(observed), [false, false])
+        Assert.equals(yield* Ref.get(observed), [false, false])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1323,7 +1323,7 @@ describe("WorkflowEngine", () => {
           result = yield* Suspends.poll(executionId)
         }
 
-        assert.deepStrictEqual(yield* Ref.get(observed), [true])
+        Assert.equals(yield* Ref.get(observed), [true])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1365,11 +1365,11 @@ describe("WorkflowEngine", () => {
             }
 
             // Safe interruption takes effect at the next suspension, not at normal completion.
-            assert.deepStrictEqual(
+            Assert.equals(
               { interrupted: Exit.hasInterrupts(result.value.exit), events },
               lastStep ? { interrupted: false, events: [] } : { interrupted: true, events: ["compensated"] }
             )
-            if (lastStep) assert.deepStrictEqual(result.value.exit, Exit.succeed("done"))
+            if (lastStep) Assert.equals(result.value.exit, Exit.succeed("done"))
           }).pipe(Effect.provide(layer))
         })
     )
@@ -1404,7 +1404,7 @@ describe("WorkflowEngine", () => {
               yield* Effect.yieldNow
               result = yield* workflow.poll(executionId)
             }
-            assert(Option.isSome(result) && result.value._tag === "Suspended", "workflow must suspend first")
+            Assert.ok(Option.isSome(result) && result.value._tag === "Suspended", "workflow must suspend first")
           }
 
           yield* engine.interruptUnsafe(workflow, executionId)
@@ -1414,8 +1414,11 @@ describe("WorkflowEngine", () => {
             yield* Effect.yieldNow
             result = yield* workflow.poll(executionId)
           }
-          assert(Option.isSome(result) && result.value._tag === "Complete", "interruption must complete the workflow")
-          assert(Exit.hasInterrupts(result.value.exit))
+          Assert.ok(
+            Option.isSome(result) && result.value._tag === "Complete",
+            "interruption must complete the workflow"
+          )
+          Assert.ok(Exit.hasInterrupts(result.value.exit))
         }).pipe(Effect.provide(layer))
       }))
   }
@@ -1449,8 +1452,8 @@ describe("WorkflowEngine", () => {
           result = yield* Suspends.poll(executionId)
         }
 
-        assert(Option.isSome(result) && result.value._tag === "Complete")
-        assert(Exit.hasInterrupts(result.value.exit))
+        Assert.ok(Option.isSome(result) && result.value._tag === "Complete")
+        Assert.ok(Exit.hasInterrupts(result.value.exit))
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1484,7 +1487,7 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           parent = yield* Parent.poll(parentId)
         }
-        assert(Option.isSome(parent) && parent.value._tag === "Suspended", "parent must suspend first")
+        Assert.ok(Option.isSome(parent) && parent.value._tag === "Suspended", "parent must suspend first")
 
         const token = DurableDeferred.tokenFromExecutionId(gate, { workflow: Child, executionId: childId })
         yield* DurableDeferred.succeed(gate, { token, value: void 0 })
@@ -1493,13 +1496,13 @@ describe("WorkflowEngine", () => {
           yield* Effect.yieldNow
           parent = yield* Parent.poll(parentId)
         }
-        assert(Option.isSome(parent) && parent.value._tag === "Complete", "parent must complete")
-        assert(Exit.isFailure(parent.value.exit))
-        assert.deepStrictEqual(
+        Assert.ok(Option.isSome(parent) && parent.value._tag === "Complete", "parent must complete")
+        Assert.ok(Exit.isFailure(parent.value.exit))
+        Assert.equals(
           parent.value.exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error),
           ["refused"]
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           parent.value.exit.cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect),
           ["compensation failed"]
         )
@@ -1534,8 +1537,8 @@ describe("WorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.void }))
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.equals(result, new Workflow.Complete({ exit: Exit.void }))
+        Assert.equals(attempts, [1, 2, 3])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1566,16 +1569,16 @@ describe("WorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
         const suspended = yield* pollUntil(workflow, executionId, "Suspended")
-        assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
-        assert.strictEqual(runs, 1)
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+        Assert.strictEquals(runs, 1)
+        Assert.equals(attempts, [1, 2, 3])
 
         yield* workflow.resume(executionId)
         yield* replayedRun.await
         const replayed = yield* pollUntil(workflow, executionId, "Suspended")
-        assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
-        assert.strictEqual(runs, 2)
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
+        Assert.strictEquals(runs, 2)
+        Assert.equals(attempts, [1, 2, 3])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1618,13 +1621,13 @@ describe("WorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const parentId = yield* Parent.execute({ id: "a" }, { discard: true })
         const parkedOnGate = yield* pollUntil(Parent, parentId, "Suspended")
-        assert(parkedOnGate._tag === "Suspended")
-        assert.notStrictEqual(parkedOnGate.failed, true)
+        Assert.ok(parkedOnGate._tag === "Suspended")
+        Assert.notStrictEquals(parkedOnGate.failed, true)
 
         yield* releaseChild.open
         yield* secondParentRun.await
         const parkedOnFailure = yield* pollUntil(Parent, parentId, "Suspended")
-        assert.isTrue(parkedOnFailure._tag === "Suspended" && parkedOnFailure.failed)
+        Assert.isTrue(parkedOnFailure._tag === "Suspended" && parkedOnFailure.failed)
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1664,7 +1667,7 @@ describe("WorkflowEngine", () => {
         yield* Effect.gen(function*() {
           const executionId = yield* workflow.execute({}, { discard: true })
           yield* pollUntil(workflow, executionId, "Suspended")
-          assert.strictEqual(firstAwaits?.size, 1)
+          Assert.strictEquals(firstAwaits?.size, 1)
 
           yield* DurableDeferred.succeed(gates[0], {
             token: DurableDeferred.tokenFromExecutionId(gates[0], { workflow, executionId }),
@@ -1672,19 +1675,19 @@ describe("WorkflowEngine", () => {
           })
           yield* run2Started.await
           yield* pollUntil(workflow, executionId, "Suspended")
-          assert.strictEqual(firstAwaits?.size, 0)
+          Assert.strictEquals(firstAwaits?.size, 0)
 
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          assert.isUndefined(firstInstance?.deref())
-          assert.isDefined(secondParent)
-          assert.strictEqual(secondParent.state._tag === "Open" ? secondParent.state.finalizers?.size ?? 1 : 0, 1)
+          Assert.isUndefined(control.deref())
+          Assert.isUndefined(firstInstance?.deref())
+          Assert.defined(secondParent)
+          Assert.strictEquals(secondParent.state._tag === "Open" ? secondParent.state.finalizers?.size ?? 1 : 0, 1)
 
           yield* DurableDeferred.succeed(gates[1], {
             token: DurableDeferred.tokenFromExecutionId(gates[1], { workflow, executionId }),
             value: undefined
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* pollUntil(workflow, executionId, "Complete"),
             new Workflow.Complete({ exit: Exit.void })
           )
@@ -1729,15 +1732,15 @@ describe("WorkflowEngine", () => {
           value: "done"
         })
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Child, childId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Parent, parentA, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("A:done") })
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Parent, parentB, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("B:done") })
         )
@@ -1777,10 +1780,10 @@ describe("WorkflowEngine", () => {
           yield* TestClock.adjust("1 minute")
           result = yield* workflow.poll(executionId)
         }
-        assert.deepStrictEqual(attempts, [[1, 0], [2, 10], [3, 30]])
-        assert.strictEqual(runs, 3)
-        assert(Option.isSome(result) && result.value._tag === "Complete" && Exit.isFailure(result.value.exit))
-        assert.deepStrictEqual(Cause.findErrorOption(result.value.exit.cause), Option.some("temporarily unavailable"))
+        Assert.equals(attempts, [[1, 0], [2, 10], [3, 30]])
+        Assert.strictEquals(runs, 3)
+        Assert.ok(Option.isSome(result) && result.value._tag === "Complete" && Exit.isFailure(result.value.exit))
+        Assert.some(Cause.findErrorOption(result.value.exit.cause), "temporarily unavailable")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1818,10 +1821,10 @@ describe("WorkflowEngine", () => {
         yield* pollUntil(workflow, executionId, "Suspended")
         yield* TestClock.adjust("10 minutes")
         yield* pollUntil(workflow, executionId, "Complete")
-        assert.strictEqual(setupDraws.length, 2)
-        assert.strictEqual(setupDraws[0], setupDraws[1])
-        assert.strictEqual(stepDraws.length, 2)
-        assert.strictEqual(stepDraws[0], stepDraws[1])
+        Assert.strictEquals(setupDraws.length, 2)
+        Assert.strictEquals(setupDraws[0], setupDraws[1])
+        Assert.strictEquals(stepDraws.length, 2)
+        Assert.strictEquals(stepDraws[0], stepDraws[1])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1841,6 +1844,6 @@ describe("WorkflowEngine", () => {
       ).pipe(Layer.provideMerge(WorkflowEngine.layerMemory))
 
       const result = yield* workflow.execute({ id: "a" }).pipe(Effect.provide(layer))
-      assert.strictEqual(result, "Die,Die")
+      Assert.strictEquals(result, "Die,Die")
     }))
 })

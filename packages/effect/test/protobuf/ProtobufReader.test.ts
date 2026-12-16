@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Hex from "effect/encoding/Hex"
 import { ProtobufReader, ProtobufWriter } from "effect/protobuf"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 
 type Reader = ProtobufReader.ProtobufReader
 
@@ -11,7 +12,7 @@ const failure = (hex: string, f: (r: Reader) => unknown): string => {
   try {
     f(reader(hex))
   } catch (e) {
-    assert.instanceOf(e, ProtobufReader.ProtobufReaderError)
+    Assert.instanceOf(e, ProtobufReader.ProtobufReaderError)
     return e.message
   }
   throw new Error("expected a ProtobufReaderError")
@@ -57,8 +58,8 @@ describe("ProtobufReader", () => {
     ["string", "09c3a9e697a5f09f9880", (r) => r.string(), "é日😀"]
   ])("reads %s", (_, hex, read, expected) => {
     const r = reader(hex)
-    assert.strictEqual(read(r), expected)
-    assert.isTrue(r.isDone())
+    Assert.strictEquals(read(r), expected)
+    Assert.isTrue(r.isDone())
   })
 
   it("rounds 64-bit numbers as Number rounds a bigint", () => {
@@ -72,9 +73,9 @@ describe("ProtobufReader", () => {
     ]
     for (const n of values) {
       const r = ProtobufReader.make(ProtobufWriter.make().int64(n).sint64(n).sfixed64(n).finish())
-      assert.strictEqual(r.int64Number(), Number(n))
-      assert.strictEqual(r.sint64Number(), Number(n))
-      assert.strictEqual(r.sfixed64Number(), Number(n))
+      Assert.strictEquals(r.int64Number(), Number(n))
+      Assert.strictEquals(r.sint64Number(), Number(n))
+      Assert.strictEquals(r.sfixed64Number(), Number(n))
     }
   })
 
@@ -82,7 +83,7 @@ describe("ProtobufReader", () => {
     const input = new Uint8Array([2, 1, 2])
     const bytes = ProtobufReader.make(input).bytes()
     input[1] = 9
-    assert.deepStrictEqual(bytes, new Uint8Array([1, 2]))
+    Assert.equals(bytes, new Uint8Array([1, 2]))
   })
 
   it("exposes borrowed bytes explicitly and respects nested limits", () => {
@@ -90,40 +91,46 @@ describe("ProtobufReader", () => {
     const r = ProtobufReader.make(input)
     const child = r.delimited()
     const view = child.bytesView()
-    assert.isTrue(child.isDone())
+    Assert.isTrue(child.isDone())
     input[2] = 9
-    assert.deepStrictEqual(view, new Uint8Array([9, 2]))
+    Assert.equals(view, new Uint8Array([9, 2]))
     view[1] = 8
-    assert.strictEqual(input[3], 8)
-    assert.strictEqual(r.uint32(), 7)
+    Assert.strictEquals(input[3], 8)
+    Assert.strictEquals(r.uint32(), 7)
   })
 
   it("replaces malformed UTF-8 only when requested", () => {
     const r = reader("02ff6110")
-    assert.strictEqual(r.string({ validateUtf8: false }), "�a")
-    assert.strictEqual(r.uint32(), 16)
-    assert.throws(() => reader("03ff61").string({ validateUtf8: false }), /complete value/)
+    Assert.strictEquals(r.string({ validateUtf8: false }), "�a")
+    Assert.strictEquals(r.uint32(), 16)
+    Assert.match(Assert.throws(() => reader("03ff61").string({ validateUtf8: false }), Error).message, /complete value/)
   })
 
   it("skips deep groups with a caller-supplied bound", () => {
     const r = reader("0b".repeat(4096) + "0c".repeat(4096) + "082a")
     r.skip(r.tag(), 4096)
-    assert.strictEqual(r.tag(), 8)
-    assert.strictEqual(r.uint32(), 42)
-    assert.throws(() => {
-      const r = reader("0b0c")
-      r.skip(r.tag(), 0)
-    }, /groups nested at most 0/)
-    assert.throws(() => {
-      const r = reader("0b0b0c0c")
-      r.skip(r.tag(), 1)
-    }, /groups nested at most 1/)
+    Assert.strictEquals(r.tag(), 8)
+    Assert.strictEquals(r.uint32(), 42)
+    Assert.match(
+      Assert.throws(() => {
+        const r = reader("0b0c")
+        r.skip(r.tag(), 0)
+      }, Error).message,
+      /groups nested at most 0/
+    )
+    Assert.match(
+      Assert.throws(() => {
+        const r = reader("0b0b0c0c")
+        r.skip(r.tag(), 1)
+      }, Error).message,
+      /groups nested at most 1/
+    )
   })
 
   it("splits a tag into its field number and wire type", () => {
     const tag = reader("8201").tag()
-    assert.strictEqual(ProtobufReader.fieldNumber(tag), 16)
-    assert.strictEqual(ProtobufReader.wireType(tag), ProtobufReader.WireType.Len)
+    Assert.strictEquals(ProtobufReader.fieldNumber(tag), 16)
+    Assert.strictEquals(ProtobufReader.wireType(tag), ProtobufReader.WireType.Len)
   })
 
   it("bounds child readers independently of the parent", () => {
@@ -131,29 +138,29 @@ describe("ProtobufReader", () => {
     const r = reader("0a0308960112030896011807")
     r.tag()
     const first = r.delimited()
-    assert.strictEqual(first.offset, 2)
-    assert.strictEqual(r.offset, 5)
-    assert.strictEqual(ProtobufReader.fieldNumber(first.tag()), 1)
-    assert.strictEqual(first.uint32(), 150)
-    assert.isTrue(first.isDone())
-    assert.throws(() => first.uint32(), /complete value at offset 5/)
+    Assert.strictEquals(first.offset, 2)
+    Assert.strictEquals(r.offset, 5)
+    Assert.strictEquals(ProtobufReader.fieldNumber(first.tag()), 1)
+    Assert.strictEquals(first.uint32(), 150)
+    Assert.isTrue(first.isDone())
+    Assert.match(Assert.throws(() => first.uint32(), Error).message, /complete value at offset 5/)
     r.tag()
     const second = r.delimited()
-    assert.strictEqual(ProtobufReader.fieldNumber(r.tag()), 3)
-    assert.strictEqual(r.uint32(), 7)
-    assert.isTrue(r.isDone())
+    Assert.strictEquals(ProtobufReader.fieldNumber(r.tag()), 3)
+    Assert.strictEquals(r.uint32(), 7)
+    Assert.isTrue(r.isDone())
     // The child remains readable after the parent has advanced.
-    assert.strictEqual(second.tag(), 8)
-    assert.strictEqual(second.uint32(), 150)
-    assert.isTrue(second.isDone())
+    Assert.strictEquals(second.tag(), 8)
+    Assert.strictEquals(second.uint32(), 150)
+    Assert.isTrue(second.isDone())
   })
 
   it("keeps absolute offsets across several child readers", () => {
     const root = reader("03020196")
     const child = root.delimited().delimited().delimited()
-    assert.strictEqual(child.offset, 3)
-    assert.throws(() => child.uint32(), /complete value at offset 4/)
-    assert.isTrue(root.isDone())
+    Assert.strictEquals(child.offset, 3)
+    Assert.match(Assert.throws(() => child.uint32(), Error).message, /complete value at offset 4/)
+    Assert.isTrue(root.isDone())
   })
 
   it("skips every wire type, including nested groups", () => {
@@ -165,9 +172,9 @@ describe("ProtobufReader", () => {
         "302a" // 6: 42
     )
     for (let i = 0; i < 4; i++) r.skip(r.tag())
-    assert.strictEqual(ProtobufReader.fieldNumber(r.tag()), 6)
-    assert.strictEqual(r.uint32(), 42)
-    assert.isTrue(r.isDone())
+    Assert.strictEquals(ProtobufReader.fieldNumber(r.tag()), 6)
+    Assert.strictEquals(r.uint32(), 42)
+    Assert.isTrue(r.isDone())
   })
 
   it.each<[string, string, (r: Reader) => unknown, string]>([
@@ -231,6 +238,6 @@ describe("ProtobufReader", () => {
       "Expected groups nested at most 512 deep at offset 513"
     ]
   ])("rejects %s", (_, hex, read, message) => {
-    assert.strictEqual(failure(hex, read), message)
+    Assert.strictEquals(failure(hex, read), message)
   })
 })

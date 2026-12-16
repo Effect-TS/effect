@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Scope, Semaphore } from "effect"
 import { Persistence, Redis } from "effect/persistence"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 
 describe("Redis", () => {
@@ -12,8 +13,8 @@ describe("Redis", () => {
       numberOfKeys: 0
     } as any)
 
-    assert.isTrue(Object.hasOwn(script, "__proto__"))
-    assert.strictEqual((script as any)["__proto__"], value)
+    Assert.isTrue(Object.hasOwn(script, "__proto__"))
+    Assert.strictEquals((script as any)["__proto__"], value)
   })
 
   it.effect("clearing an empty persistence store succeeds", () => {
@@ -63,11 +64,11 @@ describe("Redis", () => {
       yield* store.set("single", {}, ttl)
       yield* store.setMany([["batch", {}, ttl]])
 
-      assert.deepStrictEqual(
+      Assert.equals(
         commands.filter(([command]) => command === "SET"),
         [["SET", ["ttl:single", "{}", "PX", "2"]]]
       )
-      assert.deepStrictEqual(scripts, [{
+      Assert.equals(scripts, [{
         sets: new Map([["ttl:batch", "{}"]]),
         expires: new Map([["ttl:batch", 2]])
       }])
@@ -106,9 +107,9 @@ describe("Redis", () => {
       const first = yield* Effect.result(evalScript("key"))
       const second = yield* evalScript("key")
 
-      assert.strictEqual(first._tag, "Failure")
-      assert.strictEqual(second, "ok")
-      assert.deepStrictEqual(commands.map(([command]) => command), [
+      Assert.strictEquals(first._tag, "Failure")
+      Assert.strictEquals(second, "ok")
+      Assert.equals(commands.map(([command]) => command), [
         "SCRIPT",
         "SCRIPT",
         "EVALSHA"
@@ -146,8 +147,8 @@ describe("Redis", () => {
 
       const result = yield* evalScript("key")
 
-      assert.strictEqual(result, "ok")
-      assert.deepStrictEqual(commands.map(([command]) => command), [
+      Assert.strictEquals(result, "ok")
+      Assert.equals(commands.map(([command]) => command), [
         "SCRIPT",
         "EVALSHA",
         "SCRIPT",
@@ -169,7 +170,7 @@ describe("Redis", () => {
 
       const subscription = yield* redis.subscribe("events")
 
-      assert.deepStrictEqual(yield* Queue.take(subscription), {
+      Assert.equals(yield* Queue.take(subscription), {
         channel: "events",
         message: "hello"
       })
@@ -186,7 +187,7 @@ describe("Redis", () => {
 
       const subscription = yield* redis.subscribe("events")
 
-      assert.strictEqual(yield* Queue.take(subscription).pipe(Effect.flip), error)
+      Assert.strictEquals(yield* Queue.take(subscription).pipe(Effect.flip), error)
     }))
 
   it.effect("reports listener failures through the dequeue", () =>
@@ -200,7 +201,7 @@ describe("Redis", () => {
 
       const subscription = yield* redis.subscribe("events")
 
-      assert.strictEqual(yield* Queue.take(subscription).pipe(Effect.flip), error)
+      Assert.strictEquals(yield* Queue.take(subscription).pipe(Effect.flip), error)
     }))
 
   it.effect("shuts down the dequeue and releases the subscriber with its scope", () =>
@@ -223,8 +224,8 @@ describe("Redis", () => {
 
       yield* Scope.close(scope, Exit.void)
 
-      assert.isTrue(released)
-      assert.isTrue(Exit.hasInterrupts(yield* Queue.take(subscription).pipe(Effect.exit)))
+      Assert.isTrue(released)
+      Assert.isTrue(Exit.hasInterrupts(yield* Queue.take(subscription).pipe(Effect.exit)))
     }))
 
   describe("reserve", () => {
@@ -290,7 +291,7 @@ describe("Redis", () => {
         const fiber = yield* blockingRead(redis)
         yield* Deferred.await(blocked)
 
-        assert.strictEqual(yield* redis.send("XADD", "events", "*", "key", "value"), "XADD")
+        Assert.strictEquals(yield* redis.send("XADD", "events", "*", "key", "value"), "XADD")
         yield* Fiber.interrupt(fiber)
       }))
 
@@ -301,14 +302,14 @@ describe("Redis", () => {
 
         yield* blockingRead(redis)
         yield* Deferred.await(blocked)
-        assert.strictEqual(yield* ping(redis), "PING")
-        assert.strictEqual(yield* ping(redis), "PING")
-        assert.strictEqual(connects(), 2)
-        assert.strictEqual(closes(), 0)
+        Assert.strictEquals(yield* ping(redis), "PING")
+        Assert.strictEquals(yield* ping(redis), "PING")
+        Assert.strictEquals(connects(), 2)
+        Assert.strictEquals(closes(), 0)
 
         yield* Scope.close(scope, Exit.void)
 
-        assert.strictEqual(closes(), 2)
+        Assert.strictEquals(closes(), 2)
       }))
 
     it.effect("closes instead of reusing a connection released with a command in flight", () =>
@@ -319,9 +320,9 @@ describe("Redis", () => {
         yield* Deferred.await(blocked)
         yield* Fiber.interrupt(fiber)
 
-        assert.strictEqual(yield* ping(redis), "PING")
-        assert.strictEqual(connects(), 2)
-        assert.strictEqual(closes(), 1)
+        Assert.strictEquals(yield* ping(redis), "PING")
+        Assert.strictEquals(connects(), 2)
+        Assert.strictEquals(closes(), 1)
       }))
 
     it.effect("closes instead of reusing a connection released while a command is still running", () =>
@@ -334,9 +335,9 @@ describe("Redis", () => {
         yield* Deferred.await(blocked)
         yield* Scope.close(reservation, Exit.void)
 
-        assert.strictEqual(yield* ping(redis), "PING")
-        assert.strictEqual(connects(), 2)
-        assert.strictEqual(closes(), 1)
+        Assert.strictEquals(yield* ping(redis), "PING")
+        Assert.strictEquals(connects(), 2)
+        Assert.strictEquals(closes(), 1)
       }))
 
     it.effect("waits for a free connection at maxConnections and fails after acquireTimeout", () =>
@@ -347,13 +348,13 @@ describe("Redis", () => {
 
         const timedOut = yield* Effect.scoped(redis.reserve).pipe(Effect.flip, Effect.forkChild)
         yield* TestClock.adjust("1 second")
-        assert.instanceOf(yield* Fiber.join(timedOut), Redis.RedisError)
+        Assert.instanceOf(yield* Fiber.join(timedOut), Redis.RedisError)
 
         const waiting = yield* ping(redis).pipe(Effect.forkChild)
         yield* Scope.close(first, Exit.void)
 
-        assert.strictEqual(yield* Fiber.join(waiting), "PING")
-        assert.strictEqual(connects(), 1)
+        Assert.strictEquals(yield* Fiber.join(waiting), "PING")
+        Assert.strictEquals(connects(), 1)
       }))
 
     it.effect("retries a failed connect on the next reserve", () =>
@@ -365,10 +366,10 @@ describe("Redis", () => {
           )
         })
 
-        assert.instanceOf(yield* ping(redis).pipe(Effect.flip), Redis.RedisError)
-        assert.strictEqual(yield* ping(redis), "PING")
-        assert.strictEqual(handshakes, 2)
-        assert.strictEqual(connects(), 1)
+        Assert.instanceOf(yield* ping(redis).pipe(Effect.flip), Redis.RedisError)
+        Assert.strictEquals(yield* ping(redis), "PING")
+        Assert.strictEquals(handshakes, 2)
+        Assert.strictEquals(connects(), 1)
       }))
 
     it.effect("does not leak a connection when reserve is interrupted during connect", () =>
@@ -390,8 +391,8 @@ describe("Redis", () => {
         yield* Fiber.join(interrupted)
         yield* Scope.close(scope, Exit.void)
 
-        assert.strictEqual(connects(), 1)
-        assert.strictEqual(closes(), 1)
+        Assert.strictEquals(connects(), 1)
+        Assert.strictEquals(closes(), 1)
       }))
 
     it.effect("evaluates scripts on a reserved connection, loading them through the shared connection", () =>
@@ -426,9 +427,9 @@ describe("Redis", () => {
           Effect.scoped
         )
 
-        assert.strictEqual(result, "ok")
-        assert.deepStrictEqual(shared, ["SCRIPT", "SCRIPT"])
-        assert.deepStrictEqual(reserved, ["EVALSHA", "EVALSHA"])
+        Assert.strictEquals(result, "ok")
+        Assert.equals(shared, ["SCRIPT", "SCRIPT"])
+        Assert.equals(reserved, ["EVALSHA", "EVALSHA"])
       }))
   })
 })

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -29,6 +29,7 @@ import * as EffectRequest from "effect/Request"
 import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import * as RpcMessage from "effect/rpc/RpcMessage"
 import { Socket, SocketServer } from "effect/socket"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 
 // NDJSON with a 4 byte limit that cannot encode the `Defect` for a rejected frame.
@@ -139,7 +140,7 @@ describe("RpcServer", () => {
         yield* Deferred.await(started).pipe(Effect.timeout("2 seconds"))
         controller.abort()
         const exit = yield* Deferred.await(finalized).pipe(Effect.timeout("2 seconds"))
-        assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+        Assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
         yield* Fiber.join(request).pipe(Effect.timeout("2 seconds"))
       }))
   }
@@ -166,8 +167,8 @@ describe("RpcServer", () => {
         )
         const body = yield* Effect.promise(() => response.text())
 
-        assert.strictEqual(response.status, 200)
-        assert.strictEqual(body, "")
+        Assert.strictEquals(response.status, 200)
+        Assert.strictEquals(body, "")
       }))
   }
 
@@ -194,8 +195,8 @@ describe("RpcServer", () => {
 
       const message = `Failed to encode response for RPC "getUserAge": Expected number\n  at ["value"]`
       const response: RpcMessage.ResponseExitEncoded = JSON.parse(body)
-      assert.deepStrictEqual(response.exit, { _tag: "Failure", cause: [{ _tag: "Die", defect: message }] })
-      assert.deepStrictEqual(reports, [message])
+      Assert.equals(response.exit, { _tag: "Failure", cause: [{ _tag: "Die", defect: message }] })
+      Assert.equals(reports, [message])
     }).pipe(Effect.provide(ErrorReporter.layer([ErrorReporter.make(({ error }) => reports.push(error.message))])))
   })
 
@@ -235,17 +236,17 @@ describe("RpcServer", () => {
 
       for (const tag of ["sync", "async"]) {
         const valid = yield* post(tag, [["X-A", "b"]])
-        assert.strictEqual(valid.status, 200)
-        assert.deepStrictEqual(JSON.parse(valid.body).exit, { _tag: "Success", value: "b" })
+        Assert.strictEquals(valid.status, 200)
+        Assert.equals(JSON.parse(valid.body).exit, { _tag: "Success", value: "b" })
 
         for (const headers of [[{}], [[1, "b"]]]) {
           const { body, status } = yield* post(tag, headers)
-          assert.strictEqual(status, 200)
+          Assert.strictEquals(status, 200)
           const response: RpcMessage.ResponseExitEncoded = JSON.parse(body)
-          assert.strictEqual(response._tag, "Exit")
-          assert.strictEqual(response.requestId, "1")
-          assert.strictEqual(response.exit._tag, "Failure")
-          assert.strictEqual((response.exit as any).cause[0]._tag, "Die")
+          Assert.strictEquals(response._tag, "Exit")
+          Assert.strictEquals(response.requestId, "1")
+          Assert.strictEquals(response.exit._tag, "Failure")
+          Assert.strictEquals((response.exit as any).cause[0]._tag, "Die")
         }
       }
     }))
@@ -305,7 +306,7 @@ describe("RpcServer", () => {
         requestId,
         exit: { _tag: "Failure", cause: [{ _tag: "Die", defect }] }
       })
-      assert.deepStrictEqual(events, [
+      Assert.equals(events, [
         { reason: "UnknownTag", message: "Unknown request tag: unknown", clientId: 1, request: unknownTag },
         die("1", "Unknown request tag: unknown"),
         { reason: "InvalidPayload", message: payloadMessage, clientId: 1, request: invalidPayload },
@@ -359,8 +360,8 @@ describe("RpcServer", () => {
       )
 
       const response: RpcMessage.ResponseExitEncoded = JSON.parse(body)
-      assert.deepStrictEqual(response.exit, { _tag: "Success", value: ["user-1", "user-2", "user-3"] })
-      assert.deepStrictEqual(batches, [[1, 2, 3]])
+      Assert.equals(response.exit, { _tag: "Success", value: ["user-1", "user-2", "user-3"] })
+      Assert.equals(batches, [[1, 2, 3]])
     }))
 
   it.effect("a silent subscription can trace acquisition using only the propagated caller span", () => {
@@ -391,9 +392,9 @@ describe("RpcServer", () => {
       const caller = Tracer.externalSpan({ traceId: "caller-trace", spanId: "caller-span", sampled: false })
       yield* client.Watch().pipe(Stream.runDrain, Effect.withParentSpan(caller), Effect.forkScoped)
       yield* Deferred.await(acquired)
-      assert.deepStrictEqual(spans.map((span) => span.name), ["Watch.subscribe"])
-      assert.deepStrictEqual(Option.getOrThrow(spans[0].parent), caller)
-      assert.strictEqual(spans[0].status._tag, "Ended")
+      Assert.equals(spans.map((span) => span.name), ["Watch.subscribe"])
+      Assert.equals(Option.getOrThrow(spans[0].parent), caller)
+      Assert.strictEquals(spans[0].status._tag, "Ended")
     }).pipe(Effect.withTracer(Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options)
@@ -420,7 +421,7 @@ describe("RpcServer", () => {
         headers: Headers.empty,
         spanId: "orphan"
       })
-      assert.isUndefined(yield* Deferred.await(observed))
+      Assert.isUndefined(yield* Deferred.await(observed))
     }))
 
   it.effect("records effect and stream encode defects on server spans, even when middleware swallows them", () =>
@@ -473,7 +474,7 @@ describe("RpcServer", () => {
       const exits = Object.fromEntries((yield* Queue.takeN(ended, 2)).map((span) => {
         const exit = span.status._tag === "Ended" ? span.status.exit : undefined
         if (exit && Exit.isFailure(exit)) {
-          assert.strictEqual(Context.getOrUndefined(Cause.annotations(exit.cause), RpcSchema.ClientAbort), undefined)
+          Assert.isUndefined(Context.getOrUndefined(Cause.annotations(exit.cause), RpcSchema.ClientAbort))
         }
         return [
           span.name,
@@ -482,7 +483,7 @@ describe("RpcServer", () => {
             : exit?._tag
         ]
       }))
-      assert.deepStrictEqual(exits, {
+      Assert.equals(exits, {
         getUserAge: [`Failed to encode response for RPC "getUserAge": Expected number\n  at ["value"]`],
         ages: [`Failed to encode response for RPC "ages": Expected number\n  at [0]`]
       })
@@ -497,7 +498,7 @@ describe("RpcServer", () => {
           Layer.provide(Stdio.layerTest({ stdin: Stream.empty }))
         )
       ).pipe(Effect.forkScoped)
-      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      Assert.strictEquals(exitCode(yield* Fiber.await(server)), 0)
     }))
 
   it.effect("should skip blank ndJsonRpc stdio lines and reject values that are not JSON-RPC messages", () =>
@@ -518,9 +519,9 @@ describe("RpcServer", () => {
           }))
         )
       ).pipe(Effect.forkScoped)
-      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      Assert.strictEquals(exitCode(yield* Fiber.await(server)), 0)
       const invalidRequest = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }
-      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+      Assert.equals(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
         invalidRequest,
         invalidRequest,
         invalidRequest,
@@ -556,10 +557,10 @@ describe("RpcServer", () => {
       yield* Deferred.await(started)
       yield* Deferred.succeed(finishRequest, undefined)
       const exit = yield* Fiber.await(server)
-      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+      Assert.equals(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
         { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "finished" } }
       ])
-      assert.strictEqual(exitCode(exit), 0)
+      Assert.strictEquals(exitCode(exit), 0)
     }))
 
   it.effect("should interrupt active requests and shut down when stdin ends with onStdinEnd interrupt", () =>
@@ -609,8 +610,8 @@ describe("RpcServer", () => {
         )
       ).pipe(Effect.forkScoped)
       yield* Fiber.await(server)
-      assert.isTrue(interrupted)
-      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+      Assert.isTrue(interrupted)
+      Assert.equals(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
         { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "world" } }
       ])
     }))
@@ -629,7 +630,7 @@ describe("RpcServer", () => {
         )
       ).pipe(Effect.forkScoped)
       yield* Fiber.await(server)
-      assert.deepStrictEqual(output, [])
+      Assert.equals(output, [])
     }))
 
   it.effect("should shut down when stdin ends after the STDIO response is written", () =>
@@ -658,11 +659,11 @@ describe("RpcServer", () => {
         )
       ).pipe(Effect.forkScoped)
       yield* Deferred.await(responseWritten)
-      assert.deepStrictEqual(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
+      Assert.equals(output.join("").trim().split("\n").map((line) => JSON.parse(line)), [
         { _tag: "Exit", requestId: 1, exit: { _tag: "Success", value: "world" } }
       ])
       yield* Deferred.succeed(closeStdin, undefined)
-      assert.strictEqual(exitCode(yield* Fiber.await(server)), 0)
+      Assert.strictEquals(exitCode(yield* Fiber.await(server)), 0)
     }))
 
   it.effect("should shut down unsuccessfully when STDIO writing defects", () =>
@@ -684,7 +685,7 @@ describe("RpcServer", () => {
       yield* Deferred.await(writeStarted)
       const terminated = yield* Fiber.await(server).pipe(Effect.timeout("1 second"), Effect.forkChild)
       yield* TestClock.adjust("1 second")
-      assert.notStrictEqual(exitCode(yield* Fiber.join(terminated)), 0)
+      Assert.notStrictEquals(exitCode(yield* Fiber.join(terminated)), 0)
     }))
 
   it.effect("should wait for a blocked STDIO write before shutting down", () =>
@@ -710,10 +711,10 @@ describe("RpcServer", () => {
       ).pipe(Effect.forkScoped)
       yield* Deferred.await(writeStarted)
       yield* Effect.yieldNow
-      assert.isUndefined(server.pollUnsafe())
+      Assert.isUndefined(server.pollUnsafe())
       yield* Deferred.succeed(finishWrite, undefined)
       yield* Fiber.await(server)
-      assert.deepStrictEqual(output.join("").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)), [{
+      Assert.equals(output.join("").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)), [{
         _tag: "Pong"
       }])
     }))
@@ -757,9 +758,9 @@ describe("RpcServer", () => {
           { _tag: "Interrupt" as const, requestId: RpcMessage.RequestId("unknown"), interruptors: [] }
         ]
       ) {
-        assert(Exit.isFailure(yield* Effect.exit(server.write(1, message))))
+        Assert.ok(Exit.isFailure(yield* Effect.exit(server.write(1, message))))
       }
-      assert(Exit.isSuccess(
+      Assert.ok(Exit.isSuccess(
         yield* Effect.exit(server.write(1, {
           _tag: "Interrupt",
           requestId: request.id,
@@ -768,18 +769,18 @@ describe("RpcServer", () => {
       ))
       yield* Deferred.await(interrupted)
       const cancelled = yield* Queue.take(messages)
-      assert.strictEqual(cancelled._tag, "Exit")
-      assert.strictEqual(cancelled.clientId, 1)
-      if (cancelled._tag === "Exit") assert(Exit.isFailure(cancelled.exit))
-      assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 1 })
+      Assert.strictEquals(cancelled._tag, "Exit")
+      Assert.strictEquals(cancelled.clientId, 1)
+      if (cancelled._tag === "Exit") Assert.ok(Exit.isFailure(cancelled.exit))
+      Assert.equals(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 1 })
       yield* Deferred.succeed(releaseOther, void 0)
-      assert.deepStrictEqual(yield* Queue.take(messages), {
+      Assert.equals(yield* Queue.take(messages), {
         _tag: "Exit",
         clientId: 2,
         requestId: request.id,
         exit: Exit.succeed("kept")
       })
-      assert.deepStrictEqual(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
+      Assert.equals(yield* Queue.take(messages), { _tag: "ClientEnd", clientId: 2 })
     }))
 
   it.effect("isolates synchronous handler and middleware throws when fatal defects are disabled", () =>
@@ -836,11 +837,11 @@ describe("RpcServer", () => {
               )
           ]
           : [message._tag]
-      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["2", [["Die", "boom"]]])
-      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["3", [["Die", "boom stream"]]])
-      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["4", [["Die", "boom middleware"]]])
+      Assert.equals(summarize(yield* Queue.take(messages)), ["2", [["Die", "boom"]]])
+      Assert.equals(summarize(yield* Queue.take(messages)), ["3", [["Die", "boom stream"]]])
+      Assert.equals(summarize(yield* Queue.take(messages)), ["4", [["Die", "boom middleware"]]])
       yield* Deferred.succeed(release, undefined)
-      assert.deepStrictEqual(summarize(yield* Queue.take(messages)), ["1", ["Success", "served"]])
+      Assert.equals(summarize(yield* Queue.take(messages)), ["1", ["Success", "served"]])
     }))
 
   class Guard extends RpcMiddleware.Service<Guard>()("Guard") {}
@@ -895,7 +896,7 @@ describe("RpcServer", () => {
         yield* request("id", "events", marker)
         if ("discard" in marker) {
           // acknowledged once the handler starts, not when it ends
-          assert.deepStrictEqual(yield* Queue.take(messages), {
+          Assert.equals(yield* Queue.take(messages), {
             _tag: "Exit",
             clientId: 0,
             requestId: RpcMessage.RequestId("id"),
@@ -904,8 +905,8 @@ describe("RpcServer", () => {
         }
         // no chunks, no result and no Defect, which would fail the client's other calls
         yield* Deferred.succeed(release, undefined)
-        assert.deepStrictEqual(yield* takeUntilClientEnd, [{ _tag: "ClientEnd", clientId: 0 }])
-        assert.deepStrictEqual(reports, ["boom"])
+        Assert.equals(yield* takeUntilClientEnd, [{ _tag: "ClientEnd", clientId: 0 }])
+        Assert.equals(reports, ["boom"])
       }).pipe(Effect.provide(ErrorReporter.layer([ErrorReporter.make(({ error }) => reports.push(error.message))])))
     })
   }
@@ -917,7 +918,7 @@ describe("RpcServer", () => {
       yield* request("construction", "boom", { discard: true })
 
       const sent = yield* takeUntilClientEnd
-      assert.deepStrictEqual(
+      Assert.equals(
         sent.map((message) =>
           message._tag === "Exit" && Exit.isFailure(message.exit)
             ? [message.requestId, String(Cause.squash(message.exit.cause))]
@@ -986,7 +987,7 @@ describe("RpcServer", () => {
         { jsonrpc: "2.0", method: "ping", params: { n: 1 }, headers: [{}] },
         ping
       ], 2)
-      assert.deepStrictEqual(output, [pong])
+      Assert.equals(output, [pong])
     }))
 
   it.effect("should backpressure STDIO sends when the output buffer is full", () =>
@@ -1032,13 +1033,13 @@ describe("RpcServer", () => {
         Effect.forkScoped
       )
       yield* Effect.yieldNow
-      assert.strictEqual(yield* Ref.get(writes), 1)
-      assert.isFalse(yield* Deferred.isDone(overflowSendCompleted))
+      Assert.strictEquals(yield* Ref.get(writes), 1)
+      Assert.isFalse(yield* Deferred.isDone(overflowSendCompleted))
 
       yield* Deferred.succeed(releaseFirstWrite, undefined)
       yield* Fiber.join(first)
       yield* Fiber.join(overflow)
-      assert.strictEqual(yield* Ref.get(writes), 10)
+      Assert.strictEquals(yield* Ref.get(writes), 10)
     }))
 
   it.effect("should continue sending to other clients when a backpressured HTTP client disconnects", () =>
@@ -1090,19 +1091,19 @@ describe("RpcServer", () => {
         Effect.forkScoped
       )
       yield* Effect.yieldNow
-      assert.isFalse(yield* Deferred.isDone(delivered))
+      Assert.isFalse(yield* Deferred.isDone(delivered))
 
       yield* Scope.close(firstScope, Exit.void)
       yield* Effect.yieldNow
-      assert.isTrue(yield* Deferred.isDone(delivered))
+      Assert.isTrue(yield* Deferred.isDone(delivered))
       yield* Fiber.join(sender)
-      assert.deepStrictEqual(yield* Queue.take(interrupted), {
+      Assert.equals(yield* Queue.take(interrupted), {
         _tag: "Interrupt",
         requestId: RpcMessage.RequestId(1)
       })
       yield* protocol.end(secondId)
       const body = yield* Effect.promise(() => HttpServerResponse.toWeb(response).text())
-      assert.deepStrictEqual(body.trim().split("\n").map((line) => JSON.parse(line)), [
+      Assert.equals(body.trim().split("\n").map((line) => JSON.parse(line)), [
         { _tag: "Pong" },
         { _tag: "Pong" }
       ])
@@ -1147,29 +1148,29 @@ describe("RpcServer", () => {
 
       for (const clientId of [1, 2]) {
         yield* writeRequest(clientId, { _tag: "Request", id: "1", tag: "wait", payload: {}, headers: [] })
-        assert.strictEqual(yield* Queue.take(started), clientId)
+        Assert.strictEquals(yield* Queue.take(started), clientId)
       }
       yield* Queue.offer(disconnects, 1)
       yield* Queue.offer(disconnects, 2)
 
-      assert.deepStrictEqual([yield* Queue.take(interrupted), yield* Queue.take(interrupted)], [1, 2])
-      assert.deepStrictEqual([yield* Queue.take(observed), yield* Queue.take(observed)], [1, 2])
+      Assert.equals([yield* Queue.take(interrupted), yield* Queue.take(interrupted)], [1, 2])
+      Assert.equals([yield* Queue.take(observed), yield* Queue.take(observed)], [1, 2])
     }))
 
   it.effect("applies backpressure to framed HTTP responses by default", () =>
     Effect.gen(function*() {
       const produced = yield* producedWithoutReadingFramedBody()
 
-      assert.isAbove(produced, 0)
-      assert.isBelow(produced, 10_000)
+      Assert.greaterThan(produced, 0)
+      Assert.lessThan(produced, 10_000)
     }))
 
   it.effect("uses the configured framed HTTP response buffer size", () =>
     Effect.gen(function*() {
       const produced = yield* producedWithoutReadingFramedBody(1)
 
-      assert.isAbove(produced, 0)
-      assert.isBelow(produced, 16)
+      Assert.greaterThan(produced, 0)
+      Assert.lessThan(produced, 16)
     }))
 
   it.effect("drains framed HTTP responses while dispatching a batch larger than the buffer", () =>
@@ -1196,7 +1197,7 @@ describe("RpcServer", () => {
           `{"_tag":"Request","id":2,"tag":"unknown","payload":{},"headers":[]}\n`
       )
 
-      assert.deepStrictEqual(body.trim().split("\n").map((line) => JSON.parse(line).requestId), [1, 2])
+      Assert.equals(body.trim().split("\n").map((line) => JSON.parse(line).requestId), [1, 2])
     }))
 
   it.effect("terminates a framed HTTP request that reuses an active request id", () =>
@@ -1223,10 +1224,10 @@ describe("RpcServer", () => {
 
       const unknown = (id: number) => `{"_tag":"Request","id":${id},"tag":"unknown","payload":{},"headers":[]}\n`
       const wait = `{"_tag":"Request","id":100,"tag":"wait","payload":{},"headers":[]}\n`
-      assert.isFalse(yield* post(unknown(1) + unknown(2) + wait + wait))
+      Assert.isFalse(yield* post(unknown(1) + unknown(2) + wait + wait))
 
       const exit = yield* Deferred.await(finalized)
-      assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
+      Assert.isTrue(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause))
     }))
 
   it.effect("fails a framed HTTP request with its dispatch defect", () =>
@@ -1247,18 +1248,18 @@ describe("RpcServer", () => {
       yield* post("")
 
       const boom = `{"_tag":"Request","id":100,"tag":"boom","payload":{},"headers":[]}\n`
-      assert.strictEqual((yield* post(boom)).status, 500)
+      Assert.strictEquals((yield* post(boom)).status, 500)
 
       const unknown = (id: number) => `{"_tag":"Request","id":${id},"tag":"unknown","payload":{},"headers":[]}\n`
       const streamed = yield* post(unknown(1) + unknown(2) + unknown(3) + boom)
-      assert.strictEqual(yield* Effect.promise(() => streamed.text().then(() => undefined, (error) => error)), defect)
+      Assert.strictEquals(yield* Effect.promise(() => streamed.text().then(() => undefined, (error) => error)), defect)
     }))
 
   it.effect("allows unbounded framed HTTP response buffering", () =>
     Effect.gen(function*() {
       const produced = yield* producedWithoutReadingFramedBody("unbounded")
 
-      assert.strictEqual(produced, 10_000)
+      Assert.strictEquals(produced, 10_000)
     }))
 
   it.effect("keeps non-framed HTTP responses unbounded", () =>
@@ -1294,7 +1295,7 @@ describe("RpcServer", () => {
         )
       )
 
-      assert.strictEqual(produced, 100)
+      Assert.strictEquals(produced, 100)
     }))
 
   it.effect("closes a socket over the buffer limit, even if its defect cannot be sent", () =>
@@ -1360,11 +1361,11 @@ describe("RpcServer", () => {
       yield* Effect.forkScoped(protocol.run(() => Effect.void))
       yield* Deferred.await(completed)
 
-      assert.deepStrictEqual(handledChunks, ["12", "34", "5"])
-      assert.strictEqual(writes.length, 1)
+      Assert.equals(handledChunks, ["12", "34", "5"])
+      Assert.strictEquals(writes.length, 1)
       const closeEvent = writes[0]
-      assert(Socket.isCloseEvent(closeEvent))
-      assert.strictEqual(closeEvent.code, 1009)
+      Assert.ok(Socket.isCloseEvent(closeEvent))
+      Assert.strictEquals(closeEvent.code, 1009)
     }))
 
   describe("idleTimeout", () => {
@@ -1410,11 +1411,11 @@ describe("RpcServer", () => {
         yield* TestClock.adjust("6 seconds")
         yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("9 seconds")
-        assert.deepStrictEqual(closes, [])
+        Assert.equals(closes, [])
 
         yield* TestClock.adjust("1 second")
-        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
-        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+        Assert.equals(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        Assert.strictEquals(yield* Queue.take(protocol.disconnects), 0)
       }))
 
     it.effect("keeps a connection open while its frames wait behind processing", () =>
@@ -1428,7 +1429,7 @@ describe("RpcServer", () => {
         yield* Queue.offer(frames, ping)
         yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("15 seconds")
-        assert.deepStrictEqual(closes, [])
+        Assert.equals(closes, [])
       }))
 
     it.effect("closes a connection whose reader is blocked writing to it", () =>
@@ -1440,8 +1441,8 @@ describe("RpcServer", () => {
         })
         yield* Queue.offer(frames, ping)
         yield* TestClock.adjust("10 seconds")
-        assert.deepStrictEqual(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
-        assert.strictEqual(yield* Queue.take(protocol.disconnects), 0)
+        Assert.equals(closes, [new Socket.CloseEvent(1001, "Idle timeout")])
+        Assert.strictEquals(yield* Queue.take(protocol.disconnects), 0)
       }))
   })
 })

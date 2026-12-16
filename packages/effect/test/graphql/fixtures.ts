@@ -4,7 +4,6 @@
  * The operations below stand in for what `@effect/graphql-generator` emits for a
  * GitHub-style schema, including a custom scalar codec (`DateTime`).
  */
-import { assert } from "@effect/vitest"
 import { Deferred, Effect, Layer, Queue, Ref, Schema, Stream } from "effect"
 import { GraphQL, GraphQLGroup } from "effect/graphql"
 import { GraphQLClientError } from "effect/graphql/GraphQLClientError"
@@ -14,6 +13,7 @@ import * as HttpClient from "effect/http/HttpClient"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Socket from "effect/socket/Socket"
+import { Assert } from "effect/testing"
 
 // -----------------------------------------------------------------------------
 // Stand-in for generated output
@@ -208,7 +208,7 @@ export const wsServer = Effect.gen(function*() {
   const accept = Effect.gen(function*() {
     const connection = yield* Queue.take(connections)
     const init = yield* Queue.take(connection.received)
-    assert.strictEqual(init.type, "connection_init")
+    Assert.strictEquals(init.type, "connection_init")
     yield* connection.send({ type: "connection_ack" })
     return { connection, init }
   })
@@ -226,7 +226,7 @@ export const wsServer = Effect.gen(function*() {
 export const expectReason =
   <Tag extends GraphQLClientError["reason"]["_tag"]>(tag: Tag) => <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.map(Effect.flip(effect), (error) => {
-      assert.instanceOf(error, GraphQLClientError)
-      assert.strictEqual(error.reason._tag, tag)
+      Assert.instanceOf(error, GraphQLClientError)
+      Assert.strictEquals(error.reason._tag, tag)
       return error.reason as Extract<GraphQLClientError["reason"], { _tag: Tag }>
     })

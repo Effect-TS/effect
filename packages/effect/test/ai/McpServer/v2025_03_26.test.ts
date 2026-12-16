@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as Effect from "effect/Effect"
+import { Assert } from "effect/testing"
 import * as BaseProtocolTest from "./McpConformance/BaseProtocolTest.ts"
 import * as CompletionTest from "./McpConformance/CompletionTest.ts"
 import * as LifecycleTest from "./McpConformance/LifecycleTest.ts"
@@ -57,7 +58,7 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
           { jsonrpc: "2.0", id: 3, method: "ping", params: {} }
         ])
 
-        assert.deepStrictEqual(yield* fixture.takeFrame, [
+        Assert.equals(yield* fixture.takeFrame, [
           { jsonrpc: "2.0", id: 2, result: {} },
           { jsonrpc: "2.0", id: 3, result: {} }
         ])
@@ -68,8 +69,8 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const test = yield* McpConformance
         const response = yield* test.post([test.initializeRequest()])
 
-        assert.isAtLeast(response.status, 400)
-        assert.isNull(response.headers.get("Mcp-Session-Id"))
+        Assert.greaterThanOrEqualTo(response.status, 400)
+        Assert.isNull(response.headers.get("Mcp-Session-Id"))
       }))
 
     it.effect("MUST reject an empty JSON-RPC batch", () =>
@@ -78,15 +79,15 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const response = yield* test.post([])
         const error = yield* test.decodeError(response)
 
-        assert.strictEqual(error.id, null)
-        assert.strictEqual(error.error.code, -32600)
+        Assert.strictEquals(error.id, null)
+        Assert.strictEquals(error.error.code, -32600)
       }))
 
     it.effect("MUST accept an operational mixed batch and correlate responses by id", () =>
       Effect.gen(function*() {
         const test = yield* McpConformance
         const initialized = yield* test.initialize()
-        assert.isNotNull(initialized.sessionId)
+        Assert.notNull(initialized.sessionId)
 
         const response = yield* test.send(initialized, [
           test.pingRequest(41),
@@ -104,36 +105,36 @@ it.layer(testLayer)(`Mcp Conformance (${protocol.protocolVersion})`, (it) => {
         const success = messages.find((message) => message.id === 41)
         const failure = messages.find((message) => message.id === 42)
 
-        assert.deepStrictEqual(success, { jsonrpc: "2.0", id: 41, result: {} })
-        assert.strictEqual(failure?.error?.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+        Assert.equals(success, { jsonrpc: "2.0", id: 41, result: {} })
+        Assert.strictEquals(failure?.error?.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
       }))
 
     it.effect("MUST return 202 with no body for an accepted notification-only batch", () =>
       Effect.gen(function*() {
         const test = yield* McpConformance
         const initialized = yield* test.initialize()
-        assert.isNotNull(initialized.sessionId)
+        Assert.notNull(initialized.sessionId)
 
         const response = yield* test.send(initialized, [
           test.initializedNotification,
           { jsonrpc: "2.0", method: "notifications/roots/list_changed" }
         ], { includeProtocolVersion: false })
 
-        assert.strictEqual(response.status, 202)
-        assert.strictEqual(yield* Effect.promise(() => response.text()), "")
+        Assert.strictEquals(response.status, 202)
+        Assert.strictEquals(yield* Effect.promise(() => response.text()), "")
       }))
 
     it.effect("MUST operate without the later protocol-version header", () =>
       Effect.gen(function*() {
         const test = yield* McpConformance
         const initialized = yield* test.initialize()
-        assert.isNotNull(initialized.sessionId)
+        Assert.notNull(initialized.sessionId)
 
         const response = yield* test.ping(initialized, {
           includeProtocolVersion: false
         })
 
-        assert.strictEqual(response.status, 200)
+        Assert.strictEquals(response.status, 200)
       }))
   })
 })

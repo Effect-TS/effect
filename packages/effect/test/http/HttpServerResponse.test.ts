@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertNone, assertSome } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Context, Effect, Stream } from "effect"
 import { Cookies, HttpBody, HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http"
+import { Assert } from "effect/testing"
 
 const TestValue = Context.Reference<number>("test/TestValue", { defaultValue: () => 0 })
 
@@ -46,13 +46,13 @@ describe("HttpServerResponse", () => {
           { withoutBody }
         )
 
-        assert.strictEqual(web.status, status)
-        assert.strictEqual(web.statusText, "Outer status")
-        assert.strictEqual(web.body, null)
-        assert.strictEqual(web.headers.get("etag"), "\"version-1\"")
-        assert.strictEqual(web.headers.get("x-outer"), "outer")
-        assert.strictEqual(web.headers.get("x-shared"), "outer")
-        assert.deepStrictEqual(web.headers.getSetCookie(), [...nativeCookies, "a=1", "b=2"])
+        Assert.strictEquals(web.status, status)
+        Assert.strictEquals(web.statusText, "Outer status")
+        Assert.strictEquals(web.body, null)
+        Assert.strictEquals(web.headers.get("etag"), "\"version-1\"")
+        Assert.strictEquals(web.headers.get("x-outer"), "outer")
+        Assert.strictEquals(web.headers.get("x-shared"), "outer")
+        Assert.equals(web.headers.getSetCookie(), [...nativeCookies, "a=1", "b=2"])
       }
     )
 
@@ -76,12 +76,12 @@ describe("HttpServerResponse", () => {
         { withoutBody: true }
       )
 
-      assert.strictEqual(web.body, null)
-      assert.strictEqual(web.status, 202)
-      assert.strictEqual(web.statusText, "Accepted by upstream")
-      assert.strictEqual(web.headers.get("x-probe"), "native")
-      assert.strictEqual(web.headers.get("x-shared"), "outer")
-      assert.deepStrictEqual(web.headers.getSetCookie(), ["sid=abc", "a=1"])
+      Assert.strictEquals(web.body, null)
+      Assert.strictEquals(web.status, 202)
+      Assert.strictEquals(web.statusText, "Accepted by upstream")
+      Assert.strictEquals(web.headers.get("x-probe"), "native")
+      Assert.strictEquals(web.headers.get("x-shared"), "outer")
+      Assert.equals(web.headers.getSetCookie(), ["sid=abc", "a=1"])
     })
 
     it("merges headers for GET without modifying the raw Response", async () => {
@@ -97,17 +97,17 @@ describe("HttpServerResponse", () => {
         })
       )
 
-      assert.strictEqual(web.status, 202)
-      assert.strictEqual(web.statusText, "Accepted by upstream")
-      assert.strictEqual(web.headers.get("x-probe"), "native")
-      assert.strictEqual(web.headers.get("x-outer"), "outer")
-      assert.strictEqual(web.headers.get("x-shared"), "outer")
-      assert.deepStrictEqual(web.headers.getSetCookie(), ["sid=abc; Path=/; HttpOnly", "a=1", "b=2"])
-      assert.strictEqual(native.headers.get("x-probe"), "native")
-      assert.strictEqual(native.headers.get("x-outer"), null)
-      assert.strictEqual(native.headers.get("x-shared"), "native")
-      assert.deepStrictEqual(native.headers.getSetCookie(), ["sid=abc; Path=/; HttpOnly"])
-      assert.strictEqual(await web.text(), "body")
+      Assert.strictEquals(web.status, 202)
+      Assert.strictEquals(web.statusText, "Accepted by upstream")
+      Assert.strictEquals(web.headers.get("x-probe"), "native")
+      Assert.strictEquals(web.headers.get("x-outer"), "outer")
+      Assert.strictEquals(web.headers.get("x-shared"), "outer")
+      Assert.equals(web.headers.getSetCookie(), ["sid=abc; Path=/; HttpOnly", "a=1", "b=2"])
+      Assert.strictEquals(native.headers.get("x-probe"), "native")
+      Assert.isNull(native.headers.get("x-outer"))
+      Assert.strictEquals(native.headers.get("x-shared"), "native")
+      Assert.equals(native.headers.getSetCookie(), ["sid=abc; Path=/; HttpOnly"])
+      Assert.strictEquals(await web.text(), "body")
     })
 
     it("merges outer headers into a raw Response with immutable headers", () => {
@@ -119,10 +119,10 @@ describe("HttpServerResponse", () => {
         })
       )
 
-      assert.strictEqual(web.status, 302)
-      assert.strictEqual(web.headers.get("location"), "http://localhost/target")
-      assert.strictEqual(web.headers.get("x-outer"), "outer")
-      assert.deepStrictEqual(web.headers.getSetCookie(), ["a=1"])
+      Assert.strictEquals(web.status, 302)
+      Assert.strictEquals(web.headers.get("location"), "http://localhost/target")
+      Assert.strictEquals(web.headers.get("x-outer"), "outer")
+      Assert.equals(web.headers.getSetCookie(), ["a=1"])
     })
 
     it.each([
@@ -133,9 +133,9 @@ describe("HttpServerResponse", () => {
       ({ status, withoutBody }) => {
         const web = HttpServerResponse.toWeb(HttpServerResponse.text("body", { status }), { withoutBody })
 
-        assert.strictEqual(web.body, null)
-        assert.strictEqual(web.headers.get("content-length"), "4")
-        assert.strictEqual(web.headers.get("content-type"), "text/plain")
+        Assert.strictEquals(web.body, null)
+        Assert.strictEquals(web.headers.get("content-length"), "4")
+        Assert.strictEquals(web.headers.get("content-type"), "text/plain")
       }
     )
 
@@ -143,7 +143,7 @@ describe("HttpServerResponse", () => {
       HttpServerResponse.text("body", { status: 204 }),
       HttpServerResponse.raw(new Response("body", { headers: { "content-length": "4" } }), { status: 205 })
     ])("drops content-length for status $status", (response) => {
-      assert.strictEqual(HttpServerResponse.toWeb(response).headers.get("content-length"), null)
+      Assert.isNull(HttpServerResponse.toWeb(response).headers.get("content-length"))
     })
 
     it.each([
@@ -153,9 +153,9 @@ describe("HttpServerResponse", () => {
       const raw = new Response(null, { status, headers: { "content-length": "4" } })
       const web = HttpServerResponse.toWeb(HttpServerResponse.raw(raw, { headers }))
 
-      assert.strictEqual(web.status, status)
-      assert.strictEqual(web.headers.get("content-length"), null)
-      assert.strictEqual(raw.headers.get("content-length"), "4")
+      Assert.strictEquals(web.status, status)
+      Assert.isNull(web.headers.get("content-length"))
+      Assert.strictEquals(raw.headers.get("content-length"), "4")
     })
 
     it.each([
@@ -173,10 +173,10 @@ describe("HttpServerResponse", () => {
       try {
         const web = HttpServerResponse.toWeb(HttpServerResponse.raw(body, { status }), { withoutBody })
 
-        assert.strictEqual(web.status, status)
-        assert.strictEqual(web.body, null)
-        assert.strictEqual(await web.text(), "")
-        assert.strictEqual(cancelled, true)
+        Assert.strictEquals(web.status, status)
+        Assert.strictEquals(web.body, null)
+        Assert.strictEquals(await web.text(), "")
+        Assert.strictEquals(cancelled, true)
       } finally {
         await body.cancel()
       }
@@ -192,8 +192,8 @@ describe("HttpServerResponse", () => {
       ])(`omits $name bodies for status ${status}`, ({ response }) => {
         const web = HttpServerResponse.toWeb(response)
 
-        assert.strictEqual(web.status, status)
-        assert.strictEqual(web.body, null)
+        Assert.strictEquals(web.status, status)
+        Assert.strictEquals(web.body, null)
       })
     }
   })
@@ -204,8 +204,8 @@ describe("HttpServerResponse", () => {
       HttpServerResponse.setHeader("content-length", "1")
     )
 
-    assert.strictEqual(response.headers["content-type"], "text/custom")
-    assert.strictEqual(response.headers["content-length"], "1")
+    Assert.strictEquals(response.headers["content-type"], "text/custom")
+    Assert.strictEquals(response.headers["content-length"], "1")
   })
 
   it("appendHeader keeps an existing Link header", () => {
@@ -214,7 +214,7 @@ describe("HttpServerResponse", () => {
       HttpServerResponse.appendHeader("Link", "<https://example.com/de>; rel=\"alternate\"; hreflang=\"de\"")
     )
 
-    assert.strictEqual(
+    Assert.strictEquals(
       response.headers.link,
       "<https://example.com/en>; rel=\"canonical\", <https://example.com/de>; rel=\"alternate\"; hreflang=\"de\""
     )
@@ -232,11 +232,11 @@ describe("HttpServerResponse", () => {
         HttpServerResponse.removeHeader(response, "x-test")
       ]
     ) {
-      assert.strictEqual(updated.headers["content-type"], "text/custom")
-      assert.strictEqual(updated.headers["content-length"], "1")
+      Assert.strictEquals(updated.headers["content-type"], "text/custom")
+      Assert.strictEquals(updated.headers["content-length"], "1")
     }
-    assert.strictEqual(HttpServerResponse.removeHeader(response, "content-type").headers["content-type"], "text/plain")
-    assert.strictEqual(HttpServerResponse.removeHeader(response, "content-length").headers["content-length"], "4")
+    Assert.strictEquals(HttpServerResponse.removeHeader(response, "content-type").headers["content-type"], "text/plain")
+    Assert.strictEquals(HttpServerResponse.removeHeader(response, "content-length").headers["content-length"], "4")
   })
 
   it.effect("fromWeb preserves content-length through a Web round trip", () =>
@@ -246,8 +246,8 @@ describe("HttpServerResponse", () => {
       )
       const roundTrip = HttpServerResponse.toWeb(response)
 
-      assert.strictEqual(yield* Effect.promise(() => roundTrip.text()), "hello")
-      assert.strictEqual(roundTrip.headers.get("content-length"), "5")
+      Assert.strictEquals(yield* Effect.promise(() => roundTrip.text()), "hello")
+      Assert.strictEquals(roundTrip.headers.get("content-length"), "5")
     }))
 
   it("fromWeb reads the current body after the source is cloned", async () => {
@@ -255,7 +255,7 @@ describe("HttpServerResponse", () => {
     const response = HttpServerResponse.fromWeb(upstream)
     upstream.clone()
 
-    assert.strictEqual(await HttpServerResponse.toWeb(response).text(), "body")
+    Assert.strictEquals(await HttpServerResponse.toWeb(response).text(), "body")
   })
 
   it("fromWeb with raw passes the original body to toWeb", () => {
@@ -264,7 +264,7 @@ describe("HttpServerResponse", () => {
     const response = HttpServerResponse.fromWeb(upstream, { raw: true })
     const web = HttpServerResponse.toWeb(response, { signal: new AbortController().signal })
 
-    assert.strictEqual(web.body, upstream.body)
+    Assert.strictEquals(web.body, upstream.body)
   })
 
   describe("toClientResponse", () => {
@@ -274,21 +274,21 @@ describe("HttpServerResponse", () => {
           HttpServerResponse.raw(new Response("hello"))
         )
 
-        assert.strictEqual(yield* clientResponse.text, "hello")
-        assert.strictEqual(yield* clientResponse.text, "hello")
-        assert.deepStrictEqual(new Uint8Array(yield* clientResponse.arrayBuffer), new TextEncoder().encode("hello"))
+        Assert.strictEquals(yield* clientResponse.text, "hello")
+        Assert.strictEquals(yield* clientResponse.text, "hello")
+        Assert.equals(new Uint8Array(yield* clientResponse.arrayBuffer), new TextEncoder().encode("hello"))
       }))
 
     it.effect("leaves the raw Web Response servable after a client-body read", () =>
       Effect.gen(function*() {
         const response = HttpServerResponse.raw(new Response("hello"))
 
-        assert.strictEqual(yield* HttpServerResponse.toClientResponse(response).text, "hello")
-        assert.strictEqual(yield* Effect.promise(() => HttpServerResponse.toWeb(response).text()), "hello")
+        Assert.strictEquals(yield* HttpServerResponse.toClientResponse(response).text, "hello")
+        Assert.strictEquals(yield* Effect.promise(() => HttpServerResponse.toWeb(response).text()), "hello")
       }))
 
     it("has no Web Response for HttpClientResponse.toWeb", () => {
-      assertNone(HttpClientResponse.toWeb(HttpServerResponse.toClientResponse(HttpServerResponse.text("hello"))))
+      Assert.isNone(HttpClientResponse.toWeb(HttpServerResponse.toClientResponse(HttpServerResponse.text("hello"))))
     })
   })
 
@@ -309,14 +309,14 @@ describe("HttpServerResponse", () => {
       const response = HttpServerResponse.fromClientResponse(clientResponse)
       const roundTrip = HttpServerResponse.toClientResponse(response, { request })
 
-      assert.strictEqual(clientResponse.url, "http://localhost:3000/todos/1?existing=1&value=a%23b")
-      assert.strictEqual(roundTrip.url, clientResponse.url)
-      assert.strictEqual(response.status, 201)
-      assert.strictEqual(response.headers["content-type"], "application/json")
-      assert.strictEqual(response.headers["x-test"], "ok")
-      assert.strictEqual(response.headers["set-cookie"], undefined)
-      assertSome(Cookies.getValue(response.cookies, "session"), "123")
-      assert.deepStrictEqual(yield* roundTrip.json, { foo: "bar" })
+      Assert.strictEquals(clientResponse.url, "http://localhost:3000/todos/1?existing=1&value=a%23b")
+      Assert.strictEquals(roundTrip.url, clientResponse.url)
+      Assert.strictEquals(response.status, 201)
+      Assert.strictEquals(response.headers["content-type"], "application/json")
+      Assert.strictEquals(response.headers["x-test"], "ok")
+      Assert.strictEquals(response.headers["set-cookie"], undefined)
+      Assert.some(Cookies.getValue(response.cookies, "session"), "123")
+      Assert.equals(yield* roundTrip.json, { foo: "bar" })
     }))
 
   it.effect("fromClientResponse preserves stream requirements", () =>
@@ -332,12 +332,12 @@ describe("HttpServerResponse", () => {
 
       const response = HttpServerResponse.fromClientResponse(clientResponse)
       const roundTrip = HttpServerResponse.toClientResponse(response)
-      assert.strictEqual(roundTrip.url, "")
+      Assert.strictEquals(roundTrip.url, "")
       const text = yield* roundTrip.text.pipe(
         Effect.provideService(TestValue, 420)
       )
 
-      assert.strictEqual(text, "420")
+      Assert.strictEquals(text, "420")
     }))
 
   it.effect("fromClientResponse preserves formData bodies", () =>
@@ -351,11 +351,8 @@ describe("HttpServerResponse", () => {
       const roundTrip = HttpServerResponse.toClientResponse(response)
       const parsed = yield* roundTrip.formData
 
-      assert.strictEqual(
-        response.headers["content-type"]?.startsWith("multipart/form-data; boundary="),
-        true
-      )
-      assert.strictEqual(parsed.get("foo"), "bar")
+      Assert.isTrue(response.headers["content-type"]?.startsWith("multipart/form-data; boundary="))
+      Assert.strictEquals(parsed.get("foo"), "bar")
     }))
 
   it.effect("fromClientResponse turns empty client bodies into empty server streams", () =>
@@ -365,8 +362,8 @@ describe("HttpServerResponse", () => {
       const response = HttpServerResponse.fromClientResponse(clientResponse)
       const roundTrip = HttpServerResponse.toClientResponse(response, { request })
 
-      assert.strictEqual(response.status, 200)
-      assert.strictEqual(yield* roundTrip.text, "")
+      Assert.strictEquals(response.status, 200)
+      Assert.strictEquals(yield* roundTrip.text, "")
     }))
 
   it("fromClientResponse ignores malformed or unsafe content lengths", () => {
@@ -378,26 +375,26 @@ describe("HttpServerResponse", () => {
       )
       const response = HttpServerResponse.fromClientResponse(clientResponse)
 
-      assert.strictEqual(response.body._tag, "Stream")
+      Assert.strictEquals(response.body._tag, "Stream")
       if (response.body._tag === "Stream") {
-        assert.strictEqual(response.body.contentLength, undefined)
+        Assert.strictEquals(response.body.contentLength, undefined)
       }
     }
   })
 
   it("synchronizes body metadata headers for empty and replaced bodies", () => {
     const emptyBytes = HttpServerResponse.uint8Array(new Uint8Array())
-    assert.strictEqual(emptyBytes.headers["content-length"], "0")
+    Assert.strictEquals(emptyBytes.headers["content-length"], "0")
 
     const replaced = HttpServerResponse.setBody(HttpServerResponse.text("abc"), HttpBody.empty)
-    assert.notProperty(replaced.headers, "content-type")
-    assert.notProperty(replaced.headers, "content-length")
+    Assert.notHasProperty(replaced.headers, "content-type")
+    Assert.notHasProperty(replaced.headers, "content-length")
 
     const streamed = HttpServerResponse.setBody(
       HttpServerResponse.text("abc"),
       HttpBody.stream(Stream.empty, "application/octet-stream")
     )
-    assert.strictEqual(streamed.headers["content-type"], "application/octet-stream")
-    assert.notProperty(streamed.headers, "content-length")
+    Assert.strictEquals(streamed.headers["content-type"], "application/octet-stream")
+    Assert.notHasProperty(streamed.headers, "content-length")
   })
 })

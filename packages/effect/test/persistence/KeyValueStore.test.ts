@@ -1,8 +1,8 @@
 import { afterEach, describe, it } from "@effect/vitest"
-import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
 import { Effect, type Layer, Option, Schema } from "effect"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Persistence from "effect/persistence/Persistence"
+import { Assert } from "effect/testing"
 import { clearPrefixSuite } from "./KeyValueStoreTest.ts"
 
 export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>) => {
@@ -26,8 +26,8 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         const value = yield* (kv.get("/foo/bar"))
         const length = yield* (kv.size)
 
-        strictEqual(value, "bar")
-        strictEqual(length, 1)
+        Assert.strictEquals(value, "bar")
+        Assert.strictEquals(length, 1)
       })))
 
     it("get/ missing", () =>
@@ -36,7 +36,7 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         yield* (kv.clear)
         const value = yield* (kv.get("foo"))
 
-        strictEqual(value, undefined)
+        Assert.strictEquals(value, undefined)
       })))
 
     it("remove", () =>
@@ -48,8 +48,8 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         const value = yield* (kv.get("foo"))
         const length = yield* (kv.size)
 
-        strictEqual(value, undefined)
-        strictEqual(length, 0)
+        Assert.strictEquals(value, undefined)
+        Assert.strictEquals(length, 0)
       })))
 
     it("clear", () =>
@@ -61,19 +61,19 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         const value = yield* (kv.get("foo"))
         const length = yield* (kv.size)
 
-        strictEqual(value, undefined)
-        strictEqual(length, 0)
+        Assert.strictEquals(value, undefined)
+        Assert.strictEquals(length, 0)
       })))
 
     it("keys", () =>
       run(Effect.gen(function*() {
         const kv = yield* (KeyValueStore.KeyValueStore)
-        deepStrictEqual(yield* (kv.keys), [])
+        Assert.equals(yield* (kv.keys), [])
 
         yield* (kv.set("/foo/bar", "bar"))
         yield* (kv.set("baz", "qux"))
 
-        deepStrictEqual([...(yield* kv.keys)].sort(), ["/foo/bar", "baz"])
+        Assert.equals([...(yield* kv.keys)].sort(), ["/foo/bar", "baz"])
       })))
 
     it("modify", () =>
@@ -84,8 +84,8 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         const value = yield* (kv.modify("foo", (v) => v + "bar"))
         const length = yield* (kv.size)
 
-        strictEqual(value, "barbar")
-        strictEqual(length, 1)
+        Assert.strictEquals(value, "barbar")
+        Assert.strictEquals(length, 1)
       })))
 
     it("modify - none", () =>
@@ -95,8 +95,8 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
         const value = yield* (kv.modify("foo", (v) => v + "bar"))
         const length = yield* (kv.size)
 
-        strictEqual(value, undefined)
-        strictEqual(length, 0)
+        Assert.strictEquals(value, undefined)
+        Assert.strictEquals(length, 0)
       })))
 
     it("setMany stores entries without a TTL", () =>
@@ -107,7 +107,7 @@ export const testLayer = <E>(layer: Layer.Layer<KeyValueStore.KeyValueStore, E>)
 
           yield* store.setMany([["key", { value: 1 }, undefined]])
 
-          deepStrictEqual(yield* store.get("key"), { value: 1 })
+          Assert.equals(yield* store.get("key"), { value: 1 })
         }).pipe(
           Effect.scoped,
           Effect.provide(Persistence.layerBackingKvs)
@@ -127,11 +127,11 @@ describe("KeyValueStore / prefix", () => {
       yield* (prefixed.set("foo", "bar"))
       yield* (prefixed.modify("foo", (v) => v + "bar"))
 
-      strictEqual(yield* (prefixed.get("foo")), "barbar")
-      assertTrue(yield* (prefixed.has("foo")))
+      Assert.strictEquals(yield* (prefixed.get("foo")), "barbar")
+      Assert.isTrue(yield* (prefixed.has("foo")))
 
-      strictEqual(yield* (store.get("prefix/foo")), "barbar")
-      assertTrue(yield* (store.has("prefix/foo")))
+      Assert.strictEquals(yield* (store.get("prefix/foo")), "barbar")
+      Assert.isTrue(yield* (store.has("prefix/foo")))
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))
@@ -142,18 +142,18 @@ describe("KeyValueStore / prefix", () => {
       const prefixed = KeyValueStore.prefix(store, "prefix/")
 
       yield* (store.set("other", "1"))
-      assertTrue(yield* (prefixed.isEmpty))
+      Assert.isTrue(yield* (prefixed.isEmpty))
 
       yield* (prefixed.set("foo", "2"))
       yield* (prefixed.set("bar", "3"))
 
-      deepStrictEqual([...(yield* prefixed.keys)].sort(), ["bar", "foo"])
-      strictEqual(yield* (prefixed.size), 2)
+      Assert.equals([...(yield* prefixed.keys)].sort(), ["bar", "foo"])
+      Assert.strictEquals(yield* (prefixed.size), 2)
 
       yield* (prefixed.clear)
 
-      assertTrue(yield* (prefixed.isEmpty))
-      deepStrictEqual(yield* (store.keys), ["other"])
+      Assert.isTrue(yield* (prefixed.isEmpty))
+      Assert.equals(yield* (store.keys), ["other"])
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))
@@ -178,7 +178,7 @@ describe("KeyValueStore / make", () => {
 
       yield* (store.clearPrefix("prefix/"))
 
-      deepStrictEqual(yield* (store.keys), ["other"])
+      Assert.equals(yield* (store.keys), ["other"])
     }))
 })
 
@@ -196,10 +196,10 @@ describe("toSchemaStore", () => {
       yield* (schemaStore.modify("foo", (user) => new User({ ...user, age: 43 })))
       const value = yield* schemaStore.get("foo")
 
-      assertTrue(Option.isSome(value))
-      strictEqual(value.value.name, "foo")
-      strictEqual(value.value.age, 43)
-      deepStrictEqual(yield* schemaStore.keys, ["foo"])
+      Assert.isSome(value)
+      Assert.strictEquals(value.value.name, "foo")
+      Assert.strictEquals(value.value.age, 43)
+      Assert.equals(yield* schemaStore.keys, ["foo"])
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))
@@ -212,8 +212,8 @@ describe("toSchemaStore", () => {
       const value = yield* schemaStore.get("prefix/foo")
 
       if (Option.isSome(value)) {
-        strictEqual(value.value.name, "foo")
-        strictEqual(value.value.age, 42)
+        Assert.strictEquals(value.value.name, "foo")
+        Assert.strictEquals(value.value.age, 42)
       }
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
@@ -228,8 +228,8 @@ describe("toSchemaStore", () => {
       const schemaStore = KeyValueStore.toSchemaStore(store, schema)
       yield* (schemaStore.set("foo", { a: new Date(0) }))
       const value = yield* schemaStore.get("foo")
-      assertTrue(Option.isSome(value))
-      deepStrictEqual(value.value.a, new Date(0))
+      Assert.isSome(value)
+      Assert.equals(value.value.a, new Date(0))
     }).pipe(
       Effect.provide(KeyValueStore.layerMemory)
     ))

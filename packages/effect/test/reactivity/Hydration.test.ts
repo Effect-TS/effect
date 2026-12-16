@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, Layer, Schema } from "effect"
 import { AsyncResult, Atom, AtomRegistry, Hydration } from "effect/reactivity"
+import { Assert } from "effect/testing"
 
 describe("Hydration", () => {
   it.each([false, true])("runs a hydrated waiting seed with skipInitialRun (refresh before mount: %s)", (refresh) => {
@@ -15,9 +16,9 @@ describe("Hydration", () => {
       if (refresh) client.refresh(atom)
       client.mount(atom)
       const result = client.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 20)
-      assert.isFalse(result.waiting)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 20)
+      Assert.isFalse(result.waiting)
     } finally {
       server.dispose()
       client.dispose()
@@ -36,12 +37,12 @@ describe("Hydration", () => {
       client.mount(atom)
 
       const pending = client.get(atom)
-      assert(AsyncResult.isSuccess(pending))
-      assert.strictEqual(pending.value, 10)
-      assert.isTrue(pending.waiting)
+      Assert.ok(AsyncResult.isSuccess(pending))
+      Assert.strictEquals(pending.value, 10)
+      Assert.isTrue(pending.waiting)
 
       resolve()
-      assert.strictEqual(await Effect.runPromise(AtomRegistry.getResult(client, atom, { suspendOnWaiting: true })), 20)
+      Assert.strictEquals(await Effect.runPromise(AtomRegistry.getResult(client, atom, { suspendOnWaiting: true })), 20)
     } finally {
       client.dispose()
     }
@@ -56,9 +57,9 @@ describe("Hydration", () => {
     try {
       registry.mount(atom)
       const result = registry.get(atom)
-      assert(AsyncResult.isFailure(result))
-      assert.deepStrictEqual(result.cause, Cause.fail("offline"))
-      assert.isFalse(result.waiting)
+      Assert.ok(AsyncResult.isFailure(result))
+      Assert.equals(result.cause, Cause.fail("offline"))
+      Assert.isFalse(result.waiting)
     } finally {
       registry.dispose()
     }
@@ -86,13 +87,13 @@ describe("Hydration", () => {
       Hydration.hydrate(client, Hydration.dehydrate(server))
       client.mount(atom)
 
-      assert.strictEqual(runs, 1)
+      Assert.strictEquals(runs, 1)
 
       client.set(dependency, 2)
       const result = client.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 2)
-      assert.strictEqual(runs, 2)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 2)
+      Assert.strictEquals(runs, 2)
     } finally {
       server.dispose()
       client.dispose()
@@ -126,15 +127,15 @@ describe("Hydration", () => {
       client.mount(atom)
 
       let result = client.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 10)
-      assert.strictEqual(runs, 0)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 10)
+      Assert.strictEquals(runs, 0)
 
       client.set(dependency, 2)
       result = client.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 2)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 2)
+      Assert.strictEquals(runs, 1)
     } finally {
       server.dispose()
       client.dispose()
@@ -158,8 +159,8 @@ describe("Hydration", () => {
       }]
       Hydration.hydrate(registry, state)
 
-      assert.deepStrictEqual(heard, [5])
-      assert.strictEqual(registry.get(doubled), 10)
+      Assert.equals(heard, [5])
+      Assert.strictEquals(registry.get(doubled), 10)
     } finally {
       registry.dispose()
     }
@@ -177,7 +178,7 @@ describe("Hydration", () => {
       }]
       Hydration.hydrate(registry, state)
 
-      assert.strictEqual(registry.get(atom), 0)
+      Assert.strictEquals(registry.get(atom), 0)
     } finally {
       registry.dispose()
     }
@@ -204,16 +205,16 @@ describe("Hydration", () => {
       const state = Hydration.toValues(Hydration.dehydrate(server, { encodeInitialAs: "promise" }))
       Hydration.hydrate(client, state)
       client.mount(clientAtom)
-      assert.deepStrictEqual(client.get(clientAtom), AsyncResult.initial(true))
+      Assert.equals(client.get(clientAtom), AsyncResult.initial(true))
 
       resolve(0.5)
       await state[0].resultPromise
       await Effect.runPromise(Effect.yieldNow)
 
       const result = client.get(clientAtom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, kind === "invalid" ? 1 : 0)
-      assert.strictEqual(result.waiting, false)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, kind === "invalid" ? 1 : 0)
+      Assert.strictEquals(result.waiting, false)
     } finally {
       server.dispose()
       client.dispose()
@@ -236,7 +237,7 @@ describe("Hydration", () => {
       server.set(atom, AsyncResult.success(0.5))
       await Hydration.toValues(state)[0].resultPromise
 
-      assert.deepStrictEqual(client.get(atom), result)
+      Assert.equals(client.get(atom), result)
     } finally {
       server.dispose()
       client.dispose()
@@ -264,7 +265,7 @@ describe("Hydration", () => {
 
       Hydration.hydrate(client, state)
 
-      assert.deepStrictEqual(client.get(atom), AsyncResult.success(expected, { timestamp: expectedTimestamp }))
+      Assert.equals(client.get(atom), AsyncResult.success(expected, { timestamp: expectedTimestamp }))
     } finally {
       server.dispose()
       client.dispose()
@@ -284,7 +285,7 @@ describe("Hydration", () => {
       server.set(atom, AsyncResult.success("server", { timestamp: 1000 }))
       await Hydration.toValues(state)[0].resultPromise
 
-      assert.deepStrictEqual(client.get(atom), AsyncResult.success("client", { timestamp: 2000 }))
+      Assert.equals(client.get(atom), AsyncResult.success("client", { timestamp: 2000 }))
     } finally {
       server.dispose()
       client.dispose()
@@ -307,7 +308,7 @@ describe("Hydration", () => {
       )
     const read = (atom: Atom.Atom<AsyncResult.AsyncResult<string>>) => {
       const result = Atom.getServerValue(atom, render)
-      assert(AsyncResult.isSuccess(result))
+      Assert.ok(AsyncResult.isSuccess(result))
       return result.value
     }
 
@@ -318,17 +319,17 @@ describe("Hydration", () => {
       Hydration.hydrate(render, Hydration.dehydrate(server))
 
       const hydrated = query("item:1")
-      assert.isTrue(render.has("item:1"))
-      assert.strictEqual(render.getNodes().size, 0)
-      assert.strictEqual(read(hydrated), "item:1")
-      assert.strictEqual(read(hydrated), "item:1")
+      Assert.isTrue(render.has("item:1"))
+      Assert.strictEquals(render.getNodes().size, 0)
+      Assert.strictEquals(read(hydrated), "item:1")
+      Assert.strictEquals(read(hydrated), "item:1")
 
       const missing = query("item:2")
-      assert.throws(() => Atom.getServerValue(missing, render), "Not hydrated: item:2")
-      assert.isFalse(render.getNodes().has("item:2"))
+      Assert.includes(Assert.throws(() => Atom.getServerValue(missing, render), Error).message, "Not hydrated: item:2")
+      Assert.isFalse(render.getNodes().has("item:2"))
       render.ensureNode(missing)
-      assert.isFalse(render.has(missing))
-      assert.strictEqual(runs, 1)
+      Assert.isFalse(render.has(missing))
+      Assert.strictEquals(runs, 1)
     } finally {
       server.dispose()
       render.dispose()
@@ -346,13 +347,13 @@ describe("Hydration", () => {
     const registry = AtomRegistry.make()
     try {
       registry.setSerializable("count", 42)
-      assert.isTrue(registry.has(debounced))
-      assert.strictEqual(registry.getNodes().size, 0)
+      Assert.isTrue(registry.has(debounced))
+      Assert.strictEquals(registry.getNodes().size, 0)
 
       registry.ensureNode(first)
       const second = makeCount()
-      assert.isTrue(registry.has(second))
-      assert.strictEqual(registry.get(second), 42)
+      Assert.isTrue(registry.has(second))
+      Assert.strictEquals(registry.get(second), 42)
     } finally {
       registry.dispose()
     }

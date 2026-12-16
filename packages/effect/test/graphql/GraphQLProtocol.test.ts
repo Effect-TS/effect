@@ -1,9 +1,10 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Duration, Effect, Layer, Schema, Stream } from "effect"
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLMiddleware, GraphQLProtocol } from "effect/graphql"
 import * as Headers from "effect/http/Headers"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientError from "effect/http/HttpClientError"
+import { Assert } from "effect/testing"
 import {
   expectReason,
   graphqlResponse,
@@ -50,12 +51,12 @@ describe("GraphQLProtocol.layerHttp", () => {
           return graphqlResponse(viewerData)
         }))
       )
-      assert.deepStrictEqual(result, { viewer: { login: "tim" } })
-      assert.strictEqual(seen!.method, "POST")
-      assert.deepStrictEqual(urlParams(seen!.url), { preview: ["t"] })
-      assert.strictEqual(seen!.headers["x-request-id"], "abc")
-      assert.include(seen!.headers["accept"], "application/graphql-response+json")
-      assert.deepStrictEqual(seen!.body, { query: Viewer.document, operationName: "Viewer", variables: {} })
+      Assert.equals(result, { viewer: { login: "tim" } })
+      Assert.strictEquals(seen!.method, "POST")
+      Assert.equals(urlParams(seen!.url), { preview: ["t"] })
+      Assert.strictEquals(seen!.headers["x-request-id"], "abc")
+      Assert.includes(seen!.headers["accept"], "application/graphql-response+json")
+      Assert.equals(seen!.body, { query: Viewer.document, operationName: "Viewer", variables: {} })
     }))
 
   it.effect("queryMethod GET sends a query as URL params over the URL's and caller's; a mutation is still POSTed", () =>
@@ -78,18 +79,18 @@ describe("GraphQLProtocol.layerHttp", () => {
       yield* client.AddStar()
 
       const [query, mutation] = seen
-      assert.strictEqual(query.method, "GET")
-      assert.isUndefined(query.bodyText)
-      assert.include(query.accept, "application/graphql-response+json")
-      assert.deepStrictEqual(urlParams(query.url), {
+      Assert.strictEquals(query.method, "GET")
+      Assert.isUndefined(query.bodyText)
+      Assert.includes(query.accept!, "application/graphql-response+json")
+      Assert.equals(urlParams(query.url), {
         tenant: ["a"],
         preview: ["t"],
         query: [RepoIssues.document],
         operationName: ["RepoIssues"],
         variables: [JSON.stringify(variables)]
       })
-      assert.strictEqual(mutation.method, "POST")
-      assert.strictEqual(JSON.parse(mutation.bodyText!).operationName, "AddStar")
+      Assert.strictEquals(mutation.method, "POST")
+      Assert.strictEquals(JSON.parse(mutation.bodyText!).operationName, "AddStar")
     }))
 
   it.effect("a url function routes queries, mutations and graphql-sse subscriptions by context and operation", () =>
@@ -119,7 +120,7 @@ describe("GraphQLProtocol.layerHttp", () => {
         Effect.provideService(GitHubHost, "api.acme.ghe.com")
       )
 
-      assert.deepStrictEqual(seen, [
+      Assert.equals(seen, [
         "GET api.github.com query.Viewer",
         "GET api.acme.ghe.com query.Viewer",
         "POST ghes.example.com mutation.AddStar",
@@ -155,7 +156,7 @@ describe("GraphQLProtocol.layerHttp", () => {
         Effect.provideService(GitHubHost, "api.acme.ghe.com")
       )
 
-      assert.deepStrictEqual(seen, [
+      Assert.equals(seen, [
         "api.github.com Viewer",
         "api.acme.ghe.com Viewer",
         "ghes.example.com AddStar",
@@ -167,7 +168,7 @@ describe("GraphQLProtocol.layerHttp", () => {
     Effect.gen(function*() {
       for (const contentType of ["application/json", "Application/JSON; charset=utf-8"]) {
         const result = yield* callViewer(() => graphqlResponse(viewerData, { contentType }))
-        assert.deepStrictEqual(result, { viewer: { login: "tim" } })
+        Assert.equals(result, { viewer: { login: "tim" } })
       }
     }))
 
@@ -184,9 +185,9 @@ describe("GraphQLProtocol.layerHttp", () => {
         const reason = yield* callViewer(() =>
           graphqlResponse({ data: null, errors: [{ message: "Query failed" }] }, { status })
         ).pipe(expectReason("ResponseError"))
-        assert.deepStrictEqual(reason.errors, [{ message: "Query failed" }])
-        assert.strictEqual(reason.status, status)
-        assert.strictEqual(reason.isRetryable, isRetryable)
+        Assert.equals(reason.errors, [{ message: "Query failed" }])
+        Assert.strictEquals(reason.status, status)
+        Assert.strictEquals(reason.isRetryable, isRetryable)
       }))
   }
 
@@ -196,9 +197,9 @@ describe("GraphQLProtocol.layerHttp", () => {
         const reason = yield* callViewer(() => graphqlResponse(viewerData, { status: 503, contentType })).pipe(
           expectReason("TransportError")
         )
-        assert.strictEqual(reason.status, 503)
-        assert.deepStrictEqual(reason.headers, Headers.fromInput({ "content-type": contentType }))
-        assert.isTrue(reason.isRetryable)
+        Assert.strictEquals(reason.status, 503)
+        Assert.equals(reason.headers, Headers.fromInput({ "content-type": contentType }))
+        Assert.isTrue(reason.isRetryable)
       }))
   }
 
@@ -210,8 +211,8 @@ describe("GraphQLProtocol.layerHttp", () => {
           headers: { "content-type": "application/graphql-response+json", "retry-after": "30" }
         })
       ).pipe(expectReason("TransportError"))
-      assert.strictEqual(reason.status, 503)
-      assert.deepStrictEqual(reason.retryAfter, Duration.seconds(30))
+      Assert.strictEquals(reason.status, 503)
+      Assert.equals(reason.retryAfter, Duration.seconds(30))
     }))
 
   it.effect("a 500 with data and errors is a ResponseError even with partial: true", () =>
@@ -223,8 +224,8 @@ describe("GraphQLProtocol.layerHttp", () => {
         )),
         expectReason("ResponseError")
       )
-      assert.strictEqual(reason.status, 500)
-      assert.isTrue(reason.isRetryable)
+      Assert.strictEquals(reason.status, 500)
+      Assert.isTrue(reason.isRetryable)
     }))
 
   it.effect("a 429 with a GraphQL body is a ResponseError carrying a numeric Retry-After", () =>
@@ -235,9 +236,9 @@ describe("GraphQLProtocol.layerHttp", () => {
           headers: { "content-type": "application/graphql-response+json", "retry-after": "30" }
         })
       ).pipe(expectReason("ResponseError"))
-      assert.strictEqual(reason.status, 429)
-      assert.deepStrictEqual(reason.retryAfter, Duration.seconds(30))
-      assert.isTrue(reason.isRetryable)
+      Assert.strictEquals(reason.status, 429)
+      Assert.equals(reason.retryAfter, Duration.seconds(30))
+      Assert.isTrue(reason.isRetryable)
     }))
 
   it.effect("HTTP response headers reach middleware through next and ResponseError", () =>
@@ -257,8 +258,8 @@ describe("GraphQLProtocol.layerHttp", () => {
         ]),
         expectReason("ResponseError")
       )
-      assert.deepStrictEqual(seen?.headers, Headers.fromInput(headers))
-      assert.deepStrictEqual(reason.headers, Headers.fromInput(headers))
+      Assert.equals(seen?.headers, Headers.fromInput(headers))
+      Assert.equals(reason.headers, Headers.fromInput(headers))
     }))
 
   it.effect("an application/json 429 whose errors is not a list is a TransportError carrying its Retry-After", () =>
@@ -269,8 +270,8 @@ describe("GraphQLProtocol.layerHttp", () => {
           headers: { "content-type": "application/json", "retry-after": "5" }
         })
       ).pipe(expectReason("TransportError"))
-      assert.strictEqual(reason.status, 429)
-      assert.deepStrictEqual(reason.retryAfter, Duration.seconds(5))
+      Assert.strictEquals(reason.status, 429)
+      Assert.equals(reason.retryAfter, Duration.seconds(5))
     }))
 
   it.effect("a non-GraphQL 403 is a TransportError carrying response headers without Retry-After", () =>
@@ -279,16 +280,16 @@ describe("GraphQLProtocol.layerHttp", () => {
       const reason = yield* callViewer(() => new Response("Secondary rate limit", { status: 403, headers })).pipe(
         expectReason("TransportError")
       )
-      assert.strictEqual(reason.status, 403)
-      assert.deepStrictEqual(reason.headers, Headers.fromInput(headers))
+      Assert.strictEquals(reason.status, 403)
+      Assert.equals(reason.headers, Headers.fromInput(headers))
     }))
 
   it.effect("a non-GraphQL 503 is a TransportError carrying a numeric Retry-After", () =>
     Effect.gen(function*() {
       const reason = yield* callViewer(() => unavailable("30")).pipe(expectReason("TransportError"))
-      assert.strictEqual(reason.status, 503)
-      assert.deepStrictEqual(reason.retryAfter, Duration.seconds(30))
-      assert.isTrue(HttpClientError.isHttpClientError(reason.cause))
+      Assert.strictEquals(reason.status, 503)
+      Assert.equals(reason.retryAfter, Duration.seconds(30))
+      Assert.isTrue(HttpClientError.isHttpClientError(reason.cause))
     }))
 
   it.effect("an HTTP-date Retry-After is measured from the Effect clock", () =>
@@ -297,7 +298,7 @@ describe("GraphQLProtocol.layerHttp", () => {
       const reason = yield* callViewer(() => unavailable(new Date(45_000).toUTCString())).pipe(
         expectReason("TransportError")
       )
-      assert.deepStrictEqual(reason.retryAfter, Duration.seconds(45))
+      Assert.equals(reason.retryAfter, Duration.seconds(45))
     }))
 
   it.effect("a network failure is a retryable TransportError without status", () =>
@@ -317,7 +318,7 @@ describe("GraphQLProtocol.layerHttp", () => {
         Effect.provide(GraphQLProtocol.layerHttp({ url: "http://localhost/graphql" }).pipe(Layer.provide(failing))),
         expectReason("TransportError")
       )
-      assert.isUndefined(reason.status)
-      assert.isTrue(reason.isRetryable)
+      Assert.isUndefined(reason.status)
+      Assert.isTrue(reason.isRetryable)
     }))
 })

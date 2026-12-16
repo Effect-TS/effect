@@ -1,7 +1,8 @@
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path } from "effect"
 import { Etag, HttpPlatform, HttpRouter, HttpServerResponse } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiScalar, HttpApiSwagger, OpenApi } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 const TestServices = Layer.mergeAll(
   Path.layer,
@@ -33,23 +34,23 @@ describe("HttpApiBuilder", { concurrent: false }, () => {
             (handler) =>
               Effect.gen(function*() {
                 const health = yield* Effect.promise(() => handler(new Request("http://test/health")))
-                assert.strictEqual(health.status, 200)
-                assert.strictEqual(transforms, 0)
-                assert.strictEqual(jsonUnsafe.mock.calls.length, 0)
+                Assert.strictEquals(health.status, 200)
+                Assert.strictEquals(transforms, 0)
+                Assert.strictEquals(jsonUnsafe.mock.calls.length, 0)
 
                 const firstRequests = yield* Effect.promise(() =>
                   Promise.all(
                     Array.from({ length: 20 }, () => handler(new Request("http://test/openapi.json")))
                   )
                 )
-                assert.ok(firstRequests.every((response) => response.status === 200))
-                assert.strictEqual(transforms, 1)
-                assert.strictEqual(jsonUnsafe.mock.calls.length, 1)
+                Assert.ok(firstRequests.every((response) => response.status === 200))
+                Assert.strictEquals(transforms, 1)
+                Assert.strictEquals(jsonUnsafe.mock.calls.length, 1)
 
                 const cached = yield* Effect.promise(() => handler(new Request("http://test/openapi.json")))
-                assert.strictEqual(cached.status, 200)
-                assert.strictEqual(transforms, 1)
-                assert.strictEqual(jsonUnsafe.mock.calls.length, 1)
+                Assert.strictEquals(cached.status, 200)
+                Assert.strictEquals(transforms, 1)
+                Assert.strictEquals(jsonUnsafe.mock.calls.length, 1)
               })
           ),
         (jsonUnsafe) => Effect.sync(() => jsonUnsafe.mockRestore())
@@ -73,16 +74,16 @@ describe("HttpApiBuilder", { concurrent: false }, () => {
         (handler) =>
           Effect.gen(function*() {
             const first = yield* Effect.promise(() => handler(new Request("http://test/openapi.json")))
-            assert.strictEqual(first.status, 500)
-            assert.strictEqual(transforms, 1)
+            Assert.strictEquals(first.status, 500)
+            Assert.strictEquals(transforms, 1)
 
             const second = yield* Effect.promise(() => handler(new Request("http://test/openapi.json")))
-            assert.strictEqual(second.status, 200)
-            assert.strictEqual(transforms, 2)
+            Assert.strictEquals(second.status, 200)
+            Assert.strictEquals(transforms, 2)
 
             const cached = yield* Effect.promise(() => handler(new Request("http://test/openapi.json")))
-            assert.strictEqual(cached.status, 200)
-            assert.strictEqual(transforms, 2)
+            Assert.strictEquals(cached.status, 200)
+            Assert.strictEquals(transforms, 2)
           })
       )
     }))
@@ -92,7 +93,7 @@ describe("HttpApiScalar", { concurrent: false }, () => {
   it.effect("bundles a Scalar renderer with customFetch support", () =>
     Effect.gen(function*() {
       const html = yield* render(HttpApiScalar.layer(HttpApi.make("Docs")))
-      assert.ok(html.includes("customFetch"), "Expected the bundled Scalar script to contain customFetch")
+      Assert.ok(html.includes("customFetch"), "Expected the bundled Scalar script to contain customFetch")
     }))
 
   it.effect("defers and memoizes successful OpenAPI responses", () =>
@@ -113,23 +114,23 @@ describe("HttpApiScalar", { concurrent: false }, () => {
           withHandler(Layer.merge(HttpApiScalar.layerCdn(Api), Health), (handler) =>
             Effect.gen(function*() {
               const health = yield* Effect.promise(() => handler(new Request("http://test/health")))
-              assert.strictEqual(health.status, 200)
-              assert.strictEqual(transforms, 0)
-              assert.strictEqual(html.mock.calls.length, 0)
+              Assert.strictEquals(health.status, 200)
+              Assert.strictEquals(transforms, 0)
+              Assert.strictEquals(html.mock.calls.length, 0)
 
               const firstRequests = yield* Effect.promise(() =>
                 Promise.all(
                   Array.from({ length: 20 }, () => handler(new Request("http://test/docs")))
                 )
               )
-              assert.ok(firstRequests.every((response) => response.status === 200))
-              assert.strictEqual(transforms, 1)
-              assert.strictEqual(html.mock.calls.length, 1)
+              Assert.ok(firstRequests.every((response) => response.status === 200))
+              Assert.strictEquals(transforms, 1)
+              Assert.strictEquals(html.mock.calls.length, 1)
 
               const cached = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-              assert.strictEqual(cached.status, 200)
-              assert.strictEqual(transforms, 1)
-              assert.strictEqual(html.mock.calls.length, 1)
+              Assert.strictEquals(cached.status, 200)
+              Assert.strictEquals(transforms, 1)
+              Assert.strictEquals(html.mock.calls.length, 1)
             })),
         (html) => Effect.sync(() => html.mockRestore())
       )
@@ -150,16 +151,16 @@ describe("HttpApiScalar", { concurrent: false }, () => {
       yield* withHandler(HttpApiScalar.layerCdn(Api), (handler) =>
         Effect.gen(function*() {
           const first = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(first.status, 500)
-          assert.strictEqual(transforms, 1)
+          Assert.strictEquals(first.status, 500)
+          Assert.strictEquals(transforms, 1)
 
           const second = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(second.status, 200)
-          assert.strictEqual(transforms, 2)
+          Assert.strictEquals(second.status, 200)
+          Assert.strictEquals(transforms, 2)
 
           const cached = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(cached.status, 200)
-          assert.strictEqual(transforms, 2)
+          Assert.strictEquals(cached.status, 200)
+          Assert.strictEquals(transforms, 2)
         }))
     }))
 
@@ -178,12 +179,12 @@ describe("HttpApiScalar", { concurrent: false }, () => {
       yield* withHandler(Layer.merge(HttpApiScalar.layer(Api), Health), (handler) =>
         Effect.gen(function*() {
           const health = yield* Effect.promise(() => handler(new Request("http://test/health")))
-          assert.strictEqual(health.status, 200)
-          assert.strictEqual(transforms, 0)
+          Assert.strictEquals(health.status, 200)
+          Assert.strictEquals(transforms, 0)
 
           const docs = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(docs.status, 200)
-          assert.strictEqual(transforms, 1)
+          Assert.strictEquals(docs.status, 200)
+          Assert.strictEquals(transforms, 1)
         }))
     }))
 
@@ -198,13 +199,13 @@ describe("HttpApiScalar", { concurrent: false }, () => {
 
       const html = yield* render(HttpApiScalar.layerCdn(Api))
 
-      assert.ok(html.includes(`<title>Docs "title" &lt;/title&gt;&lt;script&gt;</title>`))
+      Assert.ok(html.includes(`<title>Docs "title" &lt;/title&gt;&lt;script&gt;</title>`))
       const escapedDescription =
         `&quot;quoted&quot; &#39;single&#39; &lt;/script &gt;&lt;script id=&quot;script-data-injected&quot;&gt;`
-      assert.ok(html.includes(`<meta name="description" content="${escapedDescription}"/>`))
-      assert.ok(html.includes(`<meta name="og:description" content="${escapedDescription}"/>`))
-      assert.ok(!html.includes(`</script >`))
-      assert.deepStrictEqual(extractSpec(html), OpenApi.fromApi(Api))
+      Assert.ok(html.includes(`<meta name="description" content="${escapedDescription}"/>`))
+      Assert.ok(html.includes(`<meta name="og:description" content="${escapedDescription}"/>`))
+      Assert.ok(!html.includes(`</script >`))
+      Assert.equals(extractSpec(html), OpenApi.fromApi(Api))
     }))
 
   it.effect("encodes CDN versions before interpolating the script source", () =>
@@ -212,13 +213,13 @@ describe("HttpApiScalar", { concurrent: false }, () => {
       const version = `1.2.3"></script><script id="injected">`
       const html = yield* render(HttpApiScalar.layerCdn(HttpApi.make("Docs"), { version }))
 
-      assert.ok(html.includes(
+      Assert.ok(html.includes(
         `src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@${
           encodeURIComponent(version)
         }/dist/browser/standalone.min.js"`
       ))
-      assert.strictEqual(html.match(/<script\b/g)?.length, 2)
-      assert.ok(!html.includes(`id="injected"`))
+      Assert.strictEquals(html.match(/<script\b/g)?.length, 2)
+      Assert.ok(!html.includes(`id="injected"`))
     }))
 })
 
@@ -241,23 +242,23 @@ describe("HttpApiSwagger", { concurrent: false }, () => {
           withHandler(Layer.merge(HttpApiSwagger.layer(Api), Health), (handler) =>
             Effect.gen(function*() {
               const health = yield* Effect.promise(() => handler(new Request("http://test/health")))
-              assert.strictEqual(health.status, 200)
-              assert.strictEqual(transforms, 0)
-              assert.strictEqual(html.mock.calls.length, 0)
+              Assert.strictEquals(health.status, 200)
+              Assert.strictEquals(transforms, 0)
+              Assert.strictEquals(html.mock.calls.length, 0)
 
               const firstRequests = yield* Effect.promise(() =>
                 Promise.all(
                   Array.from({ length: 20 }, () => handler(new Request("http://test/docs")))
                 )
               )
-              assert.ok(firstRequests.every((response) => response.status === 200))
-              assert.strictEqual(transforms, 1)
-              assert.strictEqual(html.mock.calls.length, 1)
+              Assert.ok(firstRequests.every((response) => response.status === 200))
+              Assert.strictEquals(transforms, 1)
+              Assert.strictEquals(html.mock.calls.length, 1)
 
               const cached = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-              assert.strictEqual(cached.status, 200)
-              assert.strictEqual(transforms, 1)
-              assert.strictEqual(html.mock.calls.length, 1)
+              Assert.strictEquals(cached.status, 200)
+              Assert.strictEquals(transforms, 1)
+              Assert.strictEquals(html.mock.calls.length, 1)
             })),
         (html) => Effect.sync(() => html.mockRestore())
       )
@@ -278,16 +279,16 @@ describe("HttpApiSwagger", { concurrent: false }, () => {
       yield* withHandler(HttpApiSwagger.layer(Api), (handler) =>
         Effect.gen(function*() {
           const first = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(first.status, 500)
-          assert.strictEqual(transforms, 1)
+          Assert.strictEquals(first.status, 500)
+          Assert.strictEquals(transforms, 1)
 
           const second = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(second.status, 200)
-          assert.strictEqual(transforms, 2)
+          Assert.strictEquals(second.status, 200)
+          Assert.strictEquals(transforms, 2)
 
           const cached = yield* Effect.promise(() => handler(new Request("http://test/docs")))
-          assert.strictEqual(cached.status, 200)
-          assert.strictEqual(transforms, 2)
+          Assert.strictEquals(cached.status, 200)
+          Assert.strictEquals(transforms, 2)
         }))
     }))
 
@@ -299,8 +300,8 @@ describe("HttpApiSwagger", { concurrent: false }, () => {
 
       const html = yield* render(HttpApiSwagger.layer(Api))
 
-      assert.ok(!html.includes(`</script/>`))
-      assert.deepStrictEqual(extractSwaggerSpec(html), OpenApi.fromApi(Api))
+      Assert.ok(!html.includes(`</script/>`))
+      Assert.equals(extractSwaggerSpec(html), OpenApi.fromApi(Api))
     }))
 })
 
@@ -324,17 +325,17 @@ const render = (layer: Layer.Layer<never, never, HttpRouter.HttpRouter>) =>
 function extractSpec(html: string): unknown {
   const marker = "        content: "
   const start = html.indexOf(marker)
-  assert.notStrictEqual(start, -1)
+  Assert.notStrictEquals(start, -1)
   const end = html.indexOf("\n      })", start)
-  assert.notStrictEqual(end, -1)
+  Assert.notStrictEquals(end, -1)
   return JSON.parse(html.slice(start + marker.length, end))
 }
 
 function extractSwaggerSpec(html: string): unknown {
   const marker = `  <script id="swagger-spec" type="application/json">\n    `
   const start = html.indexOf(marker)
-  assert.notStrictEqual(start, -1)
+  Assert.notStrictEquals(start, -1)
   const end = html.indexOf("\n  </script>", start)
-  assert.notStrictEqual(end, -1)
+  Assert.notStrictEquals(end, -1)
   return JSON.parse(html.slice(start + marker.length, end))
 }

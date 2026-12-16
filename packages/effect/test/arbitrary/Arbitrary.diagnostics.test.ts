@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Arbitrary, Effect, Result, Schema } from "effect"
+import { Assert } from "effect/testing"
 
 describe("Arbitrary generation diagnostics", () => {
   const pattern = /^(?!0{32})[0-9a-f]{32}$/
@@ -18,7 +19,7 @@ describe("Arbitrary generation diagnostics", () => {
         count: 200,
         seed: 119120
       }))
-      assert.deepStrictEqual(
+      Assert.equals(
         result,
         Result.fail({
           _tag: "SampleError",
@@ -34,14 +35,14 @@ describe("Arbitrary generation diagnostics", () => {
     Effect.gen(function*() {
       const arbitrary = Arbitrary.schema(Schema.Struct({ traceId }))
       const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
-      assert.deepStrictEqual(result, {
+      Assert.equals(result, {
         _tag: "Exhausted",
         runs: 0,
         discards: 3,
         seed: options.seed,
         diagnostics: [{ ...diagnostic, path: ["traceId"] }]
       })
-      assert.strictEqual(
+      Assert.strictEquals(
         Arbitrary.formatCheckFailure(result),
         "Property exhausted after 0 run(s) and 3 discard(s)\n" +
           "Seed: 119120\n\n" +
@@ -56,7 +57,7 @@ describe("Arbitrary generation diagnostics", () => {
     Effect.gen(function*() {
       const arbitrary = Arbitrary.Constant(0).pipe(Arbitrary.filter(() => false))
       const sampled = yield* Effect.result(Arbitrary.sampleEffect(arbitrary, options))
-      assert.deepStrictEqual(
+      Assert.equals(
         sampled,
         Result.fail({
           _tag: "SampleError",
@@ -66,7 +67,7 @@ describe("Arbitrary generation diagnostics", () => {
           diagnostics: []
         })
       )
-      assert.deepStrictEqual(yield* Arbitrary.checkEffect(arbitrary, () => true, options), {
+      Assert.equals(yield* Arbitrary.checkEffect(arbitrary, () => true, options), {
         _tag: "Exhausted",
         runs: 0,
         discards: 3,
@@ -88,12 +89,12 @@ describe("Arbitrary generation diagnostics", () => {
     it.effect(`preserves diagnostics through ${name}`, () =>
       Effect.gen(function*() {
         const sampled = yield* Effect.result(Arbitrary.sampleEffect(arbitrary, options))
-        assert.isTrue(Result.isFailure(sampled))
-        if (Result.isFailure(sampled)) assert.deepStrictEqual(sampled.failure.diagnostics, [diagnostic])
+        Assert.isFailure(sampled)
+        if (Result.isFailure(sampled)) Assert.equals(sampled.failure.diagnostics, [diagnostic])
         for (const concurrency of [1, 3]) {
           const checked = yield* Arbitrary.checkEffect(arbitrary, () => true, { ...options, concurrency })
-          assert.strictEqual(checked._tag, "Exhausted")
-          if (checked._tag === "Exhausted") assert.deepStrictEqual(checked.diagnostics, [diagnostic])
+          Assert.strictEquals(checked._tag, "Exhausted")
+          if (checked._tag === "Exhausted") Assert.equals(checked.diagnostics, [diagnostic])
         }
       }))
   }
@@ -106,10 +107,10 @@ describe("Arbitrary generation diagnostics", () => {
         count: 500,
         maxDiscards: 0
       })
-      assert.lengthOf(values, 500)
-      assert.isTrue(values.every(Schema.is(traceId)))
+      Assert.strictEquals(values.length, 500)
+      Assert.isTrue(values.every(Schema.is(traceId)))
       const permissive = Schema.String.check(Schema.isPattern(/^(?=)[ -~]*$/))
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* Arbitrary.sampleEffect(Arbitrary.schema(permissive), { ...options, count: 20 }),
         yield* Arbitrary.sampleEffect(
           Arbitrary.schema(Schema.String).pipe(Arbitrary.filter(Schema.is(permissive))),
@@ -126,9 +127,9 @@ describe("Arbitrary generation diagnostics", () => {
         Arbitrary.filter(() => false)
       )
       const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
-      assert.strictEqual(result._tag, "Exhausted")
+      Assert.strictEquals(result._tag, "Exhausted")
       if (result._tag !== "Exhausted") return
-      assert.deepStrictEqual(result.diagnostics, [
+      Assert.equals(result.diagnostics, [
         { _tag: "UnsupportedPattern", path: ["first", "value"], source: pattern.source, flags: "" },
         { _tag: "UnsupportedPattern", path: ["second", "value"], source: pattern.source, flags: "" }
       ])
@@ -152,13 +153,13 @@ describe("Arbitrary generation diagnostics", () => {
       for (const seed of [0, 1]) {
         const settings = { ...options, seed, size: 5, maxDiscards: 10 }
         const sampled = yield* Effect.result(Arbitrary.sampleEffect(arbitrary, settings))
-        assert.isTrue(Result.isFailure(sampled))
+        Assert.isFailure(sampled)
         if (Result.isFailure(sampled)) {
-          assert.deepStrictEqual(sortDiagnostics(sampled.failure.diagnostics), expected)
+          Assert.equals(sortDiagnostics(sampled.failure.diagnostics), expected)
         }
         const checked = yield* Arbitrary.checkEffect(arbitrary, () => true, settings)
-        assert.strictEqual(checked._tag, "Exhausted")
-        if (checked._tag === "Exhausted") assert.deepStrictEqual(sortDiagnostics(checked.diagnostics), expected)
+        Assert.strictEquals(checked._tag, "Exhausted")
+        if (checked._tag === "Exhausted") Assert.equals(sortDiagnostics(checked.diagnostics), expected)
       }
     }))
 
@@ -175,8 +176,8 @@ describe("Arbitrary generation diagnostics", () => {
       ])
       const arbitrary = Arbitrary.schema(node).pipe(Arbitrary.filter(() => false))
       const result = yield* Arbitrary.checkEffect(arbitrary, () => true, { ...options, size: 0 })
-      assert.strictEqual(result._tag, "Exhausted")
-      if (result._tag === "Exhausted") assert.deepStrictEqual(result.diagnostics, [])
+      Assert.strictEquals(result._tag, "Exhausted")
+      if (result._tag === "Exhausted") Assert.equals(result.diagnostics, [])
     }))
 
   it.effect("preserves distinct flags and formats a root location", () =>
@@ -186,15 +187,15 @@ describe("Arbitrary generation diagnostics", () => {
         Schema.isPattern(/^$/m)
       )).pipe(Arbitrary.filter(() => false))
       const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
-      assert.strictEqual(result._tag, "Exhausted")
+      Assert.strictEquals(result._tag, "Exhausted")
       if (result._tag !== "Exhausted") return
-      assert.deepStrictEqual(result.diagnostics, [
+      Assert.equals(result.diagnostics, [
         { _tag: "UnsupportedPattern", path: [], source: "^$", flags: "i" },
         { _tag: "UnsupportedPattern", path: [], source: "^$", flags: "m" }
       ])
       const message = Arbitrary.formatCheckFailure(result)!
-      assert.include(message, "at <root>:\n  /^$/i")
-      assert.include(message, "at <root>:\n  /^$/m")
+      Assert.includes(message, "at <root>:\n  /^$/i")
+      Assert.includes(message, "at <root>:\n  /^$/m")
     }))
 
   for (
@@ -208,8 +209,8 @@ describe("Arbitrary generation diagnostics", () => {
     it.effect(`reports the schema location of a ${name}`, () =>
       Effect.gen(function*() {
         const result = yield* Arbitrary.checkEffect(Arbitrary.schema(schema), () => true, options)
-        assert.strictEqual(result._tag, "Exhausted")
-        if (result._tag === "Exhausted") assert.deepStrictEqual(result.diagnostics, [{ ...diagnostic, path }])
+        Assert.strictEquals(result._tag, "Exhausted")
+        if (result._tag === "Exhausted") Assert.equals(result.diagnostics, [{ ...diagnostic, path }])
       }))
   }
 
@@ -223,9 +224,9 @@ describe("Arbitrary generation diagnostics", () => {
         Arbitrary.filter(() => false)
       )
       const result = yield* Arbitrary.checkEffect(arbitrary, () => true, options)
-      assert.strictEqual(result._tag, "Exhausted")
+      Assert.strictEquals(result._tag, "Exhausted")
       if (result._tag === "Exhausted") {
-        assert.deepStrictEqual(result.diagnostics, [
+        Assert.equals(result.diagnostics, [
           { _tag: "UnsupportedPattern", path: [first], source: pattern.source, flags: "" },
           { _tag: "UnsupportedPattern", path: [second], source: pattern.source, flags: "" }
         ])
@@ -252,19 +253,19 @@ describe("Arbitrary generation diagnostics", () => {
       ])
       const arbitrary = Arbitrary.schema(withPattern)
       const settings = { ...options, count: 100, size: 3, maxDiscards: 100 }
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* Arbitrary.sampleEffect(arbitrary, settings),
         yield* Arbitrary.sampleEffect(Arbitrary.schema(withoutPattern), settings)
       )
       const result = yield* Arbitrary.checkEffect(arbitrary.pipe(Arbitrary.filter(() => false)), () => true, settings)
-      assert.strictEqual(result._tag, "Exhausted")
+      Assert.strictEquals(result._tag, "Exhausted")
       if (result._tag !== "Exhausted") return
-      assert.isTrue(result.diagnostics.some(({ path }) => path.length > 1))
+      Assert.isTrue(result.diagnostics.some(({ path }) => path.length > 1))
       for (const diagnostic of result.diagnostics) {
-        assert.strictEqual(diagnostic.path[diagnostic.path.length - 1], "value")
-        assert.isTrue(diagnostic.path.slice(0, -1).every((key) => key === "next"))
+        Assert.strictEquals(diagnostic.path[diagnostic.path.length - 1], "value")
+        Assert.isTrue(diagnostic.path.slice(0, -1).every((key) => key === "next"))
       }
-      assert.strictEqual(new Set(result.diagnostics.map(({ path }) => path.length)).size, result.diagnostics.length)
+      Assert.strictEquals(new Set(result.diagnostics.map(({ path }) => path.length)).size, result.diagnostics.length)
     }))
 
   it.effect("isolates diagnostics when the same effect is executed again", () =>
@@ -285,16 +286,16 @@ describe("Arbitrary generation diagnostics", () => {
       const sampledAgain = yield* sample
       const checkedAgain = yield* check
       if (Result.isFailure(sampled) && Result.isFailure(sampledAgain)) {
-        assert.deepStrictEqual(sampled.failure.diagnostics, [diagnostic])
-        assert.deepStrictEqual(sampledAgain.failure.diagnostics, [])
+        Assert.equals(sampled.failure.diagnostics, [diagnostic])
+        Assert.equals(sampledAgain.failure.diagnostics, [])
       } else {
-        assert.fail("Expected sampling exhaustion")
+        Assert.fail("Expected sampling exhaustion")
       }
       if (checked._tag === "Exhausted" && checkedAgain._tag === "Exhausted") {
-        assert.deepStrictEqual(checked.diagnostics, [diagnostic])
-        assert.deepStrictEqual(checkedAgain.diagnostics, [])
+        Assert.equals(checked.diagnostics, [diagnostic])
+        Assert.equals(checkedAgain.diagnostics, [])
       } else {
-        assert.fail("Expected property exhaustion")
+        Assert.fail("Expected property exhaustion")
       }
     }))
 })

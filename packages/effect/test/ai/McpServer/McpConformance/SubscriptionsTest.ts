@@ -24,6 +24,7 @@ import { RequestId } from "effect/rpc/RpcMessage"
 import type * as RpcSerialization from "effect/rpc/RpcSerialization"
 import * as RpcServer from "effect/rpc/RpcServer"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import { makeHttpHarness } from "../TestUtils/McpHttpHarness.ts"
 import { makeMcpSseReader } from "../TestUtils/McpHttpResponse.ts"
@@ -34,18 +35,18 @@ import { McpConformance, type McpConformanceLayer } from "./McpConformance.ts"
 const subscriptionIdKey = "io.modelcontextprotocol/subscriptionId"
 
 const paramsOf = (message: JsonRpcMessage): Record<string, unknown> => {
-  assert.isObject(message.params)
+  Assert.isObject(message.params)
   return message.params as Record<string, unknown>
 }
 
 const subscriptionIdOf = (message: JsonRpcMessage): string | number => {
   const params = paramsOf(message)
-  assert.isObject(params._meta)
+  Assert.isObject(params._meta)
   const subscriptionId = (params._meta as Record<string, unknown>)[subscriptionIdKey]
   if (typeof subscriptionId === "string" || typeof subscriptionId === "number") {
     return subscriptionId
   }
-  return assert.fail("Expected a string or numeric subscription identifier")
+  return Assert.fail("Expected a string or numeric subscription identifier")
 }
 
 const makeTool = (name: string) => ({
@@ -104,10 +105,10 @@ const assertAcknowledged = (
   id: string | number,
   notifications: Record<string, unknown>
 ) => {
-  assert.strictEqual(message.method, "notifications/subscriptions/acknowledged")
-  assert.notProperty(message, "id")
-  assert.strictEqual(subscriptionIdOf(message), id)
-  assert.deepStrictEqual(paramsOf(message).notifications, notifications)
+  Assert.strictEquals(message.method, "notifications/subscriptions/acknowledged")
+  Assert.notHasProperty(message, "id")
+  Assert.strictEquals(subscriptionIdOf(message), id)
+  Assert.equals(paramsOf(message).notifications, notifications)
 }
 
 const httpMetadata = (protocol: McpProtocol.ProtocolAdapter) => ({
@@ -186,12 +187,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           const test = yield* McpConformance
           const discovered = yield* test.initialize({ server: "features" })
 
-          assert.deepStrictEqual(discovered.message.result.capabilities.tools, { listChanged: true })
-          assert.deepStrictEqual(discovered.message.result.capabilities.resources, {
+          Assert.equals(discovered.message.result.capabilities.tools, { listChanged: true })
+          Assert.equals(discovered.message.result.capabilities.resources, {
             listChanged: true,
             subscribe: true
           })
-          assert.deepStrictEqual(discovered.message.result.capabilities.prompts, { listChanged: true })
+          Assert.equals(discovered.message.result.capabilities.prompts, { listChanged: true })
         }))
 
       it.effect("should update discovery and subscription capabilities after late registration", () =>
@@ -200,26 +201,26 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           const before = yield* fixture.initialize()
           const beforeResult = before.result
           if (!Predicate.isObject(beforeResult)) {
-            return assert.fail("Expected discovery result before late registration")
+            return Assert.fail("Expected discovery result before late registration")
           }
           const beforeCapabilities = beforeResult.capabilities
           if (!Predicate.isObject(beforeCapabilities)) {
-            return assert.fail("Expected discovery capabilities before late registration")
+            return Assert.fail("Expected discovery capabilities before late registration")
           }
-          assert.notProperty(beforeCapabilities, "tools")
+          Assert.notHasProperty(beforeCapabilities, "tools")
 
           yield* fixture.server.addTool(makeTool("late-registration"))
 
           const after = yield* fixture.initialize()
           const afterResult = after.result
           if (!Predicate.isObject(afterResult)) {
-            return assert.fail("Expected discovery result after late registration")
+            return Assert.fail("Expected discovery result after late registration")
           }
           const afterCapabilities = afterResult.capabilities
           if (!Predicate.isObject(afterCapabilities)) {
-            return assert.fail("Expected discovery capabilities after late registration")
+            return Assert.fail("Expected discovery capabilities after late registration")
           }
-          assert.deepStrictEqual(afterCapabilities.tools, { listChanged: true })
+          Assert.equals(afterCapabilities.tools, { listChanged: true })
 
           const request = yield* listen(fixture, "late-registration-listener", { toolsListChanged: true })
           assertAcknowledged(
@@ -279,16 +280,16 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           })
           const discovery = yield* Queue.take(outbound)
           if (discovery._tag !== "Exit" || discovery.exit._tag !== "Success") {
-            return assert.fail("Expected successful discovery response")
+            return Assert.fail("Expected successful discovery response")
           }
-          assert(Predicate.isObject(discovery.exit.value))
-          assert(Predicate.isObject(discovery.exit.value.capabilities))
-          assert.deepStrictEqual(discovery.exit.value.capabilities.tools, { listChanged: false })
-          assert.deepStrictEqual(discovery.exit.value.capabilities.resources, {
+          Assert.ok(Predicate.isObject(discovery.exit.value))
+          Assert.ok(Predicate.isObject(discovery.exit.value.capabilities))
+          Assert.equals(discovery.exit.value.capabilities.tools, { listChanged: false })
+          Assert.equals(discovery.exit.value.capabilities.resources, {
             listChanged: false,
             subscribe: false
           })
-          assert.deepStrictEqual(discovery.exit.value.capabilities.prompts, { listChanged: false })
+          Assert.equals(discovery.exit.value.capabilities.prompts, { listChanged: false })
 
           yield* send(0, {
             _tag: "Request",
@@ -299,12 +300,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           })
           const listenResponse = yield* Queue.take(outbound)
           if (listenResponse._tag !== "Exit" || listenResponse.exit._tag !== "Failure") {
-            return assert.fail("Expected failed subscription response")
+            return Assert.fail("Expected failed subscription response")
           }
           const failure = listenResponse.exit.cause.find((cause) => cause._tag === "Fail")
-          assert(failure !== undefined && failure._tag === "Fail")
-          assert(Predicate.isObject(failure.error))
-          assert.strictEqual(failure.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
+          Assert.ok(failure !== undefined && failure._tag === "Fail")
+          Assert.ok(Predicate.isObject(failure.error))
+          Assert.strictEquals(failure.error.code, McpSchema.METHOD_NOT_FOUND_ERROR_CODE)
         }))
 
       it.effect("should buffer matching events while the subscription acknowledgment is blocked", () =>
@@ -344,8 +345,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
           const acknowledgment = yield* Queue.take(sent)
           const notification = yield* Queue.take(sent)
-          assert.strictEqual(acknowledgment.tag, McpSchema2026.SubscriptionsAcknowledgedNotification._tag)
-          assert.strictEqual(notification.tag, McpSchema2026.ToolListChangedNotification._tag)
+          Assert.strictEquals(acknowledgment.tag, McpSchema2026.SubscriptionsAcknowledgedNotification._tag)
+          Assert.strictEquals(notification.tag, McpSchema2026.ToolListChangedNotification._tag)
 
           yield* Fiber.interrupt(listener)
           yield* Deferred.await(released)
@@ -424,10 +425,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
 
           const response = yield* request.response
           const result = yield* Schema.decodeUnknownEffect(McpSchema2026.SubscriptionsListenResult)(response.result)
-          assert.strictEqual(result.resultType, "complete")
-          assert.strictEqual(result._meta?.[subscriptionIdKey], id)
+          Assert.strictEquals(result.resultType, "complete")
+          Assert.strictEquals(result._meta?.[subscriptionIdKey], id)
           const exit = yield* Fiber.await(fixture.serverFiber)
-          assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
+          Assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
         }))
 
       it.effect("should drain an accepted tool response with an open subscription on stdin EOF", () =>
@@ -455,12 +456,12 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           // Keep the tool pending until the subscription confirms the server has observed EOF.
           const response = yield* subscription.response
           const result = yield* Schema.decodeUnknownEffect(McpSchema2026.SubscriptionsListenResult)(response.result)
-          assert.strictEqual(result.resultType, "complete")
-          assert.strictEqual(result._meta?.[subscriptionIdKey], id)
+          Assert.strictEquals(result.resultType, "complete")
+          Assert.strictEquals(result._meta?.[subscriptionIdKey], id)
           yield* Deferred.succeed(release, undefined)
           assert.deepInclude((yield* tool.response).result, { content: [{ type: "text", text: "drained" }] })
           const exit = yield* Fiber.await(fixture.serverFiber)
-          assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
+          Assert.isTrue(Exit.isSuccess(exit) || (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)))
         }))
 
       it.effect("should deliver a change notification when its kind is requested", () =>
@@ -482,14 +483,14 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.flushListChanged
 
           const toolsChanged = yield* fixture.takeMessage
-          assert.strictEqual(toolsChanged.method, "notifications/tools/list_changed")
-          assert.strictEqual(subscriptionIdOf(toolsChanged), id)
+          Assert.strictEquals(toolsChanged.method, "notifications/tools/list_changed")
+          Assert.strictEquals(subscriptionIdOf(toolsChanged), id)
 
           yield* fixture.server.addResource(makeResource("file:///list-change-sentinel"))
           yield* fixture.flushListChanged
           const resourcesChanged = yield* fixture.takeMessage
-          assert.strictEqual(resourcesChanged.method, "notifications/resources/list_changed")
-          assert.strictEqual(subscriptionIdOf(resourcesChanged), id)
+          Assert.strictEquals(resourcesChanged.method, "notifications/resources/list_changed")
+          Assert.strictEquals(subscriptionIdOf(resourcesChanged), id)
 
           yield* request.cancel()
         }))
@@ -506,9 +507,9 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///other" })
           yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///subscribed" })
           const resourceUpdated = yield* fixture.takeMessage
-          assert.strictEqual(resourceUpdated.method, "notifications/resources/updated")
-          assert.strictEqual(subscriptionIdOf(resourceUpdated), id)
-          assert.strictEqual(paramsOf(resourceUpdated).uri, "file:///subscribed")
+          Assert.strictEquals(resourceUpdated.method, "notifications/resources/updated")
+          Assert.strictEquals(subscriptionIdOf(resourceUpdated), id)
+          Assert.strictEquals(paramsOf(resourceUpdated).uri, "file:///subscribed")
           yield* request.cancel()
         }))
 
@@ -544,7 +545,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.server.addTool(makeTool("fanout-event"))
           yield* fixture.flushListChanged
           const delivered = [yield* fixture.takeMessage, yield* fixture.takeMessage]
-          assert.deepStrictEqual(
+          Assert.equals(
             delivered.map(subscriptionIdOf).sort(),
             [first.id, second.id].sort()
           )
@@ -569,13 +570,13 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.server.addTool(makeTool("concurrent-tool-event"))
           yield* fixture.flushListChanged
           const toolsChanged = yield* fixture.takeMessage
-          assert.strictEqual(toolsChanged.method, "notifications/tools/list_changed")
-          assert.strictEqual(subscriptionIdOf(toolsChanged), tools.id)
+          Assert.strictEquals(toolsChanged.method, "notifications/tools/list_changed")
+          Assert.strictEquals(subscriptionIdOf(toolsChanged), tools.id)
 
           yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
           const resourceUpdated = yield* fixture.takeMessage
-          assert.strictEqual(resourceUpdated.method, "notifications/resources/updated")
-          assert.strictEqual(subscriptionIdOf(resourceUpdated), resources.id)
+          Assert.strictEquals(resourceUpdated.method, "notifications/resources/updated")
+          Assert.strictEquals(subscriptionIdOf(resourceUpdated), resources.id)
 
           yield* tools.cancel("only tools are no longer needed")
           yield* fixture.sendRequest("ping", {})
@@ -584,8 +585,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.server.notifications["notifications/resources/updated"]({ uri: "file:///sentinel" })
 
           const surviving = yield* fixture.takeMessage
-          assert.strictEqual(surviving.method, "notifications/resources/updated")
-          assert.strictEqual(subscriptionIdOf(surviving), resources.id)
+          Assert.strictEquals(surviving.method, "notifications/resources/updated")
+          Assert.strictEquals(subscriptionIdOf(surviving), resources.id)
           yield* resources.cancel()
         }))
 
@@ -605,10 +606,10 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           const notification = yield* fixture.takeMessage
           const params = paramsOf(notification)
           const metadata = params._meta
-          assert.strictEqual(notification.method, "notifications/tools/list_changed")
-          assert(Predicate.isObject(metadata))
-          assert.strictEqual(metadata.source, "metadata-sentinel")
-          assert.strictEqual(metadata[subscriptionIdKey], request.id)
+          Assert.strictEquals(notification.method, "notifications/tools/list_changed")
+          Assert.ok(Predicate.isObject(metadata))
+          Assert.strictEquals(metadata.source, "metadata-sentinel")
+          Assert.strictEquals(metadata[subscriptionIdKey], request.id)
           yield* request.cancel()
         }))
 
@@ -624,8 +625,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.server.addPrompt(makePrompt("prompt-sentinel"))
           yield* fixture.flushListChanged
           const notification = yield* fixture.takeMessage
-          assert.strictEqual(notification.method, "notifications/prompts/list_changed")
-          assert.strictEqual(subscriptionIdOf(notification), request.id)
+          Assert.strictEquals(notification.method, "notifications/prompts/list_changed")
+          Assert.strictEquals(subscriptionIdOf(notification), request.id)
           yield* request.cancel()
         }))
 
@@ -640,8 +641,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           yield* fixture.flushListChanged
 
           const notification = yield* fixture.awaitOutboundMethod("notifications/tools/list_changed")
-          assert.notProperty(notification, "id")
-          assert.notProperty(paramsOf(notification), "_meta")
+          Assert.notHasProperty(notification, "id")
+          Assert.notHasProperty(paramsOf(notification), "_meta")
         }))
 
       it.effect("should keep idle HTTP subscriptions alive with periodic SSE comments", () =>
@@ -659,25 +660,25 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           }, { "MCP-Protocol-Version": protocol.protocolVersion, "Mcp-Method": "server/discover" })
           yield* TestClock.adjust("1 second")
           const response = yield* harness.post(httpListenRequest(protocol, "idle-http"), httpHeaders(protocol))
-          assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/)
-          assert.isNotNull(response.body)
+          Assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/)
+          Assert.notNull(response.body)
           const reader = response.body.getReader()
           yield* Effect.addFinalizer(() => Effect.promise(() => reader.cancel()))
           const read = Effect.promise(() => reader.read())
           const decoder = new TextDecoder()
           const acknowledgment = decoder.decode((yield* read).value)
-          assert.isTrue(acknowledgment.startsWith("data: "))
+          Assert.isTrue(acknowledgment.startsWith("data: "))
           assertAcknowledged(JSON.parse(acknowledgment.slice(6)), "idle-http", { toolsListChanged: true })
 
           const next = yield* read.pipe(Effect.forkChild)
           yield* TestClock.adjust("14 seconds")
-          assert.isUndefined(next.pollUnsafe())
+          Assert.isUndefined(next.pollUnsafe())
           yield* TestClock.adjust("1 second")
-          assert.isDefined(next.pollUnsafe())
-          assert.strictEqual(decoder.decode((yield* Fiber.join(next)).value), ": keepalive\n\n")
+          Assert.defined(next.pollUnsafe())
+          Assert.strictEquals(decoder.decode((yield* Fiber.join(next)).value), ": keepalive\n\n")
           const heartbeat = yield* read.pipe(Effect.forkChild)
           yield* TestClock.adjust("15 seconds")
-          assert.strictEqual(decoder.decode((yield* Fiber.join(heartbeat)).value), ": keepalive\n\n")
+          Assert.strictEquals(decoder.decode((yield* Fiber.join(heartbeat)).value), ": keepalive\n\n")
 
           const tools = yield* harness.post({
             jsonrpc: "2.0",
@@ -685,29 +686,29 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             method: "tools/list",
             params: { _meta: httpMetadata(protocol) }
           }, { "MCP-Protocol-Version": protocol.protocolVersion, "Mcp-Method": "tools/list" })
-          assert.match(tools.headers.get("content-type") ?? "", /^application\/json/)
+          Assert.match(tools.headers.get("content-type") ?? "", /^application\/json/)
           const listed = (yield* Effect.promise(() => tools.json())) as {
             readonly id: string
             readonly result: { readonly tools: ReadonlyArray<unknown> }
           }
-          assert.strictEqual(listed.id, "tools-during-subscription")
-          assert.deepStrictEqual(listed.result.tools, [
+          Assert.strictEquals(listed.id, "tools-during-subscription")
+          Assert.equals(listed.result.tools, [
             { name: "http-subscription-baseline", inputSchema: { type: "object", properties: {} } }
           ])
-          assert.strictEqual(clock.activeSleeps(), 1)
+          Assert.strictEquals(clock.activeSleeps(), 1)
 
           const server = yield* Deferred.await(serverReady)
           yield* server.notifications["notifications/tools/list_changed"]({})
           const notification = decoder.decode((yield* read).value)
-          assert.isTrue(notification.startsWith("data: "))
+          Assert.isTrue(notification.startsWith("data: "))
           const message = JSON.parse(notification.slice(6))
-          assert.strictEqual(message.method, "notifications/tools/list_changed")
-          assert.strictEqual(subscriptionIdOf(message), "idle-http")
+          Assert.strictEquals(message.method, "notifications/tools/list_changed")
+          Assert.strictEquals(subscriptionIdOf(message), "idle-http")
           yield* Effect.promise(() => reader.cancel())
-          assert.strictEqual(clock.activeSleeps(), 0)
+          Assert.strictEquals(clock.activeSleeps(), 0)
           yield* TestClock.adjust("30 seconds")
-          assert.deepStrictEqual(yield* read, { done: true, value: undefined })
-          assert.strictEqual(clock.activeSleeps(), 0)
+          Assert.equals(yield* read, { done: true, value: undefined })
+          Assert.strictEquals(clock.activeSleeps(), 0)
         }))
 
       it.effect("should stream acknowledgment before matching events when using HTTP", () =>
@@ -721,8 +722,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           assertAcknowledged(yield* first.take(), id, { toolsListChanged: true })
           yield* server.addTool(makeTool("http-subscription-event"))
           const notification = yield* first.take()
-          assert.strictEqual(notification.method, "notifications/tools/list_changed")
-          assert.strictEqual(subscriptionIdOf(notification), id)
+          Assert.strictEquals(notification.method, "notifications/tools/list_changed")
+          Assert.strictEquals(subscriptionIdOf(notification), id)
           yield* first.cancel
         }))
 
@@ -748,8 +749,8 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
           }
 
           const remaining = yield* subscription.drain()
-          assert.notInclude(remaining.map((message) => message.method), "notifications/cancelled")
-          assert.strictEqual(clock.activeSleeps(), 0)
+          Assert.notContains(remaining.map((message) => message.method), "notifications/cancelled")
+          Assert.strictEquals(clock.activeSleeps(), 0)
 
           const discovery = yield* harness.post({
             jsonrpc: "2.0",
@@ -760,7 +761,7 @@ export const suite = (protocol: McpProtocol.ProtocolAdapter, layer: McpConforman
             "MCP-Protocol-Version": protocol.protocolVersion,
             "Mcp-Method": "server/discover"
           })
-          assert.strictEqual(discovery.status, 200)
+          Assert.strictEquals(discovery.status, 200)
         }))
     })
   })

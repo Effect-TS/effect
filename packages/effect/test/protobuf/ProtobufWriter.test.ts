@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Hex from "effect/encoding/Hex"
 import { ProtobufWriter } from "effect/protobuf"
+import { Assert } from "effect/testing"
 
 type Writer = ProtobufWriter.ProtobufWriter
 
@@ -39,7 +40,7 @@ describe("ProtobufWriter", () => {
     ["string", (w) => w.string("é日😀\uDC00\uD800a"), "10c3a9e697a5f09f9880efbfbdefbfbd61"],
     ["string longer than the buffer", (w) => w.string("é".repeat(1000)), "d00f" + "c3a9".repeat(1000)]
   ])("writes %s", (_, f, hex) => {
-    assert.strictEqual(write(f), hex)
+    Assert.strictEquals(write(f), hex)
   })
 
   it("nests forks, growing the buffer and widening length prefixes", () => {
@@ -50,31 +51,34 @@ describe("ProtobufWriter", () => {
       w.join()
       w.tag(2, Varint).uint32(7)
     })
-    assert.strictEqual(hex, "0ad60f0ad30f0ad00f" + "00".repeat(2000) + "1007")
+    Assert.strictEquals(hex, "0ad60f0ad30f0ad00f" + "00".repeat(2000) + "1007")
   })
 
   it("throws for a join without a fork, and a finish without a join", () => {
-    assert.throws(() => ProtobufWriter.make().join(), /join without a fork/)
-    assert.throws(() => ProtobufWriter.make().tag(1, ProtobufWriter.WireType.Len).fork().finish(), /not joined/)
+    Assert.match(Assert.throws(() => ProtobufWriter.make().join(), Error).message, /join without a fork/)
+    Assert.match(
+      Assert.throws(() => ProtobufWriter.make().tag(1, ProtobufWriter.WireType.Len).fork().finish(), Error).message,
+      /not joined/
+    )
   })
 
   it("rejects invalid tags without changing the written bytes", () => {
     const w = ProtobufWriter.make().uint32(42)
     for (const number of [0, -1, 0.5, 536870912, NaN, Infinity]) {
-      assert.throws(() => w.tag(number, ProtobufWriter.WireType.Varint), RangeError)
+      Assert.throws(() => w.tag(number, ProtobufWriter.WireType.Varint), RangeError)
     }
     for (const wireType of [-1, 0.5, 6, 7, NaN, Infinity]) {
-      assert.throws(() => w.tag(1, wireType as ProtobufWriter.WireType), RangeError)
+      Assert.throws(() => w.tag(1, wireType as ProtobufWriter.WireType), RangeError)
     }
-    assert.strictEqual(Hex.encode(w.finish()), "2a")
-    assert.strictEqual(write((w) => w.tag(536870911, ProtobufWriter.WireType.I32)), "fdffffff0f")
+    Assert.strictEquals(Hex.encode(w.finish()), "2a")
+    Assert.strictEquals(write((w) => w.tag(536870911, ProtobufWriter.WireType.I32)), "fdffffff0f")
   })
 
   it("writes exact lengths at prefix-width boundaries", () => {
     for (
       const [length, prefix] of [[0, "00"], [127, "7f"], [128, "8001"], [16383, "ff7f"], [16384, "808001"]] as const
     ) {
-      assert.strictEqual(
+      Assert.strictEquals(
         write((w) => w.fork().raw(new Uint8Array(length)).join()),
         prefix + "00".repeat(length)
       )
@@ -88,17 +92,17 @@ describe("ProtobufWriter", () => {
     const output = w.finish()
     w.raw(new Uint8Array(1000).fill(8)).finish()
     ProtobufWriter.make().raw(new Uint8Array(1000).fill(7)).finish()
-    assert.deepStrictEqual(output, new Uint8Array([2, 1, 2]))
+    Assert.equals(output, new Uint8Array([2, 1, 2]))
   })
 
   it("keeps writers apart and starts over after finish", () => {
     const a = ProtobufWriter.make().uint32(1)
     const b = ProtobufWriter.make().uint32(2)
-    assert.strictEqual(Hex.encode(a.finish()), "01")
+    Assert.strictEquals(Hex.encode(a.finish()), "01")
     const c = ProtobufWriter.make().uint32(3)
-    assert.strictEqual(Hex.encode(b.finish()), "02")
+    Assert.strictEquals(Hex.encode(b.finish()), "02")
     a.uint32(4)
-    assert.strictEqual(Hex.encode(c.finish()), "03")
-    assert.strictEqual(Hex.encode(a.finish()), "04")
+    Assert.strictEquals(Hex.encode(c.finish()), "03")
+    Assert.strictEquals(Hex.encode(a.finish()), "04")
   })
 })

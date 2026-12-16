@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Array,
   Context,
@@ -30,7 +30,7 @@ import type * as RpcGroup from "effect/rpc/RpcGroup"
 import type { FromServer } from "effect/rpc/RpcMessage"
 import * as RpcServer from "effect/rpc/RpcServer"
 import * as RpcTest from "effect/rpc/RpcTest"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const UserPayload = Schema.Struct({
   id: Schema.String
@@ -298,7 +298,7 @@ describe("EventLog", () => {
         }).pipe(Effect.provide(layer), Effect.scoped)
       }
 
-      assert.deepStrictEqual({ snapshots, requested, handled }, {
+      Assert.equals({ snapshots, requested, handled }, {
         snapshots: [
           { stored: [], nextSequence: 0 },
           { stored: [entry.idString], nextSequence: 1 }
@@ -387,13 +387,13 @@ describe("EventLog", () => {
           })
         )
         const second = yield* Queue.take(handled)
-        assert.deepStrictEqual([...first, second], [
+        Assert.equals([...first, second], [
           { item: 0, conflicts: [10, 11] },
           { item: 1, conflicts: [10, 11] },
           { item: 2, conflicts: [10, 11] }
         ])
         // Reuse within a batch, but decode again in the next batch.
-        assert.deepStrictEqual([firstDecodes, decoded.sort((a, b) => a - b)], [
+        Assert.equals([firstDecodes, decoded.sort((a, b) => a - b)], [
           [0, 1, 10, 11],
           [2, 10, 11]
         ])
@@ -403,7 +403,7 @@ describe("EventLog", () => {
   it.effect("replays compacted outputs in compactor write order", () =>
     Effect.gen(function*() {
       const handled = yield* replayItems([{ event: "ItemAdded" }, { event: "ItemAdded" }])
-      assert.deepStrictEqual(handled, [0, 1])
+      Assert.equals(handled, [0, 1])
     }), { concurrent: false })
 
   it.effect(
@@ -420,7 +420,7 @@ describe("EventLog", () => {
         // Replacements reuse their source's id, so the batch replays in id
         // order, the reverse of remote order here. The b replacement takes the
         // first decoded b source's id, not the opaque entry's or the group start's.
-        assert.deepStrictEqual(handled, [4, 3, 2, 1, 0])
+        Assert.equals(handled, [4, 3, 2, 1, 0])
       }),
     { concurrent: false }
   )
@@ -448,20 +448,20 @@ describe("EventLog", () => {
             })
         })
 
-        assert.deepStrictEqual(yield* Ref.get(seen), [[
+        Assert.equals(yield* Ref.get(seen), [[
           { _tag: "UserCreated", payload: { id: "user-1", name: "before" } },
           { _tag: "UserCreated", payload: { id: "user-1", name: "after" } }
         ]])
-        assert.strictEqual(output.length, 2)
+        Assert.strictEquals(output.length, 2)
         const preserved = output.find((entry) =>
           entry.idString === opaque.idString
         )
-        assert.strictEqual(preserved, opaque)
-        assert.deepStrictEqual(preserved?.payload, opaque.payload)
+        Assert.strictEquals(preserved, opaque)
+        Assert.equals(preserved?.payload, opaque.payload)
         const replacement = output.find((entry) => entry !== opaque)!
-        assert.strictEqual(replacement.event, "UserCreated")
-        assert.strictEqual(replacement.primaryKey, "user-1")
-        assert.deepStrictEqual(
+        Assert.strictEquals(replacement.event, "UserCreated")
+        Assert.strictEquals(replacement.primaryKey, "user-1")
+        Assert.equals(
           yield* Schema.decodeUnknownEffect(CurrentUserGroup.events.UserCreated.payloadSchemaBinary)(
             replacement.payload
           ),
@@ -489,13 +489,13 @@ describe("EventLog", () => {
             })
         })
 
-        assert.strictEqual(output.length, 2)
+        Assert.strictEquals(output.length, 2)
         for (const entry of output) {
-          assert.strictEqual(entry.createdAtMillis, first.createdAtMillis)
-          assert.notStrictEqual(entry.idString, first.idString)
-          assert.notStrictEqual(entry.idString, last.idString)
+          Assert.strictEquals(entry.createdAtMillis, first.createdAtMillis)
+          Assert.notStrictEquals(entry.idString, first.idString)
+          Assert.notStrictEquals(entry.idString, last.idString)
         }
-        assert.notStrictEqual(output[0].idString, output[1].idString)
+        Assert.notStrictEquals(output[0].idString, output[1].idString)
       }).pipe(Effect.provide(compaction.pipe(Layer.provideMerge(EventLog.layerRegistry))))
     }))
 
@@ -560,7 +560,7 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(layer))
 
       // Both replacements stand for `source`, which `stored` is newer than.
-      assert.deepStrictEqual(handled, [1, 1])
+      Assert.equals(handled, [1, 1])
     }))
 
   it.effect("preserves all undecodable entries without invoking the group compactor", () =>
@@ -583,11 +583,11 @@ describe("EventLog", () => {
             })
         })
 
-        assert.strictEqual(yield* Ref.get(calls), 0)
-        assert.strictEqual(output.length, entries.length)
+        Assert.strictEquals(yield* Ref.get(calls), 0)
+        Assert.strictEquals(output.length, entries.length)
         for (let i = 0; i < entries.length; i++) {
-          assert.strictEqual(output[i], entries[i])
-          assert.deepStrictEqual(output[i].payload, entries[i].payload)
+          Assert.strictEquals(output[i], entries[i])
+          Assert.equals(output[i].payload, entries[i].payload)
         }
       }).pipe(Effect.provide(compaction.pipe(Layer.provideMerge(EventLog.layerRegistry))))
     }))
@@ -639,7 +639,7 @@ describe("EventLog", () => {
       }).pipe(Effect.provide(layer))
 
       const fields = (entry: EventJournal.Entry) => [entry.idString, entry.primaryKey, entry.payload] as const
-      assert.deepStrictEqual(replayed.map(fields), [entries[1], entries[0], entries[2]].map(fields))
+      Assert.equals(replayed.map(fields), [entries[1], entries[0], entries[2]].map(fields))
     }))
 
   it.effect("passes every group entry to one batch compactor call in order and drops unforwarded opaque entries", () =>
@@ -685,12 +685,12 @@ describe("EventLog", () => {
         })
 
         // One call sees entries under every primary key in the group.
-        assert.deepStrictEqual(calls, [[
+        Assert.equals(calls, [[
           { entry: added, event: { _tag: "MenuItemAdded", payload: { menu: "menu-1", item: "item-1" } } },
           { entry: opaque, event: undefined },
           { entry: removed, event: { _tag: "MenuRemoved", payload: { menu: "menu-1" } } }
         ]])
-        assert.deepStrictEqual(output, [added, removed])
+        Assert.equals(output, [added, removed])
       }).pipe(Effect.provide(compaction.pipe(Layer.provideMerge(EventLog.layerRegistry))))
     }))
 
@@ -706,9 +706,9 @@ describe("EventLog", () => {
         })
         const entries = yield* log.entries
         const seen = yield* Ref.get(handled)
-        assert.strictEqual(entries.length, 1)
-        assert.strictEqual(entries[0].event, "UserCreated")
-        assert.deepStrictEqual(seen, ["user-1"])
+        Assert.strictEquals(entries.length, 1)
+        Assert.strictEquals(entries[0].event, "UserCreated")
+        Assert.equals(seen, ["user-1"])
       }).pipe(Effect.provide(logLayer(handled)))
     }))
 
@@ -756,9 +756,9 @@ describe("EventLog", () => {
       yield* Ref.set(handled, [])
 
       yield* Effect.gen(function*() {
-        assert.deepStrictEqual(yield* Ref.get(handled), [3])
+        Assert.equals(yield* Ref.get(handled), [3])
         yield* EventLog.EventLog.use((log) => log.replay({ groups: [ItemGroup] }))
-        assert.deepStrictEqual(yield* Ref.get(handled), [3, 1, 2])
+        Assert.equals(yield* Ref.get(handled), [3, 1, 2])
       }).pipe(Effect.provide(makeLayer({ replay: true })))
     }))
 
@@ -837,7 +837,7 @@ describe("EventLog", () => {
         // Subscribers are notified once per batch, after the handler
         // transaction commits and the journal lock is released. A failed batch
         // commits none of its events.
-        assert.deepStrictEqual({
+        Assert.equals({
           results,
           batch,
           single,
@@ -915,7 +915,7 @@ describe("EventLog", () => {
         yield* Queue.take(invalidated)
 
         // Duplicates invalidate with their batch rather than once per entry.
-        assert.deepStrictEqual(timeline, [
+        Assert.equals(timeline, [
           "begin",
           "handle user-1",
           "handle user-2",
@@ -926,7 +926,7 @@ describe("EventLog", () => {
           "commit",
           "invalidate"
         ])
-        assert.deepStrictEqual(
+        Assert.equals(
           (yield* log.entries).map((entry) => entry.primaryKey),
           ["user-1", "user-2", "user-3"]
         )
@@ -994,7 +994,7 @@ describe("EventLog", () => {
         const nextReconnect = yield* Queue.take(attempts)
         // The third connection is a barrier: both preceding streams have drained,
         // their journal transactions committed, and reactivity batches completed.
-        assert.deepStrictEqual({
+        Assert.equals({
           startSequences: [initial, reconnect, nextReconnect],
           offered,
           invalidations,
@@ -1058,7 +1058,7 @@ describe("EventLog", () => {
         yield* TestClock.adjust("200 millis")
         yield* Queue.take(connections)
 
-        assert.deepStrictEqual({ invalidations, handled: yield* Ref.get(handled) }, { invalidations: 1, handled: [] })
+        Assert.equals({ invalidations, handled: yield* Ref.get(handled) }, { invalidations: 1, handled: [] })
       }).pipe(Effect.provide(layer))
     }))
 
@@ -1134,7 +1134,7 @@ describe("EventLog", () => {
         }))
         yield* Queue.take(done)
 
-        assert.deepStrictEqual(seen.sort(), [
+        Assert.equals(seen.sort(), [
           "decode First incoming label=first marker=batch identity=log",
           "decode First stored label=first marker=batch identity=log",
           "decode Second incoming label=second marker=batch identity=log",
@@ -1167,7 +1167,7 @@ describe("EventLog", () => {
         conflicts: [yield* makeObservedEntry("First", "stored", 2000)]
       }).pipe(Effect.provideService(EventLog.Identity, testIdentity("caller")))
 
-      assert.deepStrictEqual(seen.sort(), [
+      Assert.equals(seen.sort(), [
         "decode First incoming label=first marker=undefined identity=log",
         "decode First stored label=first marker=undefined identity=caller",
         "handle First incoming label=first marker=undefined identity=log"
@@ -1239,14 +1239,14 @@ describe("EventLog", () => {
           write: () => Effect.void,
           whenAuthenticated: (effect) => effect
         }))
-        assert.strictEqual(yield* Queue.take(subscribed), 0)
+        Assert.strictEquals(yield* Queue.take(subscribed), 0)
         yield* Queue.take(finished)
-        assert.deepStrictEqual(yield* snapshot, { stored: [], nextSequence: 0 })
+        Assert.equals(yield* snapshot, { stored: [], nextSequence: 0 })
 
         yield* TestClock.adjust("10 seconds")
-        assert.strictEqual(yield* Queue.take(subscribed), 0)
+        Assert.strictEquals(yield* Queue.take(subscribed), 0)
         yield* Queue.take(finished)
-        assert.deepStrictEqual(yield* snapshot, { stored: [user1.idString, user2.idString], nextSequence: 2 })
+        Assert.equals(yield* snapshot, { stored: [user1.idString, user2.idString], nextSequence: 2 })
       }).pipe(
         Effect.provide(layer),
         Effect.provide(Logger.layer([Logger.make((options) => {
@@ -1262,8 +1262,8 @@ describe("EventLog", () => {
         effect: "writeFromRemote",
         entryId: entry.idString
       })
-      assert.deepStrictEqual(handled, ["user-1", "user-2", "user-1", "user-2"])
-      assert.deepStrictEqual(logs, [
+      Assert.equals(handled, ["user-1", "user-2", "user-1", "user-2"])
+      Assert.equals(logs, [
         { level: "Info", annotations: annotations(user1) },
         { level: "Error", annotations: annotations(user2) },
         { level: "Error", annotations: { service: "EventLog", effect: "runRemote consume" } },
@@ -1298,7 +1298,7 @@ describe("EventLog", () => {
         yield* Queue.take(uploads)
         yield* log.write({ schema, event: "UserCreated", payload: { id: "barrier" } })
         yield* Queue.take(uploads)
-        assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 2)
+        Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 2)
       }).pipe(
         Effect.provide(
           logLayer(yield* Ref.make<ReadonlyArray<string>>([]), Layer.succeed(EventJournal.EventJournal, journal))
@@ -1358,20 +1358,20 @@ describe("EventLog", () => {
         yield* log.write({ schema, event: "UserCreated", payload: { id: "user-2" } })
         yield* log.write({ schema, event: "UserCreated", payload: { id: "user-3" } })
         yield* Effect.yieldNow
-        assert.strictEqual(yield* PubSub.remaining(subscription), 0)
+        Assert.strictEquals(yield* PubSub.remaining(subscription), 0)
         yield* Queue.offer(release, undefined)
         const afterChange = yield* Queue.take(attempts)
         yield* Effect.yieldNow
-        assert.strictEqual(yield* Queue.size(attempts), 0)
+        Assert.strictEquals(yield* Queue.size(attempts), 0)
         yield* log.write({ schema, event: "UserCreated", payload: { id: "user-4" } })
         const changeAttempt = yield* Queue.take(attempts)
         yield* TestClock.adjust("200 millis")
         const changeRetry = yield* Queue.take(attempts)
 
-        assert.deepStrictEqual(retry.map((entry) => entry.idString), initial.map((entry) => entry.idString))
-        assert.deepStrictEqual(afterChange.map((entry) => entry.primaryKey), ["user-2", "user-3"])
-        assert.deepStrictEqual(changeAttempt.map((entry) => entry.primaryKey), ["user-4"])
-        assert.deepStrictEqual(
+        Assert.equals(retry.map((entry) => entry.idString), initial.map((entry) => entry.idString))
+        Assert.equals(afterChange.map((entry) => entry.primaryKey), ["user-2", "user-3"])
+        Assert.equals(changeAttempt.map((entry) => entry.primaryKey), ["user-4"])
+        Assert.equals(
           changeRetry.map((entry) => entry.idString),
           changeAttempt.map((entry) => entry.idString)
         )
@@ -1434,7 +1434,7 @@ describe("EventLog", () => {
           const log = yield* EventLog.EventLog
           const journal = yield* EventJournal.EventJournal
           yield* log.write({ schema, event: "UserCreated", payload: { id: "known" } })
-          assert.strictEqual(yield* Queue.take(handled), "known")
+          Assert.strictEquals(yield* Queue.take(handled), "known")
           const [known] = yield* journal.entries
           const entries: [EventJournal.Entry, ...Array<EventJournal.Entry>] = [
             yield* makeCompactionEntry({ id: "new" }),
@@ -1462,20 +1462,20 @@ describe("EventLog", () => {
             // A trailing known entry must still advance the remote sequence.
             yield* Queue.offer(changes, new EventLogMessage.SingleMessage({ data }))
           }
-          assert.strictEqual(yield* Queue.take(handled), "new")
-          if (mode === "chunked") assert.strictEqual(yield* Queue.take(handled), "new-2")
+          Assert.strictEquals(yield* Queue.take(handled), "new")
+          if (mode === "chunked") Assert.strictEquals(yield* Queue.take(handled), "new-2")
           const nextSequence = yield* journal.withLock(EventLogMessage.StoreId.make("default"))(
             journal.nextRemoteSequence(remoteId)
           )
           const stored = yield* log.entries
 
-          assert.strictEqual(nextSequence, mode === "chunked" ? 3 : 2)
-          assert.strictEqual(yield* Queue.size(handled), 0)
-          assert.deepStrictEqual(
+          Assert.strictEquals(nextSequence, mode === "chunked" ? 3 : 2)
+          Assert.strictEquals(yield* Queue.size(handled), 0)
+          Assert.equals(
             stored.map((entry) => entry.primaryKey),
             mode === "chunked" ? ["known", "new", "new-2"] : ["known", "new"]
           )
-          assert.strictEqual(decrypts, mode === "chunked" ? 2 : 1)
+          Assert.strictEquals(decrypts, mode === "chunked" ? 2 : 1)
         }).pipe(Effect.provide(layer))
       })
   )
@@ -1502,8 +1502,8 @@ describe("EventLog", () => {
         effect: () => Effect.void
       })
 
-      assert.deepStrictEqual(first.duplicateEntries, [])
-      assert.deepStrictEqual(second.duplicateEntries.map((_) => _.idString), [entry.idString])
+      Assert.equals(first.duplicateEntries, [])
+      Assert.equals(second.duplicateEntries.map((_) => _.idString), [entry.idString])
     }).pipe(Effect.provide(EventJournal.layerMemory)))
 })
 
@@ -1610,7 +1610,7 @@ const advanceUntil = Effect.fnUntraced(function*(done: Effect.Effect<boolean, un
     if (yield* done) return
     yield* step
   }
-  return assert.fail(`timed out waiting until ${waitingFor}`)
+  return Assert.fail(`timed out waiting until ${waitingFor}`)
 })
 
 describe("EventLog remote compaction", () => {
@@ -1632,7 +1632,7 @@ describe("EventLog remote compaction", () => {
       yield* advanceUntil(Effect.sync(() => reader.handled.includes("a=4")), "the reader replays the tail")
 
       // A full replay ends with a=4 and b=2 too, after handling all six writes.
-      assert.deepStrictEqual(reader.handled, ["a=3", "b=2", "a=4"])
+      Assert.equals(reader.handled, ["a=3", "b=2", "a=4"])
     }).pipe(Effect.provide(EventLogEncryption.layerSubtle)))
 
   it.effect("serves a device whose cursor is inside one snapshot everything kept by the next", () =>
@@ -1661,7 +1661,7 @@ describe("EventLog remote compaction", () => {
       yield* makeDevice(server, identity, { journal, handled })
       yield* advanceUntil(Effect.sync(() => handled.includes("k4=2")), "the reader catches up")
 
-      assert.deepStrictEqual({ cursor, handled }, {
+      Assert.equals({ cursor, handled }, {
         cursor: 2,
         handled: ["k1=1", "k2=1", "k1=2", "k3=2", "k4=2"]
       })

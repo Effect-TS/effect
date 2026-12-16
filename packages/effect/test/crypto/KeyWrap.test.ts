@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Aead from "effect/crypto/Aead"
 import * as Cipher from "effect/crypto/Cipher"
 import * as Digest from "effect/crypto/Digest"
@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect"
 import * as Hex from "effect/encoding/Hex"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import { Buffer } from "node:buffer"
 import * as NodeCrypto from "node:crypto"
 import { inspect } from "node:util"
@@ -52,7 +53,7 @@ describe("KeyWrap", () => {
         )
       )
       const key = yield* KeyWrap.privateKeyFromCryptoKey(KeyWrap.rsaOaepSha256, pair.privateKey)
-      assert.strictEqual(key.algorithm.modulusLength, 2048)
+      Assert.strictEquals(key.algorithm.modulusLength, 2048)
     }))
 
   it.effect("wraps and unwraps the RFC 3394 AES-KW vectors into typed keys", () =>
@@ -60,22 +61,22 @@ describe("KeyWrap", () => {
       const keyWrap = yield* KeyWrap.KeyWrap
       for (const vector of rfc3394) {
         const kek = yield* KeyWrap.key(vector.algorithm, bytes(vector.kek))
-        assert.strictEqual(kek.algorithm, vector.algorithm)
+        Assert.strictEquals(kek.algorithm, vector.algorithm)
         const wrapped = yield* keyWrap.wrap(kek, yield* Aead.key(vector.target, bytes(vector.key)))
-        assert.strictEqual(Hex.encode(wrapped), vector.wrapped)
+        Assert.strictEquals(Hex.encode(wrapped), vector.wrapped)
 
         const unwrapped = yield* keyWrap.unwrap(kek, vector.target, wrapped)
-        assert.strictEqual(unwrapped.algorithm, vector.target)
-        assert.strictEqual(Hex.encode(yield* Aead.toBytes(unwrapped)), vector.key)
+        Assert.strictEquals(unwrapped.algorithm, vector.target)
+        Assert.strictEquals(Hex.encode(yield* Aead.toBytes(unwrapped)), vector.key)
         // The same bytes can come back as a key of another family.
         const mac = yield* keyWrap.unwrap(kek, Mac.hmacSha256, wrapped)
-        assert.strictEqual(Hex.encode(yield* Mac.toBytes(mac)), vector.key)
+        Assert.strictEquals(Hex.encode(yield* Mac.toBytes(mac)), vector.key)
 
         const tampered = wrapped.slice()
         tampered[0] ^= 1
         const error = yield* Effect.flip(keyWrap.unwrap(kek, vector.target, tampered))
         assertReason(error, "DecryptionFailed", "unwrap")
-        assert.isUndefined(error.cause)
+        Assert.isUndefined(error.cause)
       }
     }).pipe(Effect.provide(layer)))
 
@@ -86,11 +87,11 @@ describe("KeyWrap", () => {
       const keyWrap = yield* KeyWrap.KeyWrap
       const kek = yield* KeyWrap.key(KeyWrap.aes128Kw, new Uint8Array(16))
       const exit = yield* Effect.exit(keyWrap.wrap(kek, yield* Aead.key(Aead.aes128Gcm, new Uint8Array(16))))
-      assert.isTrue(Exit.hasDies(exit), "expected a defect")
+      Assert.isTrue(Exit.hasDies(exit), "expected a defect")
 
       const error = yield* Effect.flip(keyWrap.unwrap(kek, Aead.aes128Gcm, new Uint8Array(24)))
       assertReason(error, "DecryptionFailed", "unwrap")
-      assert.isUndefined(error.cause)
+      Assert.isUndefined(error.cause)
     }).pipe(Effect.provide(KeyWrap.layerWebCrypto.pipe(Layer.provide(Layer.mergeAll(
       seeded,
       fakeSubtle({
@@ -103,14 +104,14 @@ describe("KeyWrap", () => {
     Effect.gen(function*() {
       const keyWrap = yield* KeyWrap.KeyWrap
       const kek = yield* keyWrap.generateKey(KeyWrap.aes256Kw)
-      assert.deepStrictEqual(yield* KeyWrap.toBytes(kek), new Uint8Array(32).fill(7))
+      Assert.equals(yield* KeyWrap.toBytes(kek), new Uint8Array(32).fill(7))
       for (const length of [0, 15, 24, 32]) {
         assertReason(yield* Effect.flip(KeyWrap.key(KeyWrap.aes128Kw, new Uint8Array(length))), "InvalidKey", "key")
       }
 
       // Wrapped keys must be a multiple of 8 bytes and at least 16.
       const wrapped = yield* keyWrap.wrap(kek, yield* Mac.key(Mac.hmacSha256, new Uint8Array(24).fill(1)))
-      assert.strictEqual(wrapped.length, 32)
+      Assert.strictEquals(wrapped.length, 32)
       for (const length of [8, 20]) {
         const target = yield* Mac.key(Mac.hmacSha256, new Uint8Array(length).fill(1))
         assertReason(yield* Effect.flip(keyWrap.wrap(kek, target)), "InvalidArgument", "wrap")
@@ -126,17 +127,17 @@ describe("KeyWrap", () => {
     Effect.gen(function*() {
       const keyWrap = yield* KeyWrap.KeyWrap
       // RSA-OAEP-256 is the default, with RSA-OAEP for JOSE interop.
-      assert.strictEqual(KeyWrap.rsaOaepSha256.hash, Digest.sha256)
-      assert.strictEqual(KeyWrap.rsaOaepSha256.modulusLength, 3072)
-      assert.strictEqual(KeyWrap.rsaOaepSha1.hash, Digest.sha1)
+      Assert.strictEquals(KeyWrap.rsaOaepSha256.hash, Digest.sha256)
+      Assert.strictEquals(KeyWrap.rsaOaepSha256.modulusLength, 3072)
+      Assert.strictEquals(KeyWrap.rsaOaepSha1.hash, Digest.sha1)
 
       const { privateKey, publicKey } = yield* keyWrap.generateKeyPair(rsaOaep2048)
-      assert.strictEqual(privateKey.algorithm, rsaOaep2048)
+      Assert.strictEquals(privateKey.algorithm, rsaOaep2048)
       const target = yield* Cipher.key(Cipher.aes256Cbc, new Uint8Array(32).fill(3))
       const wrapped = yield* keyWrap.wrap(publicKey, target)
-      assert.strictEqual(wrapped.length, 256)
+      Assert.strictEquals(wrapped.length, 256)
       const unwrapped = yield* keyWrap.unwrap(privateKey, Cipher.aes256Cbc, wrapped)
-      assert.deepStrictEqual(yield* Cipher.toBytes(unwrapped), new Uint8Array(32).fill(3))
+      Assert.equals(yield* Cipher.toBytes(unwrapped), new Uint8Array(32).fill(3))
 
       // node:crypto decrypts with the stored PKCS#8 key, independently of the layer.
       const pkcs8 = NodeCrypto.createPrivateKey({
@@ -148,8 +149,8 @@ describe("KeyWrap", () => {
         { key: pkcs8, padding: NodeCrypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
         wrapped
       )
-      assert.deepStrictEqual(new Uint8Array(decrypted), new Uint8Array(32).fill(3))
-      assert.deepStrictEqual(
+      Assert.equals(new Uint8Array(decrypted), new Uint8Array(32).fill(3))
+      Assert.equals(
         NodeCrypto.createPublicKey(pkcs8).export({ format: "der", type: "spki" }),
         Buffer.from(yield* KeyWrap.toBytes(publicKey))
       )
@@ -157,7 +158,7 @@ describe("KeyWrap", () => {
       const other = yield* keyWrap.generateKeyPair(rsaOaep2048)
       const error = yield* Effect.flip(keyWrap.unwrap(other.privateKey, Cipher.aes256Cbc, wrapped))
       assertReason(error, "DecryptionFailed", "unwrap")
-      assert.isUndefined(error.cause)
+      Assert.isUndefined(error.cause)
     }).pipe(Effect.provide(layer)))
 
   it.effect("mixes the encrypt and wrapKey routes for RSA-OAEP CryptoKeys", () =>
@@ -184,7 +185,7 @@ describe("KeyWrap", () => {
       ] as const
       for (const [publicKey, privateKey] of pairs) {
         const unwrapped = yield* keyWrap.unwrap(privateKey, Aead.aes128Gcm, yield* keyWrap.wrap(publicKey, target))
-        assert.deepStrictEqual(yield* Aead.toBytes(unwrapped), new Uint8Array(16).fill(5))
+        Assert.equals(yield* Aead.toBytes(unwrapped), new Uint8Array(16).fill(5))
       }
 
       // The message bound uses the key's real modulus: 191 bytes would fit a
@@ -205,7 +206,7 @@ describe("KeyWrap", () => {
         Effect.promise(() => subtle.importKey("raw", bytes(vector.kek) as BufferSource, "AES-KW", false, usages))
       const kek = yield* KeyWrap.fromCryptoKey(KeyWrap.aes128Kw, yield* importKw(["wrapKey", "unwrapKey"]))
       const target = yield* Aead.key(Aead.aes128Gcm, bytes(vector.key))
-      assert.strictEqual(Hex.encode(yield* keyWrap.wrap(kek, target)), vector.wrapped)
+      Assert.strictEquals(Hex.encode(yield* keyWrap.wrap(kek, target)), vector.wrapped)
       assertReason(yield* Effect.flip(KeyWrap.toBytes(kek)), "NotExtractable", "toBytes")
 
       const sealed = yield* Aead.fromCryptoKey(
@@ -265,17 +266,17 @@ describe("KeyWrap", () => {
       const keyWrap = yield* KeyWrap.KeyWrap
       const kek = yield* keyWrap.generateKey(KeyWrap.aes128Kw)
       const { privateKey, publicKey } = yield* keyWrap.generateKeyPair(rsaOaep2048)
-      assert.isTrue(KeyWrap.isKey(kek))
-      assert.isFalse(KeyWrap.isKey(privateKey))
-      assert.isTrue(KeyWrap.isPrivateKey(privateKey))
-      assert.isFalse(KeyWrap.isPrivateKey(publicKey))
-      assert.isTrue(KeyWrap.isPublicKey(publicKey))
-      assert.isFalse(KeyWrap.isPublicKey(kek))
-      assert.isFalse(KeyWrap.isKey(yield* Aead.key(Aead.aes128Gcm, new Uint8Array(16))))
+      Assert.isTrue(KeyWrap.isKey(kek))
+      Assert.isFalse(KeyWrap.isKey(privateKey))
+      Assert.isTrue(KeyWrap.isPrivateKey(privateKey))
+      Assert.isFalse(KeyWrap.isPrivateKey(publicKey))
+      Assert.isTrue(KeyWrap.isPublicKey(publicKey))
+      Assert.isFalse(KeyWrap.isPublicKey(kek))
+      Assert.isFalse(KeyWrap.isKey(yield* Aead.key(Aead.aes128Gcm, new Uint8Array(16))))
 
       const other = yield* KeyWrap.key(KeyWrap.aes128Kw, new Uint8Array(16).fill(1))
-      assert.strictEqual(String(kek), String(other))
-      assert.strictEqual(JSON.stringify(kek), JSON.stringify(other))
-      assert.strictEqual(inspect(kek), inspect(other))
+      Assert.strictEquals(String(kek), String(other))
+      Assert.strictEquals(JSON.stringify(kek), JSON.stringify(other))
+      Assert.strictEquals(inspect(kek), inspect(other))
     }).pipe(Effect.provide(layer)))
 })

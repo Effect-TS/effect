@@ -1,8 +1,8 @@
-import { assert, describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Result, Stdio } from "effect"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Stdio } from "effect"
 import { Argument, CliOutput, Command, Flag } from "effect/cli"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { TestConsole, TestTerminal } from "effect/testing"
+import { Assert, TestConsole, TestTerminal } from "effect/testing"
 
 const ConsoleLayer = TestConsole.layer
 const FileSystemLayer = FileSystem.layerNoop({
@@ -78,14 +78,14 @@ describe("Command arguments", () => {
       ])
 
       const result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.name, "myapp")
-      assert.strictEqual(result.count, 42)
-      assert.strictEqual(result.ratio, 3.14)
-      assert.strictEqual(result.env, "dev")
-      assert.isTrue(result.config.includes("config.json"))
+      Assert.strictEquals(result.name, "myapp")
+      Assert.strictEquals(result.count, 42)
+      Assert.strictEquals(result.ratio, 3.14)
+      Assert.strictEquals(result.env, "dev")
+      Assert.isTrue(result.config.includes("config.json"))
       // assert.isTrue(result.workspace.includes("workspace"))
-      assert.deepStrictEqual(result.startDate, new Date("2024-01-01"))
-      assert.strictEqual(result.verbose, true)
+      Assert.equals(result.startDate, new Date("2024-01-01"))
+      Assert.strictEquals(result.verbose, true)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle file mustExist validation", () =>
@@ -98,7 +98,7 @@ describe("Command arguments", () => {
 
       yield* Command.runWith(existingFileCommand, { version: "1.0.0" })(["/file.txt"])
       const result1 = yield* Ref.get(result1Ref)
-      assert.strictEqual(result1, "/file.txt")
+      Assert.strictEquals(result1, "/file.txt")
 
       // Test 2: mustExist: true with non-existing file - should display error and help
       const runCommand = Command.runWith(existingFileCommand, { version: "1.0.0" })
@@ -108,12 +108,12 @@ describe("Command arguments", () => {
 
       // Check that help was shown
       const stdout = yield* TestConsole.logLines
-      assert.isTrue(stdout.some((line) => String(line).includes("USAGE")))
+      Assert.isTrue(stdout.some((line) => String(line).includes("USAGE")))
 
       // Check that error was shown
       const stderr = yield* TestConsole.errorLines
-      assert.isTrue(stderr.some((line) => String(line).includes("ERROR")))
-      assert.isTrue(stderr.some((line) => String(line).includes("does not exist")))
+      Assert.isTrue(stderr.some((line) => String(line).includes("ERROR")))
+      Assert.isTrue(stderr.some((line) => String(line).includes("does not exist")))
 
       // Test 3: mustExist: false - should always pass
       const result3Ref = yield* Ref.make<string | null>(null)
@@ -125,7 +125,7 @@ describe("Command arguments", () => {
         "/non/existent/file.txt"
       ])
       const result3 = yield* Ref.get(result3Ref)
-      assert.isTrue(result3!.includes("/non/existent/file.txt"))
+      Assert.isTrue(result3!.includes("/non/existent/file.txt"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should fail with invalid arguments", () =>
@@ -144,10 +144,10 @@ describe("Command arguments", () => {
       // Check help was shown
       const stdout = yield* TestConsole.logLines
       const helpText = stdout.join("\n")
-      expect(helpText).toContain("USAGE")
-      expect(helpText).toContain("test [flags] <count> <env>")
-      expect(helpText).toContain("count integer")
-      expect(helpText).toContain("env choice")
+      Assert.includes(helpText, "USAGE")
+      Assert.includes(helpText, "test [flags] <count> <env>")
+      Assert.includes(helpText, "count integer")
+      Assert.includes(helpText, "env choice")
 
       // Check error was shown
       const stderr = yield* TestConsole.errorLines
@@ -176,8 +176,8 @@ describe("Command arguments", () => {
         "file3.txt"
       ])
 
-      assert.isDefined(result)
-      assert.deepStrictEqual(result.files, ["file1.txt", "file2.txt", "file3.txt"])
+      Assert.defined(result)
+      Assert.equals(result.files, ["file1.txt", "file2.txt", "file3.txt"])
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle choiceWithValue", () =>
@@ -197,7 +197,7 @@ describe("Command arguments", () => {
 
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["info"])
       const result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.level, 1)
+      Assert.strictEquals(result.level, 1)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle filter combinator - valid", () =>
@@ -215,7 +215,7 @@ describe("Command arguments", () => {
 
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["8080"])
       const result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.port, 8080)
+      Assert.strictEquals(result.port, 8080)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle filter combinator - invalid", () =>
@@ -233,7 +233,7 @@ describe("Command arguments", () => {
         Effect.catchTag("ShowHelp", () => Effect.void)
       )
       const stderr = yield* TestConsole.errorLines
-      assert.isTrue(stderr.some((line) => String(line).includes("out of range")))
+      Assert.isTrue(stderr.some((line) => String(line).includes("out of range")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle filterMap combinator - valid", () =>
@@ -251,7 +251,7 @@ describe("Command arguments", () => {
 
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["42"])
       const result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.positiveInt, 42)
+      Assert.strictEquals(result.positiveInt, 42)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle filterMap combinator - invalid", () =>
@@ -269,7 +269,7 @@ describe("Command arguments", () => {
         Effect.catchTag("ShowHelp", () => Effect.void)
       )
       const stderr = yield* TestConsole.errorLines
-      assert.isTrue(stderr.some((line) => String(line).includes("Expected positive integer")))
+      Assert.isTrue(stderr.some((line) => String(line).includes("Expected positive integer")))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle orElse combinator", () =>
@@ -286,13 +286,13 @@ describe("Command arguments", () => {
       // Valid integer
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["42"])
       let result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.value, 42)
+      Assert.strictEquals(result.value, 42)
 
       // Invalid integer, falls back to string path
       yield* Ref.set(resultRef, null)
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["abc"])
       result = yield* Ref.get(resultRef)
-      assert.strictEqual(result.value, -1)
+      Assert.strictEquals(result.value, -1)
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle orElseResult combinator", () =>
@@ -308,15 +308,15 @@ describe("Command arguments", () => {
       // Valid integer - returns Success
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["42"])
       let result = yield* Ref.get(resultRef)
-      assert.isTrue(Result.isSuccess(result.value))
-      assert.strictEqual(result.value.success, 42)
+      Assert.isSuccess(result.value)
+      Assert.strictEquals(result.value.success, 42)
 
       // Invalid integer - returns Failure with string
       yield* Ref.set(resultRef, null)
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["abc"])
       result = yield* Ref.get(resultRef)
-      assert.isTrue(Result.isFailure(result.value))
-      assert.strictEqual(result.value.failure, "abc")
+      Assert.isFailure(result.value)
+      Assert.strictEquals(result.value.failure, "abc")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle withMetavar combinator", () =>
@@ -331,7 +331,7 @@ describe("Command arguments", () => {
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["--help"])
       const stdout = yield* TestConsole.logLines
       const helpText = stdout.join("\n")
-      assert.isTrue(helpText.includes("FILE_PATH"))
+      Assert.isTrue(helpText.includes("FILE_PATH"))
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("should handle optional arguments - when provided", () =>
@@ -349,8 +349,8 @@ describe("Command arguments", () => {
       // When optional argument IS provided
       yield* Command.runWith(testCommand, { version: "1.0.0" })(["my-label"])
       const result = yield* Ref.get(resultRef)
-      assert.isTrue(Option.isSome(result.label))
-      assert.strictEqual(result.label.value, "my-label")
+      Assert.isSome(result.label)
+      Assert.strictEquals(result.label.value, "my-label")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("returns none for omitted optional positional arguments", () =>
@@ -364,7 +364,7 @@ describe("Command arguments", () => {
 
       // If we get here without error, optional is working
       const [_leftover, value] = result
-      assert.isTrue(Option.isNone(value), "Should be Option.none()")
+      Assert.isNone(value, "Should be Option.none()")
     }).pipe(Effect.provide(TestLayer)))
 
   it.effect("uses argument wording for positional InvalidValue errors", () =>
@@ -377,7 +377,7 @@ describe("Command arguments", () => {
         intArg.parse({ flags: {}, arguments: ["not-a-number"] })
       )
 
-      assert.isTrue(result._tag === "Failure", "Should fail with invalid integer")
+      Assert.isTrue(result._tag === "Failure", "Should fail with invalid integer")
       if (result._tag === "Failure") {
         // Extract the error from the cause
         const cause = result.cause
@@ -385,12 +385,12 @@ describe("Command arguments", () => {
         const errorMessage = String(cause)
 
         // Error message should NOT say "flag"
-        assert.isFalse(
+        Assert.isFalse(
           errorMessage.includes("flag --"),
           `Error message should not say 'flag --' for positional arguments: ${errorMessage}`
         )
         // Error message SHOULD say "argument"
-        assert.isTrue(
+        Assert.isTrue(
           errorMessage.includes("argument"),
           `Error message should say 'argument': ${errorMessage}`
         )

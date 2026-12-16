@@ -1,15 +1,15 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { type JsonSchema, Schema } from "effect"
 import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput"
 import * as Tool from "effect/ai/Tool"
-import { TestSchema } from "effect/testing"
+import { Assert, TestSchema } from "effect/testing"
 
 function assertJsonSchema(schema: Schema.Constraint, expected: JsonSchema.JsonSchema) {
   if (expected.type === "object" && expected.anyOf === undefined) {
-    assert.deepStrictEqual(toCodecOpenAI(schema).jsonSchema, expected)
+    Assert.equals(toCodecOpenAI(schema).jsonSchema, expected)
     return
   }
-  assert.deepStrictEqual(toCodecOpenAI(Schema.Struct({ value: schema })).jsonSchema, {
+  Assert.equals(toCodecOpenAI(Schema.Struct({ value: schema })).jsonSchema, {
     type: "object",
     properties: { value: expected },
     required: ["value"],
@@ -18,7 +18,7 @@ function assertJsonSchema(schema: Schema.Constraint, expected: JsonSchema.JsonSc
 }
 
 function assertError(schema: Schema.Constraint, message: string) {
-  assert.throws(() => toCodecOpenAI(schema), message)
+  Assert.includes(Assert.throws(() => toCodecOpenAI(schema), Error).message, message)
 }
 
 describe("toCodecOpenAI", () => {
@@ -63,7 +63,7 @@ describe("toCodecOpenAI", () => {
       it("encodes post-rest elements as object properties", async () => {
         const schema = Schema.TupleWithRest(Schema.Tuple([]), [Schema.String, Schema.String])
         const result = toCodecOpenAI(schema)
-        assert.deepStrictEqual(result.jsonSchema, {
+        Assert.equals(result.jsonSchema, {
           type: "object",
           properties: {
             __rest__: { type: "array", items: { type: "string" } },
@@ -836,7 +836,7 @@ describe("toCodecOpenAI", () => {
         { value: [{ 0: "fixed", 1: "required" }, { 0: "dynamic", 1: "value" }] },
         { value: { fixed: "required", dynamic: "value" } }
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Schema.decodeUnknownExit(result.codec)({ value: [{ 0: "dynamic", 1: "value" }] })._tag,
         "Failure"
       )

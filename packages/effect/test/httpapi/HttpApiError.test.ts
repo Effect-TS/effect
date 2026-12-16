@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Effect, ErrorReporter, Exit, Schema } from "effect"
 import { HttpServerRespondable } from "effect/http"
 import { HttpApiError } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 describe("HttpApiError", () => {
   for (const kind of ["Params", "Headers", "Query", "Payload"] as const) {
@@ -20,15 +21,15 @@ describe("HttpApiError", () => {
           Effect.exit
         )
 
-        assert.instanceOf(schemaError, HttpApiError.HttpApiSchemaError)
-        assert.strictEqual(schemaError.kind, kind)
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.instanceOf(schemaError, HttpApiError.HttpApiSchemaError)
+        Assert.strictEquals(schemaError.kind, kind)
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
-          assert.strictEqual(Cause.squash(exit.cause), schemaError)
+          Assert.strictEquals(Cause.squash(exit.cause), schemaError)
         }
-        assert.deepStrictEqual(reports, [])
+        Assert.equals(reports, [])
         const response = yield* HttpServerRespondable.toResponse(schemaError)
-        assert.strictEqual(response.status, 400)
+        Assert.strictEquals(response.status, 400)
       }))
   }
 
@@ -42,7 +43,7 @@ describe("HttpApiError", () => {
       Effect.gen(function*() {
         const error = yield* encodingError
         const response = yield* HttpServerRespondable.toResponse(error)
-        assert.strictEqual(response.status, 500)
+        Assert.strictEquals(response.status, 500)
       }))
 
     it.effect(`reports ${kind} encoding failures`, () =>
@@ -57,9 +58,9 @@ describe("HttpApiError", () => {
           Effect.exit
         )
 
-        assert.isTrue(Exit.isFailure(exit))
-        assert.strictEqual(reports.length, 1)
-        assert.strictEqual(Cause.squash(reports[0]), error)
+        Assert.isExitFailure(exit)
+        Assert.strictEquals(reports.length, 1)
+        Assert.strictEquals(Cause.squash(reports[0]), error)
       }))
   }
 })

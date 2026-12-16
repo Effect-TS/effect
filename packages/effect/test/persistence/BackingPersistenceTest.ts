@@ -1,6 +1,7 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Effect, type Layer } from "effect"
 import { Persistence } from "effect/persistence"
+import { Assert } from "effect/testing"
 
 export const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersistence, unknown>) =>
   it.layer(layer, { timeout: "60 seconds" })(`BackingPersistence (${name})`, (it) => {
@@ -13,13 +14,13 @@ export const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersis
         yield* Effect.forEach(stores, (store, i) => store.set("1", { storeId: storeIds[i] }, undefined))
 
         yield* stores[0].clear
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.forEach(stores, (store) => store.get("1")),
           [undefined, { storeId: "cacheusers" }, { storeId: "cache:users" }, { storeId: "c*" }]
         )
 
         yield* stores[3].clear
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.forEach(stores, (store) => store.get("1")),
           [undefined, { storeId: "cacheusers" }, { storeId: "cache:users" }, undefined]
         )
@@ -38,7 +39,7 @@ export const suite = (name: string, layer: Layer.Layer<Persistence.BackingPersis
         const stores = yield* Effect.forEach(pairs, ([storeId]) => backing.make(storeId))
         yield* Effect.forEach(stores, (store, i) => store.set(pairs[i][1], { pair: pairs[i] }, undefined))
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.forEach(stores, (store, i) => store.get(pairs[i][1])),
           pairs.map((pair) => ({ pair }))
         )

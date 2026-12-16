@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, Fiber, Scheduler, Schema } from "effect"
+import { Assert } from "effect/testing"
 import { Activity, Workflow } from "effect/workflow"
 import { WorkflowInstance } from "effect/workflow/WorkflowEngine"
 
@@ -14,14 +15,14 @@ describe("persisted ids", () => {
         idempotencyKey: () => "42"
       })
       const executionId = yield* workflow.executionId({})
-      assert.strictEqual(executionId, "0f62355133496e612090fb5d4307a4d2")
+      Assert.strictEquals(executionId, "0f62355133496e612090fb5d4307a4d2")
 
       const instance = WorkflowInstance.initial(workflow, executionId)
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* Activity.idempotencyKey("charge").pipe(Effect.provideService(WorkflowInstance, instance)),
         "c250939b26740218d8122b4cf6a3d2e1"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* Activity.idempotencyKey("charge", { includeAttempt: true }).pipe(
           Effect.provideService(WorkflowInstance, instance),
           Effect.provideService(Activity.CurrentAttempt, 3)
@@ -63,7 +64,7 @@ describe("Workflow.intoResult", () => {
       // Do not yield between startup and interruption: that would hide the race.
       order.push("interrupt")
       yield* Fiber.interrupt(running)
-      assert.deepStrictEqual(order, ["interrupt", "handler-finalizer", "workflow-finalizer"])
+      Assert.equals(order, ["interrupt", "handler-finalizer", "workflow-finalizer"])
     }))
 
   const workflow = Workflow.make("CompensationDefect", {
@@ -83,13 +84,13 @@ describe("Workflow.intoResult", () => {
         Workflow.intoResult,
         Effect.provideService(WorkflowInstance, WorkflowInstance.initial(workflow, "failed"))
       )
-      assert(failed._tag === "Complete")
-      assert(Exit.isFailure(failed.exit))
-      assert.deepStrictEqual(
+      Assert.ok(failed._tag === "Complete")
+      Assert.ok(Exit.isFailure(failed.exit))
+      Assert.equals(
         failed.exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error),
         ["refused"]
       )
-      assert.deepStrictEqual(defects(failed.exit.cause), ["compensation failed"])
+      Assert.equals(defects(failed.exit.cause), ["compensation failed"])
 
       const succeeded = yield* Effect.gen(function*() {
         yield* Workflow.addFinalizer(() => Effect.die("compensation failed"))
@@ -97,9 +98,9 @@ describe("Workflow.intoResult", () => {
         Workflow.intoResult,
         Effect.provideService(WorkflowInstance, WorkflowInstance.initial(workflow, "succeeded"))
       )
-      assert(succeeded._tag === "Complete")
-      assert(Exit.isFailure(succeeded.exit))
-      assert.deepStrictEqual(defects(succeeded.exit.cause), ["compensation failed"])
+      Assert.ok(succeeded._tag === "Complete")
+      Assert.ok(Exit.isFailure(succeeded.exit))
+      Assert.equals(defects(succeeded.exit.cause), ["compensation failed"])
     }))
 
   it.effect("lets compensation defects escape when CaptureDefects is disabled", () =>
@@ -115,8 +116,8 @@ describe("Workflow.intoResult", () => {
         ),
         Effect.exit
       )
-      assert(Exit.isFailure(exit))
-      assert.deepStrictEqual(defects(exit.cause), ["compensation failed"])
+      Assert.ok(Exit.isFailure(exit))
+      Assert.equals(defects(exit.cause), ["compensation failed"])
     }))
 
   it.effect("propagates finalizer interruption without producing a Complete result", () =>
@@ -129,7 +130,7 @@ describe("Workflow.intoResult", () => {
         Effect.provideService(WorkflowInstance, WorkflowInstance.initial(workflow, "one")),
         Effect.exit
       )
-      assert(Exit.hasInterrupts(exit) && !Exit.hasDies(exit))
+      Assert.ok(Exit.hasInterrupts(exit) && !Exit.hasDies(exit))
     }))
 })
 
@@ -160,11 +161,11 @@ describe("Workflow.wrapActivityResult", () => {
         Effect.provideService(Scheduler.Scheduler, scheduler),
         Effect.forkChild({ startImmediately: true })
       )
-      assert.isTrue(scheduler.yielded)
+      Assert.isTrue(scheduler.yielded)
       yield* Fiber.interrupt(fiber)
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      assert.isFalse(entered)
-      assert.strictEqual(instance.activityState.count, 0)
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      Assert.isFalse(entered)
+      Assert.strictEquals(instance.activityState.count, 0)
       yield* instance.activityState.latch.await
     }))
 })

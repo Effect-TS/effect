@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { ConfigProvider, Effect, Layer } from "effect"
 import * as UserDirectories from "effect/persistence/UserDirectories"
+import { Assert } from "effect/testing"
 
 const withEnv = (env: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }))
@@ -21,7 +22,7 @@ const config = (platform: string, env: Record<string, string>) =>
 describe("UserDirectories", () => {
   it.effect("uses absolute XDG directories on every platform", () =>
     Effect.gen(function*() {
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* resolve("linux", {
           HOME: "/home/ada",
           XDG_CONFIG_HOME: "/xdg/config",
@@ -36,15 +37,15 @@ describe("UserDirectories", () => {
           state: "/xdg/state/myapp"
         }
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* config("linux", { HOME: "/home/ada", XDG_CONFIG_HOME: "/custom\\" }),
         "/custom\\/myapp"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* config("darwin", { HOME: "/Users/ada", XDG_CONFIG_HOME: "/custom" }),
         "/custom/myapp"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* config("win32", {
           USERPROFILE: "C:\\Users\\ada",
           APPDATA: "C:\\AppData",
@@ -52,7 +53,7 @@ describe("UserDirectories", () => {
         }),
         "D:\\custom\\myapp"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* UserDirectories.make({ platform: "win32" }).cache("myapp").pipe(
           withEnv({ USERPROFILE: "C:\\Users\\ada", LOCALAPPDATA: "C:\\Local", XDG_CACHE_HOME: "D:\\cache" })
         ),
@@ -62,19 +63,19 @@ describe("UserDirectories", () => {
 
   it.effect("falls back to the platform defaults", () =>
     Effect.gen(function*() {
-      assert.deepStrictEqual(yield* resolve("linux", { HOME: "/home/ada", XDG_CONFIG_HOME: "relative" }), {
+      Assert.equals(yield* resolve("linux", { HOME: "/home/ada", XDG_CONFIG_HOME: "relative" }), {
         config: "/home/ada/.config/myapp",
         data: "/home/ada/.local/share/myapp",
         cache: "/home/ada/.cache/myapp",
         state: "/home/ada/.local/state/myapp"
       })
-      assert.deepStrictEqual(yield* resolve("darwin", { HOME: "/Users/ada" }), {
+      Assert.equals(yield* resolve("darwin", { HOME: "/Users/ada" }), {
         config: "/Users/ada/Library/Application Support/myapp",
         data: "/Users/ada/Library/Application Support/myapp",
         cache: "/Users/ada/Library/Caches/myapp",
         state: "/Users/ada/Library/Application Support/myapp"
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* resolve("win32", { USERPROFILE: "C:\\Users\\ada", APPDATA: "D:\\Roaming", LOCALAPPDATA: "D:\\Local" }),
         {
           config: "D:\\Roaming\\myapp",
@@ -83,7 +84,7 @@ describe("UserDirectories", () => {
           state: "D:\\Local\\myapp"
         }
       )
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* resolve("win32", { USERPROFILE: "C:\\Users\\ada", APPDATA: "relative", LOCALAPPDATA: "relative" }),
         {
           config: "C:\\Users\\ada\\AppData\\Roaming\\myapp",
@@ -97,16 +98,16 @@ describe("UserDirectories", () => {
   it.effect("resolves the home directory", () =>
     Effect.gen(function*() {
       const env = { HOME: "/home/ada", USERPROFILE: "C:\\Users\\ada" }
-      assert.strictEqual(yield* UserDirectories.make({ platform: "win32" }).home.pipe(withEnv(env)), "C:\\Users\\ada")
-      assert.strictEqual(yield* UserDirectories.make({ platform: "linux" }).home.pipe(withEnv(env)), "/home/ada")
+      Assert.strictEquals(yield* UserDirectories.make({ platform: "win32" }).home.pipe(withEnv(env)), "C:\\Users\\ada")
+      Assert.strictEquals(yield* UserDirectories.make({ platform: "linux" }).home.pipe(withEnv(env)), "/home/ada")
     }))
 
   it.effect("fails with NotFound when no home directory is available", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(config("linux", {}))
-      assert.strictEqual(error._tag, "PlatformError")
-      assert.strictEqual(error.reason._tag, "NotFound")
-      assert.strictEqual(error.reason.module, "UserDirectories")
+      Assert.strictEquals(error._tag, "PlatformError")
+      Assert.strictEquals(error.reason._tag, "NotFound")
+      Assert.strictEquals(error.reason.module, "UserDirectories")
     }))
 
   it.effect("fails with a PlatformError when the ConfigProvider fails", () =>
@@ -118,26 +119,26 @@ describe("UserDirectories", () => {
         ),
         Effect.flip
       )
-      assert.strictEqual(error._tag, "PlatformError")
-      assert.strictEqual(error.reason._tag, "Unknown")
-      assert.strictEqual(error.reason.module, "UserDirectories")
+      Assert.strictEquals(error._tag, "PlatformError")
+      Assert.strictEquals(error.reason._tag, "Unknown")
+      Assert.strictEquals(error.reason.module, "UserDirectories")
     }))
 
   it.effect("reads the environment on each call", () =>
     Effect.gen(function*() {
       const dirs = UserDirectories.make({ platform: "linux" })
-      assert.strictEqual(yield* dirs.config("myapp").pipe(withEnv({ HOME: "/home/ada" })), "/home/ada/.config/myapp")
-      assert.strictEqual(yield* dirs.config("myapp").pipe(withEnv({ HOME: "/home/bob" })), "/home/bob/.config/myapp")
+      Assert.strictEquals(yield* dirs.config("myapp").pipe(withEnv({ HOME: "/home/ada" })), "/home/ada/.config/myapp")
+      Assert.strictEquals(yield* dirs.config("myapp").pipe(withEnv({ HOME: "/home/bob" })), "/home/bob/.config/myapp")
     }))
 
   it.effect("is provided by a layer", () =>
     Effect.gen(function*() {
       const configDir = UserDirectories.UserDirectories.pipe(Effect.flatMap((dirs) => dirs.config("myapp")))
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* configDir.pipe(Effect.provide(UserDirectories.layerPlatform("linux")), withEnv({ HOME: "/home/ada" })),
         "/home/ada/.config/myapp"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* configDir.pipe(
           Effect.provide(Layer.succeed(UserDirectories.UserDirectories, {
             ...UserDirectories.make(),

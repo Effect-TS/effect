@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { fromCommand } from "effect/cli/internal/completions/descriptor"
+import { Assert } from "effect/testing"
 
 describe("CommandDescriptor", () => {
   describe("fromCommand", () => {
@@ -10,8 +11,8 @@ describe("CommandDescriptor", () => {
         Command.withDescription("Deploy the application")
       )
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.name, "deploy")
-      assert.strictEqual(desc.description, "Deploy the application")
+      Assert.strictEquals(desc.name, "deploy")
+      Assert.strictEquals(desc.description, "Deploy the application")
     })
 
     it("extracts string flags with aliases", () => {
@@ -22,11 +23,11 @@ describe("CommandDescriptor", () => {
         )
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 1)
-      assert.strictEqual(desc.flags[0].name, "output")
-      assert.deepStrictEqual(desc.flags[0].aliases, ["o"])
-      assert.strictEqual(desc.flags[0].description, "Output directory")
-      assert.strictEqual(desc.flags[0].type._tag, "String")
+      Assert.strictEquals(desc.flags.length, 1)
+      Assert.strictEquals(desc.flags[0].name, "output")
+      Assert.equals(desc.flags[0].aliases, ["o"])
+      Assert.strictEquals(desc.flags[0].description, "Output directory")
+      Assert.strictEquals(desc.flags[0].type._tag, "String")
     })
 
     it("extracts boolean flags", () => {
@@ -34,10 +35,10 @@ describe("CommandDescriptor", () => {
         verbose: Flag.Boolean("verbose").pipe(Flag.withAlias("v"))
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 1)
-      assert.strictEqual(desc.flags[0].name, "verbose")
-      assert.strictEqual(desc.flags[0].type._tag, "Boolean")
-      assert.deepStrictEqual(desc.flags[0].aliases, ["v"])
+      Assert.strictEquals(desc.flags.length, 1)
+      Assert.strictEquals(desc.flags[0].name, "verbose")
+      Assert.strictEquals(desc.flags[0].type._tag, "Boolean")
+      Assert.equals(desc.flags[0].aliases, ["v"])
     })
 
     it("extracts integer and float flags", () => {
@@ -46,11 +47,11 @@ describe("CommandDescriptor", () => {
         ratio: Flag.Finite("ratio")
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 2)
+      Assert.strictEquals(desc.flags.length, 2)
       const portFlag = desc.flags.find((f) => f.name === "port")!
       const ratioFlag = desc.flags.find((f) => f.name === "ratio")!
-      assert.strictEqual(portFlag.type._tag, "Int")
-      assert.strictEqual(ratioFlag.type._tag, "Finite")
+      Assert.strictEquals(portFlag.type._tag, "Int")
+      Assert.strictEquals(ratioFlag.type._tag, "Finite")
     })
 
     it("extracts file, directory, and path flags", () => {
@@ -60,13 +61,13 @@ describe("CommandDescriptor", () => {
         config: Flag.Path("config", { pathType: "either" })
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 3)
+      Assert.strictEquals(desc.flags.length, 3)
       const inputFlag = desc.flags.find((f) => f.name === "input")!
       const outDirFlag = desc.flags.find((f) => f.name === "out-dir")!
       const configFlag = desc.flags.find((f) => f.name === "config")!
-      assert.deepStrictEqual(inputFlag.type, { _tag: "Path", pathType: "file" })
-      assert.deepStrictEqual(outDirFlag.type, { _tag: "Path", pathType: "directory" })
-      assert.deepStrictEqual(configFlag.type, { _tag: "Path", pathType: "either" })
+      Assert.equals(inputFlag.type, { _tag: "Path", pathType: "file" })
+      Assert.equals(outDirFlag.type, { _tag: "Path", pathType: "directory" })
+      Assert.equals(configFlag.type, { _tag: "Path", pathType: "either" })
     })
 
     it("retains path semantics when a path has a custom metavar", () => {
@@ -76,8 +77,8 @@ describe("CommandDescriptor", () => {
       })
       const descriptor = fromCommand(command)
 
-      assert.deepStrictEqual(descriptor.flags[0].type, { _tag: "Path", pathType: "directory" })
-      assert.deepStrictEqual(descriptor.arguments[0].type, { _tag: "Path", pathType: "file" })
+      Assert.equals(descriptor.flags[0].type, { _tag: "Path", pathType: "directory" })
+      Assert.equals(descriptor.arguments[0].type, { _tag: "Path", pathType: "file" })
     })
 
     it("classifies file-backed flags and arguments as file paths", () => {
@@ -92,8 +93,8 @@ describe("CommandDescriptor", () => {
       const descriptor = fromCommand(command)
       const fileType = { _tag: "Path", pathType: "file" } as const
 
-      assert.deepStrictEqual(descriptor.flags.map((flag) => flag.type), [fileType, fileType, fileType])
-      assert.deepStrictEqual(descriptor.arguments.map((argument) => argument.type), [fileType, fileType, fileType])
+      Assert.equals(descriptor.flags.map((flag) => flag.type), [fileType, fileType, fileType])
+      Assert.equals(descriptor.arguments.map((argument) => argument.type), [fileType, fileType, fileType])
     })
 
     it("extracts choice flags with values", () => {
@@ -101,8 +102,8 @@ describe("CommandDescriptor", () => {
         color: Flag.Literals("color", ["red", "green", "blue"])
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 1)
-      assert.deepStrictEqual(desc.flags[0].type, {
+      Assert.strictEquals(desc.flags.length, 1)
+      Assert.equals(desc.flags[0].type, {
         _tag: "Choice",
         values: ["red", "green", "blue"]
       })
@@ -113,9 +114,9 @@ describe("CommandDescriptor", () => {
         name: Flag.String("name").pipe(Flag.optional)
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags.length, 1)
-      assert.strictEqual(desc.flags[0].name, "name")
-      assert.strictEqual(desc.flags[0].type._tag, "String")
+      Assert.strictEquals(desc.flags.length, 1)
+      Assert.strictEquals(desc.flags[0].name, "name")
+      Assert.strictEquals(desc.flags[0].type._tag, "String")
     })
 
     it("extracts positional arguments with types", () => {
@@ -124,13 +125,13 @@ describe("CommandDescriptor", () => {
         count: Argument.Int("count")
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.arguments.length, 2)
+      Assert.strictEquals(desc.arguments.length, 2)
       const nameArg = desc.arguments.find((a) => a.name === "name")!
       const countArg = desc.arguments.find((a) => a.name === "count")!
-      assert.strictEqual(nameArg.type._tag, "String")
-      assert.strictEqual(countArg.type._tag, "Int")
-      assert.strictEqual(nameArg.required, true)
-      assert.strictEqual(countArg.required, true)
+      Assert.strictEquals(nameArg.type._tag, "String")
+      Assert.strictEquals(countArg.type._tag, "Int")
+      Assert.strictEquals(nameArg.required, true)
+      Assert.strictEquals(countArg.required, true)
     })
 
     it("extracts variadic arguments", () => {
@@ -140,7 +141,7 @@ describe("CommandDescriptor", () => {
         zero: Argument.String("zero").pipe(Argument.variadic({ min: 0 }))
       })
       const desc = fromCommand(cmd)
-      assert.deepStrictEqual(
+      Assert.equals(
         desc.arguments.map(({ name, required, variadic }) => ({ name, required, variadic })),
         [
           { name: "files", required: true, variadic: true },
@@ -155,9 +156,9 @@ describe("CommandDescriptor", () => {
         email: Argument.String("email").pipe(Argument.optional)
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.arguments.length, 1)
-      assert.strictEqual(desc.arguments[0].name, "email")
-      assert.strictEqual(desc.arguments[0].required, false)
+      Assert.strictEquals(desc.arguments.length, 1)
+      Assert.strictEquals(desc.arguments[0].name, "email")
+      Assert.strictEquals(desc.arguments[0].required, false)
     })
 
     it("extracts nested subcommands recursively", () => {
@@ -171,11 +172,11 @@ describe("CommandDescriptor", () => {
         Command.withSubcommands([mid])
       )
       const desc = fromCommand(root)
-      assert.strictEqual(desc.subcommands.length, 1)
-      assert.strictEqual(desc.subcommands[0].name, "mid")
-      assert.strictEqual(desc.subcommands[0].subcommands.length, 1)
-      assert.strictEqual(desc.subcommands[0].subcommands[0].name, "leaf")
-      assert.strictEqual(desc.subcommands[0].subcommands[0].description, "A leaf command")
+      Assert.strictEquals(desc.subcommands.length, 1)
+      Assert.strictEquals(desc.subcommands[0].name, "mid")
+      Assert.strictEquals(desc.subcommands[0].subcommands.length, 1)
+      Assert.strictEquals(desc.subcommands[0].subcommands[0].name, "leaf")
+      Assert.strictEquals(desc.subcommands[0].subcommands[0].description, "A leaf command")
     })
 
     it("extracts descriptions from flags and arguments", () => {
@@ -188,17 +189,17 @@ describe("CommandDescriptor", () => {
         )
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.flags[0].description, "Port number")
-      assert.strictEqual(desc.arguments[0].description, "Hostname")
+      Assert.strictEquals(desc.flags[0].description, "Port number")
+      Assert.strictEquals(desc.arguments[0].description, "Hostname")
     })
 
     it("handles commands with no flags or arguments", () => {
       const cmd = Command.make("noop")
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.name, "noop")
-      assert.strictEqual(desc.flags.length, 0)
-      assert.strictEqual(desc.arguments.length, 0)
-      assert.strictEqual(desc.subcommands.length, 0)
+      Assert.strictEquals(desc.name, "noop")
+      Assert.strictEquals(desc.flags.length, 0)
+      Assert.strictEquals(desc.arguments.length, 0)
+      Assert.strictEquals(desc.subcommands.length, 0)
     })
 
     it("handles deeply nested command trees", () => {
@@ -216,10 +217,10 @@ describe("CommandDescriptor", () => {
       )
       const desc = fromCommand(root)
       const deepCmd = desc.subcommands[0].subcommands[0].subcommands[0]
-      assert.strictEqual(deepCmd.name, "level3")
-      assert.strictEqual(deepCmd.flags.length, 1)
-      assert.strictEqual(deepCmd.flags[0].name, "deep")
-      assert.strictEqual(deepCmd.flags[0].type._tag, "Boolean")
+      Assert.strictEquals(deepCmd.name, "level3")
+      Assert.strictEquals(deepCmd.flags.length, 1)
+      Assert.strictEquals(deepCmd.flags[0].name, "deep")
+      Assert.strictEquals(deepCmd.flags[0].type._tag, "Boolean")
     })
 
     it("extracts choice arguments", () => {
@@ -227,8 +228,8 @@ describe("CommandDescriptor", () => {
         env: Argument.Literals("env", ["dev", "staging", "prod"])
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.arguments.length, 1)
-      assert.deepStrictEqual(desc.arguments[0].type, {
+      Assert.strictEquals(desc.arguments.length, 1)
+      Assert.equals(desc.arguments[0].type, {
         _tag: "Choice",
         values: ["dev", "staging", "prod"]
       })
@@ -240,11 +241,11 @@ describe("CommandDescriptor", () => {
         outDir: Argument.Directory("output", { mustExist: false })
       })
       const desc = fromCommand(cmd)
-      assert.strictEqual(desc.arguments.length, 2)
+      Assert.strictEquals(desc.arguments.length, 2)
       const inputArg = desc.arguments.find((a) => a.name === "input")!
       const outputArg = desc.arguments.find((a) => a.name === "output")!
-      assert.deepStrictEqual(inputArg.type, { _tag: "Path", pathType: "file" })
-      assert.deepStrictEqual(outputArg.type, { _tag: "Path", pathType: "directory" })
+      Assert.equals(inputArg.type, { _tag: "Path", pathType: "file" })
+      Assert.equals(outputArg.type, { _tag: "Path", pathType: "directory" })
     })
 
     it("extracts multiple subcommands", () => {
@@ -255,10 +256,10 @@ describe("CommandDescriptor", () => {
         Command.withSubcommands([a, b, c])
       )
       const desc = fromCommand(root)
-      assert.strictEqual(desc.subcommands.length, 3)
-      assert.strictEqual(desc.subcommands[0].name, "alpha")
-      assert.strictEqual(desc.subcommands[1].name, "beta")
-      assert.strictEqual(desc.subcommands[2].name, "gamma")
+      Assert.strictEquals(desc.subcommands.length, 3)
+      Assert.strictEquals(desc.subcommands[0].name, "alpha")
+      Assert.strictEquals(desc.subcommands[1].name, "beta")
+      Assert.strictEquals(desc.subcommands[2].name, "gamma")
     })
 
     it("prefers short descriptions for subcommand listings", () => {
@@ -272,8 +273,8 @@ describe("CommandDescriptor", () => {
       const root = Command.make("root").pipe(Command.withSubcommands([build, test]))
 
       const desc = fromCommand(root)
-      assert.strictEqual(desc.subcommands[0].description, "Build artifacts")
-      assert.strictEqual(desc.subcommands[1].description, "Run the full test suite")
+      Assert.strictEquals(desc.subcommands[0].description, "Build artifacts")
+      Assert.strictEquals(desc.subcommands[1].description, "Run the full test suite")
     })
   })
 })

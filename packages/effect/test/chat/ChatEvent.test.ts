@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as ChatEvent from "effect/chat/ChatEvent"
+import { Assert } from "effect/testing"
 
 const thread = { platform: "slack", id: "T1/C1/1794454017.568519" }
 
@@ -15,9 +16,9 @@ describe("ChatEvent", () => {
     }
 
     it("dedupeKey is stop/{thread}/{id}", () => {
-      assert.strictEqual(ChatEvent.dedupeKey(event), "stop/slack:T1/C1/1794454017.568519/1794454026.522466")
+      Assert.strictEquals(ChatEvent.dedupeKey(event), "stop/slack:T1/C1/1794454017.568519/1794454026.522466")
       // A redelivery has the same key, whatever streams it lists.
-      assert.strictEqual(ChatEvent.dedupeKey({ ...event, messageIds: [] }), ChatEvent.dedupeKey(event))
+      Assert.strictEquals(ChatEvent.dedupeKey({ ...event, messageIds: [] }), ChatEvent.dedupeKey(event))
     })
   })
 })

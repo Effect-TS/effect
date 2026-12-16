@@ -1,4 +1,4 @@
-import { addEqualityTesters, afterEach, assert, beforeEach, describe, expect, it, test, vitest } from "@effect/vitest"
+import { afterEach, beforeEach, describe, it, test, vitest } from "@effect/vitest"
 import {
   Array as Arr,
   Cause,
@@ -20,13 +20,11 @@ import {
 } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { AsyncResult, Atom, AtomRegistry, Hydration, Reactivity } from "effect/reactivity"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { inspect } from "node:util"
 import { collectGarbage, getGc } from "../utils/gc.ts"
 
 declare const global: any
-
-addEqualityTesters()
 
 describe("Atom", { concurrent: false }, () => {
   beforeEach(async () => {
@@ -50,9 +48,9 @@ describe("Atom", { concurrent: false }, () => {
   it("get/set", () => {
     const counter = Atom.make(0)
     const r = AtomRegistry.make()
-    expect(r.get(counter)).toEqual(0)
+    Assert.equals(r.get(counter), 0)
     r.set(counter, 1)
-    expect(r.get(counter)).toEqual(1)
+    Assert.equals(r.get(counter), 1)
   })
 
   it("late reads of uninitialized dependencies do not rebuild the reader", async () => {
@@ -69,7 +67,7 @@ describe("Atom", { concurrent: false }, () => {
     try {
       r.get(reader)
       await vitest.advanceTimersByTimeAsync(10)
-      expect(r.get(reader)).toEqual(1)
+      Assert.equals(r.get(reader), 1)
     } finally {
       r.dispose()
     }
@@ -79,9 +77,9 @@ describe("Atom", { concurrent: false }, () => {
     const counter = Atom.make(0)
     const r = AtomRegistry.make()
     r.set(counter, 1)
-    expect(r.get(counter)).toEqual(1)
+    Assert.equals(r.get(counter), 1)
     await Effect.runPromise(Effect.yieldNow)
-    expect(r.get(counter)).toEqual(0)
+    Assert.equals(r.get(counter), 0)
   })
 
   it("keepAlive true", async () => {
@@ -90,9 +88,9 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     r.set(counter, 1)
-    expect(r.get(counter)).toEqual(1)
+    Assert.equals(r.get(counter), 1)
     await new Promise((resolve) => resolve(null))
-    expect(r.get(counter)).toEqual(1)
+    Assert.equals(r.get(counter), 1)
   })
 
   it("subscribe", async () => {
@@ -103,13 +101,13 @@ describe("Atom", { concurrent: false }, () => {
       count = _
     })
     r.set(counter, 1)
-    expect(count).toEqual(1)
+    Assert.equals(count, 1)
     await Effect.runPromise(Effect.yieldNow)
 
-    expect(r.get(counter)).toEqual(1)
+    Assert.equals(r.get(counter), 1)
     cancel()
     await Effect.runPromise(Effect.yieldNow)
-    expect(r.get(counter)).toEqual(0)
+    Assert.equals(r.get(counter), 0)
   })
 
   it("subscribe does not skip listeners when unsubscribing during notify", () => {
@@ -131,8 +129,8 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(counter, 1)
 
-    expect(first).toEqual(1)
-    expect(second).toEqual(1)
+    Assert.equals(first, 1)
+    Assert.equals(second, 1)
   })
 
   it("withEquality skips notifications for equivalent values", () => {
@@ -148,12 +146,12 @@ describe("Atom", { concurrent: false }, () => {
     })
 
     r.set(point, { x: 0, y: 0 })
-    expect(count).toEqual(0)
-    expect(r.get(point)).toBe(initial)
+    Assert.equals(count, 0)
+    Assert.strictEquals(r.get(point), initial)
 
     r.set(point, { x: 1, y: 0 })
-    expect(count).toEqual(1)
-    expect(r.get(point)).toEqual({ x: 1, y: 0 })
+    Assert.equals(count, 1)
+    Assert.equals(r.get(point), { x: 1, y: 0 })
   })
 
   it("withEquality skips invalidation of derived atoms", () => {
@@ -169,13 +167,13 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     r.subscribe(x, () => {})
 
-    expect(r.get(x)).toEqual(0)
-    expect(builds).toEqual(1)
+    Assert.equals(r.get(x), 0)
+    Assert.equals(builds, 1)
     r.set(point, { x: 0, y: 0 })
-    expect(builds).toEqual(1)
+    Assert.equals(builds, 1)
     r.set(point, { x: 2, y: 0 })
-    expect(r.get(x)).toEqual(2)
-    expect(builds).toEqual(2)
+    Assert.equals(r.get(x), 2)
+    Assert.equals(builds, 2)
   })
 
   it("searchParam with schema reads initial query value", () => {
@@ -202,7 +200,7 @@ describe("Atom", { concurrent: false }, () => {
 
     try {
       const page = Atom.searchParam("page", { schema: Schema.NumberFromString })
-      expect(r.get(page)).toEqual(Option.some(6))
+      Assert.some(r.get(page), 6)
     } finally {
       r.dispose()
       if (typeof previousWindow === "undefined") {
@@ -220,7 +218,7 @@ describe("Atom", { concurrent: false }, () => {
   it("windowFocusSignal works when window is undefined", () => {
     const r = AtomRegistry.make()
     try {
-      expect(r.get(Atom.windowFocusSignal)).toEqual(0)
+      Assert.equals(r.get(Atom.windowFocusSignal), 0)
     } finally {
       r.dispose()
     }
@@ -229,7 +227,7 @@ describe("Atom", { concurrent: false }, () => {
   it("refreshOnWindowFocus works when window is undefined", () => {
     const r = AtomRegistry.make()
     try {
-      expect(r.get(Atom.refreshOnWindowFocus(Atom.make(1)))).toEqual(1)
+      Assert.equals(r.get(Atom.refreshOnWindowFocus(Atom.make(1))), 1)
     } finally {
       r.dispose()
     }
@@ -257,7 +255,7 @@ describe("Atom", { concurrent: false }, () => {
       await vitest.advanceTimersByTimeAsync(500)
       r.set(q, "")
       await vitest.advanceTimersByTimeAsync(500)
-      expect(urls).toEqual(["/path?q=2#section", "/path#section"])
+      Assert.equals(urls, ["/path?q=2#section", "/path#section"])
     } finally {
       r.dispose()
       vitest.unstubAllGlobals()
@@ -287,9 +285,9 @@ describe("Atom", { concurrent: false }, () => {
       location.search = "?q=OLD&page=1"
       events.dispatchEvent(new Event("popstate"))
       await vitest.advanceTimersByTimeAsync(500)
-      assert.deepStrictEqual(pushState.mock.calls, normalize ? [[{}, "", "/current?q=old&page=1"]] : [])
-      assert.strictEqual(r.get(q), normalize ? "old" : "OLD")
-      assert.deepStrictEqual(r.get(page), Option.some(1))
+      Assert.equals(pushState.mock.calls, normalize ? [[{}, "", "/current?q=old&page=1"]] : [])
+      Assert.strictEquals(r.get(q), normalize ? "old" : "OLD")
+      Assert.some(r.get(page), 1)
     } finally {
       r.dispose()
       vitest.unstubAllGlobals()
@@ -302,8 +300,8 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     const result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
   })
 
   it("runtime layers are disposed with their registry", () => {
@@ -337,16 +335,16 @@ describe("Atom", { concurrent: false }, () => {
 
     const resultA = registryA.get(service)
     const resultB = registryB.get(service)
-    assert(AsyncResult.isSuccess(resultA))
-    assert(AsyncResult.isSuccess(resultB))
-    expect(resultA.value.id).not.toEqual(resultB.value.id)
+    Assert.ok(AsyncResult.isSuccess(resultA))
+    Assert.ok(AsyncResult.isSuccess(resultB))
+    Assert.notEquals(resultA.value.id, resultB.value.id)
 
     registryA.dispose()
 
-    expect(finalized).toEqual([resultA.value.id])
-    expect(resultA.value.isAlive()).toEqual(false)
-    expect(resultB.value.isAlive()).toEqual(true)
-    assert(AsyncResult.isSuccess(registryB.get(service)))
+    Assert.equals(finalized, [resultA.value.id])
+    Assert.isFalse(resultA.value.isAlive())
+    Assert.isTrue(resultB.value.isAlive())
+    Assert.ok(AsyncResult.isSuccess(registryB.get(service)))
 
     registryB.dispose()
   })
@@ -372,8 +370,8 @@ describe("Atom", { concurrent: false }, () => {
         registry.dispose()
         yield* release.open
         const event = yield* Deferred.await(logged)
-        assert.deepStrictEqual(event.cause, cause)
-        assert.strictEqual(event.logLevel, "Warn")
+        Assert.equals(event.cause, cause)
+        Assert.strictEquals(event.logLevel, "Warn")
       } finally {
         yield* release.open
         registry.dispose()
@@ -388,9 +386,9 @@ describe("Atom", { concurrent: false }, () => {
     const registryA = AtomRegistry.make()
     const registryB = AtomRegistry.make()
 
-    expect(registryA.get(service)).toEqual(AsyncResult.success(1))
-    expect(registryB.get(service)).toEqual(AsyncResult.success(2))
-    expect(builds).toEqual(2)
+    Assert.equals(registryA.get(service), AsyncResult.success(1))
+    Assert.equals(registryB.get(service), AsyncResult.success(2))
+    Assert.equals(builds, 2)
 
     registryA.dispose()
     registryB.dispose()
@@ -405,9 +403,9 @@ describe("Atom", { concurrent: false }, () => {
     const registryA = AtomRegistry.make()
     const registryB = AtomRegistry.make()
 
-    expect(registryA.get(service)).toEqual(AsyncResult.success(1))
-    expect(registryB.get(service)).toEqual(AsyncResult.success(1))
-    expect(builds).toEqual(1)
+    Assert.equals(registryA.get(service), AsyncResult.success(1))
+    Assert.equals(registryB.get(service), AsyncResult.success(1))
+    Assert.equals(builds, 1)
 
     registryA.dispose()
     registryB.dispose()
@@ -425,11 +423,11 @@ describe("Atom", { concurrent: false }, () => {
     const registryA = AtomRegistry.make()
     const registryB = AtomRegistry.make()
 
-    expect(registryA.get(serviceA)).toEqual(AsyncResult.success(1))
-    expect(registryA.get(serviceB)).toEqual(AsyncResult.success(1))
-    expect(registryB.get(serviceA)).toEqual(AsyncResult.success(2))
-    expect(registryB.get(serviceB)).toEqual(AsyncResult.success(2))
-    expect(builds).toEqual(2)
+    Assert.equals(registryA.get(serviceA), AsyncResult.success(1))
+    Assert.equals(registryA.get(serviceB), AsyncResult.success(1))
+    Assert.equals(registryB.get(serviceA), AsyncResult.success(2))
+    Assert.equals(registryB.get(serviceB), AsyncResult.success(2))
+    Assert.equals(builds, 2)
 
     registryA.dispose()
     registryB.dispose()
@@ -447,10 +445,10 @@ describe("Atom", { concurrent: false }, () => {
     })
     try {
       r.mount(count)
-      assert.deepStrictEqual(r.get(count), AsyncResult.success(10))
+      Assert.equals(r.get(count), AsyncResult.success(10))
       r.set(inc, void 0)
-      assert.deepStrictEqual(r.get(inc), AsyncResult.success(undefined))
-      assert.deepStrictEqual(r.get(count), AsyncResult.success(11))
+      Assert.equals(r.get(inc), AsyncResult.success(undefined))
+      Assert.equals(r.get(count), AsyncResult.success(11))
     } finally {
       r.dispose()
     }
@@ -466,7 +464,7 @@ describe("Atom", { concurrent: false }, () => {
       initialValues: [Atom.initialValue(runtime.layer, CounterTest)]
     })
     try {
-      assert.deepStrictEqual(r.get(global), AsyncResult.success(Option.some("global")))
+      Assert.equals(r.get(global), AsyncResult.success(Option.some("global")))
     } finally {
       r.dispose()
     }
@@ -478,18 +476,18 @@ describe("Atom", { concurrent: false }, () => {
       initialValues: [Atom.initialValue(counterRuntime.layer, CounterTest)]
     })
     const result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(10)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 10)
   })
 
   it("fnSync replacement via an initial value", async () => {
     const count = Atom.fnSync<number, number>((x) => x, { initialValue: 0 })
     const r = AtomRegistry.make({ initialValues: [Atom.initialValue(count, 10)] })
     const result = r.get(count)
-    expect(result).toEqual(10)
+    Assert.equals(result, 10)
     r.set(count, 20)
     const result2 = r.get(count)
-    expect(result2).toEqual(20)
+    Assert.equals(result2, 20)
   })
 
   it("runtime multiple", async () => {
@@ -500,7 +498,7 @@ describe("Atom", { concurrent: false }, () => {
         const counter = yield* Counter
         const multiplier = yield* Multiplier
         yield* counter.inc
-        expect(yield* get.result(count)).toEqual(2)
+        Assert.equals(yield* get.result(count), 2)
         return yield* multiplier.times(2)
       })
     )
@@ -508,25 +506,25 @@ describe("Atom", { concurrent: false }, () => {
     const cancel = r.mount(buildCount)
 
     let result = r.get(timesTwo)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(4)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 4)
 
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     r.set(buildCount, void 0)
-    assert.deepStrictEqual(r.get(buildCount), AsyncResult.success(1))
+    Assert.equals(r.get(buildCount), AsyncResult.success(1))
 
     await Effect.runPromise(Effect.yieldNow)
     await Effect.runPromise(Effect.yieldNow)
 
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
 
     r.set(buildCount, void 0)
-    assert.deepStrictEqual(r.get(buildCount), AsyncResult.success(2))
+    Assert.equals(r.get(buildCount), AsyncResult.success(2))
 
     cancel()
   })
@@ -535,8 +533,8 @@ describe("Atom", { concurrent: false }, () => {
     const counter = counterRuntime.atom(Counter)
     const r = AtomRegistry.make()
     const result = r.get(counter)
-    assert(AsyncResult.isSuccess(result))
-    assert(Effect.isEffect(result.value.get))
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.ok(Effect.isEffect(result.value.get))
   })
 
   it.each([
@@ -563,15 +561,15 @@ describe("Atom", { concurrent: false }, () => {
         await vitest.advanceTimersByTimeAsync(10)
 
         let result = r.get(atom)
-        assert(AsyncResult.isSuccess(result))
-        assert.strictEqual(result.value, expected)
-        assert.strictEqual(runs, expected)
+        Assert.ok(AsyncResult.isSuccess(result))
+        Assert.strictEquals(result.value, expected)
+        Assert.strictEquals(runs, expected)
 
         r.refresh(atom)
         result = r.get(atom)
-        assert(AsyncResult.isSuccess(result))
-        assert.strictEqual(result.value, expected + 1)
-        assert.strictEqual(runs, expected + 1)
+        Assert.ok(AsyncResult.isSuccess(result))
+        Assert.strictEquals(result.value, expected + 1)
+        Assert.strictEquals(runs, expected + 1)
       } finally {
         r.dispose()
       }
@@ -585,13 +583,13 @@ describe("Atom", { concurrent: false }, () => {
     ).pipe(Atom.keepAlive)
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
 
     await vitest.advanceTimersByTimeAsync(100)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
   })
 
   for (const form of ["effect", "function", "runtime"] as const) {
@@ -608,17 +606,17 @@ describe("Atom", { concurrent: false }, () => {
         try {
           r.mount(count)
           const waiting = r.get(count)
-          assert(AsyncResult.isSuccess(waiting))
-          assert.strictEqual(waiting.value, 0)
-          assert.strictEqual(waiting.waiting, true)
+          Assert.ok(AsyncResult.isSuccess(waiting))
+          Assert.strictEquals(waiting.value, 0)
+          Assert.strictEquals(waiting.waiting, true)
 
           yield* release.open
           yield* Effect.yieldNow
           const failure = r.get(count)
-          assert(AsyncResult.isFailure(failure))
-          assert.strictEqual(failure.waiting, false)
-          assert.deepStrictEqual(Cause.findErrorOption(failure.cause), Option.some("boom"))
-          assert.deepStrictEqual(AsyncResult.value(failure), Option.some(0))
+          Assert.ok(AsyncResult.isFailure(failure))
+          Assert.strictEquals(failure.waiting, false)
+          Assert.some(Cause.findErrorOption(failure.cause), "boom")
+          Assert.some(AsyncResult.value(failure), 0)
         } finally {
           r.dispose()
         }
@@ -639,16 +637,16 @@ describe("Atom", { concurrent: false }, () => {
       const r = AtomRegistry.make()
       try {
         r.mount(count)
-        assert.deepStrictEqual(AsyncResult.value(r.get(count)), Option.some(0))
+        Assert.some(AsyncResult.value(r.get(count)), 0)
         yield* publish.open
         yield* Effect.yieldNow
-        assert.deepStrictEqual(AsyncResult.value(r.get(count)), Option.some(1))
+        Assert.some(AsyncResult.value(r.get(count)), 1)
 
         yield* release.open
         yield* Effect.yieldNow
         const failure = r.get(count)
-        assert(AsyncResult.isFailure(failure))
-        assert.deepStrictEqual(AsyncResult.value(failure), Option.some(1))
+        Assert.ok(AsyncResult.isFailure(failure))
+        Assert.some(AsyncResult.value(failure), 1)
       } finally {
         r.dispose()
       }
@@ -659,8 +657,8 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     try {
       const failure = r.get(count)
-      assert(AsyncResult.isFailure(failure))
-      assert.deepStrictEqual(AsyncResult.value(failure), Option.none())
+      Assert.ok(AsyncResult.isFailure(failure))
+      Assert.isNone(AsyncResult.value(failure))
     } finally {
       r.dispose()
     }
@@ -670,11 +668,11 @@ describe("Atom", { concurrent: false }, () => {
     const count = Atom.fn((n: number) => Effect.succeed(n + 1))
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
   })
 
   it("effectFn concurrent", async () => {
@@ -692,24 +690,24 @@ describe("Atom", { concurrent: false }, () => {
     r.mount(count)
 
     let result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
 
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isInitial(result) && result.waiting)
+    Assert.ok(AsyncResult.isInitial(result) && result.waiting)
 
     r.set(count, 1)
     r.set(count, 1)
-    assert(AsyncResult.isInitial(result) && result.waiting)
-    assert.strictEqual(latches.length, 3)
-    assert.strictEqual(done, 0)
+    Assert.ok(AsyncResult.isInitial(result) && result.waiting)
+    Assert.strictEquals(latches.length, 3)
+    Assert.strictEquals(done, 0)
 
     latches.forEach((latch) => latch.openUnsafe())
     await Effect.runPromise(Effect.yieldNow)
-    assert.strictEqual(done, 3)
+    Assert.strictEquals(done, 3)
 
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
+    Assert.ok(AsyncResult.isSuccess(result))
   })
 
   it("effectFn concurrent preserves synchronous success and failure", () => {
@@ -721,15 +719,15 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(count, 1)
     const success = r.get(count)
-    assert(AsyncResult.isSuccess(success))
-    assert.strictEqual(success.value, 2)
+    Assert.ok(AsyncResult.isSuccess(success))
+    Assert.strictEquals(success.value, 2)
 
     r.set(count, 2)
     const failure = r.get(count)
-    assert(AsyncResult.isFailure(failure))
+    Assert.ok(AsyncResult.isFailure(failure))
     const error = Cause.findErrorOption(failure.cause)
-    assert(Option.isSome(error))
-    assert.strictEqual(error.value, "fail")
+    Assert.ok(Option.isSome(error))
+    Assert.strictEquals(error.value, "fail")
     r.dispose()
   })
 
@@ -742,16 +740,16 @@ describe("Atom", { concurrent: false }, () => {
     r.mount(count)
 
     r.set(count, 1)
-    assert(AsyncResult.isInitial(r.get(count)))
+    Assert.ok(AsyncResult.isInitial(r.get(count)))
     r.set(count, 2)
     const waiting = r.get(count)
-    assert(AsyncResult.isInitial(waiting) && waiting.waiting)
+    Assert.ok(AsyncResult.isInitial(waiting) && waiting.waiting)
 
     latch.openUnsafe()
     await Effect.runPromise(Effect.yieldNow)
     const result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
     r.dispose()
   })
 
@@ -767,15 +765,15 @@ describe("Atom", { concurrent: false }, () => {
     r.set(count, 1)
     r.set(count, 2)
     const waiting = r.get(count)
-    assert(AsyncResult.isInitial(waiting) && waiting.waiting)
+    Assert.ok(AsyncResult.isInitial(waiting) && waiting.waiting)
 
     latch.openUnsafe()
     await Effect.runPromise(Effect.yieldNow)
     const result = r.get(count)
-    assert(AsyncResult.isFailure(result))
+    Assert.ok(AsyncResult.isFailure(result))
     const error = Cause.findErrorOption(result.cause)
-    assert(Option.isSome(error))
-    assert.strictEqual(error.value, "older failure")
+    Assert.ok(Option.isSome(error))
+    Assert.strictEquals(error.value, "older failure")
     r.dispose()
   })
 
@@ -785,12 +783,12 @@ describe("Atom", { concurrent: false }, () => {
     })
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
   })
 
   it("effect mapResult", async () => {
@@ -799,11 +797,11 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(3)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 3)
   })
 
   it("effect double mapResult", async () => {
@@ -814,12 +812,12 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(111)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 111)
     r.set(seed, 1)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(112)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 112)
   })
 
   it("effect double mapResult refresh", async () => {
@@ -833,14 +831,14 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(111)
-    expect(rebuilds).toEqual(1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 111)
+    Assert.equals(rebuilds, 1)
     r.refresh(count)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(111)
-    expect(rebuilds).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 111)
+    Assert.equals(rebuilds, 2)
   })
 
   it("keeps parent child links when a parent is read more than once", () => {
@@ -860,19 +858,19 @@ describe("Atom", { concurrent: false }, () => {
     const baseNode = nodes.get(base)
     const derivedNode = nodes.get(derived)
 
-    assert(baseNode !== undefined)
-    assert(derivedNode !== undefined)
-    assert.strictEqual(baseNode.children.has(derivedNode), true)
-    assert.strictEqual(derivedNode.parents.has(baseNode), true)
+    Assert.ok(baseNode !== undefined)
+    Assert.ok(derivedNode !== undefined)
+    Assert.isTrue(baseNode.children.has(derivedNode))
+    Assert.isTrue(derivedNode.parents.has(baseNode))
 
     registry.set(flag, false)
 
-    assert.strictEqual(baseNode.children.has(derivedNode), true)
-    assert.strictEqual(derivedNode.parents.has(baseNode), true)
+    Assert.isTrue(baseNode.children.has(derivedNode))
+    Assert.isTrue(derivedNode.parents.has(baseNode))
 
     registry.set(base, 1)
 
-    assert.strictEqual(registry.get(derived), 1)
+    Assert.strictEquals(registry.get(derived), 1)
     unsubscribe()
   })
 
@@ -885,7 +883,7 @@ describe("Atom", { concurrent: false }, () => {
     r.get(dependent)
     r.set(a, 1)
     await Effect.runPromise(Effect.yieldNow)
-    assert.strictEqual(r.get(dependent), 2)
+    Assert.strictEquals(r.get(dependent), 2)
   })
 
   it("a listener added to a stale node hears changes through a parent that rebuilds to the same value", () => {
@@ -900,7 +898,7 @@ describe("Atom", { concurrent: false }, () => {
     const seen: Array<number> = []
     r.subscribe(derived, (value) => seen.push(value))
     r.set(a, 0)
-    assert.deepStrictEqual(seen, [5])
+    Assert.equals(seen, [5])
   })
 
   it("a listener added to an uninitialized derived atom hears its changes", () => {
@@ -911,7 +909,7 @@ describe("Atom", { concurrent: false }, () => {
     r.subscribe(doubled, (value) => seen.push(value))
     r.set(count, 1)
     r.set(count, 2)
-    assert.deepStrictEqual(seen, [2, 4])
+    Assert.equals(seen, [2, 4])
   })
 
   it("subscribing reports a dependency's finalizer error from a failed build", () => {
@@ -925,9 +923,9 @@ describe("Atom", { concurrent: false }, () => {
     })
     const derived = Atom.map(parent, (n) => n)
     const r = AtomRegistry.make()
-    assert.throws(() => r.get(derived), /build failed/)
+    Assert.match(Assert.throws(() => r.get(derived), Error).message, /build failed/)
     failing = false
-    assert.throws(() => r.subscribe(derived, () => {}), /cleanup failed/)
+    Assert.match(Assert.throws(() => r.subscribe(derived, () => {}), Error).message, /cleanup failed/)
   })
 
   it("recovers an observed dependent when its parent first succeeds after throwing", () => {
@@ -942,12 +940,12 @@ describe("Atom", { concurrent: false }, () => {
     r.subscribe(dependent, (value) => seen.push(value))
 
     try {
-      assert.throws(() => r.get(dependent), /build failed/)
-      assert.deepStrictEqual(seen, [])
+      Assert.match(Assert.throws(() => r.get(dependent), Error).message, /build failed/)
+      Assert.equals(seen, [])
 
       failing = false
-      assert.strictEqual(r.get(parent), 2)
-      assert.deepStrictEqual(seen, [3])
+      Assert.strictEquals(r.get(parent), 2)
+      Assert.equals(seen, [3])
     } finally {
       r.dispose()
     }
@@ -964,15 +962,15 @@ describe("Atom", { concurrent: false }, () => {
     const sourceValues: Array<number> = []
     const derivedValues: Array<number> = []
 
-    assert.strictEqual(r.get(derived), 0)
+    Assert.strictEquals(r.get(derived), 0)
     r.subscribe(source, (value) => sourceValues.push(value))
     r.subscribe(derived, (value) => derivedValues.push(value))
 
-    assert.throws(() => r.set(source, 1), /build failed/)
-    assert.deepStrictEqual(sourceValues, [1])
+    Assert.match(Assert.throws(() => r.set(source, 1), Error).message, /build failed/)
+    Assert.equals(sourceValues, [1])
 
     r.set(source, 2)
-    assert.deepStrictEqual(derivedValues, [2])
+    Assert.equals(derivedValues, [2])
   })
 
   it("a build superseded while it runs is released", () => {
@@ -986,7 +984,7 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     r.subscribe(n, () => {})
     r.get(n)
-    assert.strictEqual(finalized, 1)
+    Assert.strictEquals(finalized, 1)
   })
 
   it("refresh derived before mount resolves base effect", async () => {
@@ -1005,13 +1003,13 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = registry.mount(derivedAtom)
 
     let result = registry.get(derivedAtom)
-    assert(result.waiting)
+    Assert.ok(result.waiting)
 
     await vitest.advanceTimersByTimeAsync(100)
 
     result = registry.get(derivedAtom)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual("value")
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, "value")
 
     unmount()
   })
@@ -1031,19 +1029,19 @@ describe("Atom", { concurrent: false }, () => {
     ).pipe(Atom.keepAlive)
     const r = AtomRegistry.make()
     let result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
 
     await new Promise((resolve) => resolve(null))
-    expect(finalized).toEqual(0)
+    Assert.equals(finalized, 0)
 
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     r.set(count, 2)
     await new Promise((resolve) => resolve(null))
-    expect(finalized).toEqual(1)
+    Assert.equals(finalized, 1)
   })
 
   it("disposed lifetime apis are no-ops", () => {
@@ -1057,37 +1055,37 @@ describe("Atom", { concurrent: false }, () => {
     }).pipe(Atom.keepAlive)
     const registry = AtomRegistry.make()
 
-    expect(registry.get(atom)).toEqual(0)
+    Assert.equals(registry.get(atom), 0)
     registry.refresh(atom)
 
-    assert(context !== undefined)
+    Assert.ok(context !== undefined)
     const disposed = context
 
-    expect(() =>
+    Assert.doesNotThrow(() =>
       disposed.addFinalizer(() => {
       })
-    ).not.toThrow()
-    expect(disposed(state)).toEqual(0)
-    expect(disposed.get(state)).toEqual(0)
-    expect(disposed.once(state)).toEqual(0)
-    expect(disposed.self<number>()).toEqual(Option.none())
-    expect(() => disposed.result(result)).not.toThrow()
-    expect(() => disposed.resultOnce(result)).not.toThrow()
-    expect(() => disposed.setResult(result, AsyncResult.success(2))).not.toThrow()
-    expect(() => disposed.some(option)).not.toThrow()
-    expect(() => disposed.someOnce(option)).not.toThrow()
-    expect(() => disposed.refresh(state)).not.toThrow()
-    expect(() => disposed.refreshSelf()).not.toThrow()
-    expect(() => disposed.mount(state)).not.toThrow()
-    expect(() =>
+    )
+    Assert.equals(disposed(state), 0)
+    Assert.equals(disposed.get(state), 0)
+    Assert.equals(disposed.once(state), 0)
+    Assert.isNone(disposed.self<number>())
+    void Assert.doesNotThrow(() => disposed.result(result))
+    void Assert.doesNotThrow(() => disposed.resultOnce(result))
+    void Assert.doesNotThrow(() => disposed.setResult(result, AsyncResult.success(2)))
+    void Assert.doesNotThrow(() => disposed.some(option))
+    void Assert.doesNotThrow(() => disposed.someOnce(option))
+    Assert.doesNotThrow(() => disposed.refresh(state))
+    Assert.doesNotThrow(() => disposed.refreshSelf())
+    Assert.doesNotThrow(() => disposed.mount(state))
+    Assert.doesNotThrow(() =>
       disposed.subscribe(state, () => {
       })
-    ).not.toThrow()
-    expect(() => disposed.setSelf(1)).not.toThrow()
-    expect(() => disposed.set(state, 1)).not.toThrow()
-    expect(registry.get(state)).toEqual(0)
-    expect(() => disposed.stream(state)).not.toThrow()
-    expect(() => disposed.streamResult(result)).not.toThrow()
+    )
+    Assert.doesNotThrow(() => disposed.setSelf(1))
+    Assert.doesNotThrow(() => disposed.set(state, 1))
+    Assert.equals(registry.get(state), 0)
+    void Assert.doesNotThrow(() => disposed.stream(state))
+    void Assert.doesNotThrow(() => disposed.streamResult(result))
   })
 
   it("disposed lifetime ignores async updates", async () => {
@@ -1102,17 +1100,17 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = registry.mount(count)
 
     const initial = registry.get(count)
-    assert(AsyncResult.isSuccess(initial))
-    expect(initial.waiting).toEqual(true)
-    expect(initial.value).toEqual(0)
+    Assert.ok(AsyncResult.isSuccess(initial))
+    Assert.equals(initial.waiting, true)
+    Assert.equals(initial.value, 0)
 
     unmount()
     await vitest.advanceTimersByTimeAsync(100)
     await Effect.runPromise(Effect.yieldNow)
 
     const next = registry.get(count)
-    assert(AsyncResult.isSuccess(next))
-    expect(next.waiting).toEqual(true)
+    Assert.ok(AsyncResult.isSuccess(next))
+    Assert.equals(next.waiting, true)
   })
 
   it.effect("stream", () =>
@@ -1130,32 +1128,32 @@ describe("Atom", { concurrent: false }, () => {
       const r = AtomRegistry.make()
       const unmount = r.mount(count)
       let result = r.get(count)
-      assert(result.waiting)
-      assert(AsyncResult.isInitial(result))
+      Assert.ok(result.waiting)
+      Assert.ok(AsyncResult.isInitial(result))
 
       yield* TestClock.adjust(50)
       result = r.get(count)
-      assert(result.waiting)
-      assert(AsyncResult.isSuccess(result))
-      assert.deepEqual(result.value, 0)
+      Assert.ok(result.waiting)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.equals(result.value, 0)
 
       yield* TestClock.adjust(50)
       result = r.get(count)
-      assert(result.waiting)
-      assert(AsyncResult.isSuccess(result))
-      assert.deepEqual(result.value, 1)
+      Assert.ok(result.waiting)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.equals(result.value, 1)
 
       yield* TestClock.adjust(50)
       result = r.get(count)
-      assert(!result.waiting)
-      assert(AsyncResult.isSuccess(result))
-      assert.deepEqual(result.value, 2)
+      Assert.ok(!result.waiting)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.equals(result.value, 2)
 
       unmount()
       yield* TestClock.adjust(50)
       result = r.get(count)
-      assert(result.waiting)
-      assert(AsyncResult.isInitial(result))
+      Assert.ok(result.waiting)
+      Assert.ok(AsyncResult.isInitial(result))
     }))
 
   it("stream initial", async () => {
@@ -1168,21 +1166,21 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     const unmount = r.mount(count)
     let result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 1)
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
 
     unmount()
     await new Promise((resolve) => resolve(null))
     result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
   })
 
   it("streamFn", async () => {
@@ -1194,51 +1192,51 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     const unmount = r.mount(count)
     let result = r.get(count)
-    assert.strictEqual(result._tag, "Initial")
+    Assert.strictEquals(result._tag, "Initial")
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert.strictEqual(result._tag, "Initial")
+    Assert.strictEquals(result._tag, "Initial")
 
     r.set(count, 1)
     result = r.get(count)
-    assert(result.waiting)
-    assert.strictEqual(result._tag, "Initial")
+    Assert.ok(result.waiting)
+    Assert.strictEquals(result._tag, "Initial")
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 1)
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 2)
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     r.set(count, 5)
     result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 2)
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 5)
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 5)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, 6)
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 6)
 
     unmount()
     await Effect.runPromise(Effect.yieldNow)
     result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
   })
 
   it("pull", async () => {
@@ -1251,48 +1249,48 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(count)
 
     let result = r.get(count)
-    assert(result.waiting)
-    assert(Option.isNone(AsyncResult.value(result)))
+    Assert.ok(result.waiting)
+    Assert.ok(Option.isNone(AsyncResult.value(result)))
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [0] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [0] })
 
     r.set(count, void 0)
     result = r.get(count)
-    assert(result.waiting)
-    assert.deepEqual(AsyncResult.value(result), Option.some({ done: false, items: [0] }))
+    Assert.ok(result.waiting)
+    Assert.some(AsyncResult.value(result), { done: false, items: [0] })
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [0, 1] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [0, 1] })
 
     r.set(count, void 0)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: true, items: [0, 1] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: true, items: [0, 1] })
 
     r.refresh(count)
     result = r.get(count)
-    assert(result.waiting)
-    assert.deepEqual(AsyncResult.value(result), Option.some({ done: true, items: [0, 1] }))
+    Assert.ok(result.waiting)
+    Assert.some(AsyncResult.value(result), { done: true, items: [0, 1] })
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [0] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [0] })
 
     unmount()
     await Effect.runPromise(Effect.yieldNow)
     result = r.get(count)
-    assert(result.waiting)
-    assert(Option.isNone(AsyncResult.value(result)))
+    Assert.ok(result.waiting)
+    Assert.ok(Option.isNone(AsyncResult.value(result)))
   })
 
   it("pull runtime", async () => {
@@ -1307,48 +1305,48 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(count)
 
     let result = r.get(count)
-    assert(result.waiting)
-    assert(Option.isNone(AsyncResult.value(result)))
+    Assert.ok(result.waiting)
+    Assert.ok(Option.isNone(AsyncResult.value(result)))
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [1] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [1] })
 
     r.set(count, void 0)
     result = r.get(count)
-    assert(result.waiting)
-    assert.deepEqual(AsyncResult.value(result), Option.some({ done: false, items: [1] }))
+    Assert.ok(result.waiting)
+    Assert.some(AsyncResult.value(result), { done: false, items: [1] })
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [1, 2] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [1, 2] })
 
     r.set(count, void 0)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: true, items: [1, 2] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: true, items: [1, 2] })
 
     r.refresh(count)
     result = r.get(count)
-    assert(result.waiting)
-    assert.deepEqual(AsyncResult.value(result), Option.some({ done: true, items: [1, 2] }))
+    Assert.ok(result.waiting)
+    Assert.some(AsyncResult.value(result), { done: true, items: [1, 2] })
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [1] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [1] })
 
     unmount()
     await Effect.runPromise(Effect.yieldNow)
     result = r.get(count)
-    assert(result.waiting)
-    assert(Option.isNone(AsyncResult.value(result)))
+    Assert.ok(result.waiting)
+    Assert.ok(Option.isNone(AsyncResult.value(result)))
   })
 
   it("pull refreshable", async () => {
@@ -1361,19 +1359,19 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(count)
 
     let result = r.get(count)
-    assert(result.waiting)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(result.waiting)
+    Assert.ok(AsyncResult.isInitial(result))
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(count)
-    assert(!result.waiting)
-    assert(AsyncResult.isSuccess(result))
-    assert.deepEqual(result.value, { done: false, items: [1] })
+    Assert.ok(!result.waiting)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, { done: false, items: [1] })
 
     unmount()
     await Effect.runPromise(Effect.yieldNow)
     result = r.get(count)
-    assert(result.waiting)
+    Assert.ok(result.waiting)
   })
 
   it("family", async () => {
@@ -1381,12 +1379,12 @@ describe("Atom", { concurrent: false }, () => {
 
     const count = Atom.family((n: number) => Atom.make(n))
     const hash = Hash.hash(count(1))
-    assert.strictEqual(count(1), count(1))
+    Assert.strictEquals(count(1), count(1))
     r.set(count(1), 2)
-    assert.strictEqual(r.get(count(1)), 2)
+    Assert.strictEquals(r.get(count(1)), 2)
 
     const countKeep = Atom.family((n: number) => Atom.make(n).pipe(Atom.keepAlive))
-    assert.strictEqual(countKeep(1), countKeep(1))
+    Assert.strictEquals(countKeep(1), countKeep(1))
     r.get(countKeep(1))
     const hashKeep = Hash.hash(countKeep(1))
 
@@ -1394,8 +1392,8 @@ describe("Atom", { concurrent: false }, () => {
       vitest.useRealTimers()
       await new Promise((resolve) => setTimeout(resolve, 0))
       global.gc()
-      assert.notEqual(hash, Hash.hash(count(1)))
-      assert.strictEqual(hashKeep, Hash.hash(countKeep(1)))
+      Assert.notStrictEquals(hash, Hash.hash(count(1)))
+      Assert.strictEquals(hashKeep, Hash.hash(countKeep(1)))
     }
   })
 
@@ -1412,20 +1410,20 @@ describe("Atom", { concurrent: false }, () => {
         await tick()
         gc()
       }
-      assert.isUndefined(older.deref())
+      Assert.isUndefined(older.deref())
 
       // Replace the collected atom before its finalizer gets a turn.
       const current = family("a")
       await Effect.runPromise(collectGarbage)
 
-      assert.strictEqual(family("a"), current)
+      Assert.strictEquals(family("a"), current)
     }
   )
 
   it("label", () => {
     const makeCounter = () => Atom.make(0).pipe(Atom.withLabel("counter"))
     const atom = makeCounter()
-    assert.match(inspect(atom), /makeCounter .*Atom\.test\.ts:\d+:\d+/)
+    Assert.match(inspect(atom), /makeCounter .*Atom\.test\.ts:\d+:\d+/)
   })
 
   it("batching", async () => {
@@ -1437,14 +1435,14 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
-    expect(r.get(derived)).toEqual("1a")
-    expect(count).toEqual(1)
+    Assert.equals(r.get(derived), "1a")
+    Assert.equals(count, 1)
     Atom.batch(() => {
       r.set(state, 2)
       r.set(state2, "b")
     })
-    expect(count).toEqual(2)
-    expect(r.get(derived)).toEqual("2b")
+    Assert.equals(count, 2)
+    Assert.equals(r.get(derived), "2b")
   })
 
   it.effect("retains method-form dependencies added during a batch rebuild", () =>
@@ -1479,8 +1477,8 @@ describe("Atom", { concurrent: false }, () => {
       yield* Effect.yieldNow
 
       const result = registry.get(derived) as AsyncResult.AsyncResult<string, "SourceIsNone">
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, "computed-a")
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, "computed-a")
     }))
 
   it("rebuilds an atom invalidated during its own batch rebuild", () => {
@@ -1502,7 +1500,7 @@ describe("Atom", { concurrent: false }, () => {
 
     Atom.batch(() => registry.set(enabled, true))
 
-    assert.strictEqual(registry.get(derived), 1)
+    Assert.strictEquals(registry.get(derived), 1)
   })
 
   it("nested batch", async () => {
@@ -1514,16 +1512,16 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
-    expect(r.get(derived)).toEqual("1a")
-    expect(count).toEqual(1)
+    Assert.equals(r.get(derived), "1a")
+    Assert.equals(count, 1)
     Atom.batch(() => {
       r.set(state, 2)
       Atom.batch(() => {
         r.set(state2, "b")
       })
     })
-    expect(count).toEqual(2)
-    expect(r.get(derived)).toEqual("2b")
+    Assert.equals(count, 2)
+    Assert.equals(r.get(derived), "2b")
   })
 
   it("read correct updated state in batch", async () => {
@@ -1535,16 +1533,16 @@ describe("Atom", { concurrent: false }, () => {
       count++
       return get(state) + get(state2)
     })
-    expect(r.get(derived)).toEqual("1a")
-    expect(count).toEqual(1)
+    Assert.equals(r.get(derived), "1a")
+    Assert.equals(count, 1)
     Atom.batch(() => {
       r.set(state, 2)
-      expect(r.get(derived)).toEqual("2a")
+      Assert.equals(r.get(derived), "2a")
       r.set(state2, "b")
     })
-    expect(count).toEqual(3)
-    expect(r.get(derived)).toEqual("2b")
-    expect(count).toEqual(3)
+    Assert.equals(count, 3)
+    Assert.equals(r.get(derived), "2b")
+    Assert.equals(count, 3)
   })
 
   it("notifies listeners after batch commit", async () => {
@@ -1564,8 +1562,8 @@ describe("Atom", { concurrent: false }, () => {
       r.get(derived)
       r.set(state2, "b")
     })
-    expect(count).toEqual(1)
-    expect(r.get(derived)).toEqual("2b")
+    Assert.equals(count, 1)
+    Assert.equals(r.get(derived), "2b")
   })
 
   it.each([
@@ -1589,7 +1587,7 @@ describe("Atom", { concurrent: false }, () => {
       r.subscribe(state, (value) => seen.push(value), { immediate: true })
     })
 
-    assert.deepStrictEqual(seen, expected)
+    Assert.equals(seen, expected)
     r.dispose()
   })
 
@@ -1603,15 +1601,15 @@ describe("Atom", { concurrent: false }, () => {
     try {
       r.mount(atom)
       let result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 0)
-      assert.strictEqual(runs, 0)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 0)
+      Assert.strictEquals(runs, 0)
 
       r.set(invalidate, void 0)
       result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 1)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 1)
+      Assert.strictEquals(runs, 1)
     } finally {
       r.dispose()
     }
@@ -1626,7 +1624,7 @@ describe("Atom", { concurrent: false }, () => {
       r.subscribe(state, (value) => seen.push(value), { immediate: true })
     })
 
-    assert.deepStrictEqual(seen, [10])
+    Assert.equals(seen, [10])
   })
 
   it("runs Atom.fn writes from batch commit listeners", () => {
@@ -1642,7 +1640,7 @@ describe("Atom", { concurrent: false }, () => {
 
     Atom.batch(() => registry.set(source, 1))
 
-    assert.deepStrictEqual(seen, [1, 2, 3])
+    Assert.equals(seen, [1, 2, 3])
     registry.dispose()
   })
 
@@ -1653,9 +1651,9 @@ describe("Atom", { concurrent: false }, () => {
         Atom.initialValue(state, 10)
       ]
     })
-    expect(r.get(state)).toEqual(10)
+    Assert.equals(r.get(state), 10)
     await Effect.runPromise(Effect.yieldNow)
-    expect(r.get(state)).toEqual(0)
+    Assert.equals(r.get(state), 0)
   })
 
   it("map with initialValue still rerenders when source changes", () => {
@@ -1671,11 +1669,11 @@ describe("Atom", { concurrent: false }, () => {
     })
     r.mount(mapped)
 
-    assert.strictEqual(r.get(mapped), 10)
+    Assert.strictEquals(r.get(mapped), 10)
 
     r.set(state, 1)
 
-    assert.strictEqual(r.get(mapped), 2)
+    Assert.strictEquals(r.get(mapped), 2)
   })
 
   it("idleTTL", async () => {
@@ -1690,25 +1688,25 @@ describe("Atom", { concurrent: false }, () => {
     r.set(state, 10)
     r.set(state2, 10)
     r.set(state3, 10)
-    expect(r.get(state)).toEqual(10)
-    expect(r.get(state2)).toEqual(10)
-    expect(r.get(state3)).toEqual(10)
+    Assert.equals(r.get(state), 10)
+    Assert.equals(r.get(state2), 10)
+    Assert.equals(r.get(state3), 10)
     await new Promise((resolve) => resolve(null))
-    expect(r.get(state)).toEqual(10)
-    expect(r.get(state2)).toEqual(10)
-    expect(r.get(state3)).toEqual(10)
+    Assert.equals(r.get(state), 10)
+    Assert.equals(r.get(state2), 10)
+    Assert.equals(r.get(state3), 10)
 
     await new Promise((resolve) => resolve(null))
     await vitest.advanceTimersByTimeAsync(10000)
-    expect(r.get(state)).toEqual(0)
-    expect(r.get(state2)).toEqual(10)
-    expect(r.get(state3)).toEqual(0)
+    Assert.equals(r.get(state), 0)
+    Assert.equals(r.get(state2), 10)
+    Assert.equals(r.get(state3), 0)
 
     await new Promise((resolve) => resolve(null))
     await vitest.advanceTimersByTimeAsync(20000)
-    expect(r.get(state)).toEqual(0)
-    expect(r.get(state2)).toEqual(0)
-    expect(r.get(state3)).toEqual(0)
+    Assert.equals(r.get(state), 0)
+    Assert.equals(r.get(state2), 0)
+    Assert.equals(r.get(state3), 0)
   })
 
   it("idleTTL unrefs sweep timers", async () => {
@@ -1725,10 +1723,10 @@ describe("Atom", { concurrent: false }, () => {
       r.set(atom, 1)
       await Effect.runPromise(Effect.yieldNow)
 
-      assert.deepStrictEqual(handles.map((handle) => handle.hasRef?.()), [false])
+      Assert.equals(handles.map((handle) => handle.hasRef?.()), [false])
 
       await vitest.advanceTimersByTimeAsync(120_000)
-      assert.strictEqual(r.get(atom), 0)
+      Assert.strictEquals(r.get(atom), 0)
     } finally {
       r.dispose()
       globalThis.setTimeout = originalSetTimeout
@@ -1758,7 +1756,7 @@ describe("Atom", { concurrent: false }, () => {
 
       await vitest.advanceTimersByTimeAsync(2000)
 
-      expect(released).toEqual(true)
+      Assert.equals(released, true)
     } finally {
       r.dispose()
     }
@@ -1771,17 +1769,17 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ defaultIdleTTL: 2000 })
 
     let result = r.get(fn)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
 
     r.set(fn, 1)
     result = r.get(fn)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     await Effect.runPromise(Effect.yieldNow)
 
     result = r.get(fn)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
   })
 
   it("idleTTL fnSync", async () => {
@@ -1791,35 +1789,35 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ defaultIdleTTL: 2000 })
 
     let result = r.get(fn)
-    assert(Option.isNone(result))
+    Assert.ok(Option.isNone(result))
 
     r.set(fn, 1)
     result = r.get(fn)
-    assert(Option.isSome(result))
-    expect(result.value).toEqual(2)
+    Assert.ok(Option.isSome(result))
+    Assert.equals(result.value, 2)
 
     await Effect.runPromise(Effect.yieldNow)
 
     result = r.get(fn)
-    assert(Option.isNone(result))
+    Assert.ok(Option.isNone(result))
   })
 
   it("fn", async () => {
     const count = Atom.fnSync((n: number) => n).pipe(Atom.keepAlive)
     const r = AtomRegistry.make()
-    assert.deepEqual(r.get(count), Option.none())
+    Assert.isNone(r.get(count))
 
     r.set(count, 1)
-    assert.deepEqual(r.get(count), Option.some(1))
+    Assert.some(r.get(count), 1)
   })
 
   it("fn initial", async () => {
     const count = Atom.fnSync((n: number) => n, { initialValue: 0 })
     const r = AtomRegistry.make()
-    assert.deepEqual(r.get(count), 0)
+    Assert.equals(r.get(count), 0)
 
     r.set(count, 1)
-    assert.deepEqual(r.get(count), 1)
+    Assert.equals(r.get(count), 1)
   })
 
   it("withFallback", async () => {
@@ -1832,10 +1830,10 @@ describe("Atom", { concurrent: false }, () => {
       Atom.keepAlive
     )
     const r = AtomRegistry.make()
-    assert.deepEqual(r.get(count), AsyncResult.waiting(AsyncResult.success(0)))
+    Assert.equals(r.get(count), AsyncResult.waiting(AsyncResult.success(0)))
 
     await vitest.advanceTimersByTimeAsync(100)
-    assert.deepEqual(r.get(count), AsyncResult.success(1))
+    Assert.equals(r.get(count), AsyncResult.success(1))
   })
 
   it("withFallback forwards writes to the primary atom", () => {
@@ -1846,7 +1844,7 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(atom, AsyncResult.initial())
 
-    assert.deepEqual([r.get(primary), r.get(atom)], [
+    Assert.equals([r.get(primary), r.get(atom)], [
       AsyncResult.initial(),
       AsyncResult.waiting(fallback)
     ])
@@ -1857,29 +1855,29 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
 
     let result = r.get(count)
-    assert(AsyncResult.isInitial(result))
+    Assert.ok(AsyncResult.isInitial(result))
 
     r.set(count, 0)
     result = r.get(count)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
 
     r.set(count, 1)
     result = r.get(count)
-    assert(AsyncResult.isFailure(result))
+    Assert.ok(AsyncResult.isFailure(result))
     const error = Cause.findErrorOption(result.cause)
-    assert(Option.isSome(error))
-    assert.strictEqual(error.value, "fail")
+    Assert.ok(Option.isSome(error))
+    Assert.strictEquals(error.value, "fail")
 
     const value = AsyncResult.value(result)
-    assert(Option.isSome(value))
-    assert.strictEqual(value.value, 0)
+    Assert.ok(Option.isSome(value))
+    Assert.strictEquals(value.value, 0)
   })
 
   it("read non-object", () => {
     const bool = Atom.make(() => true)
     const r = AtomRegistry.make()
-    assert.strictEqual(r.get(bool), true)
+    Assert.isTrue(r.get(bool))
   })
 
   it("get.stream", async () => {
@@ -1889,12 +1887,12 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     const cancel = r.mount(multiplied)
 
-    assert.strictEqual(r.get(count), 0)
-    assert.deepStrictEqual(r.get(multiplied), AsyncResult.success(0, { waiting: true }))
+    Assert.strictEquals(r.get(count), 0)
+    Assert.equals(r.get(multiplied), AsyncResult.success(0, { waiting: true }))
 
     r.set(count, 1)
     await Effect.runPromise(Effect.yieldNow)
-    assert.deepStrictEqual(r.get(multiplied), AsyncResult.success(2, { waiting: true }))
+    Assert.equals(r.get(multiplied), AsyncResult.success(2, { waiting: true }))
 
     cancel()
   })
@@ -1907,13 +1905,13 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     const cancel = r.mount(plusOne)
 
-    assert.strictEqual(r.get(count), 0)
-    assert.deepStrictEqual(r.get(plusOne), AsyncResult.success(1, { waiting: true }))
+    Assert.strictEquals(r.get(count), 0)
+    Assert.equals(r.get(plusOne), AsyncResult.success(1, { waiting: true }))
 
     r.set(count, 1)
     await Effect.runPromise(Effect.yieldNow)
     await Effect.runPromise(Effect.yieldNow)
-    assert.deepStrictEqual(r.get(plusOne), AsyncResult.success(3, { waiting: true }))
+    Assert.equals(r.get(plusOne), AsyncResult.success(3, { waiting: true }))
 
     cancel()
   })
@@ -1925,10 +1923,10 @@ describe("Atom", { concurrent: false }, () => {
 
     await new Promise((resolve) => resolve(null))
     const afterFail = r.get(atom)
-    assert(AsyncResult.isFailure(afterFail))
+    Assert.ok(AsyncResult.isFailure(afterFail))
     const prev = AsyncResult.value(afterFail)
-    assert(Option.isSome(prev))
-    assert.strictEqual(prev.value, 1)
+    Assert.ok(Option.isSome(prev))
+    Assert.strictEquals(prev.value, 1)
 
     cancel()
   })
@@ -1942,11 +1940,8 @@ describe("Atom", { concurrent: false }, () => {
 
     await vitest.advanceTimersByTimeAsync(0)
     const result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.deepStrictEqual(
-      AsyncResult.error(result),
-      Option.some(new Cause.NoSuchElementError())
-    )
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.some(AsyncResult.error(result), new Cause.NoSuchElementError())
 
     cancel()
   })
@@ -1959,19 +1954,16 @@ describe("Atom", { concurrent: false }, () => {
 
     await vitest.advanceTimersByTimeAsync(0)
     const initial = r.get(atom)
-    assert(AsyncResult.isSuccess(initial))
-    assert.strictEqual(initial.value, "Alice")
-    assert.strictEqual(initial.waiting, false)
+    Assert.ok(AsyncResult.isSuccess(initial))
+    Assert.strictEquals(initial.value, "Alice")
+    Assert.strictEquals(initial.waiting, false)
 
     r.set(rows, [])
     await vitest.advanceTimersByTimeAsync(0)
     const result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.deepStrictEqual(
-      AsyncResult.error(result),
-      Option.some(new Cause.NoSuchElementError())
-    )
-    assert.deepStrictEqual(AsyncResult.value(result), Option.some("Alice"))
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.some(AsyncResult.error(result), new Cause.NoSuchElementError())
+    Assert.some(AsyncResult.value(result), "Alice")
 
     cancel()
   })
@@ -1987,9 +1979,9 @@ describe("Atom", { concurrent: false }, () => {
 
     await vitest.advanceTimersByTimeAsync(0)
     const result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, "saved")
-    assert.strictEqual(result.waiting, false)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, "saved")
+    Assert.strictEquals(result.waiting, false)
 
     cancel()
   })
@@ -1997,13 +1989,13 @@ describe("Atom", { concurrent: false }, () => {
   it("Option is not an Effect", async () => {
     const atom = Atom.make(Option.none<string>())
     const r = AtomRegistry.make()
-    assert.deepStrictEqual(r.get(atom), Option.none())
+    Assert.isNone(r.get(atom))
   })
 
   it("Either is not an Effect", async () => {
     const atom = Atom.make(Result.succeed(123))
     const r = AtomRegistry.make()
-    assert.deepStrictEqual(r.get(atom), Result.succeed(123))
+    Assert.success(r.get(atom), 123)
   })
 
   it("SubscriptionRef reflects updates made to the ref", async () => {
@@ -2011,9 +2003,9 @@ describe("Atom", { concurrent: false }, () => {
     const ref = SubscriptionRef.make(123).pipe(Effect.runSync)
     const atom = Atom.subscriptionRef(ref)
     const r = AtomRegistry.make()
-    assert.deepStrictEqual(r.get(atom), 123)
+    Assert.equals(r.get(atom), 123)
     await Effect.runPromise(SubscriptionRef.update(ref, (a) => a + 1))
-    assert.deepStrictEqual(r.get(atom), 124)
+    Assert.equals(r.get(atom), 124)
   })
 
   it("SubscriptionRef writes registry sets to the ref", async () => {
@@ -2022,10 +2014,10 @@ describe("Atom", { concurrent: false }, () => {
     const atom = Atom.subscriptionRef(ref)
     const r = AtomRegistry.make()
     const unmount = r.mount(atom)
-    assert.deepStrictEqual(r.get(atom), 0)
+    Assert.equals(r.get(atom), 0)
     r.set(atom, 1)
     await new Promise((resolve) => resolve(null))
-    assert.deepStrictEqual(r.get(atom), 1)
+    Assert.equals(r.get(atom), 1)
     unmount()
   })
 
@@ -2033,10 +2025,10 @@ describe("Atom", { concurrent: false }, () => {
     const atom = Atom.subscriptionRef(SubscriptionRef.make(0))
     const r = AtomRegistry.make()
     const unmount = r.mount(atom)
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(0, { waiting: true }))
+    Assert.equals(r.get(atom), AsyncResult.success(0, { waiting: true }))
     r.set(atom, 1)
     await new Promise((resolve) => resolve(null))
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(1, { waiting: true }))
+    Assert.equals(r.get(atom), AsyncResult.success(1, { waiting: true }))
     unmount()
   })
 
@@ -2044,9 +2036,9 @@ describe("Atom", { concurrent: false }, () => {
     const atom = counterRuntime.subscriptionRef(SubscriptionRef.make(0))
     const r = AtomRegistry.make()
     const unmount = r.mount(atom)
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(0, { waiting: true }))
+    Assert.equals(r.get(atom), AsyncResult.success(0, { waiting: true }))
     r.set(atom, 1)
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(1, { waiting: true }))
+    Assert.equals(r.get(atom), AsyncResult.success(1, { waiting: true }))
     unmount()
   })
 
@@ -2064,14 +2056,14 @@ describe("Atom", { concurrent: false }, () => {
     )
     const r = AtomRegistry.make()
     const unmount = r.mount(atom)
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(0, { waiting: true }))
+    Assert.equals(r.get(atom), AsyncResult.success(0, { waiting: true }))
     r.set(atom, 1)
     await new Promise((resolve) => resolve(null))
-    assert.deepStrictEqual(r.get(atom), AsyncResult.success(1, { waiting: true }))
-    assert.strictEqual(finalized, false)
+    Assert.equals(r.get(atom), AsyncResult.success(1, { waiting: true }))
+    Assert.strictEquals(finalized, false)
     unmount()
     await Effect.runPromise(Effect.yieldNow)
-    assert.strictEqual(finalized, true)
+    Assert.strictEquals(finalized, true)
   })
 
   it.effect("SubscriptionRef queues contended writes", () =>
@@ -2091,7 +2083,7 @@ describe("Atom", { concurrent: false }, () => {
         )
 
         r.set(plain, 1)
-        assert.strictEqual(r.get(plain), 1)
+        Assert.strictEquals(r.get(plain), 1)
 
         yield* SubscriptionRef.updateEffect(ref, (value) => release.await.pipe(Effect.as(value + 10))).pipe(
           Effect.forkChild({ startImmediately: true })
@@ -2101,7 +2093,7 @@ describe("Atom", { concurrent: false }, () => {
         r.set(runtime, 6)
 
         yield* release.open
-        assert.deepStrictEqual(yield* Fiber.join(changes), [0, 1, 11, 5, 6])
+        Assert.equals(yield* Fiber.join(changes), [0, 1, 11, 5, 6])
       } finally {
         r.dispose()
       }
@@ -2115,11 +2107,11 @@ describe("Atom", { concurrent: false }, () => {
       return get(count) * 2
     }).pipe(Atom.keepAlive)
     const r = AtomRegistry.make()
-    assert.strictEqual(r.get(double), 0)
+    Assert.strictEquals(r.get(double), 0)
     r.set(count, 1)
-    assert.strictEqual(rebuilds, 1)
-    assert.strictEqual(r.get(double), 2)
-    assert.strictEqual(rebuilds, 2)
+    Assert.strictEquals(rebuilds, 1)
+    Assert.strictEquals(r.get(double), 2)
+    Assert.strictEquals(rebuilds, 2)
   })
 
   it("setLazy(false)", async () => {
@@ -2130,11 +2122,11 @@ describe("Atom", { concurrent: false }, () => {
       return get(count) * 2
     }).pipe(Atom.setLazy(false), Atom.keepAlive)
     const r = AtomRegistry.make()
-    assert.strictEqual(r.get(double), 0)
+    Assert.strictEquals(r.get(double), 0)
     r.set(count, 1)
-    assert.strictEqual(rebuilds, 2)
-    assert.strictEqual(r.get(double), 2)
-    assert.strictEqual(rebuilds, 2)
+    Assert.strictEquals(rebuilds, 2)
+    Assert.strictEquals(r.get(double), 2)
+    Assert.strictEquals(rebuilds, 2)
   })
 
   it("derived derived with with effect result", async () => {
@@ -2152,20 +2144,20 @@ describe("Atom", { concurrent: false }, () => {
     })
     const cancel = r.mount(derived2)
 
-    expect(r.get(derived)).toEqual(-1)
-    expect(count).toEqual(1)
-    expect(r.get(derived2)).toEqual(9)
-    expect(count2).toEqual(1)
+    Assert.equals(r.get(derived), -1)
+    Assert.equals(count, 1)
+    Assert.equals(r.get(derived2), 9)
+    Assert.equals(count2, 1)
     r.set(state, 2)
-    expect(r.get(derived)).toEqual(2)
-    expect(count).toEqual(2)
-    expect(r.get(derived2)).toEqual(12)
-    expect(count2).toEqual(2)
+    Assert.equals(r.get(derived), 2)
+    Assert.equals(count, 2)
+    Assert.equals(r.get(derived2), 12)
+    Assert.equals(count2, 2)
     r.set(state, 5)
-    expect(r.get(derived)).toEqual(2)
-    expect(count).toEqual(3)
-    expect(r.get(derived2)).toEqual(12)
-    expect(count2).toEqual(2)
+    Assert.equals(r.get(derived), 2)
+    Assert.equals(count, 3)
+    Assert.equals(r.get(derived2), 12)
+    Assert.equals(count2, 2)
     cancel()
   })
 
@@ -2177,7 +2169,7 @@ describe("Atom", { concurrent: false }, () => {
       Effect.provideService(AtomRegistry.AtomRegistry, r)
     )
     const result = await Effect.runPromise(eff)
-    expect(Option.getOrThrow(result)).toEqual(1)
+    Assert.equals(Option.getOrThrow(result), 1)
   })
 
   test(`refreshOnSignal`, async () => {
@@ -2191,13 +2183,13 @@ describe("Atom", { concurrent: false }, () => {
     }).pipe(refreshOnSignal)
     r.mount(atom)
 
-    assert.strictEqual(r.get(atom), 123)
-    assert.strictEqual(rebuilds, 1)
+    Assert.strictEquals(r.get(atom), 123)
+    Assert.strictEquals(rebuilds, 1)
     r.get(atom)
-    assert.strictEqual(rebuilds, 1)
+    Assert.strictEquals(rebuilds, 1)
 
     r.set(signal, 1)
-    assert.strictEqual(rebuilds, 2)
+    Assert.strictEquals(rebuilds, 2)
   })
 
   test(`refreshOnSignal uses registry initial values as source state`, () => {
@@ -2215,16 +2207,16 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ initialValues: [Atom.initialValue(atom, 10)] })
     r.mount(atom)
 
-    assert.strictEqual(r.get(atom), 10)
-    assert.strictEqual(r.get(source), 10)
-    assert.strictEqual(rebuilds, 1)
+    Assert.strictEquals(r.get(atom), 10)
+    Assert.strictEquals(r.get(source), 10)
+    Assert.strictEquals(rebuilds, 1)
 
     value = 11
     r.set(signal, 1)
 
-    assert.strictEqual(r.get(atom), 11)
-    assert.strictEqual(r.get(source), 11)
-    assert.strictEqual(rebuilds, 2)
+    Assert.strictEquals(r.get(atom), 11)
+    Assert.strictEquals(r.get(source), 11)
+    Assert.strictEquals(rebuilds, 2)
   })
 
   test(`debounce uses registry initial values as source state`, async () => {
@@ -2236,16 +2228,16 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ initialValues: [Atom.initialValue(atom, 10)] })
     r.mount(atom)
 
-    assert.strictEqual(r.get(atom), 10)
-    assert.strictEqual(r.get(source), 10)
+    Assert.strictEquals(r.get(atom), 10)
+    Assert.strictEquals(r.get(source), 10)
 
     r.set(source, 11)
-    assert.strictEqual(r.get(atom), 10)
+    Assert.strictEquals(r.get(atom), 10)
 
     await vitest.advanceTimersByTimeAsync(100)
 
-    assert.strictEqual(r.get(atom), 11)
-    assert.strictEqual(r.get(source), 11)
+    Assert.strictEquals(r.get(atom), 11)
+    Assert.strictEquals(r.get(source), 11)
   })
 
   test(`withRefresh uses registry initial values as source state`, async () => {
@@ -2262,16 +2254,16 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ initialValues: [Atom.initialValue(atom, 10)] })
     r.mount(atom)
 
-    assert.strictEqual(r.get(atom), 10)
-    assert.strictEqual(r.get(source), 10)
-    assert.strictEqual(rebuilds, 1)
+    Assert.strictEquals(r.get(atom), 10)
+    Assert.strictEquals(r.get(source), 10)
+    Assert.strictEquals(rebuilds, 1)
 
     value = 11
     await vitest.advanceTimersByTimeAsync(100)
 
-    assert.strictEqual(r.get(atom), 11)
-    assert.strictEqual(r.get(source), 11)
-    assert.strictEqual(rebuilds, 2)
+    Assert.strictEquals(r.get(atom), 11)
+    Assert.strictEquals(r.get(source), 11)
+    Assert.strictEquals(rebuilds, 2)
   })
 
   test(`swr refresh is forceful while fresh`, () => {
@@ -2283,15 +2275,15 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2305,26 +2297,26 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(result.waiting)
+    Assert.ok(result.waiting)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     await vitest.advanceTimersByTimeAsync(101)
     r.refresh(atom)
     result = r.get(atom)
-    assert(result.waiting)
-    assert.deepEqual(AsyncResult.value(result), Option.some(1))
-    assert.strictEqual(runs, 1)
+    Assert.ok(result.waiting)
+    Assert.some(AsyncResult.value(result), 1)
+    Assert.strictEquals(runs, 1)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2342,24 +2334,24 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(atom, 0)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
+    Assert.strictEquals(runs, 1)
 
     r.set(atom, 1)
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 2)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 3)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 3)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 4)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 4)
 
     unmount()
   })
@@ -2376,13 +2368,13 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 1)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2402,13 +2394,13 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 1)
 
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2429,25 +2421,25 @@ describe("Atom", { concurrent: false }, () => {
 
     r.set(atom, 0)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
+    Assert.strictEquals(runs, 1)
 
     r.set(atom, 1)
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 2)
 
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 2)
 
     await vitest.advanceTimersByTimeAsync(1_001)
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isFailure(result))
-    assert.strictEqual(runs, 3)
+    Assert.ok(AsyncResult.isFailure(result))
+    Assert.strictEquals(runs, 3)
 
     unmount()
   })
@@ -2464,15 +2456,15 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isInitial(result))
-    assert.strictEqual(result.waiting, false)
-    assert.strictEqual(runs, 0)
+    Assert.ok(AsyncResult.isInitial(result))
+    Assert.strictEquals(result.waiting, false)
+    Assert.strictEquals(runs, 0)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isInitial(result))
-    assert.strictEqual(result.waiting, false)
-    assert.strictEqual(runs, 0)
+    Assert.ok(AsyncResult.isInitial(result))
+    Assert.strictEquals(result.waiting, false)
+    Assert.strictEquals(runs, 0)
 
     unmount()
   })
@@ -2487,24 +2479,24 @@ describe("Atom", { concurrent: false }, () => {
 
     await vitest.advanceTimersByTimeAsync(50)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(result.waiting)
-    assert.strictEqual(runs, 2)
+    Assert.ok(result.waiting)
+    Assert.strictEquals(runs, 2)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(result.waiting)
-    assert.strictEqual(runs, 3)
+    Assert.ok(result.waiting)
+    Assert.strictEquals(runs, 3)
 
     await vitest.advanceTimersByTimeAsync(50)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 3)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 3)
 
     unmount()
   })
@@ -2523,15 +2515,15 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     r.refresh(atom)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2544,9 +2536,9 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount1 = r.mount(atom)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     unmount1()
 
     await Effect.runPromise(Effect.yieldNow)
@@ -2554,15 +2546,15 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount2 = r.mount(atom)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     await Effect.runPromise(Effect.yieldNow)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
     unmount2()
   })
 
@@ -2581,9 +2573,9 @@ describe("Atom", { concurrent: false }, () => {
       await Effect.runPromise(Effect.yieldNow)
 
       const result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, expected)
-      assert.strictEqual(runs, expected)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, expected)
+      Assert.strictEquals(runs, expected)
     } finally {
       r.dispose()
     }
@@ -2599,12 +2591,12 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount = r.mount(atom)
     const result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
     unmount()
     await Effect.runPromise(Effect.yieldNow)
 
-    assert.strictEqual(runs, 1)
+    Assert.strictEquals(runs, 1)
   })
 
   test(`swr does not notify subscribers during a nested read`, async () => {
@@ -2620,18 +2612,18 @@ describe("Atom", { concurrent: false }, () => {
       events.push("read start")
       const unmount = r.mount(atom)
       const value = r.get(atom)
-      assert(AsyncResult.isSuccess(value))
-      assert.strictEqual(value.value, 1)
+      Assert.ok(AsyncResult.isSuccess(value))
+      Assert.strictEquals(value.value, 1)
       unmount()
       events.push("read end")
       return value
     })
 
     r.get(outer)
-    assert.deepStrictEqual(events, ["read start", "read end"])
+    Assert.equals(events, ["read start", "read end"])
     await Effect.runPromise(Effect.yieldNow)
-    assert.deepStrictEqual(events, ["read start", "read end"])
-    assert.strictEqual(runs, 1)
+    Assert.equals(events, ["read start", "read end"])
+    Assert.strictEquals(runs, 1)
     unsubscribe()
   })
 
@@ -2645,13 +2637,13 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount = r.mount(atom)
     const result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     r.refresh(base)
     await Effect.runPromise(Effect.yieldNow)
 
-    assert.strictEqual(runs, 2)
+    Assert.strictEquals(runs, 2)
     unmount()
   })
 
@@ -2663,18 +2655,18 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount1 = r.mount(atom)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     unmount1()
 
     await Effect.runPromise(Effect.yieldNow)
 
     const unmount2 = r.mount(atom)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     unmount2()
   })
 
@@ -2690,22 +2682,22 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     await vitest.advanceTimersByTimeAsync(1_001)
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2722,15 +2714,15 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2747,16 +2739,16 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     await vitest.advanceTimersByTimeAsync(1_000)
     emitFocus()
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     unmount()
   })
@@ -2774,15 +2766,15 @@ describe("Atom", { concurrent: false }, () => {
       const unmount = r.mount(atom)
 
       let result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 1)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 1)
+      Assert.strictEquals(runs, 1)
 
       emitFocus()
       result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 1)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 1)
+      Assert.strictEquals(runs, 1)
 
       unmount()
     }
@@ -2799,15 +2791,15 @@ describe("Atom", { concurrent: false }, () => {
       const unmount = r.mount(atom)
 
       let result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 1)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 1)
+      Assert.strictEquals(runs, 1)
 
       emitFocus()
       result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      assert.strictEqual(result.value, 1)
-      assert.strictEqual(runs, 1)
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.strictEquals(result.value, 1)
+      Assert.strictEquals(runs, 1)
 
       unmount()
     }
@@ -2821,9 +2813,9 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount1 = r.mount(atom)
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     unmount1()
 
     await Effect.runPromise(Effect.yieldNow)
@@ -2831,9 +2823,9 @@ describe("Atom", { concurrent: false }, () => {
 
     const unmount2 = r.mount(atom)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
     unmount2()
   })
 
@@ -2848,21 +2840,21 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(runs, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(runs, 1)
 
     r.set(signal, 1)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
 
     r.set(signal, 2)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 3)
-    assert.strictEqual(runs, 3)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 3)
+    Assert.strictEquals(runs, 3)
 
     unmount()
   })
@@ -2881,18 +2873,18 @@ describe("Atom", { concurrent: false }, () => {
     const unmount = r.mount(atom)
 
     let result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 0)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 0)
 
     r.set(atom, 1)
     result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
-    assert.strictEqual(writes, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
+    Assert.strictEquals(writes, 1)
 
     const sourceResult = r.get(source)
-    assert(AsyncResult.isSuccess(sourceResult))
-    assert.strictEqual(sourceResult.value, 1)
+    Assert.ok(AsyncResult.isSuccess(sourceResult))
+    Assert.strictEquals(sourceResult.value, 1)
 
     unmount()
   })
@@ -2908,16 +2900,16 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make({ initialValues: [Atom.initialValue(atom, initial)] })
     r.mount(atom)
 
-    assert.deepStrictEqual(r.get(atom), initial)
-    assert.deepStrictEqual(r.get(source), initial)
-    assert.strictEqual(runs, 1)
+    Assert.equals(r.get(atom), initial)
+    Assert.equals(r.get(source), initial)
+    Assert.strictEquals(runs, 1)
 
     r.refresh(atom)
 
     const result = r.get(atom)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 2)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 2)
+    Assert.strictEquals(runs, 2)
   })
 
   // it("dehydrate", async () => {
@@ -3042,21 +3034,21 @@ describe("Atom", { concurrent: false }, () => {
         Atom.keepAlive
       )
 
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(0)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 0)
       r.set(fn, 1)
       i = 2
 
       // optimistic phase: the optimistic value is set, but the true value is not
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(1)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 1)
 
       latch.openUnsafe()
       await Effect.runPromise(Effect.yieldNow)
 
       // commit phase: a refresh is triggered, the authoritative value is used
-      expect(r.get(atom)).toEqual(2)
-      expect(r.get(optimisticAtom)).toEqual(2)
+      Assert.equals(r.get(atom), 2)
+      Assert.equals(r.get(optimisticAtom), 2)
     })
 
     it("Result", async () => {
@@ -3082,21 +3074,21 @@ describe("Atom", { concurrent: false }, () => {
       r.mount(optimisticAtom)
       r.mount(fn)
 
-      expect(r.get(atom)).toEqual(AsyncResult.success(0))
-      expect(r.get(optimisticAtom)).toEqual(AsyncResult.success(0))
+      Assert.equals(r.get(atom), AsyncResult.success(0))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(0))
       r.set(fn, 1)
       i = 2
 
       // optimistic phase: the optimistic value is set, but the true value is not
-      expect(r.get(atom)).toEqual(AsyncResult.success(0))
-      expect(r.get(optimisticAtom)).toEqual(AsyncResult.success(1, { waiting: true }))
+      Assert.equals(r.get(atom), AsyncResult.success(0))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(1, { waiting: true }))
 
       latch.openUnsafe()
       await Effect.runPromise(Effect.yieldNow)
 
       // commit phase: a refresh is triggered, the authoritative value is used
-      expect(r.get(atom)).toEqual(AsyncResult.success(2))
-      expect(r.get(optimisticAtom)).toEqual(AsyncResult.success(2))
+      Assert.equals(r.get(atom), AsyncResult.success(2))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(2))
     })
 
     it("failures", async () => {
@@ -3124,21 +3116,21 @@ describe("Atom", { concurrent: false }, () => {
       r.mount(fn)
       r.mount(optimisticAtom)
 
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(0)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 0)
       r.set(fn, 1)
 
       // optimistic phase: the optimistic value is set, but the true value is not
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(1)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 1)
 
       latch.openUnsafe()
       await Effect.runPromise(Effect.yieldNow)
 
       // commit phase: the optimistic value is reset to the true value
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(0)
-      expect(rebuilds).toEqual(1)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 0)
+      Assert.equals(rebuilds, 1)
     })
 
     it("sync fn", async () => {
@@ -3156,12 +3148,12 @@ describe("Atom", { concurrent: false }, () => {
         })
       )
 
-      expect(r.get(atom)).toEqual(0)
-      expect(r.get(optimisticAtom)).toEqual(0)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(r.get(optimisticAtom), 0)
       r.set(fn, 1)
 
-      expect(r.get(atom)).toEqual(2)
-      expect(r.get(optimisticAtom)).toEqual(2)
+      Assert.equals(r.get(atom), 2)
+      Assert.equals(r.get(optimisticAtom), 2)
     })
 
     it("intermediate updates", async () => {
@@ -3184,22 +3176,22 @@ describe("Atom", { concurrent: false }, () => {
         Atom.keepAlive
       )
 
-      expect(r.get(atom)).toEqual(AsyncResult.success(0))
-      assert.deepStrictEqual(r.get(optimisticAtom), AsyncResult.success(0))
+      Assert.equals(r.get(atom), AsyncResult.success(0))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(0))
       r.set(fn, 1)
       i = 2
 
       // optimistic phase: the intermediate value is set, but the true value is
       // not
-      assert.deepStrictEqual(r.get(atom), AsyncResult.success(0))
-      assert.deepStrictEqual(r.get(optimisticAtom), AsyncResult.success(123, { waiting: true }))
+      Assert.equals(r.get(atom), AsyncResult.success(0))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(123, { waiting: true }))
 
       latch.openUnsafe()
       await Effect.runPromise(Effect.yieldNow)
 
       // commit phase: a refresh is triggered, the authoritative value is used
-      assert.deepStrictEqual(r.get(atom), AsyncResult.success(2))
-      assert.deepStrictEqual(r.get(optimisticAtom), AsyncResult.success(2))
+      Assert.equals(r.get(atom), AsyncResult.success(2))
+      Assert.equals(r.get(optimisticAtom), AsyncResult.success(2))
     })
   })
 
@@ -3216,11 +3208,11 @@ describe("Atom", { concurrent: false }, () => {
           })
         )
         const live = yield* reactivity.query(["todos"], Effect.succeed(42))
-        assert.strictEqual(yield* Effect.flip(Queue.take(failed)), "boom")
-        assert.strictEqual(yield* Queue.take(live), 42)
+        Assert.strictEquals(yield* Effect.flip(Queue.take(failed)), "boom")
+        Assert.strictEquals(yield* Queue.take(live), 42)
         yield* reactivity.invalidate(["todos"])
-        assert.strictEqual(yield* Queue.take(live), 42)
-        assert.strictEqual(runs, 1)
+        Assert.strictEquals(yield* Queue.take(live), 42)
+        Assert.strictEquals(runs, 1)
       }))
 
     for (const batch of [false, true]) {
@@ -3240,7 +3232,7 @@ describe("Atom", { concurrent: false }, () => {
             reactivity.invalidateUnsafe(["a"])
           }
 
-          assert.deepStrictEqual(calls, ["a"])
+          Assert.equals(calls, ["a"])
         }))
     }
 
@@ -3249,13 +3241,13 @@ describe("Atom", { concurrent: false }, () => {
         const reactivity = yield* Reactivity.make
         let runs = 0
         const results = yield* reactivity.query({ users: [1] }, Effect.sync(() => ++runs))
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [1])
+        Assert.equals(yield* Queue.takeAll(results), [1])
 
         yield* reactivity.invalidate({ users: [1] })
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [2])
+        Assert.equals(yield* Queue.takeAll(results), [2])
 
         yield* reactivity.invalidate({ users: [1] })
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [3])
+        Assert.equals(yield* Queue.takeAll(results), [3])
       }))
 
     it.effect("reruns a query once per batch with multiple matching array keys", () =>
@@ -3263,27 +3255,27 @@ describe("Atom", { concurrent: false }, () => {
         const reactivity = yield* Reactivity.make
         let runs = 0
         const results = yield* reactivity.query(["a", "b"], Effect.sync(() => ++runs))
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [1])
+        Assert.equals(yield* Queue.takeAll(results), [1])
 
         const batch = reactivity.withBatch(Effect.gen(function*() {
           yield* reactivity.invalidate(["a"])
           yield* reactivity.invalidate(["b"])
           yield* reactivity.invalidate(["a", "b"])
-          assert.strictEqual(yield* Queue.size(results), 0)
+          Assert.strictEquals(yield* Queue.size(results), 0)
         }))
 
         yield* batch
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [2])
+        Assert.equals(yield* Queue.takeAll(results), [2])
 
         yield* batch
-        assert.deepStrictEqual(yield* Queue.takeAll(results), [3])
+        Assert.equals(yield* Queue.takeAll(results), [3])
       }))
 
     it.effect("cleans up queries with duplicate keys", () =>
       Effect.gen(function*() {
         const reactivity = yield* Reactivity.make
         const results = yield* reactivity.query(["todos", "todos"], Effect.succeed(42))
-        assert.strictEqual(yield* Queue.take(results), 42)
+        Assert.strictEquals(yield* Queue.take(results), 42)
       }).pipe(Effect.scoped))
 
     it("does not broadcast mutations across registries", () => {
@@ -3301,14 +3293,14 @@ describe("Atom", { concurrent: false }, () => {
       const registryA = AtomRegistry.make()
       const registryB = AtomRegistry.make()
 
-      expect(registryA.get(query)).toEqual(1)
-      expect(registryB.get(query)).toEqual(2)
+      Assert.equals(registryA.get(query), 1)
+      Assert.equals(registryB.get(query), 2)
 
       registryA.set(mutation, void 0)
 
-      expect(reads).toEqual(3)
-      expect(registryA.get(query)).toEqual(3)
-      expect(registryB.get(query)).toEqual(2)
+      Assert.equals(reads, 3)
+      Assert.equals(registryA.get(query), 3)
+      Assert.equals(registryB.get(query), 2)
 
       registryA.dispose()
       registryB.dispose()
@@ -3326,12 +3318,12 @@ describe("Atom", { concurrent: false }, () => {
         }),
         { reactivityKeys: ["counter"] }
       )
-      assert.strictEqual(r.get(atom), 0)
+      Assert.strictEquals(r.get(atom), 0)
       r.set(fn, void 0)
-      assert.strictEqual(r.get(atom), 1)
+      Assert.strictEquals(r.get(atom), 1)
       r.set(fn, void 0)
       r.set(fn, void 0)
-      assert.strictEqual(r.get(atom), 3)
+      Assert.strictEquals(r.get(atom), 3)
     })
 
     for (const termination of ["success", "failure", "defect", "interruption", "replacement"] as const) {
@@ -3359,7 +3351,7 @@ describe("Atom", { concurrent: false }, () => {
             },
             { reactivityKeys: ["counter"] }
           )
-          assert.strictEqual(r.get(query), 0)
+          Assert.strictEquals(r.get(query), 0)
           r.mount(mutation)
           r.set(mutation, void 0)
           yield* Effect.yieldNow
@@ -3371,9 +3363,9 @@ describe("Atom", { concurrent: false }, () => {
           }
           yield* Effect.yieldNow
 
-          assert.strictEqual(r.get(mutation).waiting, termination === "replacement")
-          assert.strictEqual(r.get(query), termination === "success" ? 1 : 0)
-          assert.strictEqual(rebuilds, termination === "success" ? 2 : 1)
+          Assert.strictEquals(r.get(mutation).waiting, termination === "replacement")
+          Assert.strictEquals(r.get(query), termination === "success" ? 1 : 0)
+          Assert.strictEquals(rebuilds, termination === "success" ? 2 : 1)
         }))
     }
 
@@ -3395,14 +3387,14 @@ describe("Atom", { concurrent: false }, () => {
       )
       r.mount(atom)
 
-      assert.strictEqual(r.get(atom), 10)
-      assert.strictEqual(rebuilds, 1)
+      Assert.strictEquals(r.get(atom), 10)
+      Assert.strictEquals(rebuilds, 1)
 
       value = 11
       r.set(fn, void 0)
 
-      assert.strictEqual(r.get(atom), 11)
-      assert.strictEqual(rebuilds, 2)
+      Assert.strictEquals(r.get(atom), 11)
+      Assert.strictEquals(rebuilds, 2)
     })
 
     it("rebuilds on mutation with a hydrated value", async () => {
@@ -3431,14 +3423,14 @@ describe("Atom", { concurrent: false }, () => {
       Hydration.hydrate(r, dehydratedState)
       r.mount(atom)
 
-      assert.strictEqual(r.get(atom), 10)
-      assert.strictEqual(rebuilds, 1)
+      Assert.strictEquals(r.get(atom), 10)
+      Assert.strictEquals(rebuilds, 1)
 
       value = 11
       r.set(fn, void 0)
 
-      assert.strictEqual(r.get(atom), 11)
-      assert.strictEqual(rebuilds, 2)
+      Assert.strictEquals(r.get(atom), 11)
+      Assert.strictEquals(rebuilds, 2)
     })
   })
 
@@ -3446,16 +3438,16 @@ describe("Atom", { concurrent: false }, () => {
     const r = AtomRegistry.make()
     const atom = Atom.fn(() => Effect.never)
     r.mount(atom)
-    expect(r.get(atom)).toEqual(AsyncResult.initial())
-    expect(r.get(atom).waiting).toBeFalsy()
+    Assert.equals(r.get(atom), AsyncResult.initial())
+    Assert.falsy(r.get(atom).waiting)
     r.set(atom, void 0)
-    expect(r.get(atom)).toEqual(AsyncResult.initial(true))
-    expect(r.get(atom).waiting).toBeTruthy()
+    Assert.equals(r.get(atom), AsyncResult.initial(true))
+    Assert.ok(r.get(atom).waiting)
 
     r.set(atom, Atom.Interrupt)
     await Effect.runPromise(Effect.yieldNow)
     const result = r.get(atom)
-    expect(AsyncResult.isInterrupted(result)).toBeTruthy()
+    Assert.ok(AsyncResult.isInterrupted(result))
   })
 
   it("writable derived clears waiting after refresh", async () => {
@@ -3475,9 +3467,9 @@ describe("Atom", { concurrent: false }, () => {
     const unmount1 = r.mount(derived)
     await vitest.advanceTimersByTimeAsync(100)
     let result = r.get(derived)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(1)
-    expect(result.waiting).toEqual(false)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 1)
+    Assert.equals(result.waiting, false)
     unmount1()
 
     r.refresh(derived)
@@ -3485,9 +3477,9 @@ describe("Atom", { concurrent: false }, () => {
     await vitest.advanceTimersByTimeAsync(100)
 
     result = r.get(derived)
-    expect(result.waiting).toEqual(false)
-    assert(AsyncResult.isSuccess(result))
-    expect(result.value).toEqual(2)
+    Assert.equals(result.waiting, false)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.equals(result.value, 2)
 
     unmount2()
   })
@@ -3501,13 +3493,13 @@ describe("Atom", { concurrent: false }, () => {
     r.mount(outer)
 
     let result = r.get(outer)
-    assert(result.waiting)
+    Assert.ok(result.waiting)
 
     await vitest.advanceTimersByTimeAsync(50)
 
     result = r.get(outer)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value, 1)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value, 1)
   })
 
   it("fn get.result suspendOnWaiting", async () => {
@@ -3537,10 +3529,10 @@ describe("Atom", { concurrent: false }, () => {
     await vitest.advanceTimersByTimeAsync(100)
 
     const result = r.get(outer)
-    assert(AsyncResult.isSuccess(result))
-    assert.strictEqual(result.value.a, 2)
-    assert.strictEqual(result.value.b, 4)
-    assert.strictEqual(runs, 2)
+    Assert.ok(AsyncResult.isSuccess(result))
+    Assert.strictEquals(result.value.a, 2)
+    Assert.strictEquals(result.value.b, 4)
+    Assert.strictEquals(runs, 2)
   })
 
   describe("kvs", () => {
@@ -3583,13 +3575,13 @@ describe("Atom", { concurrent: false }, () => {
       const r = AtomRegistry.make()
       r.mount(atom)
 
-      expect(r.get(atom)).toEqual(0)
-      expect(calls).toEqual(1)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(calls, 1)
 
       await vitest.advanceTimersByTimeAsync(50)
 
-      expect(r.get(atom)).toEqual(0)
-      expect(calls).toEqual(1)
+      Assert.equals(r.get(atom), 0)
+      Assert.equals(calls, 1)
     })
 
     it("preserves existing value after async load completes", async () => {
@@ -3634,7 +3626,7 @@ describe("Atom", { concurrent: false }, () => {
 
       // First read during Initial state returns default
       const value = r.get(atom)
-      expect(value).toEqual(0)
+      Assert.equals(value, 0)
 
       // Wait for async load AND any set effects to complete
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -3642,7 +3634,7 @@ describe("Atom", { concurrent: false }, () => {
       // THE KEY ASSERTION: After load completes, storage should still have original value.
       // The bug was that the default (0) would be written during Initial state,
       // corrupting the storage before the async load could read it.
-      expect(storage.get("test-key")).toEqual(JSON.stringify(42))
+      Assert.equals(storage.get("test-key"), JSON.stringify(42))
     })
 
     it("async mode", async () => {
@@ -3686,21 +3678,21 @@ describe("Atom", { concurrent: false }, () => {
       const r = AtomRegistry.make()
       r.mount(atom)
 
-      expect(r.get(atom)).toEqual(AsyncResult.initial(true))
+      Assert.equals(r.get(atom), AsyncResult.initial(true))
 
       await new Promise((resolve) => setTimeout(resolve, 50))
 
       const result = r.get(atom)
-      assert(AsyncResult.isSuccess(result))
-      expect(result.value).toEqual(42)
-      expect(result.waiting).toEqual(false)
-      expect(storage.get("test-key")).toEqual(JSON.stringify(42))
+      Assert.ok(AsyncResult.isSuccess(result))
+      Assert.equals(result.value, 42)
+      Assert.equals(result.waiting, false)
+      Assert.equals(storage.get("test-key"), JSON.stringify(42))
 
       r.set(atom, 24)
 
       const updated = r.get(atom)
-      assert(AsyncResult.isSuccess(updated))
-      expect(updated.value).toEqual(24)
+      Assert.ok(AsyncResult.isSuccess(updated))
+      Assert.equals(updated.value, 24)
     })
 
     for (const mode of ["sync", "async"] as const) {
@@ -3721,7 +3713,7 @@ describe("Atom", { concurrent: false }, () => {
         r.set(atom, "dark")
         r.refresh(atom)
         const value = r.get(atom)
-        assert.strictEqual(AsyncResult.isAsyncResult(value) ? AsyncResult.getOrThrow(value) : value, "dark")
+        Assert.strictEquals(AsyncResult.isAsyncResult(value) ? AsyncResult.getOrThrow(value) : value, "dark")
         r.dispose()
       })
     }

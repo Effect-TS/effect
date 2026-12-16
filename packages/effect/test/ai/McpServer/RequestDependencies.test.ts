@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as McpProtocol from "effect/ai/McpProtocol"
 import * as McpSchema from "effect/ai/McpSchema"
 import * as McpServer from "effect/ai/McpServer"
@@ -9,6 +9,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { makeMcpStdioHarness } from "./TestUtils/McpStdioHarness.ts"
 
 class CurrentUser extends Context.Service<CurrentUser, string>()("test/CurrentUser") {}
@@ -46,7 +47,7 @@ describe("McpServer request-level dependencies", () => {
 
       const result = yield* client.callTool({ name: "WhoAmI", arguments: {} })
 
-      assert.deepStrictEqual(result.content, [{ type: "text", text: "request" }])
+      Assert.equals(result.content, [{ type: "text", text: "request" }])
     }))
 
   it.effect("sends middleware failures as JSON-RPC errors", () =>
@@ -63,7 +64,7 @@ describe("McpServer request-level dependencies", () => {
 
       const response = yield* harness.sendRequest("tools/call", { name: "WhoAmI", arguments: {} })
 
-      assert.deepStrictEqual(response.error, { code: -32001, message: "Unauthorized" })
+      Assert.equals(response.error, { code: -32001, message: "Unauthorized" })
     }))
 
   it.effect("fails calls when a visibility reads a service from middleware provided inside it", () =>
@@ -84,7 +85,7 @@ describe("McpServer request-level dependencies", () => {
 
       const response = yield* harness.sendRequest("tools/call", { name: "Search", arguments: {} })
 
-      assert.deepStrictEqual(response.error, { code: -32603, message: "Internal error" })
+      Assert.equals(response.error, { code: -32603, message: "Internal error" })
     }))
 
   it.effect("installs only its own middleware globally", () =>
@@ -109,8 +110,8 @@ describe("McpServer request-level dependencies", () => {
       yield* client.readResource({ uri: "test://other" })
       const otherCalls = calls.splice(0)
 
-      assert.deepStrictEqual(localCalls, ["global", "local"])
-      assert.deepStrictEqual(otherCalls, ["global"])
+      Assert.equals(localCalls, ["global", "local"])
+      Assert.equals(otherCalls, ["global"])
     }))
 
   it.effect("runs middleware provided both locally and globally once", () =>
@@ -125,7 +126,7 @@ describe("McpServer request-level dependencies", () => {
 
       yield* client.readResource({ uri: "test://counted" })
 
-      assert.strictEqual(calls, 1)
+      Assert.strictEquals(calls, 1)
     }))
 
   it.effect("runs middleware provided outside a combined middleware outside all of it", () =>
@@ -139,7 +140,7 @@ describe("McpServer request-level dependencies", () => {
 
       const result = yield* client.callTool({ name: "WhoAmI", arguments: {} })
 
-      assert.deepStrictEqual(result.content, [{ type: "text", text: "alice@acme" }])
+      Assert.equals(result.content, [{ type: "text", text: "alice@acme" }])
     }))
 
   it.effect("runs outer middleware outside a combined middleware when one of its members is also provided further out", () =>
@@ -154,7 +155,7 @@ describe("McpServer request-level dependencies", () => {
 
       const result = yield* client.callTool({ name: "WhoAmI", arguments: {} })
 
-      assert.deepStrictEqual(result.content, [{ type: "text", text: "alice@acme" }])
+      Assert.equals(result.content, [{ type: "text", text: "alice@acme" }])
     }))
 
   it.effect("keeps the order of each combined middleware when siblings share one", () =>
@@ -172,8 +173,8 @@ describe("McpServer request-level dependencies", () => {
 
       yield* client.readResource({ uri: "test://shared" })
 
-      assert.isBelow(order.indexOf("d"), order.indexOf("b"))
-      assert.isBelow(order.indexOf("b"), order.indexOf("a"))
-      assert.isBelow(order.indexOf("b"), order.indexOf("c"))
+      Assert.lessThan(order.indexOf("d"), order.indexOf("b"))
+      Assert.lessThan(order.indexOf("b"), order.indexOf("a"))
+      Assert.lessThan(order.indexOf("b"), order.indexOf("c"))
     }))
 })

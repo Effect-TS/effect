@@ -1,7 +1,8 @@
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import { Cause, Deferred, Effect, Exit, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import { Etag, HttpPlatform, HttpServerError } from "effect/http"
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, HttpApiTest } from "effect/http-api"
+import { Assert } from "effect/testing"
 
 const TestServices = Layer.mergeAll(Path.layer, Etag.layerWeak, HttpPlatform.layer).pipe(
   Layer.provideMerge(FileSystem.layerNoop({}))
@@ -38,8 +39,8 @@ it.layer(TestServices)("HttpApiTest streaming", (it) => {
         Stream.concat(Stream.fromEffect(Deferred.await(second).pipe(Effect.as(3))))
       )
       const response = yield* client.test.upload({ payload: source })
-      assert.deepStrictEqual(seen, [1, 2, 3])
-      assert.deepStrictEqual(response, [1, 2, 3])
+      Assert.equals(seen, [1, 2, 3])
+      Assert.equals(response, [1, 2, 3])
     }))
 
   it.effect("dies with the body read failure when the payload source fails", () =>
@@ -58,10 +59,10 @@ it.layer(TestServices)("HttpApiTest streaming", (it) => {
       const exit = yield* client.test.upload({
         payload: Stream.make(new Uint8Array([1])).pipe(Stream.concat(Stream.fail("SourceError")))
       }).pipe(Effect.exit)
-      assert(Exit.isFailure(exit))
+      Assert.ok(Exit.isFailure(exit))
       const error = Cause.squash(exit.cause)
-      assert(HttpServerError.isHttpServerError(error), `Expected HttpServerError, got ${String(error)}`)
-      assert.strictEqual(error.reason._tag, "RequestParseError")
+      Assert.ok(HttpServerError.isHttpServerError(error), `Expected HttpServerError, got ${String(error)}`)
+      Assert.strictEquals(error.reason._tag, "RequestParseError")
     }))
 
   it.effect("keeps handler resources alive after the call until the response stream finishes", () =>
@@ -84,16 +85,16 @@ it.layer(TestServices)("HttpApiTest streaming", (it) => {
                 })
               )
               return Stream.fromEffect(Effect.sync(() => {
-                assert.isFalse(closed)
+                Assert.isFalse(closed)
                 return new Uint8Array([1, 2, 3])
               }))
             }))
       )
       const client = yield* HttpApiTest.groups(api, ["test"]).pipe(Effect.provide(groups))
       const response = yield* client.test.download()
-      assert.isFalse(closed)
+      Assert.isFalse(closed)
       const chunks = yield* Stream.runCollect(response)
-      assert.deepStrictEqual(chunks, [new Uint8Array([1, 2, 3])])
-      assert.isTrue(closed)
+      Assert.equals(chunks, [new Uint8Array([1, 2, 3])])
+      Assert.isTrue(closed)
     }))
 })

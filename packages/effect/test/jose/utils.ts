@@ -1,4 +1,3 @@
-import { assert } from "@effect/vitest"
 import { Aead, Digest, Mac, SecureRandom, Signature } from "effect/crypto"
 import * as Base64Url from "effect/encoding/Base64Url"
 import type { Jwk } from "effect/jose"
@@ -6,6 +5,7 @@ import * as JoseError from "effect/jose/JoseError"
 import * as Layer from "effect/Layer"
 import * as Result from "effect/Result"
 import type * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 
 export const layer = Layer.mergeAll(
   Aead.layerWebCrypto,
@@ -24,8 +24,8 @@ export function assertReason<Tag extends JoseError.JoseErrorReason["_tag"]>(
 ): asserts error is JoseError.JoseError & {
   readonly reason: Extract<JoseError.JoseErrorReason, { readonly _tag: Tag }>
 } {
-  assert.isTrue(JoseError.isJoseError(error))
-  assert.strictEqual((error as JoseError.JoseError).reason._tag, reason)
+  Assert.isTrue(JoseError.isJoseError(error))
+  Assert.strictEquals((error as JoseError.JoseError).reason._tag, reason)
 }
 
 // RFC 7515, Appendix A. Every example signs the same payload.

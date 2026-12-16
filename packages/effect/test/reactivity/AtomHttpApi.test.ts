@@ -1,10 +1,11 @@
-import { assert, describe, it, vitest } from "@effect/vitest"
+import { describe, it, vitest } from "@effect/vitest"
 import { Duration, Effect, Exit, Layer, type Redacted, Ref, Schema, Stream } from "effect"
 import { Sse } from "effect/encoding"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import type * as HttpClientError from "effect/http/HttpClientError"
 import { AsyncResult, Atom, AtomHttpApi, AtomRegistry, Hydration } from "effect/reactivity"
+import { Assert } from "effect/testing"
 
 const Api = HttpApi.make("api").add(
   HttpApiGroup.make("group").add(
@@ -59,7 +60,7 @@ describe("AtomHttpApi", () => {
       const server = AtomRegistry.make()
       yield* Effect.addFinalizer(() => Effect.sync(() => server.dispose()))
       yield* AtomRegistry.mount(server, atom)
-      assert.strictEqual(yield* AtomRegistry.getResult(server, atom), 1)
+      Assert.strictEquals(yield* AtomRegistry.getResult(server, atom), 1)
       const state = Hydration.dehydrate(server)
 
       for (const [age, refresh, expected] of [[500, false, 1], [1_500, false, 2], [500, true, 3]] as const) {
@@ -71,13 +72,13 @@ describe("AtomHttpApi", () => {
         yield* AtomRegistry.mount(client, atom)
         if (!refresh) {
           const seed = client.get(atom)
-          assert(AsyncResult.isSuccess(seed))
-          assert.strictEqual(seed.value, 1)
+          Assert.ok(AsyncResult.isSuccess(seed))
+          Assert.strictEquals(seed.value, 1)
         }
         yield* Effect.yieldNow
         const result = yield* AtomRegistry.getResult(client, atom, { suspendOnWaiting: true })
-        assert.strictEqual(result, expected)
-        assert.strictEqual(requests, expected)
+        Assert.strictEquals(result, expected)
+        Assert.strictEquals(requests, expected)
       }
     }), { concurrent: false })
 
@@ -99,10 +100,10 @@ describe("AtomHttpApi", () => {
         yield* Effect.yieldNow
         const read = (atom: typeof stale) => AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true })
         const before = yield* read(stale)
-        if (legacyFirst) assert.strictEqual(before, 2)
+        if (legacyFirst) Assert.strictEquals(before, 2)
         registry.refresh(second)
-        assert.strictEqual(yield* read(first), before + 1)
-        assert.strictEqual(requests, before + 1)
+        Assert.strictEquals(yield* read(first), before + 1)
+        Assert.strictEquals(requests, before + 1)
       })
   )
 
@@ -127,7 +128,7 @@ describe("AtomHttpApi", () => {
             HttpClient.HttpClient,
             HttpClient.make((request) =>
               Effect.sync(() => {
-                assert(request.body._tag === "Uint8Array")
+                Assert.ok(request.body._tag === "Uint8Array")
                 requests.push({
                   url: request.url,
                   payload: JSON.parse(new TextDecoder().decode(request.body.body))
@@ -151,7 +152,7 @@ describe("AtomHttpApi", () => {
       registry.set(createB, { payload: { name: "bob" } })
       const resultB = yield* AtomRegistry.getResult(registry, createB, { suspendOnWaiting: true })
 
-      assert.deepStrictEqual({ results: [resultA, resultB], requests }, {
+      Assert.equals({ results: [resultA, resultB], requests }, {
         results: [`${idA} ok`, `${idB} ok`],
         requests: [
           { url: "https://a.test/users", payload: { name: "alice" } },
@@ -167,8 +168,8 @@ describe("AtomHttpApi", () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()))
       const limited = Client.query("group", "events", { sseOptions: { maxEventSize: 4 } })
       const defaults = Client.query("group", "events", {})
-      assert.notStrictEqual(limited, defaults)
-      assert.strictEqual(limited, Client.query("group", "events", { sseOptions: { maxEventSize: 4 } }))
+      Assert.notStrictEquals(limited, defaults)
+      Assert.strictEquals(limited, Client.query("group", "events", { sseOptions: { maxEventSize: 4 } }))
 
       const limitedStream = yield* AtomRegistry.getResult(registry, limited)
       const defaultStream = yield* AtomRegistry.getResult(registry, defaults)
@@ -178,7 +179,7 @@ describe("AtomHttpApi", () => {
       ], { concurrency: "unbounded" })
 
       assertEventTooLarge(error)
-      assert.deepStrictEqual(values, ["hello"])
+      Assert.equals(values, ["hello"])
     }).pipe(Effect.scoped))
 
   it.effect("mutation forwards SSE decode options independently for each call", () =>
@@ -196,7 +197,7 @@ describe("AtomHttpApi", () => {
 
       registry.set(mutation, {})
       const defaultStream = yield* AtomRegistry.getResult(registry, mutation, { suspendOnWaiting: true })
-      assert.deepStrictEqual(yield* Stream.runCollect(defaultStream), ["hello"])
+      Assert.equals(yield* Stream.runCollect(defaultStream), ["hello"])
     }).pipe(Effect.scoped))
 
   it.effect("dispatches queries and mutations for top-level groups", () =>
@@ -225,7 +226,7 @@ describe("AtomHttpApi", () => {
       const queryExit = yield* Effect.exit(AtomRegistry.getResult(registry, query, { suspendOnWaiting: true }))
       const mutationExit = yield* Effect.exit(AtomRegistry.getResult(registry, mutation, { suspendOnWaiting: true }))
 
-      assert.deepStrictEqual(
+      Assert.equals(
         { mutation: mutationExit, query: queryExit, requests },
         { mutation: Exit.succeed(undefined), query: Exit.succeed(undefined), requests: ["/query", "/mutation"] }
       )
@@ -265,7 +266,7 @@ describe("AtomHttpApi", () => {
         serializationKey: `1:2`
       })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         {
           idleTTL: atom.idleTTL,
           serializable: Atom.isSerializable(atom)
@@ -275,11 +276,11 @@ describe("AtomHttpApi", () => {
           serializable: true
         }
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Client.query("group", "get", { params: { id: 2 }, query: { page: 3 }, timeToLive: 0 }).idleTTL,
         0
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         Client.query("group", "get", { params: { id: 3 }, query: { page: 4 }, timeToLive: 0n }).idleTTL,
         0
       )
@@ -290,7 +291,7 @@ describe("AtomHttpApi", () => {
         timeToLive: "Infinity",
         serializationKey: "keep-alive"
       })
-      assert.deepStrictEqual(
+      Assert.equals(
         {
           keepAlive: keepAliveAtom.keepAlive,
           serializable: Atom.isSerializable(keepAliveAtom)
@@ -301,7 +302,7 @@ describe("AtomHttpApi", () => {
         }
       )
       if (!Atom.isSerializable(atom)) {
-        assert.fail("expected query atom to be serializable")
+        Assert.fail("expected query atom to be serializable")
       }
       const key = atom[Atom.SerializableTypeId].key
 
@@ -313,9 +314,9 @@ describe("AtomHttpApi", () => {
         serializationKey: `1:2`
       })
       if (!Atom.isSerializable(atomFromEncodedInput)) {
-        assert.fail("expected query atom from encoded input to be serializable")
+        Assert.fail("expected query atom from encoded input to be serializable")
       }
-      assert.strictEqual(atomFromEncodedInput[Atom.SerializableTypeId].key, key)
+      Assert.strictEquals(atomFromEncodedInput[Atom.SerializableTypeId].key, key)
 
       const registry = AtomRegistry.make()
       const unmount = registry.mount(atom)
@@ -324,13 +325,13 @@ describe("AtomHttpApi", () => {
       yield* Effect.yieldNow
 
       const request = yield* Ref.get(requestRef)
-      assert(request !== undefined)
-      assert.strictEqual(request.url, "/users/1")
-      assert.deepStrictEqual(request.urlParams, [["page", "2"]])
+      Assert.ok(request !== undefined)
+      Assert.strictEquals(request.url, "/users/1")
+      Assert.equals(request.urlParams, [["page", "2"]])
 
       const dehydrated = Hydration.toValues(Hydration.dehydrate(registry))
-      assert.lengthOf(dehydrated, 1)
-      assert.strictEqual(dehydrated[0]!.key, key)
+      Assert.strictEquals(dehydrated.length, 1)
+      Assert.strictEquals(dehydrated[0]!.key, key)
 
       unmount()
     }))
@@ -358,7 +359,7 @@ describe("AtomHttpApi", () => {
       const stream = yield* AtomRegistry.getResult(registry, atom)
       const error = yield* Effect.flip(Stream.runCollect(stream))
 
-      assert.deepStrictEqual(
+      Assert.equals(
         error,
         new Sse.Retry({ duration: Duration.millis(1000), lastEventId: undefined })
       )
@@ -397,7 +398,7 @@ const makeStreamingClient = () =>
   })
 
 const assertEventTooLarge = (error: unknown) => {
-  assert.instanceOf(error, Sse.SseError)
-  assert.instanceOf(error.reason, Sse.EventTooLarge)
-  assert.strictEqual(error.reason.maxEventSize, 4)
+  Assert.instanceOf(error, Sse.SseError)
+  Assert.instanceOf(error.reason, Sse.EventTooLarge)
+  Assert.strictEquals(error.reason.maxEventSize, 4)
 }

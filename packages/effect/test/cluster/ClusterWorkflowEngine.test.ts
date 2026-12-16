@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -39,7 +39,7 @@ import {
 } from "effect/cluster"
 import { CurrentActivationScope } from "effect/cluster/internal/entityActivation"
 import { Rpc } from "effect/rpc"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { Activity, DurableClock, DurableDeferred, Workflow } from "effect/workflow"
 import {
   makeUnsafe as makeWorkflowEngineUnsafe,
@@ -59,18 +59,18 @@ describe.concurrent("ClusterWorkflowEngine", () => {
 
       yield* Effect.gen(function*() {
         const discardedId = yield* Self.execute({ key: "discard", discard: true }, { discard: true })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Self, discardedId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed(discardedId) })
         )
 
         const awaitedId = yield* Self.execute({ key: "await", discard: false }, { discard: true })
         const awaited = yield* pollUntil(Self, awaitedId, "Complete")
-        assert(awaited._tag === "Complete")
+        Assert.ok(awaited._tag === "Complete")
         const defect = Exit.findDefect(awaited.exit)
-        assert(Result.isSuccess(defect))
-        assert.include(String(defect.success), Self._tag)
-        assert.include(String(defect.success), awaitedId)
+        Assert.ok(Result.isSuccess(defect))
+        Assert.includes(String(defect.success), Self._tag)
+        Assert.includes(String(defect.success), awaitedId)
       }).pipe(
         Effect.provide(
           Self.toLayer((payload) =>
@@ -118,8 +118,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* Effect.gen(function*() {
             const caller = yield* workflow.execute({}).pipe(Effect.forkScoped)
             yield* advanceUntil(() => caller.pollUnsafe() !== undefined, "the caller must receive the activity result")
-            assert.isTrue(fenced)
-            assert.strictEqual(yield* Fiber.join(caller), transactional ? 2 : 1)
+            Assert.isTrue(fenced)
+            Assert.strictEquals(yield* Fiber.join(caller), transactional ? 2 : 1)
           }).pipe(Effect.provide(layer))
         })
     )
@@ -146,7 +146,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const caller = yield* workflow.execute({}).pipe(Effect.forkScoped)
         yield* advanceUntil(() => caller.pollUnsafe() !== undefined, "the caller must receive both results")
-        assert.deepStrictEqual(yield* Fiber.join(caller), [1, 2])
+        Assert.equals(yield* Fiber.join(caller), [1, 2])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -180,14 +180,14 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({}, { discard: true })
         yield* pollStorageUntil(() => wokeAttempt > 0, "timer must resume the workflow")
-        assert.isAbove(wokeAttempt, 1, "timer must wake a replay")
-        assert.isEmpty(finalized, "timer wake must not finalize the workflow")
+        Assert.greaterThan(wokeAttempt, 1, "timer must wake a replay")
+        Assert.strictEquals(finalized.length, 0, "timer wake must not finalize the workflow")
         const engine = yield* WorkflowEngine
         yield* engine.interruptUnsafe(workflow, executionId)
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
-        assert.strictEqual(compensations, 1)
-        assert.sameMembers(finalized, registered, "cancellation must finalize every registered attempt")
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
+        Assert.strictEquals(compensations, 1)
+        Assert.sameMembers(finalized, registered, "cancellation must finalize every registered attempt")
       }).pipe(Effect.provide(layer))
     }))
 
@@ -238,7 +238,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             }
             yield* pollUntil(workflow, executionId, "Suspended")
             // Suspension retains every attempt's resources and durable finalizers.
-            assert.deepStrictEqual(
+            Assert.equals(
               { acquired, released, finalized },
               { acquired: index === 0 ? [1] : [1, 2], released: [], finalized: [] }
             )
@@ -248,17 +248,17 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               value: undefined
             })
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* pollUntil(workflow, executionId, "Complete"),
             new Workflow.Complete({ exit: Exit.void })
           )
-          assert.deepStrictEqual(
+          Assert.equals(
             { acquired, released: [...released].sort(), finalized: [...finalized].sort() },
             { acquired: [1, 2, 3], released: [1, 2, 3], finalized: [1, 2, 3] }
           )
         }).pipe(Effect.provide(layer))
         if (!complete) {
-          assert.deepStrictEqual(
+          Assert.equals(
             { acquired, released: [...released].sort(), finalized },
             { acquired: [1, 2], released: [1, 2], finalized: [] }
           )
@@ -300,7 +300,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* Effect.gen(function*() {
           const executionId = yield* workflow.execute({}, { discard: true })
           yield* pollUntil(workflow, executionId, "Suspended")
-          assert.strictEqual(firstAwaits?.size, 1)
+          Assert.strictEquals(firstAwaits?.size, 1)
 
           yield* DurableDeferred.succeed(gates[0], {
             token: DurableDeferred.tokenFromExecutionId(gates[0], { workflow, executionId }),
@@ -308,19 +308,19 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           })
           yield* pollStorageUntil(() => runs >= 2, "run 2 must start")
           yield* pollUntil(workflow, executionId, "Suspended")
-          assert.strictEqual(firstAwaits?.size, 0)
+          Assert.strictEquals(firstAwaits?.size, 0)
 
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          assert.isUndefined(firstInstance?.deref())
-          assert.isDefined(secondParent)
-          assert.strictEqual(secondParent.state._tag === "Open" ? secondParent.state.finalizers?.size ?? 1 : 0, 1)
+          Assert.isUndefined(control.deref())
+          Assert.isUndefined(firstInstance?.deref())
+          Assert.defined(secondParent)
+          Assert.strictEquals(secondParent.state._tag === "Open" ? secondParent.state.finalizers?.size ?? 1 : 0, 1)
 
           yield* DurableDeferred.succeed(gates[1], {
             token: DurableDeferred.tokenFromExecutionId(gates[1], { workflow, executionId }),
             value: undefined
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* pollUntil(workflow, executionId, "Complete"),
             new Workflow.Complete({ exit: Exit.void })
           )
@@ -354,7 +354,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const context = yield* Layer.buildWithScope(layer, scope)
       const executionId = yield* workflow.execute({}, { discard: true }).pipe(Effect.provide(context))
       yield* pollUntil(workflow, executionId, "Suspended").pipe(Effect.provide(context))
-      assert.isDefined(savedInstance)
+      Assert.defined(savedInstance)
 
       yield* DurableDeferred.succeed(gate, {
         token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
@@ -376,7 +376,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* TestClock.adjust(Duration.minutes(1))
       yield* Fiber.join(shutdown)
 
-      assert.deepStrictEqual(cleanup, ["local"])
+      Assert.equals(cleanup, ["local"])
     }))
 
   it.effect("wakes an activity deferred completed before a parallel sibling lets the workflow suspend", () =>
@@ -419,7 +419,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust(1)
           yield* sharding.pollStorage
         }
-        assert.isTrue(Option.isNone(yield* workflow.poll(executionId)))
+        Assert.isNone(yield* workflow.poll(executionId))
         const completion = yield* DurableDeferred.succeed(gate, {
           token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
           value: "done"
@@ -429,14 +429,14 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust(1)
           yield* sharding.pollStorage
         }
-        assert.isTrue(Option.isNone(yield* workflow.poll(executionId)))
+        Assert.isNone(yield* workflow.poll(executionId))
         yield* releaseSibling.open
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed(["done", "blocked"]) })
         )
         yield* Fiber.join(completion)
-        assert.strictEqual(activations, 2)
+        Assert.strictEquals(activations, 2)
       }).pipe(Effect.provide(context))
     }))
 
@@ -466,20 +466,20 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       // Without a shared RunnerStorage, the next owner can repeat the previous
       // owner's snowflakes on the same TestClock millisecond.
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(yield* storage.repliesForUnfiltered([requestId]), [])
+      Assert.equals(yield* storage.repliesForUnfiltered([requestId]), [])
 
       yield* Effect.gen(function*() {
         yield* (yield* Sharding.Sharding).pollStorage
-        assert.deepStrictEqual(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
+        Assert.equals(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
         yield* DurableDeferred.succeed(release, {
           token: DurableDeferred.tokenFromExecutionId(release, { workflow, executionId }),
           value: undefined
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.void })
         )
-        assert.deepStrictEqual(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
+        Assert.equals(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
       }).pipe(Effect.provide(layer()))
     }))
 
@@ -531,15 +531,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       // Let a stalled shutdown finish, so the runner is released before asserting.
       yield* TestClock.adjust(Duration.minutes(1))
       yield* Fiber.join(shutdown)
-      assert.isTrue(closedBeforeTimeout, "shutdown must not wait for entityTerminationTimeout")
-      assert.strictEqual(executions, 0)
+      Assert.isTrue(closedBeforeTimeout, "shutdown must not wait for entityTerminationTimeout")
+      Assert.strictEquals(executions, 0)
 
       yield* Effect.gen(function*() {
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.void })
         )
-        assert.strictEqual(executions, 1)
+        Assert.strictEquals(executions, 1)
       }).pipe(Effect.provide(layer(Layer.succeed(MessageStorage.MessageStorage, storage))))
     }))
 
@@ -587,9 +587,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       // Let a stalled shutdown finish, so the runner is released before asserting.
       yield* TestClock.adjust(Duration.minutes(1))
       yield* Fiber.join(shutdown)
-      assert.isTrue(pendingWhileRunning, "shutdown must wait for the running activity")
-      assert.isTrue(closedBeforeTimeout, "shutdown must finish once the activity completes")
-      assert.deepStrictEqual(events, ["activity:start", "activity:end", "finalized"])
+      Assert.isTrue(pendingWhileRunning, "shutdown must wait for the running activity")
+      Assert.isTrue(closedBeforeTimeout, "shutdown must finish once the activity completes")
+      Assert.equals(events, ["activity:start", "activity:end", "finalized"])
     }))
 
   it.effect("replays a raced activity that starts during shutdown on the next owner", () =>
@@ -643,11 +643,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Fiber.join(shutdown)
 
       yield* Effect.gen(function*() {
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
-        assert.strictEqual(executions, 1)
+        Assert.strictEquals(executions, 1)
       }).pipe(Effect.provide(layer(false)))
     }))
 
@@ -780,25 +780,25 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           assignSelf = false
           yield* advanceUntil(() => !sharding.hasShardId(shardId), "runner must drop the moved shard", 10, 500)
           yield* TestClock.adjust(1000)
-          assert.strictEqual(releases.length, 0, "shard release must wait for the in-flight activity")
+          Assert.strictEquals(releases.length, 0, "shard release must wait for the in-flight activity")
 
           yield* release.open
           yield* TestClock.adjust(1000)
           const released = releases.length > 0
           // A stalled release also stalls teardown, so let it time out before failing.
           if (!released) yield* TestClock.adjust(Duration.seconds(90))
-          assert.isTrue(released, "shard must be released promptly without waiting for entityTerminationTimeout")
-          assert.deepStrictEqual(runs, { slow: 1, after: 0, queued: 0 })
-          if (sharedCaller) assert.isUndefined(sharedCaller.pollUnsafe(), "shared caller must remain waiting")
+          Assert.isTrue(released, "shard must be released promptly without waiting for entityTerminationTimeout")
+          Assert.equals(runs, { slow: 1, after: 0, queued: 0 })
+          if (sharedCaller) Assert.isUndefined(sharedCaller.pollUnsafe(), "shared caller must remain waiting")
 
           assignSelf = true
           hideQueued = false
           yield* advanceUntil(() => sharding.hasShardId(shardId), "runner must reacquire the shard", 10, 500)
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* pollUntil(workflow, executionId, "Complete"),
             new Workflow.Complete({ exit: Exit.void })
           )
-          assert.deepStrictEqual(runs, { slow: 1, after: 1, queued: mode === "sequential" ? 0 : 1 })
+          Assert.equals(runs, { slow: 1, after: 1, queued: mode === "sequential" ? 0 : 1 })
           if (sharedCaller) {
             yield* advanceUntil(
               () => sharedCaller.pollUnsafe() !== undefined,
@@ -806,7 +806,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               10,
               500
             )
-            assert.deepStrictEqual(
+            Assert.equals(
               yield* Fiber.join(sharedCaller),
               new Workflow.Complete({ exit: Exit.succeed("queued") })
             )
@@ -838,9 +838,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         ...storage,
         saveReply: (reply) => {
           if (reply.rpc._tag === "activity" && !savingReply.isOpen()) {
-            assert(reply.reply._tag === "WithExit")
-            assert(reply.reply.exit._tag === "Success")
-            assert(Schema.is(Workflow.Suspended)(reply.reply.exit.value))
+            Assert.ok(reply.reply._tag === "WithExit")
+            Assert.ok(reply.reply.exit._tag === "Success")
+            Assert.ok(Schema.is(Workflow.Suspended)(reply.reply.exit.value))
             return savingReply.open.pipe(
               Effect.andThen(releaseReply.await),
               Effect.andThen(storage.saveReply(reply))
@@ -853,7 +853,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             Effect.tap(() => {
               if (request.rpc._tag !== "activity") return Effect.void
               // Bound a broken reset/resend loop so this regression fails instead of exhausting memory.
-              assert.isAtMost(++activityRequests, 20, "activity reset/resend must not livelock on Suspended")
+              Assert.lessThanOrEqualTo(++activityRequests, 20, "activity reset/resend must not livelock on Suspended")
               return registrationRequested.open
             })
           )
@@ -867,28 +867,28 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       // Without a shared RunnerStorage, the next owner can repeat the previous
       // owner's snowflakes on the same TestClock millisecond.
       yield* TestClock.adjust(1)
-      assert.deepStrictEqual(yield* storage.repliesForUnfiltered([requestId]), [])
+      Assert.equals(yield* storage.repliesForUnfiltered([requestId]), [])
       yield* Effect.gen(function*() {
         yield* workflow.execute({}, { discard: true })
         yield* (yield* Sharding.Sharding).pollStorage
         for (let i = 0; i < 200 && !savingReply.isOpen(); i++) yield* TestClock.adjust(1)
-        assert.isTrue(savingReply.isOpen())
-        assert.deepStrictEqual(yield* storage.repliesForUnfiltered([requestId]), [])
-        assert.strictEqual(executions, 0)
+        Assert.isTrue(savingReply.isOpen())
+        Assert.equals(yield* storage.repliesForUnfiltered([requestId]), [])
+        Assert.strictEquals(executions, 0)
         yield* register.open
         // The replay has registered and requested the same activity before the early reply commits.
         for (let i = 0; i < 200 && !registrationRequested.isOpen(); i++) yield* TestClock.adjust(1)
-        assert.isTrue(registrationRequested.isOpen())
-        assert.deepStrictEqual(yield* storage.repliesForUnfiltered([requestId]), [])
-        assert.strictEqual(executions, 0)
+        Assert.isTrue(registrationRequested.isOpen())
+        Assert.equals(yield* storage.repliesForUnfiltered([requestId]), [])
+        Assert.strictEquals(executions, 0)
         yield* releaseReply.open
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed(1) })
         )
-        assert.strictEqual(executions, 1)
+        Assert.strictEquals(executions, 1)
         // Registration must reset the stored Suspended reply, not allocate a new attempt.
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* activityReply(storage, requestId),
           Exit.succeed(new Workflow.Complete({ exit: Exit.succeed(1) }))
         )
@@ -930,11 +930,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
           value: "done"
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
-        assert.deepStrictEqual({ beforeRelease, afterRelease: activations }, { beforeRelease: 1, afterRelease: 2 })
+        Assert.equals({ beforeRelease, afterRelease: activations }, { beforeRelease: 1, afterRelease: 2 })
       }).pipe(Effect.provide(context))
     }))
 
@@ -991,16 +991,16 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           const executionId = yield* workflow.execute({}, { discard: true })
           // The parked body must not suspend the run while the sibling is counted.
           yield* pollUntil(workflow, executionId, "Suspended")
-          assert.deepStrictEqual(nextStepRuns, ["sibling"])
+          Assert.equals(nextStepRuns, ["sibling"])
           yield* DurableDeferred.succeed(gate, {
             token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
             value: "gate"
           })
-          assert.deepStrictEqual(
+          Assert.equals(
             yield* pollUntil(workflow, executionId, "Complete"),
             new Workflow.Complete({ exit: Exit.succeed("sibling:next:gate") })
           )
-          assert.deepStrictEqual(nextStepRuns, ["sibling"])
+          Assert.equals(nextStepRuns, ["sibling"])
         }).pipe(Effect.provide(context))
       }),
     20_000
@@ -1040,7 +1040,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const executionId = yield* workflow.execute({}, { discard: true })
         yield* pollUntil(workflow, executionId, "Suspended")
         const run = driver.journal.find((message) => message._tag === "Request" && message.tag === "run")
-        assert(run?._tag === "Request")
+        Assert.ok(run?._tag === "Request")
         runRequestId = run.requestId
 
         const completion = yield* DurableDeferred.succeed(gate, {
@@ -1049,7 +1049,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         }).pipe(Effect.forkChild({ startImmediately: true }))
         yield* advanceUntil(() => resetAttempts >= 2, "deferred wake must retry the failed reset", 200, 20)
         yield* Fiber.join(completion)
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* workflow.poll(executionId),
           Option.some(new Workflow.Complete({ exit: Exit.succeed("signal") }))
         )
@@ -1080,11 +1080,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           })
           yield* Effect.gen(function*() {
             const executionId = yield* workflow.execute({}, { discard: true })
-            assert.deepStrictEqual(
+            Assert.equals(
               yield* pollUntil(workflow, executionId, "Complete"),
               new Workflow.Complete({ exit: Exit.succeed(42) })
             )
-            assert.strictEqual(runs, 1)
+            Assert.strictEquals(runs, 1)
           }).pipe(Effect.provide(
             workflow.toLayer(() =>
               Activity.make({
@@ -1153,17 +1153,17 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               yield* engine.register(Parent, () =>
                 discard ? Effect.as(Child.execute({}, { discard: true }), 0) : Child.execute({}))
               const executionId = yield* Parent.execute({}, { discard: true })
-              assert.deepStrictEqual(
+              Assert.equals(
                 yield* pollUntil(Parent, executionId, "Complete"),
                 new Workflow.Complete({ exit: Exit.succeed(discard ? 0 : 42) })
               )
-              assert.deepStrictEqual(
+              Assert.equals(
                 yield* pollUntil(Child, yield* Child.executionId({}), "Complete"),
                 new Workflow.Complete({ exit: Exit.succeed(42) })
               )
-              assert.strictEqual(runs, 1)
-              assert.strictEqual(saveFailures, 1)
-              assert.strictEqual(inserts, 1)
+              Assert.strictEquals(runs, 1)
+              Assert.strictEquals(saveFailures, 1)
+              Assert.strictEquals(inserts, 1)
             }).pipe(Effect.provide(makeTestWorkflowEngine({ storageLayer })))
           }),
         20_000
@@ -1207,15 +1207,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           value: "done"
         })
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Child, childId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Parent, parentA, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("A:done") })
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Parent, parentB, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("B:done") })
         )
@@ -1284,11 +1284,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust(1)
         }
         yield* releaseComplete.open
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Child, childId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(Parent, parentId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("done") })
         )
@@ -1329,7 +1329,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
           exit: Exit.succeed("opened")
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("opened") })
         )
@@ -1377,7 +1377,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       recovered = true
       yield* TestClock.adjust("1 minute")
       yield* Fiber.join(shutdown)
-      assert.isTrue(closedDuringOutage, "shutdown must finish while deferred reads still fail")
+      Assert.isTrue(closedDuringOutage, "shutdown must finish while deferred reads still fail")
     }))
 
   const RetrySignal = DurableDeferred.make("RetrySignal")
@@ -1457,7 +1457,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               if (external === "registered") {
                 caller = yield* Effect.andThen(pollUntil(workflow, executionId, "Suspended"), complete)
               }
-              assert.deepStrictEqual(
+              Assert.equals(
                 yield* pollUntil(workflow, executionId, "Complete"),
                 new Workflow.Complete({ exit: Exit.succeed(42) })
               )
@@ -1466,10 +1466,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
                 yield* TestClock.adjust("1 minute")
                 yield* Fiber.join(caller)
               }
-              assert.strictEqual(saveFailures, 1)
-              assert.strictEqual(inserts, 1)
+              Assert.strictEquals(saveFailures, 1)
+              Assert.strictEquals(inserts, 1)
               // A retry resends the original payload, including a clock's deadline.
-              assert.deepStrictEqual(payloads[1], payloads[0])
+              Assert.equals(payloads[1], payloads[0])
             }).pipe(Effect.provide(makeTestWorkflowEngine({ storageLayer })))
           }),
         20_000
@@ -1501,8 +1501,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           const executionId = yield* workflow.execute({}, { discard: true })
           yield* pollUntil(workflow, executionId, "Complete")
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          assert.isUndefined(failed?.deref(), "the failed request must not be retained")
+          Assert.isUndefined(control.deref())
+          Assert.isUndefined(failed?.deref(), "the failed request must not be retained")
         }).pipe(Effect.provide(
           workflow.toLayer(() => Activity.make({ name: "Step", success: Schema.Number, execute: Effect.succeed(42) }))
             .pipe(Layer.provideMerge(makeTestWorkflowEngine({ storageLayer })))
@@ -1565,13 +1565,13 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const firstFiber = yield* complete(first, "first").pipe(Effect.forkChild({ startImmediately: true }))
         yield* advanceUntil(() => firstReset.isOpen(), "first wake must reach reset")
         yield* complete(second, "second")
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("first/second") })
         )
         yield* allowStaleReset.open
         yield* advanceUntil(() => staleResetFinished.isOpen(), "stale reset must finish")
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* workflow.poll(executionId),
           Option.some(new Workflow.Complete({ exit: Exit.succeed("first/second") }))
         )
@@ -1626,23 +1626,23 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const sharding = yield* Sharding.Sharding
         yield* workflow.execute({}, { discard: true })
         yield* sharding.pollStorage
-        assert.deepStrictEqual(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
+        Assert.equals(yield* activityReply(storage, requestId), Exit.succeed(new Workflow.Suspended({})))
         yield* register.open
         yield* advanceUntil(() => staleReset.isOpen(), "the replay must reset the Suspended attempt")
         // The new owner resets the same attempt and stores its result.
-        assert.isTrue(yield* sharding.reset(requestId))
+        Assert.isTrue(yield* sharding.reset(requestId))
         yield* pollStorageUntil(() => executions === 1, "the owner must run the activity")
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* activityReply(storage, requestId),
           Exit.succeed(new Workflow.Complete({ exit: Exit.succeed(1) }))
         )
         yield* allowStaleReset.open
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed(1) })
         )
-        assert.strictEqual(executions, 1)
-        assert.deepStrictEqual(
+        Assert.strictEquals(executions, 1)
+        Assert.equals(
           yield* activityReply(storage, requestId),
           Exit.succeed(new Workflow.Complete({ exit: Exit.succeed(1) }))
         )
@@ -1705,7 +1705,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               () => instance?.awaitedDeferreds.has(required.name) === true,
               "run must await the required deferred"
             )
-            assert.isFalse(instance!.awaitedDeferreds.has(unrelated.name))
+            Assert.isFalse(instance!.awaitedDeferreds.has(unrelated.name))
             const run = driver.journal.find((message) => message._tag === "Request" && message.tag === "run")!
             runRequestId = Snowflake.Snowflake(run.requestId)
             yield* DurableDeferred.succeed(unrelated, {
@@ -1728,7 +1728,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             const pendingDeferreds = Array.from(driver.requests.values()).filter((entry) =>
               entry.envelope._tag === "Request" && entry.envelope.tag === "deferred" && entry.replies.length === 0
             ).map((entry) => (entry.envelope as { payload: { name: string } }).payload.name)
-            assert.deepStrictEqual(
+            Assert.equals(
               result,
               Option.some(new Workflow.Complete({ exit: Exit.succeed("signal") })),
               `required completion must progress; pending deferreds: ${pendingDeferreds.join(", ")}`
@@ -1786,7 +1786,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* TestClock.adjust(1000)
         return result
       }))
-      assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
+      Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
     }), 30_000)
 
   for (const lifecycle of ["defect rebuild", "overlapping activations"] as const) {
@@ -1823,10 +1823,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
                   if (entity.type !== `Workflow/${workflow._tag}`) return yield* handlers
                   const build = ++builds
                   const activationOption = yield* Effect.serviceOption(CurrentActivationScope)
-                  assert(Option.isSome(activationOption), "the entity manager must provide its activation")
+                  Assert.ok(Option.isSome(activationOption), "the entity manager must provide its activation")
                   const activation = activationOption.value
                   activations.push(activation)
-                  assert.notStrictEqual(activation, yield* Effect.scope, "handler and activation scopes must differ")
+                  Assert.notStrictEquals(activation, yield* Effect.scope, "handler and activation scopes must differ")
                   // Registered before the production handlers, this marks the end of activation cleanup.
                   if (build === 1) yield* Scope.addFinalizer(activation, closed.open)
                   const built = yield* handlers
@@ -1908,7 +1908,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* pollUntil(workflow, executionId, "Suspended")
           if (lifecycle === "overlapping activations") {
             yield* advanceUntil(() => closing.isOpen(), "old activation must start closing", 5000, 12)
-            assert.strictEqual(builds, 1)
+            Assert.strictEquals(builds, 1)
           }
           yield* DurableDeferred.succeed(gate, {
             token: DurableDeferred.tokenFromExecutionId(gate, { workflow, executionId }),
@@ -1917,21 +1917,21 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* advanceUntil(() => saving.isOpen(), "deferred persistence must start")
           yield* allowDefect.open
           yield* advanceUntil(() => rebuilt.isOpen(), "replacement handlers must be built")
-          assert.strictEqual(builds, 2)
+          Assert.strictEquals(builds, 2)
           if (lifecycle === "defect rebuild") {
-            assert.strictEqual(activations[0], activations[1], "rebuild must retain activation identity")
-            assert.isFalse(closed.isOpen(), "a handler rebuild must not close its activation")
+            Assert.strictEquals(activations[0], activations[1], "rebuild must retain activation identity")
+            Assert.isFalse(closed.isOpen(), "a handler rebuild must not close its activation")
           } else {
-            assert.notStrictEqual(activations[0], activations[1], "replacement must have its own activation")
+            Assert.notStrictEquals(activations[0], activations[1], "replacement must have its own activation")
             yield* allowClose.open
             yield* advanceUntil(() => closed.isOpen(), "old activation cleanup must finish")
           }
           yield* allowRun.open
           const result = yield* pollUntil(workflow, executionId, "Complete")
-          assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
-          assert.isFalse(allowSave.isOpen(), "workflow must complete while persistence remains gated")
-          assert.isFalse(persisted, "no deferred reply may be durable before workflow completion")
-          assert.isFalse(allowRedelivery.isOpen(), "redelivery must not repair a lost completion")
+          Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
+          Assert.isFalse(allowSave.isOpen(), "workflow must complete while persistence remains gated")
+          Assert.isFalse(persisted, "no deferred reply may be durable before workflow completion")
+          Assert.isFalse(allowRedelivery.isOpen(), "redelivery must not repair a lost completion")
         }).pipe(Effect.provide(context))
       }), 30_000)
   }
@@ -1961,7 +1961,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         })
         yield* pollUntil(workflow, executionId, "Complete")
         yield* advanceUntil(() => fiber.pollUnsafe() !== undefined, "completion must wake the caller", 1, 1000)
-        assert.strictEqual(yield* Fiber.join(fiber), "done")
+        Assert.strictEquals(yield* Fiber.join(fiber), "done")
       }).pipe(Effect.provide(context))
     }))
 
@@ -2007,10 +2007,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           value: "done"
         })
         yield* pollUntil(workflow, executionId, "Complete")
-        assert.isUndefined(fiber.pollUnsafe(), "a lost wake must leave the caller on its schedule")
+        Assert.isUndefined(fiber.pollUnsafe(), "a lost wake must leave the caller on its schedule")
         yield* advanceUntil(() => fiber.pollUnsafe() !== undefined, "the schedule must deliver the completion", 1000)
-        assert.strictEqual(yield* Fiber.join(fiber), "done")
-        assert.strictEqual(handlers, 0, "the caller must release its reply handlers")
+        Assert.strictEquals(yield* Fiber.join(fiber), "done")
+        Assert.strictEquals(handlers, 0, "the caller must release its reply handlers")
       }).pipe(Effect.provide(context))
     }))
 
@@ -2037,16 +2037,16 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       // - 1 sleep activity
       // - 1 durable clock run
       // - 1 durable clock deferred set
-      expect(driver.requests.size).toEqual(9)
+      Assert.equals(driver.requests.size, 9)
       const executionId = driver.journal[0].address.entityId
 
       // normal finalizer should run even after suspension
-      expect(flags.get("finalizer")).toBeTruthy()
+      Assert.ok(flags.get("finalizer"))
       // but not compensation
-      expect(flags.get("compensation")).toBeFalsy()
+      Assert.falsy(flags.get("compensation"))
       // ensuring will run
-      expect(flags.get("ensuring")).toBeTruthy()
-      expect(flags.get("catchCause")).toBeFalsy()
+      Assert.ok(flags.get("ensuring"))
+      Assert.falsy(flags.get("catchCause"))
 
       // --- resume the workflow using DurableDeferred.done
 
@@ -2060,27 +2060,27 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
 
       // - 1 DurableDeferred set
-      expect(driver.requests.size).toEqual(10)
+      Assert.equals(driver.requests.size, 10)
 
       // allow suspend polling to complete
       yield* TestClock.adjust(10000)
-      expect(yield* Fiber.join(fiber)).toBeUndefined()
+      Assert.isUndefined(yield* Fiber.join(fiber))
 
       // --- the workflow is complete
 
       // ensuring will run
-      expect(flags.get("ensuring")).toBeTruthy()
-      expect(flags.get("catchCause")).toBeFalsy()
+      Assert.ok(flags.get("ensuring"))
+      Assert.falsy(flags.get("catchCause"))
 
       // test deduplication
       yield* EmailWorkflow.execute({
         id: "test-email-1",
         to: "bob@example.com"
       })
-      expect(driver.requests.size).toEqual(10)
+      Assert.equals(driver.requests.size, 10)
 
       // test poll
-      expect(yield* EmailWorkflow.poll(executionId)).toEqual(Option.some(new Workflow.Complete({ exit: Exit.void })))
+      Assert.equals(yield* EmailWorkflow.poll(executionId), Option.some(new Workflow.Complete({ exit: Exit.void })))
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("interrupts a suspended workflow and runs compensation", () =>
@@ -2132,23 +2132,23 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       )
       yield* pollUntil(EmailWorkflow, executionId, "Complete")
       // - clock cleared
-      expect(driver.requests.size).toEqual(9)
+      Assert.equals(driver.requests.size, 9)
 
       const result = driver.requests.get(envelope.requestId)!
       const reply = result.replies[0]!
-      assert(
+      Assert.ok(
         reply._tag === "WithExit" &&
           reply.exit._tag === "Success"
       )
       const value = reply.exit.value as Workflow.ResultEncoded<any, any>
-      assert(value._tag === "Complete" && value.exit._tag === "Failure")
+      Assert.ok(value._tag === "Complete" && value.exit._tag === "Failure")
 
       yield* advanceUntil(() => fiber.pollUnsafe() !== undefined, "execute waiter must observe interruption", 10)
       const exit = yield* Fiber.await(fiber)
-      assert(Exit.hasInterrupts(exit))
+      Assert.ok(Exit.hasInterrupts(exit))
 
       const flags = yield* Flags
-      assert.isTrue(flags.get("compensation"))
+      Assert.isTrue(flags.get("compensation"))
     }).pipe(
       Effect.provide(TestWorkflowLayer)
     ))
@@ -2171,9 +2171,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const error = yield* Fiber.join(fiber).pipe(
         Effect.flip
       )
-      expect(error).toBeInstanceOf(SendEmailError)
+      Assert.instanceOf(error, SendEmailError)
       const flags = yield* Flags
-      assert.isTrue(flags.get("compensation"))
+      Assert.isTrue(flags.get("compensation"))
     }).pipe(
       Effect.provide(TestWorkflowLayer)
     ))
@@ -2191,11 +2191,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* pollUntil(RaceWorkflow, yield* RaceWorkflow.executionId({ id: "race-1" }), "Complete")
 
       const result = yield* Fiber.join(fiber)
-      expect(result).toEqual("Activity3")
+      Assert.equals(result, "Activity3")
 
-      expect(flags.get("interrupt1")).toBeTruthy()
-      expect(flags.get("interrupt2")).toBeTruthy()
-      expect(flags.get("interrupt3")).toBeFalsy()
+      Assert.ok(flags.get("interrupt1"))
+      Assert.ok(flags.get("interrupt2"))
+      Assert.falsy(flags.get("interrupt3"))
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("Activity.raceAll ignores a failure when another activity can succeed", () =>
@@ -2209,11 +2209,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* sharding.pollStorage
         yield* TestClock.adjust("1 second")
       }
-      assert(fiber.pollUnsafe() !== undefined, "failure race must complete when another activity can succeed")
+      Assert.ok(fiber.pollUnsafe() !== undefined, "failure race must complete when another activity can succeed")
 
       yield* pollUntil(FailureRaceWorkflow, yield* FailureRaceWorkflow.executionId({ id: "failure-race" }), "Complete")
 
-      expect(yield* Fiber.join(fiber)).toEqual("slow")
+      Assert.equals(yield* Fiber.join(fiber), "slow")
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("Activity.raceAll replays the first durable activity", () =>
@@ -2235,7 +2235,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       )
 
       const token = flags.get("durable-race-token")
-      assert(typeof token === "string")
+      Assert.ok(typeof token === "string")
       yield* DurableDeferred.done(DurableRaceGate, {
         token: DurableDeferred.Token.make(token),
         exit: Exit.void
@@ -2244,7 +2244,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* TestClock.adjust(5000)
 
       const result = yield* Fiber.join(fiber)
-      expect(result).toEqual("Activity3")
+      Assert.equals(result, "Activity3")
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("DurableDeferred.raceAll lets a deferred win while another branch is active", () =>
@@ -2264,7 +2264,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
       yield* TestClock.adjust("1 second")
 
-      expect(yield* Fiber.join(fiber)).toEqual("signal")
+      Assert.equals(yield* Fiber.join(fiber), "signal")
     }).pipe(Effect.provide(TestWorkflowLayer)), 20_000)
 
   it.effect(
@@ -2280,9 +2280,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* sharding.pollStorage
           yield* TestClock.adjust("1 second")
         }
-        assert(fiber.pollUnsafe() !== undefined, "active race branch must complete while the deferred stays pending")
+        Assert.ok(fiber.pollUnsafe() !== undefined, "active race branch must complete while the deferred stays pending")
 
-        expect(yield* Fiber.join(fiber)).toEqual("activity")
+        Assert.equals(yield* Fiber.join(fiber), "activity")
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2314,9 +2314,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust("10 seconds")
         }
 
-        expect(yield* Fiber.join(fiber)).toEqual("activity:tail")
+        Assert.equals(yield* Fiber.join(fiber), "activity:tail")
         // The race already settled, so the late completion must not preempt the tail.
-        expect(flags.get("losing-deferred-tail-runs")).toEqual(1)
+        Assert.equals(flags.get("losing-deferred-tail-runs"), 1)
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2339,10 +2339,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
       yield* TestClock.adjust("1 second")
 
-      expect(yield* Fiber.join(fiber)).toEqual("signal")
+      Assert.equals(yield* Fiber.join(fiber), "signal")
       // Usually the completion preempts the parked run (2 runs); under load
       // it can land before the branch parks and is read directly (1 run).
-      assert([1, 2].includes(flags.get("in-place-wake-runs") as number))
+      Assert.ok([1, 2].includes(flags.get("in-place-wake-runs") as number))
     }).pipe(Effect.provide(TestWorkflowLayer)), 20_000)
 
   it.effect("DurableDeferred.raceAll wakes a branch wrapped in DurableDeferred.into", () =>
@@ -2362,7 +2362,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
       yield* TestClock.adjust("1 second")
 
-      expect(yield* Fiber.join(fiber)).toEqual("signal")
+      Assert.equals(yield* Fiber.join(fiber), "signal")
     }).pipe(Effect.provide(TestWorkflowLayer)), 20_000)
 
   it.effect(
@@ -2382,7 +2382,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* TestClock.adjust(1000)
         yield* TestClock.adjust("60 seconds")
 
-        expect(yield* Fiber.join(fiber)).toEqual("slow")
+        Assert.equals(yield* Fiber.join(fiber), "slow")
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2402,7 +2402,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust("5 seconds")
         }
 
-        expect(yield* Fiber.join(fiber)).toEqual("clock")
+        Assert.equals(yield* Fiber.join(fiber), "clock")
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2424,7 +2424,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
       yield* TestClock.adjust("1 second")
 
-      expect(yield* Fiber.join(fiber)).toEqual("signal!")
+      Assert.equals(yield* Fiber.join(fiber), "signal!")
     }).pipe(Effect.provide(TestWorkflowLayer)), 20_000)
 
   it.effect(
@@ -2447,7 +2447,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* sharding.pollStorage
         yield* TestClock.adjust("1 second")
 
-        expect(yield* Fiber.join(fiber)).toEqual("act:signal")
+        Assert.equals(yield* Fiber.join(fiber), "act:signal")
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2475,7 +2475,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
 
       // The run parks on the second gate after reading the first completion
       // directly or replaying once while the completion is committed.
-      assert([1, 2].includes(flags.get("two-step-branch-runs") as number))
+      Assert.ok([1, 2].includes(flags.get("two-step-branch-runs") as number))
       // A completion stored before the await is read directly, so let the run
       // park on the second gate first.
       yield* TestClock.adjust("1 second")
@@ -2488,8 +2488,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* sharding.pollStorage
       yield* TestClock.adjust("1 second")
 
-      expect(yield* Fiber.join(fiber)).toEqual("a:b")
-      assert([2, 3].includes(flags.get("two-step-branch-runs") as number))
+      Assert.equals(yield* Fiber.join(fiber), "a:b")
+      Assert.ok([2, 3].includes(flags.get("two-step-branch-runs") as number))
     }).pipe(Effect.provide(TestWorkflowLayer)), 20_000)
 
   it.effect(
@@ -2514,8 +2514,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             saveReply: (reply) => {
               if (reply.rpc._tag === "run" && !savingRun.isOpen()) {
                 runRequestId = reply.reply.requestId
-                assert(reply.reply._tag === "WithExit" && reply.reply.exit._tag === "Success")
-                assert(Schema.is(Workflow.Suspended)(reply.reply.exit.value))
+                Assert.ok(reply.reply._tag === "WithExit" && reply.reply.exit._tag === "Success")
+                Assert.ok(Schema.is(Workflow.Suspended)(reply.reply.exit.value))
                 return savingRun.open.pipe(
                   Effect.andThen(releaseRun.await),
                   Effect.andThen(storage.saveReply(reply))
@@ -2530,7 +2530,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
               return storage.repliesForUnfiltered(ids).pipe(
                 Effect.tap((replies) => {
                   if (!releaseRun.isOpen() && runRequestId !== undefined && ids.includes(runRequestId)) {
-                    assert.deepStrictEqual(replies, [])
+                    Assert.equals(replies, [])
                     return readBeforeCommit.open
                   }
                   return Effect.void
@@ -2559,7 +2559,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* releaseRun.open
           yield* advanceUntil(() => savedDeferred.isOpen(), "deferred completion must be persisted")
           const result = yield* pollUntil(workflow, executionId, "Complete")
-          assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
+          Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed("signal") }))
         }).pipe(Effect.provide(context))
       }),
     20_000
@@ -2593,8 +2593,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* sharding.pollStorage
         }
 
-        expect(yield* Fiber.join(fiber)).toEqual("signal-b")
-        expect(flags.get("slow-unwind-runs")).toEqual(2)
+        Assert.equals(yield* Fiber.join(fiber), "signal-b")
+        Assert.equals(flags.get("slow-unwind-runs"), 2)
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2625,7 +2625,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* sharding.pollStorage
         yield* TestClock.adjust("5 seconds")
 
-        expect(yield* Fiber.join(fiber)).toEqual("signal-b")
+        Assert.equals(yield* Fiber.join(fiber), "signal-b")
       }).pipe(Effect.provide(TestWorkflowLayer)),
     20_000
   )
@@ -2684,7 +2684,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           token: DurableDeferred.tokenFromExecutionId(text, { workflow, executionId }),
           value: "text"
         })
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* pollUntil(workflow, executionId, "Complete"),
           new Workflow.Complete({ exit: Exit.succeed("idle") })
         )
@@ -2705,11 +2705,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* Effect.yieldNow
       }
 
-      assert.isUndefined(flags.get("parent-end"))
-      assert.isUndefined(flags.get("child-end"))
-      assert.isTrue(flags.get("parent-suspended"))
+      Assert.isUndefined(flags.get("parent-end"))
+      Assert.isUndefined(flags.get("child-end"))
+      Assert.isTrue(flags.get("parent-suspended"))
       const token = flags.get("child-token")
-      assert(typeof token === "string")
+      Assert.ok(typeof token === "string")
 
       yield* DurableDeferred.done(ChildDeferred, {
         token: DurableDeferred.Token.make(token),
@@ -2717,8 +2717,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       })
       yield* TestClock.adjust(5000)
       yield* sharding.pollStorage
-      assert.isTrue(flags.get("parent-end"))
-      assert.isTrue(flags.get("child-end"))
+      Assert.isTrue(flags.get("parent-end"))
+      Assert.isTrue(flags.get("child-end"))
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("wakes the parent when a suspended child is interrupted", () =>
@@ -2730,9 +2730,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* pollUntil(ChildWorkflow, childId, "Suspended")
       yield* ChildWorkflow.interrupt(childId)
       const child = yield* pollUntil(ChildWorkflow, childId, "Complete")
-      assert(child._tag === "Complete" && Exit.hasInterrupts(child.exit))
+      Assert.ok(child._tag === "Complete" && Exit.hasInterrupts(child.exit))
       const parent = yield* pollUntil(ParentWorkflow, parentId, "Complete")
-      assert(parent._tag === "Complete" && Exit.hasDies(parent.exit) && !Exit.hasInterrupts(parent.exit))
+      Assert.ok(parent._tag === "Complete" && Exit.hasDies(parent.exit) && !Exit.hasInterrupts(parent.exit))
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("bounds a durable clock notification when its workflow is absent after restart", () =>
@@ -2767,7 +2767,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const clockRequest = driver.journal.find((message) =>
         message._tag === "Request" && message.address.entityType === "Workflow/-/DurableClock"
       )
-      assert(clockRequest !== undefined && clockRequest._tag === "Request")
+      Assert.ok(clockRequest !== undefined && clockRequest._tag === "Request")
 
       yield* Effect.gen(function*() {
         // Fire the persisted timer before the registration-start deadline.
@@ -2782,14 +2782,14 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           exit: Exit.void
         }).pipe(Effect.forkDetach({ startImmediately: true }))
         yield* Effect.yieldNow
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.isUndefined(fiber.pollUnsafe())
         yield* TestClock.adjust(registrationTimeout - clockDuration)
 
         const exit = fiber.pollUnsafe()
-        assert(exit !== undefined, "the notifyLocal registration wait must be bounded")
+        Assert.ok(exit !== undefined, "the notifyLocal registration wait must be bounded")
         const defect = Exit.findDefect(exit)
-        assert(Result.isSuccess(defect) && defect.success instanceof Error)
-        assert.strictEqual(defect.success.message, `Entity type 'Workflow/${RemovedWorkflow._tag}' not registered`)
+        Assert.ok(Result.isSuccess(defect) && defect.success instanceof Error)
+        Assert.strictEquals(defect.success.message, `Entity type 'Workflow/${RemovedWorkflow._tag}' not registered`)
       }).pipe(Effect.provide(makeTestWorkflowEngine({ storageLayer, config })))
     }))
 
@@ -2817,12 +2817,12 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const result = yield* ParallelParentWorkflow.poll(executionId)
         suspended = Option.isSome(result) && result.value._tag === "Suspended"
       }
-      assert.strictEqual(flags.get("parallel-runs-parallel-activity"), 1)
-      assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-0"))
-      assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-1"))
-      assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-2"))
-      assert.strictEqual(flags.get("parallel-activity-runs-parallel-activity"), 1)
-      assert.strictEqual(flags.get("parallel-activity-releases-parallel-activity"), 1)
+      Assert.strictEquals(flags.get("parallel-runs-parallel-activity"), 1)
+      Assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-0"))
+      Assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-1"))
+      Assert.isTrue(flags.get("parallel-child-start-parallel-activity-child-2"))
+      Assert.strictEquals(flags.get("parallel-activity-runs-parallel-activity"), 1)
+      Assert.strictEquals(flags.get("parallel-activity-releases-parallel-activity"), 1)
 
       // the children complete after a single sleep window and wake the parent
       yield* TestClock.adjust(Duration.seconds(2))
@@ -2832,13 +2832,13 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* TestClock.adjust(1)
         yield* sharding.pollStorage
       }
-      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed(["done-0", "done-1", "done-2"]))
+      Assert.exitSuccess(fiber.pollUnsafe(), ["done-0", "done-1", "done-2"])
 
       // the parent replayed after suspending, and no run retried the activity body
       const parentRuns = Number(flags.get("parallel-runs-parallel-activity"))
       const activityRuns = Number(flags.get("parallel-activity-runs-parallel-activity"))
-      assert.isAtLeast(parentRuns, 2)
-      assert.isAtMost(activityRuns, parentRuns)
+      Assert.greaterThanOrEqualTo(parentRuns, 2)
+      Assert.lessThanOrEqualTo(activityRuns, parentRuns)
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("bounded child concurrency progresses across suspended activity replays", () =>
@@ -2868,12 +2868,12 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             flags.get(`parallel-child-start-parallel-bounded-child-${started - 1}`) === true
         }
         for (let index = 0; index < 5; index++) {
-          assert.strictEqual(
+          Assert.strictEquals(
             flags.get(`parallel-child-start-parallel-bounded-child-${index}`),
             index < started ? true : undefined
           )
         }
-        assert.strictEqual(
+        Assert.strictEquals(
           flags.get("parallel-activity-releases-parallel-bounded"),
           flags.get("parallel-activity-runs-parallel-bounded")
         )
@@ -2887,11 +2887,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* sharding.pollStorage
         result = yield* ParallelParentWorkflow.poll(executionId)
       }
-      assert.deepStrictEqual(
+      Assert.equals(
         result.value,
         new Workflow.Complete({ exit: Exit.succeed(["done-0", "done-1", "done-2", "done-3", "done-4"]) })
       )
-      assert.isAtMost(
+      Assert.lessThanOrEqualTo(
         Number(flags.get("parallel-activity-runs-parallel-bounded")),
         Number(flags.get("parallel-runs-parallel-bounded"))
       )
@@ -2941,7 +2941,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             yield* sharding.pollStorage
             childResult = yield* Child.poll(childId)
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             childResult.value,
             new Workflow.Complete({ exit: Exit.succeed(index) })
           )
@@ -2954,7 +2954,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* sharding.pollStorage
           result = yield* Parent.poll(executionId)
         }
-        assert.deepStrictEqual(
+        Assert.equals(
           result.value,
           new Workflow.Complete({ exit: Exit.succeed([0, 1]) })
         )
@@ -2996,7 +2996,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const childId = yield* Child.executionId({})
         yield* pollUntil(Parent, executionId, "Suspended")
         const suspended = parentReply("run")
-        assert.isDefined(suspended)
+        Assert.defined(suspended)
 
         yield* DurableDeferred.succeed(ChildGate, {
           token: DurableDeferred.tokenFromExecutionId(ChildGate, { workflow: Child, executionId: childId }),
@@ -3007,8 +3007,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         // that wake has replied, a reset of the failure suspension would
         // already have replaced the run reply.
         yield* pollStorageUntil(() => parentReply("resume") !== undefined, "the child must wake its parent")
-        assert.strictEqual(parentReply("run")?.id, suspended.id, "only an explicit resume may reset the suspension")
-        assert.strictEqual(failures, 1)
+        Assert.strictEquals(parentReply("run")?.id, suspended.id, "only an explicit resume may reset the suspension")
+        Assert.strictEquals(failures, 1)
 
         // Resume resets the suspended reply, so the next Suspended reply
         // belongs to the replay. Wait for it rather than a fixed number of
@@ -3016,7 +3016,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         // crypto.subtle, which resolves outside of the TestClock.
         yield* Parent.resume(executionId)
         yield* pollUntil(Parent, executionId, "Suspended")
-        assert.strictEqual(failures, 2)
+        Assert.strictEquals(failures, 2)
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
@@ -3046,15 +3046,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const executionId = yield* Parent.execute({}, { discard: true })
         const childId = yield* Child.executionId({})
         yield* pollUntil(Parent, executionId, "Suspended")
-        assert.strictEqual(parentRuns, 1)
+        Assert.strictEquals(parentRuns, 1)
 
         // The parent stays recorded on the child for observability.
         const childRun = Array.from(driver.requests.values()).find(({ envelope }) =>
           envelope._tag === "Request" && envelope.tag === "run" &&
           envelope.address.entityType === `Workflow/${Child._tag}`
         )
-        assert(childRun && childRun.envelope._tag === "Request")
-        assert.deepStrictEqual(
+        Assert.ok(childRun && childRun.envelope._tag === "Request")
+        Assert.equals(
           (childRun.envelope.payload as Record<string, unknown>)[
             "~effect/cluster/ClusterWorkflowEngine/payloadParentKey"
           ],
@@ -3070,7 +3070,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* TestClock.adjust(1)
           yield* sharding.pollStorage
         }
-        assert.strictEqual(parentRuns, 1, "a detached child must not wake its parent")
+        Assert.strictEquals(parentRuns, 1, "a detached child must not wake its parent")
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
@@ -3127,7 +3127,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* Parent.execute({}, { discard: true })
         yield* pollUntil(Child, yield* Child.executionId({}), "Complete")
         yield* TestClock.adjust(1500)
-        assert.isTrue(sharding.hasShardId(shardId))
+        Assert.isTrue(sharding.hasShardId(shardId))
 
         storageDown = true
         yield* advanceUntil(() => !sharding.hasShardId(shardId), "the outage must force the shard release", 100, 14)
@@ -3135,10 +3135,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
 
         // Release must finish before the shard can be reacquired.
         yield* TestClock.adjust(4000)
-        assert.isTrue(sharding.hasShardId(shardId), "the shard must be reacquired after recovery")
+        Assert.isTrue(sharding.hasShardId(shardId), "the shard must be reacquired after recovery")
         yield* Probe.execute({}, { discard: true })
         yield* TestClock.adjust(1000)
-        assert.strictEqual(probeRuns, 1, "an independent workflow must run after recovery")
+        Assert.strictEquals(probeRuns, 1, "an independent workflow must run after recovery")
       }).pipe(Effect.provide(context))
     }).pipe(Effect.scoped))
 
@@ -3201,7 +3201,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* Parent.execute({}, { discard: true })
         yield* pollUntil(Child, yield* Child.executionId({}), "Complete")
         yield* TestClock.adjust(1500)
-        assert.isTrue(sharding.hasShardId(shardId))
+        Assert.isTrue(sharding.hasShardId(shardId))
 
         storageDown = true
         yield* advanceUntil(() => !sharding.hasShardId(shardId), "the outage must force the shard release", 100, 14)
@@ -3210,9 +3210,9 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         // Release must finish before the shard can be reacquired, then the
         // durable resume replays the parent and its interrupted activity.
         yield* TestClock.adjust(10000)
-        assert.isTrue(sharding.hasShardId(shardId), "the shard must be reacquired after recovery")
+        Assert.isTrue(sharding.hasShardId(shardId), "the shard must be reacquired after recovery")
         const result = yield* pollUntil(Parent, yield* Parent.executionId({}), "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.succeed(42) }))
+        Assert.equals(result, new Workflow.Complete({ exit: Exit.succeed(42) }))
       }).pipe(Effect.provide(context))
     }).pipe(Effect.scoped))
 
@@ -3238,8 +3238,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* pollUntil(Failing, executionId, "Suspended")
         yield* Failing.interrupt(executionId)
         const result = yield* pollUntil(Failing, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
-        assert.strictEqual(attempts, 1, "interrupt must not re-run the failed activity")
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
+        Assert.strictEquals(attempts, 1, "interrupt must not re-run the failed activity")
       }).pipe(Effect.provide(FailingLayer.pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
@@ -3280,7 +3280,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         for (let i = 0; i < 10; i++) yield* TestClock.adjust(1)
         yield* releaseReply.open
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit), "the interrupt must not be lost")
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit), "the interrupt must not be lost")
       }).pipe(Effect.provide(
         workflow.toLayer(() => DurableDeferred.await(First).pipe(Effect.andThen(DurableDeferred.await(Second)))).pipe(
           Layer.provideMerge(makeTestWorkflowEngine({ storageLayer }))
@@ -3331,7 +3331,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         for (let i = 0; i < 10; i++) yield* TestClock.adjust(1)
         yield* releaseReply.open
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit), "the interrupt must not be lost")
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit), "the interrupt must not be lost")
       }).pipe(Effect.provide(
         workflow.toLayer(() =>
           Effect.all([
@@ -3362,7 +3362,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* pollUntil(Parent, executionId, "Suspended")
         yield* Parent.interrupt(executionId)
         const result = yield* pollUntil(Parent, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
       }).pipe(Effect.provide(Layer.mergeAll(ParentLayer, ChildLayer).pipe(Layer.provideMerge(TestWorkflowLayer))))
     }))
 
@@ -3394,13 +3394,17 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* engine.interruptUnsafe(workflow, executionId)
         yield* release.open
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
-        assert.strictEqual(compensations.length, 1, "the compensation must run only in the final run")
-        assert.isTrue(Cause.hasInterrupts(compensations[0]))
+        Assert.ok(result._tag === "Complete" && Exit.hasInterrupts(result.exit))
+        Assert.strictEquals(compensations.length, 1, "the compensation must run only in the final run")
+        Assert.isTrue(Cause.hasInterrupts(compensations[0]))
         // Every attempt's scope is closed; superseded attempts observe success.
-        assert.strictEqual(finalizers.length, attempts, "every run scope must be closed")
-        assert.strictEqual(finalizers.filter(Exit.hasInterrupts).length, 1, "only the final run observes the interrupt")
-        assert.strictEqual(finalizers.filter(Exit.isSuccess).length, attempts - 1)
+        Assert.strictEquals(finalizers.length, attempts, "every run scope must be closed")
+        Assert.strictEquals(
+          finalizers.filter(Exit.hasInterrupts).length,
+          1,
+          "only the final run observes the interrupt"
+        )
+        Assert.strictEquals(finalizers.filter(Exit.isSuccess).length, attempts - 1)
       }).pipe(Effect.provide(layer))
     }))
 
@@ -3450,7 +3454,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             yield* TestClock.adjust(1)
             result = yield* Failing.poll(executionId)
           }
-          assert(Option.isNone(result), "the interrupt must reset the run")
+          Assert.ok(Option.isNone(result), "the interrupt must reset the run")
         }).pipe(Effect.provide(layer(crashingStorage)))
 
         // The fresh owner's first lookup fails once.
@@ -3467,12 +3471,12 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         })
         yield* Effect.gen(function*() {
           const result = yield* pollUntil(Failing, executionId, "Complete")
-          assert(lookupFailed, "the lookup must fail once")
-          assert(
+          Assert.ok(lookupFailed, "the lookup must fail once")
+          Assert.ok(
             result._tag === "Complete" && Exit.hasInterrupts(result.exit),
             "the replay must complete as interrupted"
           )
-          assert.strictEqual(attempts, 1, "a fresh owner must not re-run the failed activity")
+          Assert.strictEquals(attempts, 1, "a fresh owner must not re-run the failed activity")
         }).pipe(Effect.provide(layer(flakyStorage)))
       }))
   }
@@ -3568,15 +3572,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           yield* sharding.pollStorage
           result = yield* Parent.poll(executionId)
         }
-        assert.deepStrictEqual(
+        Assert.equals(
           result.value,
           new Workflow.Complete({ exit: Exit.succeed(indices) })
         )
-        assert.strictEqual(parked, 0)
-        assert.strictEqual(wakes.length, indices.length)
+        Assert.strictEquals(parked, 0)
+        Assert.strictEquals(wakes.length, indices.length)
         // Each wake remains durable, but only one waits on this parent run.
-        assert.strictEqual(parkedBeforeRelease, 1, `peak parked reply handlers: ${peak}`)
-        assert.strictEqual(peak, 1)
+        Assert.strictEquals(parkedBeforeRelease, 1, `peak parked reply handlers: ${peak}`)
+        Assert.strictEquals(peak, 1)
       }).pipe(Effect.provide(
         Layer.mergeAll(ParentLayer, ChildLayer).pipe(
           Layer.provideMerge(makeTestWorkflowEngine({ config: { entityMailboxCapacity: 1000 }, storageLayer }))
@@ -3625,15 +3629,15 @@ describe.concurrent("ClusterWorkflowEngine", () => {
           for (let i = 0; i < 12 && (yield* sharding.activeEntityCount) > 0; i++) {
             yield* TestClock.adjust(5000)
           }
-          assert.strictEqual(yield* sharding.activeEntityCount, 0)
+          Assert.strictEquals(yield* sharding.activeEntityCount, 0)
           if (queuedReplay) {
             const run = driver.journal.find((message) =>
               message._tag === "Request" &&
               message.address.entityType === "Workflow/ColdParent" && message.tag === "run"
             )!
-            assert(run._tag === "Request")
-            assert.isTrue(yield* sharding.reset(Snowflake.Snowflake(run.requestId)))
-            assert.isTrue(Option.isNone(yield* Parent.poll(executionId)))
+            Assert.ok(run._tag === "Request")
+            Assert.isTrue(yield* sharding.reset(Snowflake.Snowflake(run.requestId)))
+            Assert.isNone(yield* Parent.poll(executionId))
           }
           const client = yield* LegacyResume.client
           // The empty payload is the format of resume messages persisted before this fix.
@@ -3653,11 +3657,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
             yield* sharding.pollStorage
             result = yield* Parent.poll(executionId)
           }
-          assert.deepStrictEqual(
+          Assert.equals(
             result.value,
             new Workflow.Complete({ exit: Exit.succeed([0, 1]) })
           )
-          assert.deepStrictEqual(legacyResume.pollUnsafe(), Exit.void)
+          Assert.equals(legacyResume.pollUnsafe(), Exit.void)
         }).pipe(Effect.provide(
           Layer.mergeAll(ParentLayer, ChildLayer).pipe(
             Layer.provideMerge(makeTestWorkflowEngine({ config: { entityMessagePollInterval: "1 hour" } }))
@@ -3691,10 +3695,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* TestClock.adjust(Duration.seconds(50))
       yield* sharding.pollStorage
       const still = yield* ParallelParentWorkflow.poll(executionId)
-      assert.isTrue(Option.isSome(still) && still.value._tag === "Suspended")
-      assert.strictEqual(flags.get("parallel-activity-runs-parallel-long"), 1)
-      assert.strictEqual(flags.get("parallel-activity-releases-parallel-long"), 1)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isTrue(Option.isSome(still) && still.value._tag === "Suspended")
+      Assert.strictEquals(flags.get("parallel-activity-runs-parallel-long"), 1)
+      Assert.strictEquals(flags.get("parallel-activity-releases-parallel-long"), 1)
+      Assert.isUndefined(fiber.pollUnsafe())
 
       yield* TestClock.adjust(Duration.seconds(10))
       yield* sharding.pollStorage
@@ -3703,7 +3707,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* TestClock.adjust(1)
         yield* sharding.pollStorage
       }
-      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed(["done-0", "done-1"]))
+      Assert.exitSuccess(fiber.pollUnsafe(), ["done-0", "done-1"])
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("parallel child workflows in the workflow body all dispatch before suspending", () =>
@@ -3725,10 +3729,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         const result = yield* ParallelDirectWorkflow.poll(executionId)
         suspended = Option.isSome(result) && result.value._tag === "Suspended"
       }
-      assert.strictEqual(flags.get("parallel-runs-parallel-direct"), 1)
-      assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-0"))
-      assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-1"))
-      assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-2"))
+      Assert.strictEquals(flags.get("parallel-runs-parallel-direct"), 1)
+      Assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-0"))
+      Assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-1"))
+      Assert.isTrue(flags.get("parallel-child-start-parallel-direct-child-2"))
 
       yield* TestClock.adjust(Duration.seconds(2))
       yield* sharding.pollStorage
@@ -3737,7 +3741,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* TestClock.adjust(1)
         yield* sharding.pollStorage
       }
-      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed(["done-0", "done-1", "done-2"]))
+      Assert.exitSuccess(fiber.pollUnsafe(), ["done-0", "done-1", "done-2"])
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("routes fractional millisecond durable clock wakeups to the workflow shard group", () =>
@@ -3756,11 +3760,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const envelope = driver.journal.find((envelope) =>
         envelope._tag === "Request" && envelope.address.entityType === "Workflow/-/DurableClock"
       )
-      assert(envelope)
-      assert.strictEqual(envelope.address.shardId.group, "workflow")
+      Assert.ok(envelope)
+      Assert.strictEquals(envelope.address.shardId.group, "workflow")
       const deliverAt = driver.requests.get(envelope.requestId)?.deliverAt
-      assert.isNumber(deliverAt)
-      assert.strictEqual(deliverAt, DateTime.toEpochMillis(startedAt) + 10001)
+      Assert.isNumber(deliverAt)
+      Assert.strictEquals(deliverAt, DateTime.toEpochMillis(startedAt) + 10001)
 
       yield* TestClock.adjust(10001)
       yield* sharding.pollStorage
@@ -3802,8 +3806,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const envelope = driver.journal.slice(journalLength).find((envelope) =>
         envelope._tag === "Request" && envelope.address.entityType === "Workflow/ShardedDeferredWorkflow"
       )
-      assert(envelope)
-      assert.strictEqual(envelope.address.shardId.group, "workflow")
+      Assert.ok(envelope)
+      Assert.strictEquals(envelope.address.shardId.group, "workflow")
     }).pipe(Effect.provide(TestWorkflowEngine)))
 
   it.effect("warns for conflicting definitions and stays silent for the same definition", () => {
@@ -3833,17 +3837,17 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* engine.register(first, () => Effect.void)
       yield* engine.register(first, () => Effect.void)
 
-      assert.deepStrictEqual(warnings, [])
+      Assert.equals(warnings, [])
 
       yield* engine.register(second, () => Effect.void)
 
       const warning = warnings
         .map((message) => globalThis.Array.isArray(message) ? message.join(" ") : String(message))
         .find((message) => message.includes("DuplicateClassPayloadWorkflow"))
-      assert(warning, "duplicate workflow registration must emit a warning containing its tag")
+      Assert.ok(warning, "duplicate workflow registration must emit a warning containing its tag")
       const normalized = warning.toLowerCase()
       for (const fragment of ["organizationid", "string", "deploymentid", "number"]) {
-        assert.include(normalized, fragment, `warning must identify both class payload shapes: ${warning}`)
+        Assert.includes(normalized, fragment, `warning must identify both class payload shapes: ${warning}`)
       }
     }).pipe(Effect.provide(TestWorkflowEngine), Effect.withLogger(logger))
   })
@@ -3873,7 +3877,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       const warning = warnings
         .map((message) => globalThis.Array.isArray(message) ? message.join(" ") : String(message))
         .find((message) => message.includes("UnavailablePayloadShapeWorkflow"))
-      assert(warning, "duplicate workflow registration must still warn when rendering a payload shape fails")
+      Assert.ok(warning, "duplicate workflow registration must still warn when rendering a payload shape fails")
     }).pipe(Effect.provide(TestWorkflowEngine), Effect.withLogger(logger))
   })
 
@@ -3909,11 +3913,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         envelope.address.entityType === "Workflow/ShardedDeferredWorkflow" &&
         envelope.tag === "deferred"
       )
-      assert(envelope?._tag === "Request")
-      assert(callerSpan)
-      assert.strictEqual(envelope.traceId, callerSpan.traceId)
-      assert.strictEqual(envelope.spanId, callerSpan.spanId)
-      assert.strictEqual(envelope.sampled, callerSpan.sampled)
+      Assert.ok(envelope?._tag === "Request")
+      Assert.ok(callerSpan)
+      Assert.strictEquals(envelope.traceId, callerSpan.traceId)
+      Assert.strictEquals(envelope.spanId, callerSpan.spanId)
+      Assert.strictEquals(envelope.sampled, callerSpan.sampled)
     }).pipe(
       Effect.provideService(Tracer.Tracer, tracer),
       Effect.provide(TestWorkflowEngine)
@@ -3945,14 +3949,14 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         }))
 
       const journalLength = driver.journal.length
-      assert.strictEqual(yield* ShardedDeferredWorkflow.execute(payload), undefined)
+      Assert.strictEquals(yield* ShardedDeferredWorkflow.execute(payload), undefined)
       const envelope = driver.journal.slice(journalLength).find((envelope) =>
         envelope._tag === "Request" &&
         envelope.address.entityType === "Workflow/ShardedDeferredWorkflow" &&
         envelope.tag === "activity"
       )
-      assert(envelope)
-      assert.strictEqual(envelope.address.shardId.group, "workflow")
+      Assert.ok(envelope)
+      Assert.strictEquals(envelope.address.shardId.group, "workflow")
     }).pipe(Effect.provide(TestWorkflowEngine)))
 
   it.effect("SuspendOnFailure", () =>
@@ -3969,8 +3973,10 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         yield* Effect.yieldNow
       }
 
-      assert.isTrue(flags.get("suspended"))
-      assert.include(flags.get("cause"), "boom")
+      Assert.isTrue(flags.get("suspended"))
+      const cause = flags.get("cause")
+      Assert.isString(cause)
+      Assert.includes(cause, "boom")
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("retries a failing activity under SuspendOnFailure", () =>
@@ -3999,8 +4005,8 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
         const result = yield* pollUntil(workflow, executionId, "Complete")
-        assert.deepStrictEqual(result, new Workflow.Complete({ exit: Exit.void }))
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.equals(result, new Workflow.Complete({ exit: Exit.void }))
+        Assert.equals(attempts, [1, 2, 3])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -4030,16 +4036,16 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* Effect.gen(function*() {
         const executionId = yield* workflow.execute({ id: "a" }, { discard: true })
         const suspended = yield* pollUntil(workflow, executionId, "Suspended")
-        assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
-        assert.strictEqual(runs, 1)
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.isTrue(suspended._tag === "Suspended" && suspended.failed)
+        Assert.strictEquals(runs, 1)
+        Assert.equals(attempts, [1, 2, 3])
 
         yield* workflow.resume(executionId)
         yield* advanceUntil(() => runs >= 2, "resume must replay the workflow body")
         const replayed = yield* pollUntil(workflow, executionId, "Suspended")
-        assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
-        assert.strictEqual(runs, 2)
-        assert.deepStrictEqual(attempts, [1, 2, 3])
+        Assert.isTrue(replayed._tag === "Suspended" && replayed.failed)
+        Assert.strictEquals(runs, 2)
+        Assert.equals(attempts, [1, 2, 3])
       }).pipe(Effect.provide(layer))
     }))
 
@@ -4054,7 +4060,7 @@ describe.concurrent("ClusterWorkflowEngine", () => {
       yield* TestClock.adjust(1)
       yield* Fiber.join(fiber)
 
-      assert.isTrue(flags.get("catch"))
+      Assert.isTrue(flags.get("catch"))
     }).pipe(Effect.provide(TestWorkflowLayer)))
 
   it.effect("can serialize workflow defects", () =>
@@ -4065,11 +4071,11 @@ describe.concurrent("ClusterWorkflowEngine", () => {
         id: "raw-error-defect"
       }).pipe(Effect.exit)
 
-      assert(Exit.isFailure(exit))
+      Assert.ok(Exit.isFailure(exit))
       const defect = Cause.findDefect(exit.cause)
-      assert(Result.isSuccess(defect))
-      assert(defect.success instanceof Error)
-      assert.strictEqual(defect.success.message, "Batch request error: Request timed out")
+      Assert.ok(Result.isSuccess(defect))
+      Assert.ok(defect.success instanceof Error)
+      Assert.strictEquals(defect.success.message, "Batch request error: Request timed out")
     }).pipe(Effect.provide(TestWorkflowLayer)))
 })
 
@@ -4108,7 +4114,7 @@ const sendUnregisteredActivity = Effect.fnUntraced(function*(workflowName: strin
     tag: "activity",
     id: "loser/1"
   })
-  assert(Option.isSome(requestId))
+  Assert.ok(Option.isSome(requestId))
   return requestId.value
 })
 
@@ -4122,7 +4128,7 @@ const activityReply = Effect.fnUntraced(
       }
       yield* TestClock.adjust(1)
     }
-    assert.fail("unregistered activity must receive a terminal Suspended reply without waiting for registration")
+    Assert.fail("unregistered activity must receive a terminal Suspended reply without waiting for registration")
   }
 )
 
@@ -4170,7 +4176,7 @@ const pollUntil = Effect.fnUntraced(function*<A extends Schema.Top, E extends Sc
     yield* sharding.pollStorage
     result = yield* workflow.poll(executionId)
   }
-  assert(
+  Assert.ok(
     Option.isSome(result) && result.value._tag === tag,
     `workflow must reach ${tag}, got ${Option.isSome(result) ? result.value._tag : "None"}`
   )
@@ -4227,17 +4233,17 @@ const expectContinuesBesideParkedSibling = Effect.fnUntraced(function*(
       token: DurableDeferred.tokenFromExecutionId(event, { workflow, executionId }),
       value: undefined
     })
-    assert.deepStrictEqual(
+    Assert.equals(
       yield* pollUntil(workflow, executionId, "Complete"),
       new Workflow.Complete({ exit: Exit.succeed("timer:next") })
     )
-    assert.deepStrictEqual(nextStepRuns, ["timer"])
+    Assert.equals(nextStepRuns, ["timer"])
   }).pipe(Effect.provide(context))
 })
 
 const advanceUntil = Effect.fnUntraced(function*(ready: () => boolean, message: string, step = 1, rounds = 2000) {
   for (let i = 0; i < rounds && !ready(); i++) yield* TestClock.adjust(step)
-  assert(ready(), message)
+  Assert.ok(ready(), message)
 })
 
 // pollStorage signals the storage loop; it does not await processing.
@@ -4247,7 +4253,7 @@ const pollStorageUntil = Effect.fnUntraced(function*(ready: () => boolean, messa
     yield* sharding.pollStorage
     yield* TestClock.adjust(1)
   }
-  assert(ready(), message)
+  Assert.ok(ready(), message)
 })
 
 const waitForClock = (driver: MessageStorage.MemoryDriver["Service"], name: string) =>
@@ -4330,7 +4336,7 @@ const EmailWorkflowLayer = EmailWorkflow.toLayer(Effect.fn(function*(payload) {
     })
   })
   // test serialization from Activity
-  assert(DateTime.isUtc(result))
+  Assert.ok(DateTime.isUtc(result))
 
   yield* DurableDeferred.token(EmailTrigger)
   // suspended outside Activity
@@ -4984,7 +4990,7 @@ const verifyZeroThreshold = Effect.fn(function*(id: string, inMemoryThreshold: 0
     Effect.provideService(WorkflowEngine, engine),
     Effect.provideService(WorkflowInstance, instance)
   )
-  assert.deepStrictEqual(calls, ["scheduleClock", "deferredResult"])
+  Assert.equals(calls, ["scheduleClock", "deferredResult"])
 })
 
 const ShardedClockWorkflow = Workflow.make("ShardedClockWorkflow", {

@@ -1,10 +1,11 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { LanguageModel } from "effect/ai"
+import { Assert } from "effect/testing"
 
 describe("LanguageModel representation v2", () => {
   it("projects the encoded side before JSON Schema generation", () => {
-    assert.strictEqual(LanguageModel.defaultCodecTransformer(Schema.FiniteFromString).jsonSchema.type, "string")
+    Assert.strictEquals(LanguageModel.defaultCodecTransformer(Schema.FiniteFromString).jsonSchema.type, "string")
   })
 
   it("uses custom JSON Schema compiler annotations in the default transformer", () => {
@@ -16,7 +17,7 @@ describe("LanguageModel representation v2", () => {
       toJsonSchema: () => ({ minLength: 2 })
     }))
 
-    assert.deepStrictEqual(LanguageModel.defaultCodecTransformer(schema).jsonSchema, {
+    Assert.equals(LanguageModel.defaultCodecTransformer(schema).jsonSchema, {
       type: "string",
       minLength: 2
     })

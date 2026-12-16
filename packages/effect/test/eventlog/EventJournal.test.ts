@@ -1,7 +1,7 @@
-import { assert, describe, it, vi } from "@effect/vitest"
+import { describe, it, vi } from "@effect/vitest"
 import { Effect, Equal, Hash, Logger, Option, Schema } from "effect"
 import * as EventJournal from "effect/eventlog/EventJournal"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as ConflictsTest from "./EventJournalConflictsTest.ts"
 
 // `tail` fixes the random id bytes, so entries sharing a millisecond sort in a
@@ -91,7 +91,7 @@ describe("EventJournal", () => {
           })
       })
 
-      assert.deepStrictEqual({
+      Assert.equals({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -127,7 +127,7 @@ describe("EventJournal", () => {
         effect
       })
 
-      assert.deepStrictEqual({
+      Assert.equals({
         handled,
         stored: (yield* journal.entries).map((entry) => entry.idString),
         nextSequence: yield* journal.nextRemoteSequence(remoteId)
@@ -160,8 +160,8 @@ describe("EventJournal", () => {
         first.id.slice() as EventJournal.EntryId,
         second.id.slice() as EventJournal.EntryId
       ])
-      assert.deepStrictEqual(found, [second, undefined, first, second])
-      assert.deepStrictEqual(yield* journal.entriesById([]), [])
+      Assert.equals(found, [second, undefined, first, second])
+      Assert.equals(yield* journal.entriesById([]), [])
     }))
 
   it("formats schema-accepted ids identically to the original UUID formatter", () => {
@@ -187,7 +187,7 @@ describe("EventJournal", () => {
         primaryKey: "key",
         payload: new Uint8Array()
       })
-      assert.strictEqual(item.idString, legacyStringify(id))
+      Assert.strictEquals(item.idString, legacyStringify(id))
     }
   })
 
@@ -198,15 +198,15 @@ describe("EventJournal", () => {
         disableChecks: true
       })
     const first = makeEntry()
-    assert.strictEqual(first.idString, "00000000-0000-0000-0000-000000000000")
+    Assert.strictEquals(first.idString, "00000000-0000-0000-0000-000000000000")
 
     // Changing the public byte buffer must not cause an already-read entry to reformat.
     id.fill(0xff)
     const second = makeEntry()
-    assert.strictEqual(second.idString, "ffffffff-ffff-ffff-ffff-ffffffffffff")
+    Assert.strictEquals(second.idString, "ffffffff-ffff-ffff-ffff-ffffffffffff")
     id.fill(0x11)
-    assert.strictEqual(first.idString, "00000000-0000-0000-0000-000000000000")
-    assert.strictEqual(second.idString, "ffffffff-ffff-ffff-ffff-ffffffffffff")
+    Assert.strictEquals(first.idString, "00000000-0000-0000-0000-000000000000")
+    Assert.strictEquals(second.idString, "ffffffff-ffff-ffff-ffff-ffffffffffff")
   })
 
   it("keeps equality, hashing and JSON independent of idString access", () => {
@@ -219,8 +219,8 @@ describe("EventJournal", () => {
     })
     const json = JSON.stringify(first)
 
-    assert.strictEqual(first.idString, legacyStringify(first.id))
-    assert.deepStrictEqual({
+    Assert.strictEquals(first.idString, legacyStringify(first.id))
+    Assert.equals({
       equal: Equal.equals(first, second),
       sameHash: Hash.hash(first) === Hash.hash(second),
       json: JSON.stringify(first)
@@ -229,7 +229,7 @@ describe("EventJournal", () => {
 
   it("reads idString on a frozen entry", () => {
     const item = Object.freeze(entry(1_000))
-    assert.strictEqual(item.idString, legacyStringify(item.id))
+    Assert.strictEquals(item.idString, legacyStringify(item.id))
   })
 
   it("decodes the 48-bit UUID v7 timestamp from entry ids", () => {
@@ -244,8 +244,8 @@ describe("EventJournal", () => {
     for (const [prefix, millis] of cases) {
       const id = new Uint8Array(16).fill(0xab) as EventJournal.EntryId
       id.set(prefix)
-      assert.strictEqual(EventJournal.entryIdMillis(id), millis)
-      assert.strictEqual(entry(millis).createdAtMillis, millis)
+      Assert.strictEquals(EventJournal.entryIdMillis(id), millis)
+      Assert.strictEquals(entry(millis).createdAtMillis, millis)
     }
   })
 
@@ -259,13 +259,13 @@ describe("EventJournal", () => {
       ids.push(EventJournal.makeEntryIdUnsafe())
       for (let i = 1; i < ids.length; i++) {
         if (EventJournal.EntryIdOrder(ids[i - 1], ids[i]) !== -1) {
-          assert.fail(`id ${i} does not sort after id ${i - 1}`)
+          Assert.fail(`id ${i} does not sort after id ${i - 1}`)
         }
       }
       // Exhausting a millisecond may move timestamps ahead slightly, never back.
       const millis = ids.map(EventJournal.entryIdMillis)
-      assert.isAtLeast(Math.min(...millis), start)
-      assert.isAtMost(Math.max(...millis), start + 3)
+      Assert.greaterThanOrEqualTo(Math.min(...millis), start)
+      Assert.lessThanOrEqualTo(Math.max(...millis), start + 3)
     } finally {
       now.mockRestore()
     }
@@ -288,7 +288,7 @@ describe("EventJournal", () => {
           payload: new Uint8Array(),
           effect: Effect.succeed
         }))
-        assert.strictEqual(EventJournal.EntryIdOrder(remote.id, local.id), -1)
+        Assert.strictEquals(EventJournal.EntryIdOrder(remote.id, local.id), -1)
       }
     } finally {
       now.mockRestore()
@@ -308,9 +308,9 @@ describe("EventJournal", () => {
         payload: new Uint8Array(),
         effect: Effect.succeed
       }))
-      assert.strictEqual(EventJournal.EntryIdOrder(remote.id, local.id), -1)
+      Assert.strictEquals(EventJournal.EntryIdOrder(remote.id, local.id), -1)
       // Only a saturated counter needs the next millisecond.
-      assert.strictEqual(EventJournal.entryIdMillis(local.id), millis)
+      Assert.strictEquals(EventJournal.entryIdMillis(local.id), millis)
     } finally {
       now.mockRestore()
     }
@@ -336,7 +336,7 @@ describe("EventJournal", () => {
     const below = Effect.runSync(journal.entries).filter((entry) =>
       EventJournal.EntryIdOrder(entry.id, remote.id) === -1
     )
-    assert.deepStrictEqual(idStrings(below), [])
+    Assert.equals(idStrings(below), [])
   })
 
   it("keeps local writes working after a failed import of an id at the maximum timestamp", () => {
@@ -353,9 +353,9 @@ describe("EventJournal", () => {
       payload: new Uint8Array(),
       effect: Effect.succeed
     }))
-    assert.strictEqual(failed._tag, "Failure")
-    if (written._tag === "Failure") return assert.fail("the local write failed after the import was rejected")
-    assert.deepStrictEqual(idStrings(Effect.runSync(journal.entries)), [written.value.idString])
+    Assert.strictEquals(failed._tag, "Failure")
+    if (written._tag === "Failure") return Assert.fail("the local write failed after the import was rejected")
+    Assert.equals(idStrings(Effect.runSync(journal.entries)), [written.value.idString])
   })
 
   it.effect("logs skew warnings relative to the supplied Clock service", () =>
@@ -372,7 +372,7 @@ describe("EventJournal", () => {
       yield* importEntry(journal, entry(millis - 2 * hour)).pipe(Effect.provide(logger))
       const warningsWithin24Hours = warnings
       yield* importEntry(journal, entry(millis)).pipe(Effect.provide(logger))
-      assert.deepStrictEqual({ warningsWithin24Hours, warnings }, { warningsWithin24Hours: 0, warnings: 1 })
+      Assert.equals({ warningsWithin24Hours, warnings }, { warningsWithin24Hours: 0, warnings: 1 })
     }))
 
   it.effect("logs skew warnings relative to the supplied Clock service when local ids are later", () =>
@@ -388,7 +388,7 @@ describe("EventJournal", () => {
       })])
       // 25 hours ahead of the supplied Clock, though behind the local ids.
       yield* importEntry(journal, entry(millis - 23 * hour)).pipe(Effect.provide(logger))
-      assert.strictEqual(warnings, 1)
+      Assert.strictEquals(warnings, 1)
     }))
 
   it.effect("orders imported entries by id and reports conflicts with greater ids per event and key", () =>
@@ -425,19 +425,19 @@ describe("EventJournal", () => {
           })
       })
 
-      assert.strictEqual(callbacks, 1)
+      Assert.strictEquals(callbacks, 1)
       // The batch replays in id order. `x` shares a millisecond with
       // `sameMillis` and `z` with `otherEvent`; only greater ids conflict.
-      assert.deepStrictEqual(replayed, [
+      Assert.equals(replayed, [
         [y.idString, [sameMillis.idString, a2.idString]],
         [x.idString, [sameMillis.idString, a2.idString]],
         [z.idString, []]
       ])
 
       const expected = idStrings([a1, y, x, sameMillis, otherEvent, a2, otherKey, z])
-      assert.deepStrictEqual(idStrings(yield* journal.entries), expected)
+      Assert.equals(idStrings(yield* journal.entries), expected)
       const missing = yield* journal.withRemoteUncommited(peer, (entries) => Effect.succeed(idStrings(entries)))
-      assert.deepStrictEqual(missing, Option.some(expected))
+      Assert.equals(missing, Option.some(expected))
     }))
 
   it.effect("orders a local write after a future import and reports it as a conflict for older imports", () =>
@@ -473,13 +473,13 @@ describe("EventJournal", () => {
           })
       })
 
-      assert.deepStrictEqual(conflicts, idStrings([future, local]))
+      Assert.equals(conflicts, idStrings([future, local]))
       const expected = idStrings([imported, future, local])
-      assert.deepStrictEqual(idStrings(yield* journal.entries), expected)
+      Assert.equals(idStrings(yield* journal.entries), expected)
       const missing = yield* journal.withRemoteUncommited(peer, (entries) => Effect.succeed(idStrings(entries)))
-      assert.deepStrictEqual(missing, Option.some(expected))
+      Assert.equals(missing, Option.some(expected))
       const sourceMissing = yield* journal.withRemoteUncommited(source, (entries) => Effect.succeed(idStrings(entries)))
-      assert.deepStrictEqual(sourceMissing, Option.some(idStrings([future, local])))
+      Assert.equals(sourceMissing, Option.some(idStrings([future, local])))
     }))
 
   it.effect("reports conflicts in id order after a local write following a future import", () =>
@@ -509,13 +509,13 @@ describe("EventJournal", () => {
       })
 
       // The local id continues from the imported one, so it sorts after it.
-      assert.deepStrictEqual(conflicts, idStrings([future, local]))
+      Assert.equals(conflicts, idStrings([future, local]))
     }))
 
   it("makeEntryIdUnsafe increases strictly, and encodes an explicit msecs exactly", () => {
     const ids = Array.from({ length: 2000 }, () => Buffer.from(EventJournal.makeEntryIdUnsafe()).toString("hex"))
-    assert.isTrue(ids.every((id, i) => i === 0 || ids[i - 1] < id))
-    assert.strictEqual(EventJournal.entryIdMillis(EventJournal.makeEntryIdUnsafe({ msecs: 1000 })), 1000)
+    Assert.isTrue(ids.every((id, i) => i === 0 || ids[i - 1] < id))
+    Assert.strictEquals(EventJournal.entryIdMillis(EventJournal.makeEntryIdUnsafe({ msecs: 1000 })), 1000)
   })
 
   it.effect("relays an imported entry to another remote", () =>
@@ -541,9 +541,9 @@ describe("EventJournal", () => {
           targetCalls++
           return entries
         }))
-      if (Option.isNone(missing)) assert.fail("Expected the callback result")
-      assert.deepStrictEqual(missing.value.map((item) => item.idString), [entry.idString])
-      assert.strictEqual(targetCalls, 1)
+      if (Option.isNone(missing)) Assert.fail("Expected the callback result")
+      Assert.equals(missing.value.map((item) => item.idString), [entry.idString])
+      Assert.strictEquals(targetCalls, 1)
 
       let sourceCalls = 0
       const sourceMissing = yield* journal.withRemoteUncommited(source, () =>
@@ -551,8 +551,8 @@ describe("EventJournal", () => {
           sourceCalls++
           return "called"
         }))
-      assert.isTrue(Option.isNone(sourceMissing))
-      assert.strictEqual(sourceCalls, 0)
+      Assert.isNone(sourceMissing)
+      Assert.strictEquals(sourceCalls, 0)
     }))
 
   it.effect("returns the next unused remote sequence", () =>
@@ -567,22 +567,22 @@ describe("EventJournal", () => {
       }, { disableChecks: true })
 
       yield* journal.writeRemoteAcks({ remoteId, acks: [{ entryId: entry.id, sequence: 2 }] })
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 0)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 0)
       yield* journal.writeFromRemote({
         remoteId,
         entries: [new EventJournal.RemoteEntry({ remoteSequence: 0, entry })],
         effect: () => Effect.void
       })
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 1)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 1)
       yield* journal.writeRemoteAcks({ remoteId, acks: [2, 1, 0].map((sequence) => ({ entryId: entry.id, sequence })) })
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 3)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 3)
       yield* journal.writeFromRemote({
         remoteId,
         entries: [new EventJournal.RemoteEntry({ remoteSequence: 5, entry })],
         effect: () => Effect.void
       })
       yield* journal.writeRemoteAcks({ remoteId, acks: [{ entryId: entry.id, sequence: 2 }] })
-      assert.strictEqual(yield* journal.nextRemoteSequence(remoteId), 6)
+      Assert.strictEquals(yield* journal.nextRemoteSequence(remoteId), 6)
     }))
 
   it.effect("records entries in memory and publishes local changes", () =>
@@ -599,9 +599,9 @@ describe("EventJournal", () => {
           })
       })
       const entries = yield* journal.entries
-      assert.strictEqual(entries.length, 1)
-      assert.strictEqual(entries[0].event, "test")
-      assert.strictEqual(entries[0].primaryKey, "pk-1")
-      assert.strictEqual(entries[0].createdAtMillis, created)
+      Assert.strictEquals(entries.length, 1)
+      Assert.strictEquals(entries[0].event, "test")
+      Assert.strictEquals(entries[0].primaryKey, "pk-1")
+      Assert.strictEquals(entries[0].createdAtMillis, created)
     }).pipe(Effect.provide(EventJournal.layerMemory)))
 })

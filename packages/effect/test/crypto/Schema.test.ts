@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Arbitrary from "effect/Arbitrary"
 import * as Config from "effect/Config"
 import * as ConfigProvider from "effect/ConfigProvider"
@@ -19,6 +19,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaRepresentation from "effect/SchemaRepresentation"
+import { Assert } from "effect/testing"
 import * as NodeCrypto from "node:crypto"
 import { withGeneratedModule } from "../utils/generatedModule.ts"
 import { makeModule } from "../utils/schemaCodegen.ts"
@@ -42,7 +43,7 @@ const leaves = (issue: SchemaIssue.Issue): Array<SchemaIssue.Leaf> => {
 const failure = <A>(exit: Exit.Exit<A, Schema.SchemaError>): SchemaIssue.Leaf => {
   const error = Result.getOrThrow(Exit.findError(exit))
   const found = leaves(error.issue)
-  assert.strictEqual(found.length, 1)
+  Assert.strictEquals(found.length, 1)
   return found[0]
 }
 
@@ -68,7 +69,7 @@ describe("Schema crypto keys", () => {
       const json = SchemaRepresentation.toJsonMultiDocument(document)
       const source = makeModule(SchemaRepresentation.fromJsonMultiDocument(json)).print()
       await withGeneratedModule<{ TestRoot0: Schema.Top }>(source, ({ TestRoot0 }) => {
-        assert.deepStrictEqual(
+        Assert.equals(
           SchemaRepresentation.toJsonMultiDocument(SchemaRepresentation.toRepresentations([TestRoot0.ast])),
           json
         )
@@ -84,7 +85,7 @@ describe("Schema crypto keys", () => {
         { ...Signature.ecdsaP256, hash: Digest.sha512 },
         new Uint8Array(pair.publicKey.export({ format: "der", type: "spki" }))
       )
-      assert.isFalse(Schema.is(Schema.SignaturePublicKey(Signature.ecdsaP256))(key))
+      Assert.isFalse(Schema.is(Schema.SignaturePublicKey(Signature.ecdsaP256))(key))
     }))
 
   it.effect("generated code for a custom-hash schema accepts the same keys", () =>
@@ -97,13 +98,13 @@ describe("Schema crypto keys", () => {
         new Uint8Array(pair.publicKey.export({ format: "der", type: "spki" }))
       )
       const schema = Schema.SignaturePublicKey(algorithm)
-      assert.isTrue(Schema.is(schema)(key))
+      Assert.isTrue(Schema.is(schema)(key))
 
       const module = makeModule(SchemaRepresentation.toRepresentations([schema.ast]))
-      assert.include(module.finalize().imports, `import * as Digest from "effect/crypto/Digest"`)
+      Assert.contains(module.finalize().imports, `import * as Digest from "effect/crypto/Digest"`)
       yield* Effect.promise(() =>
         withGeneratedModule<{ TestRoot0: typeof schema }>(module.print(), ({ TestRoot0 }) => {
-          assert.isTrue(Schema.is(TestRoot0)(key))
+          Assert.isTrue(Schema.is(TestRoot0)(key))
         })
       )
     }))
@@ -116,31 +117,31 @@ describe("Schema crypto keys", () => {
         Signature.rsaPss({ hash: Digest.sha256, modulusLength: 2048 }),
         new Uint8Array(pair.publicKey.export({ format: "der", type: "spki" }))
       )
-      assert.isTrue(Schema.is(Schema.SignaturePublicKey(Signature.rsaPssSha256))(key))
+      Assert.isTrue(Schema.is(Schema.SignaturePublicKey(Signature.rsaPssSha256))(key))
     }))
 
   it.effect("FromBytes decodes synchronously and maps a CryptoError to InvalidValue", () =>
     Effect.gen(function*() {
       const bytes = new Uint8Array(32).fill(7)
       const key = Schema.decodeSync(Schema.AeadKeyFromBytes(Aead.aes256Gcm))(bytes)
-      assert.isTrue(Schema.is(Schema.AeadKey(Aead.aes256Gcm))(key))
-      assert.deepStrictEqual(yield* Aead.toBytes(key), bytes)
+      Assert.isTrue(Schema.is(Schema.AeadKey(Aead.aes256Gcm))(key))
+      Assert.equals(yield* Aead.toBytes(key), bytes)
 
       const issue = failure(Schema.decodeUnknownExit(Schema.AeadKeyFromBytes(Aead.aes256Gcm))(new Uint8Array(16)))
-      assert.strictEqual(issue._tag, "InvalidValue")
+      Assert.strictEquals(issue._tag, "InvalidValue")
       const cause = (issue as SchemaIssue.InvalidValue).annotations?.cause
-      assert.isTrue(CryptoError.isCryptoError(cause))
-      assert.strictEqual((issue as SchemaIssue.InvalidValue).annotations?.message, (cause as Error).message)
+      Assert.isTrue(CryptoError.isCryptoError(cause))
+      Assert.strictEquals((issue as SchemaIssue.InvalidValue).annotations?.message, (cause as Error).message)
 
       // Public keys read and write; secret keys only read.
       const publicBytes = new Uint8Array(32).fill(9)
       const publicKey = Schema.decodeSync(Schema.SignaturePublicKeyFromBytes(Signature.ed25519))(publicBytes)
-      assert.deepStrictEqual(
+      Assert.equals(
         yield* Schema.encodeEffect(Schema.SignaturePublicKeyFromBytes(Signature.ed25519))(publicKey),
         publicBytes
       )
       const exit = yield* Effect.exit(Schema.encodeEffect(Schema.AeadKeyFromBytes(Aead.aes256Gcm))(key))
-      assert.strictEqual(failure(exit)._tag, "Forbidden")
+      Assert.strictEquals(failure(exit)._tag, "Forbidden")
     }))
 
   it.effect("FromBytes reads base64 under Config.schema", () =>
@@ -150,17 +151,17 @@ describe("Schema crypto keys", () => {
         Config.schema(Schema.MacKeyFromBytes(Mac.hmacSha256), "MAC_KEY"),
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { MAC_KEY: Base64.encode(bytes) } }))
       )
-      assert.strictEqual(key.algorithm, Mac.hmacSha256)
-      assert.deepStrictEqual(yield* Mac.toBytes(key), bytes)
+      Assert.strictEquals(key.algorithm, Mac.hmacSha256)
+      Assert.equals(yield* Mac.toBytes(key), bytes)
     }))
 
   it.effect("FromFormat decodes asynchronously and only encodes private keys when allowed", () =>
     Effect.gen(function*() {
       const publicSchema = Schema.SignaturePublicKeyFromFormat(KeyFormat.pem(KeyFormat.spki), Signature.ed25519)
-      assert.throws(() => Schema.decodeSync(publicSchema)(spkiPem))
+      Assert.throws(() => Schema.decodeSync(publicSchema)(spkiPem))
       const publicKey = yield* Schema.decodeEffect(publicSchema)(spkiPem)
-      assert.strictEqual(publicKey.algorithm, Signature.ed25519)
-      assert.strictEqual(yield* Schema.encodeEffect(publicSchema)(publicKey), spkiPem)
+      Assert.strictEquals(publicKey.algorithm, Signature.ed25519)
+      Assert.strictEquals(yield* Schema.encodeEffect(publicSchema)(publicKey), spkiPem)
 
       const privateKey = yield* Schema.decodeEffect(
         Schema.SignaturePrivateKeyFromFormat(KeyFormat.pkcs8, Signature.ed25519)
@@ -168,8 +169,8 @@ describe("Schema crypto keys", () => {
       const forbidden = yield* Effect.exit(
         Schema.encodeEffect(Schema.SignaturePrivateKeyFromFormat(KeyFormat.pkcs8, Signature.ed25519))(privateKey)
       )
-      assert.strictEqual(failure(forbidden)._tag, "Forbidden")
-      assert.deepStrictEqual(
+      Assert.strictEquals(failure(forbidden)._tag, "Forbidden")
+      Assert.equals(
         yield* Schema.encodeEffect(
           Schema.SignaturePrivateKeyFromFormat(KeyFormat.pkcs8, Signature.ed25519, { allowEncode: true })
         )(privateKey),
@@ -179,14 +180,14 @@ describe("Schema crypto keys", () => {
       const k = Base64Url.encode(new Uint8Array(32).fill(5))
       const secretSchema = Schema.AeadKeyFromFormat(KeyFormat.jwk, Aead.aes256Gcm, { allowEncode: true })
       // Secret keys skip subtle, but format schemas stay async only.
-      assert.throws(() => Schema.decodeSync(secretSchema)({ kty: "oct", k }))
+      Assert.throws(() => Schema.decodeSync(secretSchema)({ kty: "oct", k }))
       const secretKey = yield* Schema.decodeEffect(secretSchema)({ kty: "oct", k })
-      assert.deepStrictEqual(yield* Schema.encodeEffect(secretSchema)(secretKey), { kty: "oct", k })
+      Assert.equals(yield* Schema.encodeEffect(secretSchema)(secretKey), { kty: "oct", k })
 
       const invalid = yield* Effect.exit(Schema.decodeEffect(publicSchema)("not a key"))
       const issue = failure(invalid)
-      assert.strictEqual(issue._tag, "InvalidValue")
-      assert.isTrue(CryptoError.isCryptoError((issue as SchemaIssue.InvalidValue).annotations?.cause))
+      Assert.strictEquals(issue._tag, "InvalidValue")
+      Assert.isTrue(CryptoError.isCryptoError((issue as SchemaIssue.InvalidValue).annotations?.cause))
     }))
 
   it.effect("declared schemas check the algorithm, redact, and compare by reference", () =>
@@ -196,25 +197,25 @@ describe("Schema crypto keys", () => {
       const same = yield* Aead.key(Aead.aes256Gcm, new Uint8Array(32).fill(1))
       const other = yield* Aead.key(Aead.aes256Gcm, new Uint8Array(32).fill(2))
 
-      assert.strictEqual(Schema.decodeUnknownSync(schema)(key), key)
-      assert.isFalse(Schema.is(schema)(yield* Aead.key(Aead.aes128Gcm, new Uint8Array(16))))
-      assert.isFalse(Schema.is(schema)(yield* Mac.key(Mac.hmacSha256, new Uint8Array(32).fill(1))))
-      assert.isFalse(Schema.is(schema)(new Uint8Array(32)))
+      Assert.strictEquals(Schema.decodeUnknownSync(schema)(key), key)
+      Assert.isFalse(Schema.is(schema)(yield* Aead.key(Aead.aes128Gcm, new Uint8Array(16))))
+      Assert.isFalse(Schema.is(schema)(yield* Mac.key(Mac.hmacSha256, new Uint8Array(32).fill(1))))
+      Assert.isFalse(Schema.is(schema)(new Uint8Array(32)))
 
       const format = Schema.toFormatter(schema)
-      assert.strictEqual(format(key), format(other))
-      assert.notInclude(format(key), "0101")
+      Assert.strictEquals(format(key), format(other))
+      Assert.notIncludes(format(key), "0101")
 
       const equivalence = Schema.toEquivalence(schema)
-      assert.isTrue(equivalence(key, key))
-      assert.isFalse(equivalence(key, same))
+      Assert.isTrue(equivalence(key, key))
+      Assert.isFalse(equivalence(key, same))
 
-      assert.throws(() => Arbitrary.schema(schema))
+      Assert.throws(() => Arbitrary.schema(schema))
 
       const publicKey = yield* Signature.publicKey(Signature.ed25519, new Uint8Array(32).fill(9))
       const json = Schema.encodeUnknownExit(Schema.toCodecJson(Schema.SignaturePublicKey(Signature.ed25519)))(publicKey)
       const issue = failure(json)
-      assert.strictEqual(issue._tag, "Forbidden")
-      assert.include((issue as SchemaIssue.Forbidden).annotations?.message, "SignaturePublicKeyFromFormat")
+      Assert.strictEquals(issue._tag, "Forbidden")
+      Assert.includes((issue as SchemaIssue.Forbidden).annotations?.message ?? "", "SignaturePublicKeyFromFormat")
     }))
 })

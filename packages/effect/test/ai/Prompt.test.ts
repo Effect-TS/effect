@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { Prompt, Response } from "effect/ai"
 import { SchemaBinary } from "effect/encoding"
+import { Assert } from "effect/testing"
 
 describe("Prompt", () => {
   describe("serialization", () => {
@@ -20,7 +21,7 @@ describe("Prompt", () => {
         }
       ])
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Schema.decodeSync(Prompt.Prompt)(Schema.encodeSync(Prompt.Prompt)(prompt)),
         prompt
       )
@@ -49,12 +50,12 @@ describe("Prompt", () => {
 
       const decodePart = Schema.decodeUnknownExit(Prompt.Part)
       for (const part of Object.values(parts)) {
-        assert.strictEqual(decodePart(part)._tag, "Success")
+        Assert.strictEquals(decodePart(part)._tag, "Success")
       }
 
       const decodeUserMessagePart = Schema.decodeUnknownExit(Prompt.UserMessagePart)
       for (const part of [parts.text, parts.file]) {
-        assert.strictEqual(decodeUserMessagePart(part)._tag, "Success")
+        Assert.strictEquals(decodeUserMessagePart(part)._tag, "Success")
       }
 
       const decodeAssistantMessagePart = Schema.decodeUnknownExit(Prompt.AssistantMessagePart)
@@ -68,12 +69,12 @@ describe("Prompt", () => {
           parts.toolApprovalRequest
         ]
       ) {
-        assert.strictEqual(decodeAssistantMessagePart(part)._tag, "Success")
+        Assert.strictEquals(decodeAssistantMessagePart(part)._tag, "Success")
       }
 
       const decodeToolMessagePart = Schema.decodeUnknownExit(Prompt.ToolMessagePart)
       for (const part of [parts.toolResult, parts.toolApprovalResponse]) {
-        assert.strictEqual(decodeToolMessagePart(part)._tag, "Success")
+        Assert.strictEquals(decodeToolMessagePart(part)._tag, "Success")
       }
     })
   })
@@ -89,7 +90,7 @@ describe("Prompt", () => {
         ]
       ) {
         const part = Prompt.filePart({ mediaType: "image/png", data })
-        assert.deepStrictEqual(Schema.decodeSync(codec)(Schema.encodeSync(codec)(part)), part)
+        Assert.equals(Schema.decodeSync(codec)(Schema.encodeSync(codec)(part)), part)
       }
     })
 
@@ -97,8 +98,8 @@ describe("Prompt", () => {
       const encode = (data: Uint8Array | URL) =>
         Schema.encodeSync(Prompt.FilePart)(Prompt.filePart({ mediaType: "image/png", data })).data
 
-      assert.deepStrictEqual(encode(new Uint8Array([1, 2, 3])), { _tag: "Uint8Array", base64: "AQID" })
-      assert.deepStrictEqual(encode(new URL("https://example.com/image.png")), {
+      Assert.equals(encode(new Uint8Array([1, 2, 3])), { _tag: "Uint8Array", base64: "AQID" })
+      Assert.equals(encode(new URL("https://example.com/image.png")), {
         _tag: "URL",
         href: "https://example.com/image.png"
       })
@@ -107,7 +108,7 @@ describe("Prompt", () => {
 
   describe("fromResponseParts", () => {
     it("keeps text before an interleaved tool call", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         Prompt.fromResponseParts([
           Response.makePart("text-start", { id: "t1" }),
           Response.makePart("text-delta", { id: "t1", delta: "Hello" }),
@@ -130,7 +131,7 @@ describe("Prompt", () => {
     })
 
     it("omits unended reasoning and empty unended text", () => {
-      assert.deepStrictEqual(
+      Assert.equals(
         Prompt.fromResponseParts([
           Response.makePart("text-start", { id: "t1" }),
           Response.makePart("reasoning-start", { id: "r1" }),
@@ -147,7 +148,7 @@ describe("Prompt", () => {
         metadata: { example: { id: "attachment-1", generated: true } }
       })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Prompt.fromResponseParts([file]),
         Prompt.make([{
           role: "assistant",
@@ -184,7 +185,7 @@ describe("Prompt", () => {
           ]
         }
       ])
-      assert.deepStrictEqual(prompt, expected)
+      Assert.equals(prompt, expected)
     })
 
     it("preserves metadata on non-streaming response parts", () => {
@@ -218,7 +219,7 @@ describe("Prompt", () => {
 
       const prompt = Prompt.fromResponseParts(parts)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         prompt,
         Prompt.make([
           {
@@ -295,7 +296,7 @@ describe("Prompt", () => {
 
       const prompt = Prompt.fromResponseParts(parts)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         prompt,
         Prompt.make([{
           role: "assistant",
@@ -347,19 +348,19 @@ describe("Prompt", () => {
       const prompt = Prompt.fromResponseParts(parts)
 
       // Should have assistant message with tool-call, then tool message with tool-result
-      assert.strictEqual(prompt.content.length, 2)
-      assert.strictEqual(prompt.content[0].role, "assistant")
-      assert.strictEqual(prompt.content[1].role, "tool")
+      Assert.strictEquals(prompt.content.length, 2)
+      Assert.strictEquals(prompt.content[0].role, "assistant")
+      Assert.strictEquals(prompt.content[1].role, "tool")
 
       // Assistant message contains the tool-call
       const assistantContent = prompt.content[0].content
-      assert.strictEqual(assistantContent.length, 1)
-      assert.strictEqual(typeof assistantContent[0] === "object" && assistantContent[0].type, "tool-call")
+      Assert.strictEquals(assistantContent.length, 1)
+      Assert.strictEquals(typeof assistantContent[0] === "object" && assistantContent[0].type, "tool-call")
 
       // Tool message contains the tool-result
       const toolContent = prompt.content[1].content
-      assert.strictEqual(toolContent.length, 1)
-      assert.strictEqual(typeof toolContent[0] === "object" && toolContent[0].type, "tool-result")
+      Assert.strictEquals(toolContent.length, 1)
+      Assert.strictEquals(typeof toolContent[0] === "object" && toolContent[0].type, "tool-result")
     })
 
     it("places provider-executed tool results in the assistant message", () => {
@@ -399,20 +400,20 @@ describe("Prompt", () => {
 
       // Provider-executed pair stays in the assistant message; only the
       // framework-executed result forms a tool message
-      assert.strictEqual(prompt.content.length, 2)
-      assert.strictEqual(prompt.content[0].role, "assistant")
-      assert.strictEqual(prompt.content[1].role, "tool")
+      Assert.strictEquals(prompt.content.length, 2)
+      Assert.strictEquals(prompt.content[0].role, "assistant")
+      Assert.strictEquals(prompt.content[1].role, "tool")
 
       const assistantContent = prompt.content[0].content
-      assert.strictEqual(assistantContent.length, 3)
-      assert.strictEqual(typeof assistantContent[1] === "object" && assistantContent[1].type, "tool-result")
-      assert.deepStrictEqual((assistantContent[1] as any).id, "ws-1")
-      assert.strictEqual((assistantContent[1] as any).providerExecuted, true)
+      Assert.strictEquals(assistantContent.length, 3)
+      Assert.strictEquals(typeof assistantContent[1] === "object" && assistantContent[1].type, "tool-result")
+      Assert.equals((assistantContent[1] as any).id, "ws-1")
+      Assert.strictEquals((assistantContent[1] as any).providerExecuted, true)
 
       const toolContent = prompt.content[1].content
-      assert.strictEqual(toolContent.length, 1)
-      assert.deepStrictEqual((toolContent[0] as any).id, "call-1")
-      assert.strictEqual((toolContent[0] as any).providerExecuted, false)
+      Assert.strictEquals(toolContent.length, 1)
+      Assert.equals((toolContent[0] as any).id, "call-1")
+      Assert.strictEquals((toolContent[0] as any).providerExecuted, false)
     })
 
     it("should handle out-of-order tool results (result before call in stream)", () => {
@@ -456,25 +457,25 @@ describe("Prompt", () => {
       const prompt = Prompt.fromResponseParts(parts)
 
       // Should still produce valid message structure
-      assert.strictEqual(prompt.content.length, 2)
-      assert.strictEqual(prompt.content[0].role, "assistant")
-      assert.strictEqual(prompt.content[1].role, "tool")
+      Assert.strictEquals(prompt.content.length, 2)
+      Assert.strictEquals(prompt.content[0].role, "assistant")
+      Assert.strictEquals(prompt.content[1].role, "tool")
 
       // Assistant message has tool calls in order they arrived
       const assistantContent = prompt.content[0].content
-      assert.strictEqual(assistantContent.length, 2)
-      assert.strictEqual(typeof assistantContent[0] === "object" && assistantContent[0].type, "tool-call")
-      assert.deepStrictEqual((assistantContent[0] as any).id, "call-A")
-      assert.strictEqual(typeof assistantContent[1] === "object" && assistantContent[1].type, "tool-call")
-      assert.deepStrictEqual((assistantContent[1] as any).id, "call-B")
+      Assert.strictEquals(assistantContent.length, 2)
+      Assert.strictEquals(typeof assistantContent[0] === "object" && assistantContent[0].type, "tool-call")
+      Assert.equals((assistantContent[0] as any).id, "call-A")
+      Assert.strictEquals(typeof assistantContent[1] === "object" && assistantContent[1].type, "tool-call")
+      Assert.equals((assistantContent[1] as any).id, "call-B")
 
       // Tool message has results in order they arrived (B before A)
       const toolContent = prompt.content[1].content
-      assert.strictEqual(toolContent.length, 2)
-      assert.strictEqual(typeof toolContent[0] === "object" && toolContent[0].type, "tool-result")
-      assert.deepStrictEqual((toolContent[0] as any).id, "call-B")
-      assert.strictEqual(typeof toolContent[1] === "object" && toolContent[1].type, "tool-result")
-      assert.deepStrictEqual((toolContent[1] as any).id, "call-A")
+      Assert.strictEquals(toolContent.length, 2)
+      Assert.strictEquals(typeof toolContent[0] === "object" && toolContent[0].type, "tool-result")
+      Assert.equals((toolContent[0] as any).id, "call-B")
+      Assert.strictEquals(typeof toolContent[1] === "object" && toolContent[1].type, "tool-result")
+      Assert.equals((toolContent[1] as any).id, "call-A")
     })
 
     it("keeps only the final non-preliminary tool result", () => {
@@ -519,12 +520,12 @@ describe("Prompt", () => {
       const prompt = Prompt.fromResponseParts(parts)
 
       // Should have assistant and tool messages
-      assert.strictEqual(prompt.content.length, 2)
+      Assert.strictEquals(prompt.content.length, 2)
 
       // Tool message should only contain the final result, not preliminary ones
       const toolContent = prompt.content[1].content
-      assert.strictEqual(toolContent.length, 1)
-      assert.deepStrictEqual((toolContent[0] as any).result, { done: true })
+      Assert.strictEquals(toolContent.length, 1)
+      Assert.equals((toolContent[0] as any).result, { done: true })
     })
   })
 
@@ -549,7 +550,7 @@ describe("Prompt", () => {
       const left = Prompt.fromMessages(leftMessages)
       const right = Prompt.fromMessages(rightMessages)
       const merged = Prompt.concat(left, right)
-      assert.deepStrictEqual(
+      Assert.equals(
         merged,
         Prompt.fromMessages([
           ...leftMessages,
@@ -560,7 +561,7 @@ describe("Prompt", () => {
 
     it("returns Prompt.empty when both inputs have no messages", () => {
       const merged = Prompt.concat(Prompt.empty, [])
-      assert.deepStrictEqual(merged, Prompt.empty)
+      Assert.equals(merged, Prompt.empty)
     })
 
     it("accepts raw message input when the left prompt is empty", () => {
@@ -569,7 +570,7 @@ describe("Prompt", () => {
         { role: "user", content: "a" },
         { role: "assistant", content: "b" }
       ])
-      assert.deepStrictEqual(
+      Assert.equals(
         merged,
         Prompt.make([
           Prompt.makeMessage("user", {
@@ -593,7 +594,7 @@ describe("Prompt", () => {
       ]
       const prompt = Prompt.fromMessages(messages)
       const merged = Prompt.concat(prompt, [])
-      assert.deepStrictEqual(merged, prompt)
+      Assert.equals(merged, prompt)
     })
   })
 
@@ -606,7 +607,7 @@ describe("Prompt", () => {
 
       const result = Prompt.appendSystem(prompt, " You are a helpful assistant.")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", {
           content: "You are an expert in programming. You are a helpful assistant."
@@ -621,7 +622,7 @@ describe("Prompt", () => {
 
       const result = Prompt.appendSystem(prompt, "You are a helpful assistant.")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", {
           content: "You are a helpful assistant."
@@ -634,7 +635,7 @@ describe("Prompt", () => {
 
       const result = Prompt.appendSystem(prompt, "You are a helpful assistant.")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", { content: "You are a helpful assistant." })
       )
@@ -656,7 +657,7 @@ describe("Prompt", () => {
 
       const result = Prompt.prependSystem(prompt, "You are a helpful assistant. ")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", {
           content: "You are a helpful assistant. You are an expert in programming."
@@ -674,7 +675,7 @@ describe("Prompt", () => {
 
       const result = Prompt.prependSystem(prompt, "You are a helpful assistant.")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", {
           content: "You are a helpful assistant."
@@ -687,7 +688,7 @@ describe("Prompt", () => {
 
       const result = Prompt.prependSystem(prompt, "You are a helpful assistant.")
 
-      assert.deepStrictEqual(
+      Assert.equals(
         result.content[0],
         Prompt.makeMessage("system", { content: "You are a helpful assistant." })
       )

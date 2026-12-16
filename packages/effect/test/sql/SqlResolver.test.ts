@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
 import * as Schema from "effect/Schema"
 import { SqlResolver } from "effect/sql"
+import { Assert } from "effect/testing"
 
 describe("SqlResolver", () => {
   describe("grouped", () => {
@@ -21,8 +22,8 @@ describe("SqlResolver", () => {
 
         const error = yield* Effect.flip(SqlResolver.request(-1, resolver))
 
-        assert.strictEqual(error._tag, "SchemaError")
-        assert.strictEqual(executions, 0)
+        Assert.strictEquals(error._tag, "SchemaError")
+        Assert.strictEquals(executions, 0)
       }))
   })
 
@@ -42,8 +43,8 @@ describe("SqlResolver", () => {
 
         const error = yield* Effect.flip(SqlResolver.request(-1, resolver))
 
-        assert.strictEqual(error._tag, "SchemaError")
-        assert.strictEqual(executions, 0)
+        Assert.strictEquals(error._tag, "SchemaError")
+        Assert.strictEquals(executions, 0)
       }))
 
     it.effect("completes duplicate requests when id encoding fails", () =>
@@ -61,7 +62,7 @@ describe("SqlResolver", () => {
           Effect.flip(execute(-1))
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(errors.map((error) => error._tag), ["SchemaError", "SchemaError"])
+        Assert.equals(errors.map((error) => error._tag), ["SchemaError", "SchemaError"])
       }))
 
     it.effect("deduplicates requests by id", () =>
@@ -78,7 +79,7 @@ describe("SqlResolver", () => {
         })
         const execute = SqlResolver.request(FindById)
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.all({
             one: execute(1),
             oneAgain: execute(1),
@@ -90,7 +91,7 @@ describe("SqlResolver", () => {
             two: { id: 2, name: "name2" }
           }
         )
-        assert.deepStrictEqual(batches, [[1, 2]])
+        Assert.equals(batches, [[1, 2]])
       }))
   })
 
@@ -109,8 +110,8 @@ describe("SqlResolver", () => {
 
         const error = yield* Effect.flip(SqlResolver.request(-1, resolver))
 
-        assert.strictEqual(error._tag, "SchemaError")
-        assert.strictEqual(executions, 0)
+        Assert.strictEquals(error._tag, "SchemaError")
+        Assert.strictEquals(executions, 0)
       }))
 
     it.effect("keeps valid results aligned when another request fails encoding", () =>
@@ -126,9 +127,9 @@ describe("SqlResolver", () => {
           Effect.exit(execute(2))
         ], { concurrency: "unbounded" })
 
-        assert(Exit.isFailure(invalid))
-        assert(Exit.isSuccess(valid))
-        assert.strictEqual(valid.value, "value-2")
+        Assert.ok(Exit.isFailure(invalid))
+        Assert.ok(Exit.isSuccess(valid))
+        Assert.strictEquals(valid.value, "value-2")
       }))
   })
 
@@ -146,8 +147,8 @@ describe("SqlResolver", () => {
 
         const error = yield* Effect.flip(SqlResolver.request(-1, resolver))
 
-        assert.strictEqual(error._tag, "SchemaError")
-        assert.strictEqual(executions, 0)
+        Assert.strictEquals(error._tag, "SchemaError")
+        Assert.strictEquals(executions, 0)
       }))
   })
 })

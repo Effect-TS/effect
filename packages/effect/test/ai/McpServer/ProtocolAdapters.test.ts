@@ -14,6 +14,7 @@ import { CurrentLogLevel } from "effect/References"
 import * as RpcClient from "effect/rpc/RpcClient"
 import type * as RpcSerialization from "effect/rpc/RpcSerialization"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { makeHttpHarness } from "./TestUtils/McpHttpHarness.ts"
 import { readMcpHttpResponse } from "./TestUtils/McpHttpResponse.ts"
 import { makeServerLayer } from "./TestUtils/McpServerLayer.ts"
@@ -788,8 +789,8 @@ const initialize = Effect.fnUntraced(function*(
     return yield* Effect.die(`Initialization failed: ${body.error.message}`)
   }
   const sessionId = response.headers.get("Mcp-Session-Id")
-  assert.isNotNull(sessionId)
-  assert.strictEqual(body.result.protocolVersion, protocolVersion)
+  Assert.notNull(sessionId)
+  Assert.strictEquals(body.result.protocolVersion, protocolVersion)
 
   let requestId = 1
   const request = Effect.fnUntraced(function*(method: string, params?: unknown) {
@@ -810,7 +811,7 @@ const initialize = Effect.fnUntraced(function*(
 
 const resultOf = (message: JsonRpcResponse): Record<string, unknown> => {
   if (!("result" in message)) {
-    assert.fail(`Expected result, received error ${message.error.code}: ${message.error.message}`)
+    Assert.fail(`Expected result, received error ${message.error.code}: ${message.error.message}`)
   }
   return message.result
 }
@@ -820,7 +821,7 @@ const errorOf = (message: JsonRpcResponse): {
   readonly message: string
 } => {
   if (!("error" in message)) {
-    assert.fail("Expected error, received result")
+    Assert.fail("Expected error, received result")
   }
   return message.error
 }
@@ -835,7 +836,7 @@ const textResult = (message: JsonRpcResponse): string => {
   const [first] = Schema.decodeUnknownSync(
     Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Unknown))
   )(content)
-  assert.strictEqual(first.type, "text")
+  Assert.strictEquals(first.type, "text")
   return Schema.decodeUnknownSync(Schema.String)(first.text)
 }
 
@@ -855,9 +856,9 @@ describe("McpServer protocol adapters", () => {
       })
       const message = yield* readJsonRpcResponse(response)
 
-      assert.strictEqual(response.status, 200)
-      assert.isNotNull(response.headers.get("Mcp-Session-Id"))
-      assert.strictEqual(resultOf(message).protocolVersion, "2025-11-25")
+      Assert.strictEquals(response.status, 200)
+      Assert.notNull(response.headers.get("Mcp-Session-Id"))
+      Assert.strictEquals(resultOf(message).protocolVersion, "2025-11-25")
     }))
 
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#backward-compatibility
@@ -874,9 +875,9 @@ describe("McpServer protocol adapters", () => {
       })
       const actual = yield* readJsonRpcResponse(withSession)
 
-      assert.deepStrictEqual(resultOf(actual), expected)
-      assert.isNull(withSession.headers.get("Mcp-Session-Id"))
-      assert.deepStrictEqual(resultOf(yield* legacy.request("ping", {})), {})
+      Assert.equals(resultOf(actual), expected)
+      Assert.isNull(withSession.headers.get("Mcp-Session-Id"))
+      Assert.equals(resultOf(yield* legacy.request("ping", {})), {})
     }))
 
   it.effect("should discover the modern server without initialization or a session", () =>
@@ -889,9 +890,9 @@ describe("McpServer protocol adapters", () => {
       const message = yield* readJsonRpcResponse(response)
       const result = resultOf(message)
 
-      assert.strictEqual(response.status, 200)
-      assert.isNull(response.headers.get("Mcp-Session-Id"))
-      assert.deepStrictEqual(result.supportedVersions, [
+      Assert.strictEquals(response.status, 200)
+      Assert.isNull(response.headers.get("Mcp-Session-Id"))
+      Assert.equals(result.supportedVersions, [
         "2026-07-28",
         "2025-11-25",
         "2025-06-18",
@@ -933,7 +934,7 @@ describe("McpServer protocol adapters", () => {
           }
         )
         const message = yield* readJsonRpcResponse(response)
-        assert.deepStrictEqual(JSON.parse(testCase.read(resultOf(message))), continuation)
+        Assert.equals(JSON.parse(testCase.read(resultOf(message))), continuation)
       }
     }))
 
@@ -945,11 +946,11 @@ describe("McpServer protocol adapters", () => {
 
       resultOf(yield* first.request("logging/setLevel", { level: "debug" }))
 
-      assert.strictEqual(
+      Assert.strictEquals(
         textResult(yield* first.request("tools/call", { name: "log-level" })),
         "Debug"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         textResult(yield* second.request("tools/call", { name: "log-level" })),
         "Info"
       )
@@ -998,7 +999,7 @@ describe("McpServer protocol adapters", () => {
         })
         yield* readMcpHttpResponse(initialized)
         const sessionId = initialized.headers.get("mcp-session-id")
-        assert.isNotNull(sessionId)
+        Assert.notNull(sessionId)
         const legacyHeaders = { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" }
         // https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle#initialization
         yield* harness.post({ jsonrpc: "2.0", method: "notifications/initialized" }, legacyHeaders)
@@ -1101,7 +1102,7 @@ describe("McpServer protocol adapters", () => {
         clientInfo: { name: "legacy-client", version: "1.0.0" }
       })
 
-      assert.strictEqual(
+      Assert.strictEquals(
         textResult(yield* legacy.request("tools/call", { name: "capability" })),
         JSON.stringify({ roots: {} })
       )
@@ -1122,9 +1123,9 @@ describe("McpServer protocol adapters", () => {
         Effect.flatMap(decodeJsonRpcResponse)
       )
 
-      assert.isNull(modernResponse.headers.get("Mcp-Session-Id"))
-      assert.strictEqual(textResult(modern), JSON.stringify({ sampling: {} }))
-      assert.strictEqual(
+      Assert.isNull(modernResponse.headers.get("Mcp-Session-Id"))
+      Assert.strictEquals(textResult(modern), JSON.stringify({ sampling: {} }))
+      Assert.strictEquals(
         textResult(yield* legacy.request("tools/call", { name: "capability" })),
         JSON.stringify({ roots: {} })
       )
@@ -1199,14 +1200,14 @@ describe("McpServer protocol adapters", () => {
         const response = yield* fixture.post(testCase.body, testCase.headers)
         const message = yield* readJsonRpcResponse(response)
         if (!("error" in message)) {
-          assert.fail(`${testCase.name}: expected error, received result`)
+          Assert.fail(`${testCase.name}: expected error, received result`)
         }
         const error = message.error
 
-        assert.strictEqual(response.status, testCase.status, testCase.name)
-        assert.strictEqual(error.code, testCase.code, testCase.name)
+        Assert.strictEquals(response.status, testCase.status, testCase.name)
+        Assert.strictEquals(error.code, testCase.code, testCase.name)
         if ("supported" in testCase) {
-          assert.deepStrictEqual(
+          Assert.equals(
             (error.data as { readonly supported?: ReadonlyArray<string> } | undefined)?.supported,
             testCase.supported,
             testCase.name
@@ -1221,8 +1222,8 @@ describe("McpServer protocol adapters", () => {
       const legacy = yield* initialize(fixture.post, "2025-11-25")
       for (const name of [MrtrTool.name, "input-required", "input-required-return"]) {
         const legacyError = errorOf(yield* legacy.request("tools/call", { name, arguments: {} }))
-        assert.strictEqual(legacyError.code, McpSchema.INVALID_PARAMS_ERROR_CODE, name)
-        assert.match(legacyError.message, /Client input is not supported/, name)
+        Assert.strictEquals(legacyError.code, McpSchema.INVALID_PARAMS_ERROR_CODE, name)
+        Assert.match(legacyError.message, /Client input is not supported/, name)
       }
     }))
 
@@ -1236,12 +1237,12 @@ describe("McpServer protocol adapters", () => {
         ).pipe(Effect.flatMap(readJsonRpcResponse), Effect.map(resultOf))
       for (const name of ["input-required", "input-required-return"]) {
         const pending = yield* call(name)
-        assert.strictEqual(pending.resultType, "input_required", name)
-        assert.deepStrictEqual(pending.inputRequests, { roots: { method: "roots/list" } }, name)
+        Assert.strictEquals(pending.resultType, "input_required", name)
+        Assert.equals(pending.inputRequests, { roots: { method: "roots/list" } }, name)
 
         const resumed = yield* call(name, { inputResponses: { roots: { roots: [] } } })
-        assert.strictEqual(resumed.resultType, "complete", name)
-        assert.deepStrictEqual(resumed.content, [{ type: "text", text: "resumed" }], name)
+        Assert.strictEquals(resumed.resultType, "complete", name)
+        Assert.equals(resumed.content, [{ type: "text", text: "resumed" }], name)
       }
     }))
 
@@ -1253,8 +1254,8 @@ describe("McpServer protocol adapters", () => {
         { ...modernHeaders("tools/call"), "Mcp-Name": "input-required" }
       )
 
-      assert.strictEqual(response.status, 400)
-      assert.strictEqual(errorOf(yield* readJsonRpcResponse(response)).code, -32021)
+      Assert.strictEquals(response.status, 400)
+      Assert.strictEquals(errorOf(yield* readJsonRpcResponse(response)).code, -32021)
     }))
 
   it.effect("should keep an undeclared InputRequired-tagged failure as an error result", () =>
@@ -1266,8 +1267,8 @@ describe("McpServer protocol adapters", () => {
       )
       const result = resultOf(yield* readJsonRpcResponse(response))
 
-      assert.strictEqual(result.resultType, "complete")
-      assert.strictEqual(result.isError, true)
+      Assert.strictEquals(result.resultType, "complete")
+      Assert.strictEquals(result.isError, true)
     }))
 
   it.effect("should reject prompt content when the negotiated schema cannot represent it", () =>
@@ -1277,19 +1278,19 @@ describe("McpServer protocol adapters", () => {
       const marchClient = yield* initialize(fixture.post, "2025-03-26")
       const juneClient = yield* initialize(fixture.post, "2025-06-18")
 
-      assert.strictEqual(
+      Assert.strictEquals(
         errorOf(yield* oldClient.request("prompts/get", { name: "audio-prompt" })).code,
         McpSchema.INVALID_PARAMS_ERROR_CODE
       )
-      assert.property(
+      Assert.hasProperty(
         resultOf(yield* marchClient.request("prompts/get", { name: "audio-prompt" })),
         "messages"
       )
-      assert.strictEqual(
+      Assert.strictEquals(
         errorOf(yield* marchClient.request("prompts/get", { name: "resource-link-prompt" })).code,
         McpSchema.INVALID_PARAMS_ERROR_CODE
       )
-      assert.property(
+      Assert.hasProperty(
         resultOf(yield* juneClient.request("prompts/get", { name: "resource-link-prompt" })),
         "messages"
       )
@@ -1312,9 +1313,9 @@ describe("McpServer protocol adapters", () => {
           message: "half way",
           metadata
         }))
-        assert.isDefined(progress)
-        assert.strictEqual(progress.tag, "notifications/progress")
-        assert.deepStrictEqual(progress.payload, {
+        Assert.defined(progress)
+        Assert.strictEquals(progress.tag, "notifications/progress")
+        Assert.equals(progress.payload, {
           _meta: metadata,
           progressToken: "task-1",
           progress: 1,
@@ -1361,12 +1362,12 @@ describe("McpServer protocol adapters", () => {
             ]
           ] as const
         ) {
-          assert.deepStrictEqual(yield* protocol.projectNotification(notification), expected)
+          Assert.equals(yield* protocol.projectNotification(notification), expected)
         }
       }
 
       const elicitationComplete = McpCore.ServerNotification.ElicitationComplete({ elicitationId: "elicitation-1" })
-      assert.deepStrictEqual(yield* McpProtocol.v2025_11_25.projectNotification(elicitationComplete), {
+      Assert.equals(yield* McpProtocol.v2025_11_25.projectNotification(elicitationComplete), {
         tag: "notifications/elicitation/complete",
         payload: { elicitationId: "elicitation-1" }
       })
@@ -1377,7 +1378,7 @@ describe("McpServer protocol adapters", () => {
           McpProtocol.v2025_06_18
         ]
       ) {
-        assert.isUndefined(yield* protocol.projectNotification(elicitationComplete))
+        Assert.isUndefined(yield* protocol.projectNotification(elicitationComplete))
       }
     }))
 
@@ -1399,8 +1400,8 @@ describe("McpServer protocol adapters", () => {
         const client = yield* initialize(fixture.post, protocolVersion, {
           capabilities: { elicitation: {} }
         })
-        assert.notProperty(client.initializeResult.capabilities, "elicitation")
-        assert.strictEqual(
+        Assert.notHasProperty(client.initializeResult.capabilities, "elicitation")
+        Assert.strictEquals(
           textResult(yield* client.request("tools/call", { name: "capability" })),
           "{}"
         )
@@ -1424,7 +1425,7 @@ describe("McpServer protocol adapters", () => {
           }
         })
         const sessionId = response.headers.get("Mcp-Session-Id")
-        assert.isNotNull(sessionId)
+        Assert.notNull(sessionId)
         const toolResponse = yield* fixture.post({
           jsonrpc: "2.0",
           id: 2,
@@ -1438,7 +1439,7 @@ describe("McpServer protocol adapters", () => {
           "Mcp-Session-Id": sessionId
         })
         const body = yield* readJsonRpcResponse(toolResponse)
-        assert.strictEqual(textResult(body), JSON.stringify({ progressToken: `call-${protocolVersion}` }))
+        Assert.strictEquals(textResult(body), JSON.stringify({ progressToken: `call-${protocolVersion}` }))
       }
     }))
 
@@ -1476,9 +1477,9 @@ describe("McpServer protocol adapters", () => {
             properties: {}
           }
         }).pipe(Effect.flip)
-        assert.instanceOf(error, McpSchema.McpReverseOperationUnsupported)
+        Assert.instanceOf(error, McpSchema.McpReverseOperationUnsupported)
       }
-      assert.strictEqual(sends, 0)
+      Assert.strictEquals(sends, 0)
     }))
 
   it.effect("should reject direct reverse operations when the selected protocol is stateless", () =>
@@ -1532,11 +1533,11 @@ describe("McpServer protocol adapters", () => {
 
       for (const [operation, effect] of operations) {
         const error = yield* effect.pipe(Effect.flip)
-        assert.instanceOf(error, McpSchema.McpReverseOperationUnsupported)
-        assert.strictEqual(error.operation, operation)
-        assert.strictEqual(error.protocolVersion, protocol.protocolVersion)
+        Assert.instanceOf(error, McpSchema.McpReverseOperationUnsupported)
+        Assert.strictEquals(error.operation, operation)
+        Assert.strictEquals(error.protocolVersion, protocol.protocolVersion)
       }
-      assert.strictEqual(sends, 0)
+      Assert.strictEquals(sends, 0)
     }))
 
   // Old wire projections map true to {} and false to { not: {} } without changing nested semantics,
@@ -1552,8 +1553,8 @@ describe("McpServer protocol adapters", () => {
         const tool = listedTools(yield* client.request("tools/list"))
           .find((tool) => tool.name === "boolean-properties")
 
-        assert.isDefined(tool)
-        assert.deepStrictEqual(tool.inputSchema, {
+        Assert.defined(tool)
+        Assert.equals(tool.inputSchema, {
           type: "object",
           properties: {
             anything: {},
@@ -1573,18 +1574,18 @@ describe("McpServer protocol adapters", () => {
       const shared = listedTools(yield* client.request("tools/list"))
         .find((tool) => tool.name === "shared")
 
-      assert.isDefined(shared)
-      assert.deepStrictEqual(shared.inputSchema, { type: "object" })
-      assert.deepStrictEqual(shared.annotations, {
+      Assert.defined(shared)
+      Assert.equals(shared.inputSchema, { type: "object" })
+      Assert.equals(shared.annotations, {
         title: "Shared tool title",
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: false,
         openWorldHint: true
       })
-      assert.notProperty(shared, "title")
-      assert.notProperty(shared, "outputSchema")
-      assert.notProperty(shared, "_meta")
+      Assert.notHasProperty(shared, "title")
+      Assert.notHasProperty(shared, "outputSchema")
+      Assert.notHasProperty(shared, "_meta")
     }))
 
   it.effect("should prefer the canonical title when projecting March annotations", () =>
@@ -1594,8 +1595,8 @@ describe("McpServer protocol adapters", () => {
       const tool = listedTools(yield* marchClient.request("tools/list"))
         .find((tool) => tool.name === "title-precedence")
 
-      assert.isDefined(tool)
-      assert.deepStrictEqual(tool.annotations, {
+      Assert.defined(tool)
+      Assert.equals(tool.annotations, {
         title: "Canonical title",
         readOnlyHint: false,
         destructiveHint: true,
@@ -1614,9 +1615,9 @@ describe("McpServer protocol adapters", () => {
         })
       )
 
-      assert.strictEqual(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
-      assert.match(error.message, /audio tool content is not supported by MCP 2024-11-05/)
-      assert.strictEqual(fixture.state.projectionMismatchInvocations, 1)
+      Assert.strictEquals(error.code, McpSchema.INVALID_PARAMS_ERROR_CODE)
+      Assert.match(error.message, /audio tool content is not supported by MCP 2024-11-05/)
+      Assert.strictEquals(fixture.state.projectionMismatchInvocations, 1)
     }))
 
   it.effect("should route each session through its negotiated RPC group when revisions coexist", () =>
@@ -1630,18 +1631,18 @@ describe("McpServer protocol adapters", () => {
       const currentShared = listedTools(yield* currentClient.request("tools/list"))
         .find((tool) => tool.name === "shared")
 
-      assert.isDefined(oldShared)
-      assert.isDefined(currentShared)
-      assert.notProperty(oldShared, "title")
-      assert.strictEqual(currentShared.title, "Shared tool title")
+      Assert.defined(oldShared)
+      Assert.defined(currentShared)
+      Assert.notHasProperty(oldShared, "title")
+      Assert.strictEquals(currentShared.title, "Shared tool title")
 
       const response = yield* fixture.post({ jsonrpc: "2.0", id: 2, method: "ping", params: {} }, {
         "Mcp-Protocol-Version": "2025-11-25",
         "Mcp-Session-Id": currentClient.sessionId
       })
 
-      assert.strictEqual(response.status, 400)
-      assert.deepStrictEqual(yield* readJsonRpcResponse(response), {
+      Assert.strictEquals(response.status, 400)
+      Assert.equals(yield* readJsonRpcResponse(response), {
         jsonrpc: "2.0",
         id: 2,
         error: {
@@ -1671,14 +1672,14 @@ describe("McpServer protocol adapters", () => {
 
         const allowedTools = listedTools(yield* allowed.request("tools/list"))
         const deniedTools = listedTools(yield* denied.request("tools/list"))
-        assert.isTrue(allowedTools.some((tool) => tool.name === "capability-gated"))
-        assert.isFalse(deniedTools.some((tool) => tool.name === "capability-gated"))
+        Assert.isTrue(allowedTools.some((tool) => tool.name === "capability-gated"))
+        Assert.isFalse(deniedTools.some((tool) => tool.name === "capability-gated"))
 
         const observed = JSON.parse(textResult(
           yield* allowed.request("tools/call", { name: "capability" })
         ))
-        assert.deepStrictEqual(observed, advertisedCapabilities)
-        assert.strictEqual(fixture.state.capabilityInvocations, 1)
+        Assert.equals(observed, advertisedCapabilities)
+        Assert.strictEquals(fixture.state.capabilityInvocations, 1)
       }))
   }
 
@@ -1690,20 +1691,20 @@ describe("McpServer protocol adapters", () => {
       const oldTools = listedTools(yield* oldClient.request("tools/list"))
       const oldShared = oldTools.find((tool) => tool.name === "shared")
 
-      assert.isDefined(oldShared)
-      assert.notProperty(oldShared, "title")
-      assert.notProperty(oldShared, "annotations")
-      assert.notProperty(oldShared, "_meta")
-      assert.notProperty(oldShared, "outputSchema")
+      Assert.defined(oldShared)
+      Assert.notHasProperty(oldShared, "title")
+      Assert.notHasProperty(oldShared, "annotations")
+      Assert.notHasProperty(oldShared, "_meta")
+      Assert.notHasProperty(oldShared, "outputSchema")
 
       for (const protocolVersion of ["2025-06-18", "2025-11-25"] as const) {
         const client = yield* initialize(fixture.post, protocolVersion)
         const shared = listedTools(yield* client.request("tools/list"))
           .find((tool) => tool.name === "shared")
 
-        assert.isDefined(shared)
-        assert.strictEqual(shared.title, "Shared tool title")
-        assert.deepStrictEqual(shared.annotations, {
+        Assert.defined(shared)
+        Assert.strictEquals(shared.title, "Shared tool title")
+        Assert.equals(shared.annotations, {
           title: "Shared tool title",
           readOnlyHint: false,
           destructiveHint: true,
@@ -1722,18 +1723,18 @@ describe("McpServer protocol adapters", () => {
       const oldTools = listedTools(yield* oldClient.request("tools/list"))
       const currentSchemaOutput = currentTools.find((tool) => tool.name === "schema-output")
       const oldSchemaOutput = oldTools.find((tool) => tool.name === "schema-output")
-      assert.isDefined(currentSchemaOutput)
-      assert.isDefined(oldSchemaOutput)
-      assert.deepStrictEqual(currentSchemaOutput.outputSchema, {
+      Assert.defined(currentSchemaOutput)
+      Assert.defined(oldSchemaOutput)
+      Assert.equals(currentSchemaOutput.outputSchema, {
         type: "object",
         properties: {
           value: { type: "string" }
         },
         required: ["value"]
       })
-      assert.deepStrictEqual(currentSchemaOutput._meta, { descriptor: "fixture" })
-      assert.notProperty(oldSchemaOutput, "outputSchema")
-      assert.notProperty(oldSchemaOutput, "_meta")
+      Assert.equals(currentSchemaOutput._meta, { descriptor: "fixture" })
+      Assert.notHasProperty(oldSchemaOutput, "outputSchema")
+      Assert.notHasProperty(oldSchemaOutput, "_meta")
     }))
 
   it.effect("should inline identified output schemas on the 2025 wire", () =>
@@ -1744,8 +1745,8 @@ describe("McpServer protocol adapters", () => {
         const client = yield* initialize(fixture.post, protocolVersion)
         const tools = listedTools(yield* client.request("tools/list"))
         const tool = tools.find((tool) => tool.name === "identified-result")
-        assert.isDefined(tool)
-        assert.deepStrictEqual(tool.outputSchema, {
+        Assert.defined(tool)
+        Assert.equals(tool.outputSchema, {
           type: "object",
           properties: { value: { type: "string" } },
           required: ["value"],
@@ -1765,8 +1766,8 @@ describe("McpServer protocol adapters", () => {
         ]]
       ) {
         const result = resultOf(yield* client.request("tools/call", { name: "preview", arguments: { caption } }))
-        assert.isTrue(result.isError)
-        assert.deepStrictEqual(result.content, [{ type: "text", text }])
+        Assert.isTrue(result.isError)
+        Assert.equals(result.content, [{ type: "text", text }])
       }
     }))
 
@@ -1777,12 +1778,12 @@ describe("McpServer protocol adapters", () => {
       const previewParams = { name: "preview", arguments: { caption: "example" } }
       const assertPreview = (message: JsonRpcResponse) => {
         const result = resultOf(message)
-        assert.deepStrictEqual(result.content, [
+        Assert.equals(result.content, [
           { type: "text", text: "example" },
           { type: "image", data: "iVBORw==", mimeType: "image/png" },
           { type: "resource", resource: { uri: "test://preview", text: "example" } }
         ])
-        assert.notProperty(result, "structuredContent")
+        Assert.notHasProperty(result, "structuredContent")
       }
 
       for (const protocolVersion of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] as const) {
@@ -1790,14 +1791,14 @@ describe("McpServer protocol adapters", () => {
         const tools = listedTools(yield* client.request("tools/list"))
         for (const name of ["shared", "json-array", "union-result", "preview"]) {
           const tool = tools.find((tool) => tool.name === name)
-          assert.isDefined(tool)
-          assert.notProperty(tool, "outputSchema")
+          Assert.defined(tool)
+          Assert.notHasProperty(tool, "outputSchema")
         }
 
         assertPreview(yield* client.request("tools/call", previewParams))
         for (const name of ["shared", "json-array"]) {
           const result = resultOf(yield* client.request("tools/call", { name }))
-          assert.notProperty(result, "structuredContent")
+          Assert.notHasProperty(result, "structuredContent")
         }
         const text = "| package | version |\n| effect | \"4.0\" |"
         const stringResult = resultOf(
@@ -1806,8 +1807,8 @@ describe("McpServer protocol adapters", () => {
             arguments: { value: text }
           })
         )
-        assert.deepStrictEqual(stringResult.content, [{ type: "text", text }])
-        assert.notProperty(stringResult, "structuredContent")
+        Assert.equals(stringResult.content, [{ type: "text", text }])
+        Assert.notHasProperty(stringResult, "structuredContent")
       }
 
       const listResponse = yield* fixture.post(
@@ -1820,16 +1821,16 @@ describe("McpServer protocol adapters", () => {
         )
       )
       const preview = listResult.find((tool) => tool.name === "preview")
-      assert.isDefined(preview)
-      assert.notProperty(preview, "outputSchema")
-      assert.notProperty(listResult.find((tool) => tool.name === "shared"), "outputSchema")
-      assert.deepStrictEqual(listResult.find((tool) => tool.name === "json-array")?.outputSchema, {
+      Assert.defined(preview)
+      Assert.notHasProperty(preview, "outputSchema")
+      Assert.notHasProperty(listResult.find((tool) => tool.name === "shared"), "outputSchema")
+      Assert.equals(listResult.find((tool) => tool.name === "json-array")?.outputSchema, {
         type: "array",
         prefixItems: [{ type: "string" }, { type: "null" }],
         minItems: 2,
         maxItems: 2
       })
-      assert.deepStrictEqual(listResult.find((tool) => tool.name === "union-result")?.outputSchema, {
+      Assert.equals(listResult.find((tool) => tool.name === "union-result")?.outputSchema, {
         anyOf: [
           {
             type: "object",
@@ -1874,8 +1875,8 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.notProperty(callResult, "structuredContent")
-      assert.deepStrictEqual(callResult.content, [{ type: "text", text: "shared-result" }])
+      Assert.notHasProperty(callResult, "structuredContent")
+      Assert.equals(callResult.content, [{ type: "text", text: "shared-result" }])
 
       const arrayCallResponse = yield* fixture.post(
         modernRequest(44, "tools/call", { name: "json-array", arguments: {} }),
@@ -1886,7 +1887,7 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.deepStrictEqual(arrayCallResult.structuredContent, ["array", null])
+      Assert.equals(arrayCallResult.structuredContent, ["array", null])
     }))
 
   it.effect("should encode binary content for every revision that can represent it", () =>
@@ -1895,7 +1896,7 @@ describe("McpServer protocol adapters", () => {
       for (const protocolVersion of ["2024-11-05", "2025-03-26", "2025-06-18"] as const) {
         const client = yield* initialize(fixture.post, protocolVersion)
         const image = resultOf(yield* client.request("tools/call", { name: "image" }))
-        assert.deepStrictEqual(image.content, [{
+        Assert.equals(image.content, [{
           type: "image",
           data: "AQID",
           mimeType: "image/png"
@@ -1904,7 +1905,7 @@ describe("McpServer protocol adapters", () => {
         const embedded = resultOf(
           yield* client.request("tools/call", { name: "binary-resource" })
         )
-        assert.deepStrictEqual(embedded.content, [{
+        Assert.equals(embedded.content, [{
           type: "resource",
           resource: {
             uri: "file:///binary.dat",
@@ -1917,7 +1918,7 @@ describe("McpServer protocol adapters", () => {
       for (const protocolVersion of ["2025-03-26", "2025-06-18"] as const) {
         const client = yield* initialize(fixture.post, protocolVersion)
         const audio = resultOf(yield* client.request("tools/call", { name: "audio" }))
-        assert.deepStrictEqual(audio.content, [{
+        Assert.equals(audio.content, [{
           type: "audio",
           data: "BAUG",
           mimeType: "audio/wav"
@@ -1933,15 +1934,15 @@ describe("McpServer protocol adapters", () => {
         const mirror = resultOf(yield* client.request("tools/call", { name: "structured-string-mirror" }))
         const custom = resultOf(yield* client.request("tools/call", { name: "structured-scalar" }))
         const multiple = resultOf(yield* client.request("tools/call", { name: "structured-string-multiple" }))
-        assert.deepStrictEqual(mirror.content, [{ type: "text", text: "fixture" }])
-        assert.deepStrictEqual(custom.content, [{ type: "text", text: "structured" }])
-        assert.deepStrictEqual(multiple.content, [
+        Assert.equals(mirror.content, [{ type: "text", text: "fixture" }])
+        Assert.equals(custom.content, [{ type: "text", text: "structured" }])
+        Assert.equals(multiple.content, [
           { type: "text", text: JSON.stringify("fixture") },
           { type: "text", text: "extra" }
         ])
-        assert.notProperty(mirror, "structuredContent")
-        assert.notProperty(custom, "structuredContent")
-        assert.notProperty(multiple, "structuredContent")
+        Assert.notHasProperty(mirror, "structuredContent")
+        Assert.notHasProperty(custom, "structuredContent")
+        Assert.notHasProperty(multiple, "structuredContent")
       }
       for (const protocolVersion of ["2024-11-05", "2025-03-26"] as const) {
         const client = yield* initialize(fixture.post, protocolVersion)
@@ -1951,8 +1952,8 @@ describe("McpServer protocol adapters", () => {
         const scalarResult = resultOf(
           yield* client.request("tools/call", { name: "structured-scalar" })
         )
-        assert.notProperty(objectResult, "structuredContent")
-        assert.notProperty(scalarResult, "structuredContent")
+        Assert.notHasProperty(objectResult, "structuredContent")
+        Assert.notHasProperty(scalarResult, "structuredContent")
       }
 
       for (const protocolVersion of ["2025-06-18", "2025-11-25"] as const) {
@@ -1963,8 +1964,8 @@ describe("McpServer protocol adapters", () => {
         const scalarResult = resultOf(
           yield* client.request("tools/call", { name: "structured-scalar" })
         )
-        assert.deepStrictEqual(objectResult.structuredContent, { value: "fixture" })
-        assert.notProperty(scalarResult, "structuredContent")
+        Assert.equals(objectResult.structuredContent, { value: "fixture" })
+        Assert.notHasProperty(scalarResult, "structuredContent")
       }
 
       const modernResponse = yield* fixture.post(
@@ -1976,7 +1977,7 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.strictEqual(modernResult.structuredContent, "fixture")
+      Assert.strictEquals(modernResult.structuredContent, "fixture")
       const modernMirrorResponse = yield* fixture.post(
         modernRequest(42, "tools/call", { name: "structured-string-mirror", arguments: {} }),
         { ...modernHeaders("tools/call"), "Mcp-Name": "structured-string-mirror" }
@@ -1986,8 +1987,8 @@ describe("McpServer protocol adapters", () => {
           Effect.flatMap(decodeJsonRpcResponse)
         )
       )
-      assert.strictEqual(modernMirror.structuredContent, "fixture")
-      assert.deepStrictEqual(modernMirror.content, [{ type: "text", text: JSON.stringify("fixture") }])
+      Assert.strictEquals(modernMirror.structuredContent, "fixture")
+      Assert.equals(modernMirror.content, [{ type: "text", text: JSON.stringify("fixture") }])
     }))
 
   it.effect("should preserve only supported metadata when projecting embedded resource content", () =>
@@ -2002,11 +2003,11 @@ describe("McpServer protocol adapters", () => {
         const [content] = Schema.decodeUnknownSync(
           Schema.NonEmptyArray(Schema.Record(Schema.String, Schema.Unknown))
         )(result.content)
-        assert.deepStrictEqual(result._meta, { result: "fixture" })
+        Assert.equals(result._meta, { result: "fixture" })
         const resource = Schema.decodeUnknownSync(
           Schema.Record(Schema.String, Schema.Unknown)
         )(content.resource)
-        assert.deepStrictEqual(
+        Assert.equals(
           content.annotations,
           protocolVersion === "2025-11-25"
             ? {
@@ -2019,15 +2020,15 @@ describe("McpServer protocol adapters", () => {
               priority: 0.75
             }
         )
-        assert.strictEqual(resource.uri, "file:///annotated.txt")
-        assert.strictEqual(resource.mimeType, "text/plain")
-        assert.strictEqual(resource.text, "annotated")
+        Assert.strictEquals(resource.uri, "file:///annotated.txt")
+        Assert.strictEquals(resource.mimeType, "text/plain")
+        Assert.strictEquals(resource.text, "annotated")
         if (protocolVersion === "2025-11-25" || protocolVersion === "2025-06-18") {
-          assert.deepStrictEqual(resource._meta, { source: "fixture" })
-          assert.deepStrictEqual(content._meta, { content: "fixture" })
+          Assert.equals(resource._meta, { source: "fixture" })
+          Assert.equals(content._meta, { content: "fixture" })
         } else {
-          assert.notProperty(resource, "_meta")
-          assert.notProperty(content, "_meta")
+          Assert.notHasProperty(resource, "_meta")
+          Assert.notHasProperty(content, "_meta")
         }
       }
     }))
@@ -2058,18 +2059,18 @@ describe("McpServer protocol adapters", () => {
           })
         )
 
-        assert.deepStrictEqual(read._meta, { result: "fixture" })
-        assert.deepStrictEqual(prompt._meta, { result: "fixture" })
-        assert.deepStrictEqual(completion._meta, { result: "fixture" })
+        Assert.equals(read._meta, { result: "fixture" })
+        Assert.equals(prompt._meta, { result: "fixture" })
+        Assert.equals(completion._meta, { result: "fixture" })
         const content = (prompt.messages as Array<Record<string, any>>)[0].content
         if (protocolVersion === "2025-06-18") {
-          assert.deepStrictEqual(resource._meta, { descriptor: "fixture" })
-          assert.deepStrictEqual(promptDescriptor._meta, { descriptor: "fixture" })
-          assert.deepStrictEqual(content._meta, { content: "fixture" })
+          Assert.equals(resource._meta, { descriptor: "fixture" })
+          Assert.equals(promptDescriptor._meta, { descriptor: "fixture" })
+          Assert.equals(content._meta, { content: "fixture" })
         } else {
-          assert.notProperty(resource, "_meta")
-          assert.notProperty(promptDescriptor, "_meta")
-          assert.notProperty(content, "_meta")
+          Assert.notHasProperty(resource, "_meta")
+          Assert.notHasProperty(promptDescriptor, "_meta")
+          Assert.notHasProperty(content, "_meta")
         }
       }
     }))
@@ -2080,7 +2081,7 @@ describe("McpServer protocol adapters", () => {
       const november = yield* initialize(fixture.post, "2025-11-25")
       const june = yield* initialize(fixture.post, "2025-06-18")
 
-      assert.deepStrictEqual(november.initializeResult.serverInfo, {
+      Assert.equals(november.initializeResult.serverInfo, {
         name: "LowLevelProtocolAdapterServer",
         version: "1.0.0",
         description: "Low-level protocol adapter fixture",
@@ -2092,7 +2093,7 @@ describe("McpServer protocol adapters", () => {
           theme: "dark"
         }]
       })
-      assert.deepStrictEqual(june.initializeResult.serverInfo, {
+      Assert.equals(june.initializeResult.serverInfo, {
         name: "LowLevelProtocolAdapterServer",
         version: "1.0.0"
       })
@@ -2101,17 +2102,17 @@ describe("McpServer protocol adapters", () => {
       const resource = (resources.resources as Array<Record<string, unknown>>).find(
         (_) => _.uri === "file:///metadata.txt"
       )
-      assert.isDefined(resource)
-      assert.deepStrictEqual(resource.icons, [{ src: "https://example.com/resource.svg" }])
+      Assert.defined(resource)
+      Assert.equals(resource.icons, [{ src: "https://example.com/resource.svg" }])
 
       const prompts = resultOf(yield* november.request("prompts/list"))
       const prompt = (prompts.prompts as Array<Record<string, unknown>>).find((_) => _.name === "metadata-prompt")
-      assert.isDefined(prompt)
-      assert.deepStrictEqual(prompt.icons, [{ src: "https://example.com/prompt.svg" }])
+      Assert.defined(prompt)
+      Assert.equals(prompt.icons, [{ src: "https://example.com/prompt.svg" }])
 
       const tool = listedTools(yield* november.request("tools/list")).find((_) => _.name === "title-precedence")
-      assert.isDefined(tool)
-      assert.deepStrictEqual(tool.icons, [{ src: "https://example.com/tool.svg" }])
+      Assert.defined(tool)
+      Assert.equals(tool.icons, [{ src: "https://example.com/tool.svg" }])
     }))
 
   it.effect("should hide and reject a tool when its declaration is incompatible with the revision", () =>
@@ -2123,15 +2124,15 @@ describe("McpServer protocol adapters", () => {
       const currentTools = listedTools(yield* currentClient.request("tools/list"))
       const oldTools = listedTools(yield* oldClient.request("tools/list"))
 
-      assert.isTrue(currentTools.some((tool) => tool.name === "structured-only"))
-      assert.isFalse(oldTools.some((tool) => tool.name === "structured-only"))
+      Assert.isTrue(currentTools.some((tool) => tool.name === "structured-only"))
+      Assert.isFalse(oldTools.some((tool) => tool.name === "structured-only"))
 
       const oldCall = yield* oldClient.request("tools/call", {
         name: "structured-only",
         arguments: {}
       })
-      assert.property(oldCall, "error")
-      assert.strictEqual(fixture.state.structuredInvocations, 0)
+      Assert.hasProperty(oldCall, "error")
+      Assert.strictEquals(fixture.state.structuredInvocations, 0)
     }))
 
   it.effect("should reject after invocation when a tool result cannot be projected", () =>
@@ -2142,21 +2143,21 @@ describe("McpServer protocol adapters", () => {
 
       const currentTools = listedTools(yield* currentClient.request("tools/list"))
       const oldTools = listedTools(yield* oldClient.request("tools/list"))
-      assert.isTrue(currentTools.some((tool) => tool.name === "audio"))
-      assert.isTrue(currentTools.some((tool) => tool.name === "resource-link"))
-      assert.isTrue(oldTools.some((tool) => tool.name === "audio"))
-      assert.isTrue(oldTools.some((tool) => tool.name === "resource-link"))
+      Assert.isTrue(currentTools.some((tool) => tool.name === "audio"))
+      Assert.isTrue(currentTools.some((tool) => tool.name === "resource-link"))
+      Assert.isTrue(oldTools.some((tool) => tool.name === "audio"))
+      Assert.isTrue(oldTools.some((tool) => tool.name === "resource-link"))
 
-      assert.property(
+      Assert.hasProperty(
         yield* oldClient.request("tools/call", { name: "audio" }),
         "error"
       )
-      assert.property(
+      Assert.hasProperty(
         yield* oldClient.request("tools/call", { name: "resource-link" }),
         "error"
       )
-      assert.strictEqual(fixture.state.audioInvocations, 1)
-      assert.strictEqual(fixture.state.resourceLinkInvocations, 1)
+      Assert.strictEquals(fixture.state.audioInvocations, 1)
+      Assert.strictEquals(fixture.state.resourceLinkInvocations, 1)
     }))
 
   it.effect("should return an error result for tool execution failures on 2025-11-25", () =>
@@ -2164,8 +2165,8 @@ describe("McpServer protocol adapters", () => {
       const fixture = yield* makeLowLevelFixture()
       const client = yield* initialize(fixture.post, "2025-11-25")
       const result = resultOf(yield* client.request("tools/call", { name: "internal-failure" }))
-      assert.isTrue(result.isError)
-      assert.deepStrictEqual(result.content, [{ type: "text", text: "database unavailable" }])
+      Assert.isTrue(result.isError)
+      Assert.equals(result.content, [{ type: "text", text: "database unavailable" }])
     }))
 
   it.effect("should report tool execution failures as internal errors on older revisions", () =>
@@ -2174,8 +2175,8 @@ describe("McpServer protocol adapters", () => {
       for (const protocolVersion of ["2025-06-18", "2025-03-26", "2024-11-05"] as const) {
         const client = yield* initialize(fixture.post, protocolVersion)
         const error = errorOf(yield* client.request("tools/call", { name: "internal-failure" }))
-        assert.strictEqual(error.code, McpSchema.INTERNAL_ERROR_CODE)
-        assert.strictEqual(error.message, "database unavailable")
+        Assert.strictEquals(error.code, McpSchema.INTERNAL_ERROR_CODE)
+        Assert.strictEquals(error.message, "database unavailable")
       }
     }))
 
@@ -2190,13 +2191,13 @@ describe("McpServer protocol adapters", () => {
         )
         const message = yield* readJsonRpcResponse(response)
 
-        assert.strictEqual(response.status, 200)
-        assert.strictEqual(errorOf(message).code, McpSchema.INTERNAL_ERROR_CODE)
+        Assert.strictEquals(response.status, 200)
+        Assert.strictEquals(errorOf(message).code, McpSchema.INTERNAL_ERROR_CODE)
       }
     }))
 
   it("should reject a tool schema when inputSchema is not an object", () => {
-    assert.throws(() =>
+    Assert.throws(() =>
       Schema.decodeUnknownSync(McpSchema.Tool)({
         name: "invalid",
         inputSchema: "anything"
@@ -2214,14 +2215,14 @@ describe("McpServer protocol adapters", () => {
         const duplicates = listedTools(
           yield* client.request("tools/list")
         ).filter((tool) => tool.name === "duplicate")
-        assert.lengthOf(duplicates, 1)
-        assert.strictEqual(duplicates[0]?.description, "second descriptor")
+        Assert.strictEquals(duplicates.length, 1)
+        Assert.strictEquals(duplicates[0]?.description, "second descriptor")
 
         const result = resultOf(
           yield* client.request("tools/call", { name: "duplicate" })
         )
-        assert.deepStrictEqual(result.content, [{ type: "text", text: "second" }])
+        Assert.equals(result.content, [{ type: "text", text: "second" }])
       }
-      assert.deepStrictEqual(fixture.state.duplicateInvocations, ["second", "second"])
+      Assert.equals(fixture.state.duplicateInvocations, ["second", "second"])
     }))
 })
