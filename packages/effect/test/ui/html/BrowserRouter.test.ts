@@ -787,6 +787,43 @@ describe("BrowserRouter", { concurrent: false }, () => {
       expect(intents).toEqual(["/people/1", "/slow", "/", "/people/1"])
     }).pipe(Effect.scoped))
 
+  it.effect.each([
+    { enter: "mouseover", leave: "mouseout", EventType: MouseEvent },
+    { enter: "focusin", leave: "focusout", EventType: FocusEvent }
+  ])(
+    "layerHash waits for intentDelay on $enter and cancels on $leave",
+    ({ enter, leave, EventType }) =>
+      Effect.gen(function*() {
+        window.history.replaceState(null, "", "/#/")
+        const context = yield* Layer.build(BrowserRouter.layerHash({ routes: AppRoute, intentDelay: "200 millis" }))
+        const intents = intentsOf(Context.get(context, Router.Router))
+        const person = (yield* container).appendChild(document.createElement("a"))
+        person.href = "#/people/1"
+
+        const fire = (type: string) => person.dispatchEvent(new EventType(type, { bubbles: true }))
+
+        fire(enter)
+        yield* TestClock.adjust(100)
+        fire(leave)
+        yield* TestClock.adjust(100)
+        fire(enter)
+        yield* TestClock.adjust(199)
+        assert.deepStrictEqual(intents, [])
+        yield* TestClock.adjust(1)
+        assert.deepStrictEqual(intents, ["#/people/1"])
+      })
+  )
+
+  it.effect("an infinite intentDelay still reports touch immediately", () =>
+    Effect.gen(function*() {
+      const { app, router } = yield* start("/", { intentDelay: "Infinity" })
+      const intents = intentsOf(router)
+      link(app, "Slow").dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+      yield* TestClock.adjust("1 day")
+      link(app, "Home").dispatchEvent(new Event("touchstart", { bubbles: true }))
+      assert.deepStrictEqual(intents, ["/"])
+    }))
+
   it.effect("follows a GET form the app has no submit handler for, and leaves handled and POST forms alone", () =>
     Effect.gen(function*() {
       const { app, root } = yield* start("/")
