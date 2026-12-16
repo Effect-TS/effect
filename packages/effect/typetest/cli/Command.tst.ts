@@ -4,6 +4,62 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli"
 import { describe, expect, it } from "tstyche"
 
 describe("Command", () => {
+  describe("parser services", () => {
+    class Settings extends Context.Service<Settings, string>()("Settings") {}
+    class Lookup extends Context.Service<Lookup, number>()("Lookup") {}
+    class Check extends Context.Service<Check, void>()("Check") {}
+
+    it("accumulates requirements and keeps them separate from handler providers", () => {
+      const name = Flag.String("name").pipe(
+        Flag.withDefault(Settings),
+        Flag.withAlias("n"),
+        Flag.mapEffect(() => Lookup)
+      )
+      expect(name).type.toBe<Flag.Flag<number, Settings | Lookup>>()
+      expect(name).type.not.toBeAssignableTo<Flag.Flag<number>>()
+      const command = Command.make("app", { nested: [{ name }] }).pipe(
+        Command.validate(() => Check),
+        Command.withHandler(({ nested }) => {
+          expect(nested[0].name).type.toBe<number>()
+          return Effect.asVoid(Settings)
+        }),
+        Command.provideSync(Settings, () => "handler")
+      )
+      expect<Command.Services<typeof command>>().type.toBe<Settings | Lookup | Check>()
+      const run = Command.runWith(command, { version: "1" })([])
+      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment | Settings | Lookup | Check>()
+    })
+
+    it("retains the services of an effectful default when replacing a handler", () => {
+      const command = Command.make("app", {
+        name: Flag.String("name").pipe(Flag.withDefault(Effect.gen(function*() {
+          return yield* Settings
+        })))
+      }, () => Effect.asVoid(Lookup)).pipe(
+        Command.withHandler(() => Check),
+        Command.provideSync(Check, () => undefined)
+      )
+      expect<Command.Services<typeof command>>().type.toBe<Settings>()
+    })
+
+    it("collects argument, shared and global flag requirements through subcommands", () => {
+      const setting = GlobalFlag.Setting("level")({
+        flag: Flag.withDefault(Flag.Int("level"), Lookup)
+      })
+      const child = Command.make("child", {
+        path: Argument.String("path").pipe(Argument.withDefault(Settings))
+      }, () => Effect.asVoid(setting)).pipe(Command.withGlobalFlags([setting]))
+      const root = Command.make("root").pipe(
+        Command.withSharedFlags({ verbose: Flag.Boolean("verbose").pipe(Flag.mapEffect(() => Check)) }),
+        Command.withSubcommands([{ group: "commands", commands: [child] }])
+      )
+      const run = Command.run(root, { version: "1" })
+      expect<Effect.Services<typeof run>>().type.toBe<Command.Environment | Settings | Lookup | Check>()
+      const wizard = Command.wizard(root)
+      expect<Effect.Services<typeof wizard>>().type.toBe<Command.Environment | Settings | Lookup | Check>()
+    })
+  })
+
   it("make validates symbol fields in nested configurations and accepts object type aliases", () => {
     const key = Symbol()
     type Nested = {
@@ -221,7 +277,7 @@ describe("Command", () => {
 
     it("accepts only flags", () => {
       Command.make("root").pipe(
-        // @ts-expect-error Type 'Argument<string>' is not assignable
+        // @ts-expect-error Type 'Argument<string, never>' is not assignable
         Command.withSharedFlags({ file: Argument.String("file") })
       )
     })

@@ -57,6 +57,31 @@ const TestLayerWithoutFormatter = Layer.mergeAll(
 )
 
 describe("Command", () => {
+  it.effect("evaluates defaults lazily and keeps parser services separate from handler providers", () =>
+    Effect.gen(function*() {
+      class Settings extends Context.Service<Settings, string>()("Settings") {}
+      const results: Array<string> = []
+      let defaults = 0
+      const command = Command.make("app", {
+        name: Flag.String("name").pipe(
+          Flag.withDefault(Effect.map(Settings, (name) => {
+            defaults++
+            return name
+          })),
+          Flag.mapEffect((name) => Effect.map(Settings, (service) => name + "/" + service))
+        )
+      }, ({ name }) =>
+        Effect.gen(function*() {
+          results.push(name + "/" + (yield* Settings))
+        })).pipe(Command.provideSync(Settings, () => "handler"))
+
+      const run = Command.runWith(command, { version: "1" })
+      yield* run([]).pipe(Effect.provideService(Settings, "parser"))
+      yield* run(["--name", "explicit"]).pipe(Effect.provideService(Settings, "parser"))
+      assert.strictEqual(defaults, 1)
+      assert.deepStrictEqual(results, ["parser/parser/handler", "explicit/parser/handler"])
+    }).pipe(Effect.provide(TestLayer)))
+
   it.effect("omits styles from wizard headings and command blocks when colors are disabled", () =>
     Effect.gen(function*() {
       const command = Command.make("greet", { name: Flag.String("name") }, () => Effect.void)

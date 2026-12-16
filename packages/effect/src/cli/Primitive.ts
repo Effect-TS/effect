@@ -71,9 +71,9 @@ const TypeId = "~effect/cli/Primitive"
  * @category models
  * @since 4.0.0
  */
-export interface Primitive<out A> extends Primitive.Variance<A> {
+export interface Primitive<out A, out R = never> extends Primitive.Variance<A> {
   readonly _tag: string
-  readonly parse: (value: string) => Effect.Effect<A, string, Environment>
+  readonly parse: (value: string) => Effect.Effect<A, string, Environment | R>
 }
 
 /**
@@ -116,12 +116,12 @@ export const isFalseLiteral = Schema.is(Schema.FalseLiterals)
 /**
  * @internal
  */
-export const isBoolean = (p: Primitive<unknown>): p is Primitive<boolean> => p._tag === "Boolean"
+export const isBoolean = <R>(p: Primitive<unknown, R>): p is Primitive<boolean, R> => p._tag === "Boolean"
 
-const makePrimitive = <A>(
+const makePrimitive = <A, R = never>(
   tag: string,
-  parse: (value: string) => Effect.Effect<A, string, Environment>
-): Primitive<A> =>
+  parse: (value: string) => Effect.Effect<A, string, Environment | R>
+): Primitive<A, Exclude<R, Environment>> =>
   Object.assign(Object.create(Proto), {
     _tag: tag,
     parse
@@ -133,7 +133,7 @@ const makeSchemaPrimitive = <T>(
 ): Primitive<T> => {
   const toCodecStringTree = Schema.toCodecStringTree(schema)
   const decode = Schema.decodeUnknownEffect(toCodecStringTree)
-  return makePrimitive(tag, (value) => Effect.mapError(decode(value), (error) => error.message))
+  return makePrimitive<T>(tag, (value) => Effect.mapError(decode(value), (error) => error.message))
 }
 
 /**
@@ -641,7 +641,7 @@ export const Redacted: Primitive<Redacted_.Redacted<string>> = makePrimitive(
  * @category constructors
  * @since 4.0.0
  */
-export const FileText: Primitive<string> = makePrimitive(
+export const FileText: Primitive<string> = makePrimitive<string>(
   "FileText",
   Effect.fnUntraced(function*(filePath) {
     const fs = yield* FileSystem.FileSystem
@@ -755,7 +755,7 @@ const fileParsers: Record<string, (content: string) => unknown> = {
  * @since 4.0.0
  */
 export const FileParse = (options?: FileParseOptions): Primitive<unknown> => {
-  return makePrimitive(
+  return makePrimitive<unknown>(
     "FileParse",
     Effect.fnUntraced(function*(filePath) {
       const fileFormat = options?.format ?? filePath.split(".").pop() as string
@@ -837,12 +837,12 @@ export type FileSchemaOptions = Struct.Simplify<
  * @category constructors
  * @since 4.0.0
  */
-export const FileSchema = <A>(
-  schema: Schema.ConstraintDecoder<A, Environment>,
+export const FileSchema = <A, R = never>(
+  schema: Schema.ConstraintDecoder<A, Environment | R>,
   options?: FileSchemaOptions | undefined
-): Primitive<A> => {
+): Primitive<A, Exclude<R, Environment>> => {
   const decode = Schema.decodeUnknownEffect(schema)
-  return makePrimitive(
+  return makePrimitive<A, R>(
     "FileSchema",
     Effect.fnUntraced(function*(filePath) {
       const content = yield* FileParse(options).parse(filePath)
@@ -991,7 +991,7 @@ export const Never: Primitive<never> = makePrimitive("Never", () => Effect.fail(
  * @category getters
  * @since 4.0.0
  */
-export const getTypeName = <A>(primitive: Primitive<A>): string => {
+export const getTypeName = <A>(primitive: Primitive<A, unknown>): string => {
   switch (primitive._tag) {
     case "Boolean":
       return "boolean"
@@ -1027,11 +1027,11 @@ export const getTypeName = <A>(primitive: Primitive<A>): string => {
 /**
  * @internal
  */
-export const getChoiceKeys = (primitive: Primitive<unknown>): ReadonlyArray<string> | undefined =>
+export const getChoiceKeys = (primitive: Primitive<unknown, unknown>): ReadonlyArray<string> | undefined =>
   primitive._tag === "Choice" ? (primitive as any).choiceKeys : undefined
 
 /**
  * @internal
  */
-export const getPathType = (primitive: Primitive<unknown>): PathType | undefined =>
+export const getPathType = (primitive: Primitive<unknown, unknown>): PathType | undefined =>
   primitive._tag === "Path" ? (primitive as any).pathType : undefined
