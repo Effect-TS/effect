@@ -39,6 +39,18 @@ describe("CliApp", () => {
     }).pipe(runEffect))
 
   describe("Built-In Options Processing", () => {
+    it.effect("should list each ancestor once in nested command help", () =>
+      Effect.gen(function*() {
+        const wallets = Command.make("wallets").pipe(Command.withSubcommands([Command.make("relink")]))
+        const admin = Command.make("admin").pipe(Command.withSubcommands([wallets]))
+        const app = Command.make("app").pipe(Command.withSubcommands([admin]))
+        const cli = Command.run(app, { name: "app", version: "1.0.0" })
+
+        yield* cli(["node", "app.js", "--help"])
+        const lines = yield* MockConsole.getLines({ stripAnsi: true })
+        expect(lines.join("\n")).toContain("- admin wallets relink")
+      }).pipe(Effect.provide(MainLive)))
+
     it("should display built-in options in help if `CliConfig.showBuiltIns` is true", () => {
       const CliConfigLive = CliConfig.layer({
         showBuiltIns: true // this is the default
