@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Hash from "effect/Hash"
 import * as HashRing from "effect/HashRing"
 import * as PrimaryKey from "effect/PrimaryKey"
+import { Assert } from "effect/testing"
 
 describe("HashRing", () => {
   it("updates the stored node when adding the same primary key", () => {
@@ -22,7 +23,7 @@ describe("HashRing", () => {
     HashRing.add(ring, first)
     HashRing.add(ring, updated)
 
-    assert.strictEqual(HashRing.get(ring, "request"), updated)
+    Assert.strictEquals(HashRing.get(ring, "request"), updated)
   })
 
   it("updates the stored node when changing its weight", () => {
@@ -43,7 +44,7 @@ describe("HashRing", () => {
     HashRing.add(ring, first)
     HashRing.add(ring, updated, { weight: 2 })
 
-    assert.strictEqual(HashRing.get(ring, "request"), updated)
+    Assert.strictEquals(HashRing.get(ring, "request"), updated)
   })
 
   it("getShards normalizes the shard count", () => {
@@ -58,7 +59,7 @@ describe("HashRing", () => {
 
     const shards = [Number.NaN, -1, 0, 0.5, 1.9, 2.9].map((count) => HashRing.getShards(ring, count))
 
-    assert.deepStrictEqual(shards, [[], [], [], [], [node], [node, node]])
+    Assert.equals(shards, [[], [], [], [], [node], [node, node]])
   })
 
   it("getShards considers the first ring entry when excluding allocated nodes", () => {
@@ -78,7 +79,7 @@ describe("HashRing", () => {
     HashRing.add(ring, first)
     HashRing.add(ring, second)
 
-    assert.deepStrictEqual(HashRing.getShards(ring, 3)?.map(PrimaryKey.value), ["node-10", "node-29", "node-29"])
+    Assert.equals(HashRing.getShards(ring, 3)?.map(PrimaryKey.value), ["node-10", "node-29", "node-29"])
   })
 
   it("getShards is unchanged after adding and removing a fractional-weight node", () => {
@@ -92,14 +93,14 @@ describe("HashRing", () => {
     const fresh = HashRing.make<Node>()
     HashRing.addMany(fresh, [a, b, c], { weight: 0.1 })
 
-    assert.deepStrictEqual(HashRing.getShards(churned, 300), HashRing.getShards(fresh, 300))
+    Assert.equals(HashRing.getShards(churned, 300), HashRing.getShards(fresh, 300))
   })
 
   it("getShards breaks ring hash ties independently of insertion order", () => {
     const first = makeNode("runner-27:34431")
     const second = makeNode("runner-1176:34431")
     // These virtual points of different nodes have the same hash.
-    assert.strictEqual(Hash.string("runner-27:34431:13"), Hash.string("runner-1176:34431:71"))
+    Assert.strictEquals(Hash.string("runner-27:34431:13"), Hash.string("runner-1176:34431:71"))
     const ring = HashRing.make<Node>()
     HashRing.add(ring, first)
     HashRing.add(ring, second)
@@ -107,7 +108,7 @@ describe("HashRing", () => {
     HashRing.add(swapped, second)
     HashRing.add(swapped, first)
 
-    assert.deepStrictEqual(
+    Assert.equals(
       HashRing.getShards(swapped, 300),
       HashRing.getShards(ring, 300)
     )
@@ -120,7 +121,7 @@ describe("HashRing", () => {
     weights.forEach((weight, i) => HashRing.add(ring, nodes[i], { weight }))
 
     // Assignment from the implementation before deterministic ordering.
-    assert.deepStrictEqual(
+    Assert.equals(
       HashRing.getShards(ring, 16),
       [4, 3, 0, 2, 2, 4, 3, 4, 1, 2, 2, 4, 1, 4, 4, 0].map((i) => nodes[i])
     )

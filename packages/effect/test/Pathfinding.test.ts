@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
 import { Data, Graph, Option, type Types } from "effect"
-import { AssertionError } from "node:assert"
+import { Assert } from "effect/testing"
 
 // TODO: Add more terrains
 const terrains = {
@@ -72,7 +72,7 @@ describe("A*", () => {
 /**
  * Assert that the result path matches the expected path.
  */
-const assertPath = (
+const assertPath = Assert.helper((
   terrain: Terrain,
   actual: Option.Option<Graph.PathResult<number>>,
   sequence: Sequence
@@ -90,9 +90,9 @@ const assertPath = (
     message += `\nActual Path:`
     message += `\n${printSolution(terrain, Option.getOrUndefined(actual))}`
 
-    throw new AssertionError({ message, stackStartFn: assertPath })
+    Assert.fail(message)
   }
-}
+})
 
 type Sequence = `${number}:${number};${string}`
 

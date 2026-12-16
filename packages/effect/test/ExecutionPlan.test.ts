@@ -1,5 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import {
   Array,
   Cause,
@@ -15,6 +14,7 @@ import {
   Scheduler,
   Stream
 } from "effect"
+import { Assert } from "effect/testing"
 
 describe("ExecutionPlan", () => {
   class Service extends Context.Service<Service>()("Service", {
@@ -61,12 +61,12 @@ describe("ExecutionPlan", () => {
 
   describe("make", () => {
     it("rejects zero attempts", () => {
-      assert.throws(
-        () =>
+      Assert.match(
+        Assert.throws(() =>
           ExecutionPlan.make({
             provide: Context.empty(),
             attempts: 0
-          }),
+          }), Error).message,
         /ExecutionPlan\.make: step\[0\]\.attempts must be greater than 0/
       )
     })
@@ -90,7 +90,7 @@ describe("ExecutionPlan", () => {
       Effect.gen(function*() {
         const captured = yield* plan.captureRequirements.pipe(Effect.provideService(Policy, { allow: true }))
         const result = yield* Effect.withExecutionPlan(failOnce(), captured)
-        strictEqual(result, "ok")
+        Assert.strictEquals(result, "ok")
       }))
 
     it.effect("prefers captured while predicate requirements over the ambient context", () =>
@@ -99,7 +99,7 @@ describe("ExecutionPlan", () => {
         const result = yield* Effect.withExecutionPlan(failOnce(), captured).pipe(
           Effect.provideService(Policy, { allow: false })
         )
-        strictEqual(result, "ok")
+        Assert.strictEquals(result, "ok")
       }))
 
     it.effect("captures schedule requirements", () =>
@@ -116,7 +116,7 @@ describe("ExecutionPlan", () => {
         for (const ambient of [undefined, { allow: false }]) {
           const program = Effect.withExecutionPlan(failOnce(), captured)
           const result = yield* ambient ? Effect.provideService(program, Policy, ambient) : program
-          strictEqual(result, "ok")
+          Assert.strictEquals(result, "ok")
         }
       }))
   })
@@ -145,9 +145,9 @@ describe("ExecutionPlan", () => {
           Effect.exit
         )
 
-        deepStrictEqual(items, [1, 1, 1])
-        deepStrictEqual(runs, 3)
-        deepStrictEqual(result, Exit.fail("boom"))
+        Assert.equals(items, [1, 1, 1])
+        Assert.equals(runs, 3)
+        Assert.equals(result, Exit.fail("boom"))
       }))
 
     it.effect("allows interruption between retries after partial stream failures", () =>
@@ -176,8 +176,8 @@ describe("ExecutionPlan", () => {
         yield* Fiber.interrupt(fiber)
         const exit = yield* Fiber.await(fiber)
 
-        assertTrue(runs > 1)
-        assertTrue(Exit.hasInterrupts(exit))
+        Assert.isTrue(runs > 1)
+        Assert.isTrue(Exit.hasInterrupts(exit))
       }))
 
     it.effect("falls back through failing layers and records stream attempt metadata", () =>
@@ -198,8 +198,8 @@ describe("ExecutionPlan", () => {
           ),
           Effect.exit
         )
-        deepStrictEqual(items, [1, 2, 3])
-        deepStrictEqual(metadata, [{
+        Assert.equals(items, [1, 2, 3])
+        Assert.equals(metadata, [{
           attempt: 1,
           stepIndex: 0
         }, {
@@ -209,7 +209,7 @@ describe("ExecutionPlan", () => {
           attempt: 3,
           stepIndex: 2
         }])
-        assertTrue(Exit.isSuccess(result))
+        Assert.isExitSuccess(result)
       }))
 
     it.effect("falls back after a stream emits partial items by default", () =>
@@ -225,8 +225,8 @@ describe("ExecutionPlan", () => {
           ),
           Effect.exit
         )
-        deepStrictEqual(items, [1, 2, 3, 1, 2, 3])
-        assertTrue(Exit.isSuccess(result))
+        Assert.equals(items, [1, 2, 3, 1, 2, 3])
+        Assert.isExitSuccess(result)
       }))
 
     it.effect("fails on a partial stream when fallback is disabled", () =>
@@ -244,8 +244,8 @@ describe("ExecutionPlan", () => {
           ),
           Effect.exit
         )
-        deepStrictEqual(items, [1, 2, 3])
-        deepStrictEqual(result, Exit.fail("Partial"))
+        Assert.equals(items, [1, 2, 3])
+        Assert.equals(result, Exit.fail("Partial"))
       }))
   })
 
@@ -282,12 +282,12 @@ describe("ExecutionPlan", () => {
           const result = yield* Effect.succeed(1).pipe(
             Effect.withExecutionPlan(ExecutionPlan.make({ provide: Context.empty() }), { onEvent })
           )
-          strictEqual(result, 1)
-          deepStrictEqual(events.map(simplify), [
+          Assert.strictEquals(result, 1)
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptSuccess", attempt: 1, stepAttempt: 1, stepIndex: 0 }
           ])
-          assertTrue(events[1]._tag === "AttemptSuccess" && Duration.isDuration(events[1].duration))
+          Assert.isTrue(events[1]._tag === "AttemptSuccess" && Duration.isDuration(events[1].duration))
         }))
 
       it.effect("observer defects do not change the outcome or leave attempts unpaired", () =>
@@ -303,7 +303,7 @@ describe("ExecutionPlan", () => {
             Effect.exit
           )
 
-          deepStrictEqual(
+          Assert.equals(
             { exit, events },
             { exit: Exit.succeed("source-success"), events: ["AttemptStart", "AttemptSuccess"] },
             "observer defects must not affect the source outcome"
@@ -320,8 +320,8 @@ describe("ExecutionPlan", () => {
           })
           const plan = ExecutionPlan.make({ provide: Context.empty(), attempts: 3 })
           const result = yield* Effect.withExecutionPlan(task, plan, { onEvent })
-          strictEqual(result, 3)
-          deepStrictEqual(events.map(simplify), [
+          Assert.strictEquals(result, 3)
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "fail-1" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 2, stepIndex: 0 },
@@ -344,8 +344,8 @@ describe("ExecutionPlan", () => {
             { provide: Context.empty(), attempts: 2 }
           )
           const result = yield* Effect.withExecutionPlan(task, plan, { onEvent })
-          strictEqual(result, 3)
-          deepStrictEqual(events.map(simplify), [
+          Assert.strictEquals(result, 3)
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "fail-1" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 2, stepIndex: 0 },
@@ -373,13 +373,13 @@ describe("ExecutionPlan", () => {
             { provide: Context.empty(), attempts: 2 }
           )
           const result = yield* Effect.withExecutionPlan(task, plan, { onEvent })
-          strictEqual(result, 3)
-          deepStrictEqual(inside, [
+          Assert.strictEquals(result, 3)
+          Assert.equals(inside, [
             { attempt: 1, stepIndex: 0 },
             { attempt: 2, stepIndex: 0 },
             { attempt: 3, stepIndex: 1 }
           ])
-          deepStrictEqual(
+          Assert.equals(
             events.filter((event) => event._tag === "AttemptStart")
               .map((event) => ({ attempt: event.attempt, stepIndex: event.stepIndex })),
             inside
@@ -396,8 +396,8 @@ describe("ExecutionPlan", () => {
           const result = yield* Stream.runCollect(Stream.unwrap(Effect.map(Service, (_) => _.stream))).pipe(
             Effect.withExecutionPlan(plan, { onEvent })
           )
-          deepStrictEqual(result, [1, 2, 3])
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(result, [1, 2, 3])
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "nope" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 1, stepIndex: 1 },
@@ -421,13 +421,13 @@ describe("ExecutionPlan", () => {
           yield* started.await
           yield* Fiber.interrupt(fiber)
           const exit = yield* Fiber.await(fiber)
-          assertTrue(Exit.hasInterrupts(exit))
-          strictEqual(events.length, 2)
-          deepStrictEqual(simplify(events[0]), { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 })
+          Assert.isTrue(Exit.hasInterrupts(exit))
+          Assert.strictEquals(events.length, 2)
+          Assert.equals(simplify(events[0]), { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 })
           const failure = events[1]
-          assertTrue(failure._tag === "AttemptFailure")
-          strictEqual(failure.attempt, 1)
-          assertTrue(Cause.hasInterrupts(failure.cause))
+          Assert.isTrue(failure._tag === "AttemptFailure")
+          Assert.strictEquals(failure.attempt, 1)
+          Assert.isTrue(Cause.hasInterrupts(failure.cause))
         }))
 
       it.effect("emits AttemptFailure for defects without retrying", () =>
@@ -441,8 +441,8 @@ describe("ExecutionPlan", () => {
             Effect.withExecutionPlan(plan, { onEvent }),
             Effect.exit
           )
-          deepStrictEqual(exit, Exit.die("boom"))
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(exit, Exit.die("boom"))
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "boom" }
           ])
@@ -464,7 +464,7 @@ describe("ExecutionPlan", () => {
             Effect.exit
           )
 
-          deepStrictEqual(
+          Assert.equals(
             { exit, events },
             { exit: Exit.succeed(["source-success"]), events: ["AttemptStart", "AttemptSuccess"] },
             "observer defects must not affect the source outcome"
@@ -479,8 +479,8 @@ describe("ExecutionPlan", () => {
             Stream.withExecutionPlan(Plan, { onEvent }),
             Stream.runCollect
           )
-          deepStrictEqual(items, [1, 2, 3])
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(items, [1, 2, 3])
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "A" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 1, stepIndex: 1 },
@@ -500,8 +500,8 @@ describe("ExecutionPlan", () => {
             Stream.runDrain,
             Effect.exit
           )
-          deepStrictEqual(result, Exit.fail("boom"))
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(result, Exit.fail("boom"))
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "boom" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 2, stepIndex: 0 },
@@ -519,8 +519,8 @@ describe("ExecutionPlan", () => {
             Stream.withExecutionPlan(PlanPartial, { onEvent }),
             Stream.runCollect
           )
-          deepStrictEqual(items, [1, 2, 3, 1, 2, 3])
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(items, [1, 2, 3, 1, 2, 3])
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "Partial" },
             { _tag: "AttemptStart", attempt: 2, stepAttempt: 1, stepIndex: 1 },
@@ -545,13 +545,13 @@ describe("ExecutionPlan", () => {
           yield* started.await
           yield* Fiber.interrupt(fiber)
           const exit = yield* Fiber.await(fiber)
-          assertTrue(Exit.hasInterrupts(exit))
-          strictEqual(events.length, 2)
-          deepStrictEqual(simplify(events[0]), { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 })
+          Assert.isTrue(Exit.hasInterrupts(exit))
+          Assert.strictEquals(events.length, 2)
+          Assert.equals(simplify(events[0]), { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 })
           const failure = events[1]
-          assertTrue(failure._tag === "AttemptFailure")
-          strictEqual(failure.attempt, 1)
-          assertTrue(Cause.hasInterrupts(failure.cause))
+          Assert.isTrue(failure._tag === "AttemptFailure")
+          Assert.strictEquals(failure.attempt, 1)
+          Assert.isTrue(Cause.hasInterrupts(failure.cause))
         }))
 
       it.effect("emits AttemptFailure for defects without retrying", () =>
@@ -566,8 +566,8 @@ describe("ExecutionPlan", () => {
             Stream.runDrain,
             Effect.exit
           )
-          deepStrictEqual(exit, Exit.die("boom"))
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(exit, Exit.die("boom"))
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "boom" }
           ])
@@ -585,8 +585,8 @@ describe("ExecutionPlan", () => {
             Stream.runDrain,
             Effect.exit
           )
-          deepStrictEqual(result, Exit.fail("Partial"))
-          deepStrictEqual(events.map(simplify), [
+          Assert.equals(result, Exit.fail("Partial"))
+          Assert.equals(events.map(simplify), [
             { _tag: "AttemptStart", attempt: 1, stepAttempt: 1, stepIndex: 0 },
             { _tag: "AttemptFailure", attempt: 1, stepAttempt: 1, stepIndex: 0, error: "Partial" }
           ])

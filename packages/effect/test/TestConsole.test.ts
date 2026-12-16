@@ -1,6 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import { Assert } from "effect/testing"
 import * as TestConsole from "effect/testing/TestConsole"
 
 describe("TestConsole", () => {
@@ -24,7 +25,7 @@ describe("TestConsole", () => {
         yield* write("second", 42)
 
         const lines = yield* read
-        assert.deepStrictEqual(lines, [method, details, "second", 42])
+        Assert.equals(lines, [method, details, "second", 42])
       }))
   }
 })

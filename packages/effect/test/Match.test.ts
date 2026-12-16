@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Filter, Match, Option, pipe } from "effect"
-import { assertFalse, assertTrue, strictEqual, throws } from "./utils/assert.ts"
+import { Assert } from "effect/testing"
 import { withIgnoredProperties } from "./utils/structFields.ts"
 
 describe("Match", () => {
@@ -18,11 +18,11 @@ describe("Match", () => {
     )
     const todos: Todos = [{ completed: false }, { completed: true }]
 
-    strictEqual(filterTodos(todos, "All"), todos)
-    strictEqual(filterTodos(todos, "Active").length, 1)
-    strictEqual(filterTodos(todos, "Active")[0], todos[0])
-    strictEqual(filterTodos(todos, "Completed").length, 1)
-    strictEqual(filterTodos(todos, "Completed")[0], todos[1])
+    Assert.strictEquals(filterTodos(todos, "All"), todos)
+    Assert.strictEquals(filterTodos(todos, "Active").length, 1)
+    Assert.strictEquals(filterTodos(todos, "Active")[0], todos[0])
+    Assert.strictEquals(filterTodos(todos, "Completed").length, 1)
+    Assert.strictEquals(filterTodos(todos, "Completed")[0], todos[1])
   })
 
   it("fn can match a projected value", () => {
@@ -33,7 +33,7 @@ describe("Match", () => {
       Match.exhaustive
     )
 
-    strictEqual(formatTodo({ status: "Active", title: "Write tests" }), "Active: Write tests")
+    Assert.strictEquals(formatTodo({ status: "Active", title: "Write tests" }), "Active: Write tests")
   })
 
   it("fn passes its arguments to record handlers", () => {
@@ -45,12 +45,12 @@ describe("Match", () => {
         Closed: (_event, prefix) => `${prefix} closed`
       })
     )
-    strictEqual(describe("door", { _tag: "Closed" }), "door closed")
+    Assert.strictEquals(describe("door", { _tag: "Closed" }), "door closed")
 
     const label = Match.fn((_suffix: string, value: "a" | "b") => value).pipe(
       Match.literalsExhaustive({ a: (value, suffix) => value + suffix, b: (value, suffix) => value + suffix })
     )
-    strictEqual(label("!", "b"), "b!")
+    Assert.strictEquals(label("!", "b"), "b!")
   })
 
   it("type passes handlers the input alone", () => {
@@ -60,18 +60,18 @@ describe("Match", () => {
       Match.when(Match.string, parseInt),
       Match.orElse(argCount)
     )
-    strictEqual(single("8"), 8)
-    strictEqual(single(1), 1)
+    Assert.strictEquals(single("8"), 8)
+    Assert.strictEquals(single(1), 1)
 
     const multi = Match.type<string | number>().pipe(
       Match.when(Match.string, argCount),
       Match.when(Match.number, argCount),
       Match.exhaustive
     )
-    strictEqual(multi(1), 1)
+    Assert.strictEquals(multi(1), 1)
 
     const tags = Match.typeTags<{ readonly _tag: "A" }>()({ A: argCount })
-    strictEqual(tags({ _tag: "A" }), 1)
+    Assert.strictEquals(tags({ _tag: "A" }), 1)
   })
 
   it("tag matches an exact _tag and falls through for null", () => {
@@ -81,8 +81,8 @@ describe("Match", () => {
       Match.orElse(() => "miss")
     )
 
-    strictEqual(match({ _tag: "A" }), "hit")
-    strictEqual(match(null), "miss")
+    Assert.strictEquals(match({ _tag: "A" }), "hit")
+    Assert.strictEquals(match(null), "miss")
   })
 
   it("tagStartsWith matches a _tag prefix and falls through otherwise", () => {
@@ -92,8 +92,8 @@ describe("Match", () => {
       Match.orElse(() => "miss")
     )
 
-    strictEqual(match({ _tag: "A.one" }), "hit")
-    strictEqual(match(null), "miss")
+    Assert.strictEquals(match({ _tag: "A.one" }), "hit")
+    Assert.strictEquals(match(null), "miss")
   })
 
   it("literalsExhaustive dispatches string and numeric literals to their handlers", () => {
@@ -105,8 +105,8 @@ describe("Match", () => {
       })
     )
 
-    strictEqual(match("draft"), "string:draft")
-    strictEqual(match(404), "number:404")
+    Assert.strictEquals(match("draft"), "string:draft")
+    Assert.strictEquals(match(404), "number:404")
   })
 
   it("literals only uses own handler keys and falls through otherwise", () => {
@@ -116,9 +116,9 @@ describe("Match", () => {
       Match.orElse(() => "miss")
     )
 
-    strictEqual(match("review"), "review")
-    strictEqual(match("toString"), "miss")
-    strictEqual(match(null), "miss")
+    Assert.strictEquals(match("review"), "review")
+    Assert.strictEquals(match("toString"), "miss")
+    Assert.strictEquals(match(null), "miss")
   })
 
   it("tags and discriminators skip undefined handlers", () => {
@@ -133,10 +133,10 @@ describe("Match", () => {
       Match.orElse(() => "miss")
     )
 
-    strictEqual(tags({ _tag: "B" }), "B")
-    strictEqual(tags({ _tag: "A" }), "miss")
-    strictEqual(discriminators({ kind: "B" }), "B")
-    strictEqual(discriminators({ kind: "A" }), "miss")
+    Assert.strictEquals(tags({ _tag: "B" }), "B")
+    Assert.strictEquals(tags({ _tag: "A" }), "miss")
+    Assert.strictEquals(discriminators({ kind: "B" }), "B")
+    Assert.strictEquals(discriminators({ kind: "A" }), "miss")
   })
 
   it("discovers enumerable own pattern fields and reads non-enumerable input fields", () => {
@@ -151,10 +151,10 @@ describe("Match", () => {
       [key]: { enumerable: false }
     })
 
-    assert.strictEqual(match(input), "hit")
-    assert.strictEqual(match({ a: 1, [key]: "other" }), "miss")
-    assert.strictEqual(match({ a: 2, [key]: "expected" }), "miss")
-    assert.strictEqual(match({}), "miss")
+    Assert.strictEquals(match(input), "hit")
+    Assert.strictEquals(match({ a: 1, [key]: "other" }), "miss")
+    Assert.strictEquals(match({ a: 2, [key]: "expected" }), "miss")
+    Assert.strictEquals(match({}), "miss")
   })
 
   it("array patterns match prefixes and reject shorter arrays", () => {
@@ -163,9 +163,9 @@ describe("Match", () => {
       Match.orElse(() => "miss")
     )
 
-    strictEqual(match([1]), "miss")
-    strictEqual(match([1, 2]), "hit")
-    strictEqual(match([1, 2, 3]), "hit")
+    Assert.strictEquals(match([1]), "miss")
+    Assert.strictEquals(match([1, 2]), "hit")
+    Assert.strictEquals(match([1, 2, 3]), "hit")
   })
 
   it("whenFilter passes the extracted value and otherwise falls through with the original input", () => {
@@ -182,21 +182,21 @@ describe("Match", () => {
         Match.orElse((query) => `invalid:[${query}]`)
       )
 
-    strictEqual(describeQuery("  ACME  "), "search:acme")
-    strictEqual(calls, 1)
-    strictEqual(describeQuery(""), "empty")
-    strictEqual(calls, 1)
-    strictEqual(describeQuery("   "), "invalid:[   ]")
-    strictEqual(calls, 2)
+    Assert.strictEquals(describeQuery("  ACME  "), "search:acme")
+    Assert.strictEquals(calls, 1)
+    Assert.strictEquals(describeQuery(""), "empty")
+    Assert.strictEquals(calls, 1)
+    Assert.strictEquals(describeQuery("   "), "invalid:[   ]")
+    Assert.strictEquals(calls, 2)
 
     const describeType = Match.type<string>().pipe(
       Match.whenFilter(queryToDomainLabel, (label) => `search:${label}`),
       Match.orElse((query) => `invalid:[${query}]`)
     )
 
-    strictEqual(describeType("  ACME  "), "search:acme")
-    strictEqual(describeType("   "), "invalid:[   ]")
-    strictEqual(calls, 4)
+    Assert.strictEquals(describeType("  ACME  "), "search:acme")
+    Assert.strictEquals(describeType("   "), "invalid:[   ]")
+    Assert.strictEquals(calls, 4)
   })
 
   it("whenFilter cases keep the guard and evaluate contract of Case", () => {
@@ -212,19 +212,19 @@ describe("Match", () => {
         (n) => n * 10
       )
     )
-    assertTrue(matcher._tag === "TypeMatcher")
+    Assert.isTrue(matcher._tag === "TypeMatcher")
     const [_case] = matcher.cases
 
-    assertTrue(_case.guard("abc"))
-    strictEqual(_case.evaluate("abc"), 30)
-    assertFalse(_case.guard(""))
+    Assert.isTrue(_case.guard("abc"))
+    Assert.strictEquals(_case.evaluate("abc"), 30)
+    Assert.isFalse(_case.guard(""))
 
     // a throwing guard must not leave an earlier extraction behind
-    assertTrue(_case.guard("abc"))
+    Assert.isTrue(_case.guard("abc"))
     fail = true
-    throws(() => _case.guard("abc"))
+    Assert.throws(() => _case.guard("abc"))
     fail = false
-    strictEqual(_case.evaluate("abc"), 30)
-    strictEqual(calls, 5)
+    Assert.strictEquals(_case.evaluate("abc"), 30)
+    Assert.strictEquals(calls, 5)
   })
 })

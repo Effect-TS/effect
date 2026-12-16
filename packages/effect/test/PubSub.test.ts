@@ -1,22 +1,23 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Array, Effect, Exit, Fiber, Latch, MutableList, PubSub, Scheduler, Scope, Stream } from "effect"
 import { pipe } from "effect/Function"
+import { Assert } from "effect/testing"
 
 describe("PubSub", () => {
   it.effect("isSubscription accepts a Subscription and rejects its PubSub", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.unbounded<number>()
-      assert.isTrue(PubSub.isSubscription(yield* PubSub.subscribe(pubsub)))
-      assert.isFalse(PubSub.isSubscription(pubsub))
+      Assert.isTrue(PubSub.isSubscription(yield* PubSub.subscribe(pubsub)))
+      Assert.isFalse(PubSub.isSubscription(pubsub))
     }))
 
   it.effect("isPubSub type guard", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.bounded<string>(10)
 
-      assert.isTrue(PubSub.isPubSub(pubsub))
-      assert.isFalse(PubSub.isPubSub({}))
-      assert.isFalse(PubSub.isPubSub(null))
+      Assert.isTrue(PubSub.isPubSub(pubsub))
+      Assert.isFalse(PubSub.isPubSub({}))
+      Assert.isFalse(PubSub.isPubSub(null))
     }))
 
   it.effect("takeBetween returns a large backlog", () =>
@@ -25,7 +26,7 @@ describe("PubSub", () => {
       const pubsub = yield* PubSub.unbounded<number>()
       const subscription = yield* PubSub.subscribe(pubsub)
       yield* PubSub.publishAll(pubsub, values)
-      assert.deepStrictEqual(yield* PubSub.takeBetween(subscription, 1, values.length), values)
+      Assert.equals(yield* PubSub.takeBetween(subscription, 1, values.length), values)
     }))
 
   for (const batch of [false, true]) {
@@ -46,7 +47,7 @@ describe("PubSub", () => {
           const duplicate = yield* PubSub.takeUpTo(first, capacity)
           const other = yield* PubSub.takeUpTo(second, capacity)
 
-          assert.deepStrictEqual([received, duplicate, other], [retained, [], retained])
+          Assert.equals([received, duplicate, other], [retained, [], retained])
         })
     )
   }
@@ -65,7 +66,7 @@ describe("PubSub", () => {
         yield* PubSub.takeAll(first)
         yield* Scope.close(scope, Exit.void)
 
-        assert.deepStrictEqual(yield* PubSub.takeUpTo(second, capacity), retained)
+        Assert.equals(yield* PubSub.takeUpTo(second, capacity), retained)
       })
   )
 
@@ -80,8 +81,8 @@ describe("PubSub", () => {
             yield* PubSub.publishAll(pubsub, messages)
             const takes1 = yield* PubSub.takeAll(sub1)
             const takes2 = yield* PubSub.takeAll(sub2)
-            assert.deepStrictEqual(takes1, messages)
-            assert.deepStrictEqual(takes2, messages)
+            Assert.equals(takes1, messages)
+            Assert.equals(takes2, messages)
           })
         )
       )
@@ -98,8 +99,8 @@ describe("PubSub", () => {
             yield* PubSub.publishAll(pubsub, messages)
             const takes1 = yield* PubSub.takeAll(sub1)
             const takes2 = yield* PubSub.takeAll(sub2)
-            assert.deepStrictEqual(takes1, messages)
-            assert.deepStrictEqual(takes2, messages)
+            Assert.equals(takes1, messages)
+            Assert.equals(takes2, messages)
           })
         )
       )
@@ -116,8 +117,8 @@ describe("PubSub", () => {
             yield* PubSub.publishAll(pubsub, messages)
             const takes1 = yield* PubSub.takeAll(sub1)
             const takes2 = yield* PubSub.takeAll(sub2)
-            assert.deepStrictEqual(takes1, messages)
-            assert.deepStrictEqual(takes2, messages)
+            Assert.equals(takes1, messages)
+            Assert.equals(takes2, messages)
           })
         )
       )
@@ -140,7 +141,7 @@ describe("PubSub", () => {
       yield* PubSub.publishAll(pubsub, values)
       yield* latch.open
       const result = yield* Fiber.join(subscriber)
-      assert.deepStrictEqual(result, values)
+      Assert.equals(result, values)
     }))
   it.effect("sequential publishers and subscribers with one publisher and two subscribers", () =>
     Effect.gen(function*() {
@@ -173,8 +174,8 @@ describe("PubSub", () => {
       yield* latch.open
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
-      assert.deepStrictEqual(result1, values)
-      assert.deepStrictEqual(result2, values)
+      Assert.equals(result1, values)
+      Assert.equals(result2, values)
     }))
   it.effect("backpressured concurrent publishers and subscribers - one to one", () =>
     Effect.gen(function*() {
@@ -187,7 +188,7 @@ describe("PubSub", () => {
       )
       yield* Effect.forkChild(PubSub.publishAll(pubsub, values))
       const result = yield* Fiber.join(subscriber)
-      assert.deepStrictEqual(result, values)
+      Assert.equals(result, values)
     }))
   it.effect("backpressured concurrent publishers and subscribers - one to many", () =>
     Effect.gen(function*() {
@@ -206,8 +207,8 @@ describe("PubSub", () => {
       yield* Effect.forkChild(PubSub.publishAll(pubsub, values))
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
-      assert.deepStrictEqual(result1, values)
-      assert.deepStrictEqual(result2, values)
+      Assert.equals(result1, values)
+      Assert.equals(result2, values)
     }))
   it.effect("backpressured concurrent publishers and subscribers - many to many", () =>
     Effect.gen(function*() {
@@ -228,13 +229,13 @@ describe("PubSub", () => {
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
       yield* Fiber.join(fiber)
-      assert.deepStrictEqual(Array.filter(result1, (n) => n > 0), values)
-      assert.deepStrictEqual(
+      Assert.equals(Array.filter(result1, (n) => n > 0), values)
+      Assert.equals(
         Array.filter(result1, (n) => n < 0),
         Array.map(values, (n) => -n)
       )
-      assert.deepStrictEqual(Array.filter(result2, (n) => n > 0), values)
-      assert.deepStrictEqual(
+      Assert.equals(Array.filter(result2, (n) => n > 0), values)
+      Assert.equals(
         Array.filter(result2, (n) => n < 0),
         Array.map(values, (n) => -n)
       )
@@ -250,7 +251,7 @@ describe("PubSub", () => {
       )
       yield* Effect.forkChild(Effect.forEach(values, (n) => PubSub.publish(pubsub, n)))
       const result = yield* Fiber.join(subscriber)
-      assert.deepStrictEqual(result, values)
+      Assert.equals(result, values)
     }))
   it.effect("dropping concurrent publishers and subscribers - one to many", () =>
     Effect.gen(function*() {
@@ -269,8 +270,8 @@ describe("PubSub", () => {
       yield* Effect.forkChild(Effect.forEach(values, (n) => PubSub.publish(pubsub, n)))
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
-      assert.deepStrictEqual(result1, values)
-      assert.deepStrictEqual(result2, values)
+      Assert.equals(result1, values)
+      Assert.equals(result2, values)
     }))
   it.effect("dropping concurrent publishers and subscribers - many to many", () =>
     Effect.gen(function*() {
@@ -291,13 +292,13 @@ describe("PubSub", () => {
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
       yield* Fiber.join(fiber)
-      assert.deepStrictEqual(pipe(result1, Array.filter((n) => n > 0)), values)
-      assert.deepStrictEqual(
+      Assert.equals(pipe(result1, Array.filter((n) => n > 0)), values)
+      Assert.equals(
         pipe(result1, Array.filter((n) => n < 0)),
         pipe(values, Array.map((n) => -n))
       )
-      assert.deepStrictEqual(pipe(result2, Array.filter((n) => n > 0)), values)
-      assert.deepStrictEqual(
+      Assert.equals(pipe(result2, Array.filter((n) => n > 0)), values)
+      Assert.equals(
         pipe(result2, Array.filter((n) => n < 0)),
         pipe(values, Array.map((n) => -n))
       )
@@ -313,7 +314,7 @@ describe("PubSub", () => {
       )
       yield* Effect.forkChild(Effect.forEach(values, (n) => PubSub.publish(pubsub, n)))
       const result = yield* Fiber.join(subscriber)
-      assert.deepStrictEqual(result, values)
+      Assert.equals(result, values)
     }))
   it.effect("sliding concurrent publishers and subscribers - one to many", () =>
     Effect.gen(function*() {
@@ -332,8 +333,8 @@ describe("PubSub", () => {
       yield* Effect.forkChild(PubSub.publishAll(pubsub, values))
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
-      assert.deepStrictEqual(result1, values)
-      assert.deepStrictEqual(result2, values)
+      Assert.equals(result1, values)
+      Assert.equals(result2, values)
     }))
   it.effect("sliding concurrent publishers and subscribers - many to many", () =>
     Effect.gen(function*() {
@@ -354,13 +355,13 @@ describe("PubSub", () => {
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
       yield* Fiber.join(fiber)
-      assert.deepStrictEqual(pipe(result1, Array.filter((n) => n > 0)), values)
-      assert.deepStrictEqual(
+      Assert.equals(pipe(result1, Array.filter((n) => n > 0)), values)
+      Assert.equals(
         pipe(result1, Array.filter((n) => n < 0)),
         pipe(values, Array.map((n) => -n))
       )
-      assert.deepStrictEqual(pipe(result2, Array.filter((n) => n > 0)), values)
-      assert.deepStrictEqual(
+      Assert.equals(pipe(result2, Array.filter((n) => n > 0)), values)
+      Assert.equals(
         pipe(result2, Array.filter((n) => n < 0)),
         pipe(values, Array.map((n) => -n))
       )
@@ -377,7 +378,7 @@ describe("PubSub", () => {
       yield* Effect.forkChild(PubSub.publishAll(pubsub, values))
 
       const result = yield* Fiber.join(subscriber)
-      assert.deepStrictEqual(result, values)
+      Assert.equals(result, values)
     }))
   it.effect("unbounded concurrent publishers and subscribers - one to many", () =>
     Effect.gen(function*() {
@@ -396,8 +397,8 @@ describe("PubSub", () => {
       yield* Effect.forkChild(PubSub.publishAll(pubsub, values))
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
-      assert.deepStrictEqual(result1, values)
-      assert.deepStrictEqual(result2, values)
+      Assert.equals(result1, values)
+      Assert.equals(result2, values)
     }))
   it.effect("unbounded concurrent publishers and subscribers - many to many", () =>
     Effect.gen(function*() {
@@ -419,13 +420,13 @@ describe("PubSub", () => {
       const result1 = yield* Fiber.join(subscriber1)
       const result2 = yield* Fiber.join(subscriber2)
       yield* Fiber.join(fiber)
-      assert.deepStrictEqual(Array.filter(result1, (n) => n > 0), values)
-      assert.deepStrictEqual(
+      Assert.equals(Array.filter(result1, (n) => n > 0), values)
+      Assert.equals(
         Array.filter(result1, (n) => n < 0),
         Array.map(values, (n) => -n)
       )
-      assert.deepStrictEqual(Array.filter(result2, (n) => n > 0), values)
-      assert.deepStrictEqual(
+      Assert.equals(Array.filter(result2, (n) => n > 0), values)
+      Assert.equals(
         Array.filter(result2, (n) => n < 0),
         Array.map(values, (n) => -n)
       )
@@ -438,9 +439,9 @@ describe("PubSub", () => {
         const pubsub = yield* make<number>({ capacity: Infinity, replay: 2 })
         const subscription = yield* PubSub.subscribe(pubsub)
         yield* PubSub.publishAll(pubsub, values)
-        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), values)
+        Assert.equals(yield* PubSub.takeAll(subscription), values)
         const late = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(late), [63, 64])
+        Assert.equals(yield* PubSub.takeAll(late), [63, 64])
       }
     }))
 
@@ -455,8 +456,8 @@ describe("PubSub", () => {
             yield* PubSub.publishAll(pubsub, messages)
             const takes1 = yield* PubSub.takeAll(sub1)
             const takes2 = yield* PubSub.takeAll(sub2)
-            assert.deepStrictEqual([...takes1], messages)
-            assert.deepStrictEqual([...takes2], messages)
+            Assert.equals([...takes1], messages)
+            Assert.equals([...takes2], messages)
           })
         )
       )
@@ -468,21 +469,21 @@ describe("PubSub", () => {
       const pubsub = yield* PubSub.dropping<number>(2)
       yield* PubSub.publish(pubsub, 1)
       yield* PubSub.publish(pubsub, 2)
-      assert.deepStrictEqual(PubSub.sizeUnsafe(pubsub), 0)
+      Assert.equals(PubSub.sizeUnsafe(pubsub), 0)
     }))
 
   it.effect("publishAll does not increase size while no subscribers", () =>
     Effect.gen(function*() {
       const pubsub = yield* PubSub.dropping<number>(2)
       yield* PubSub.publishAll(pubsub, [1, 2])
-      assert.deepStrictEqual(PubSub.sizeUnsafe(pubsub), 0)
+      Assert.equals(PubSub.sizeUnsafe(pubsub), 0)
     }))
 
   for (const options of [false, true]) {
     it.each([Number.NaN, 0.5, 1.5])(
       `makeAtomicBounded rejects invalid capacity %s (options: ${options})`,
       (capacity) => {
-        assert.throws(() => PubSub.makeAtomicBounded<number>(options ? { capacity } : capacity))
+        Assert.throws(() => PubSub.makeAtomicBounded<number>(options ? { capacity } : capacity))
       }
     )
   }
@@ -498,16 +499,16 @@ describe("PubSub", () => {
     for (const pubsub of implementations) {
       const subscription = pubsub.subscribe()
       pubsub.publishAll([1, 2, 3])
-      assert.deepStrictEqual(subscription.pollUpTo(1.9), [1])
-      assert.deepStrictEqual(subscription.pollUpTo(Number.NaN), [])
+      Assert.equals(subscription.pollUpTo(1.9), [1])
+      Assert.equals(subscription.pollUpTo(Number.NaN), [])
     }
 
     const replayPubSub = PubSub.makeAtomicUnbounded<number>({ replay: 3 })
     replayPubSub.publishAll([1, 2, 3])
     const replay = replayPubSub.replayWindow()
-    assert.deepStrictEqual(replay.takeN(1.9), [1])
-    assert.deepStrictEqual(replay.takeN(Number.NaN), [])
-    assert.deepStrictEqual(replay.takeAll(), [2, 3])
+    Assert.equals(replay.takeN(1.9), [1])
+    Assert.equals(replay.takeN(Number.NaN), [])
+    Assert.equals(replay.takeAll(), [2, 3])
   })
 
   it("polls MutableList.Empty as a value", () => {
@@ -515,7 +516,7 @@ describe("PubSub", () => {
     const subscription = pubsub.subscribe()
     pubsub.publish(MutableList.Empty)
 
-    assert.deepStrictEqual(subscription.pollUpTo(1), [MutableList.Empty])
+    Assert.equals(subscription.pollUpTo(1), [MutableList.Empty])
   })
 
   it("publishes after a capacity-one subscriber unsubscribes from a slid message", () => {
@@ -526,9 +527,9 @@ describe("PubSub", () => {
     subscription.unsubscribe()
 
     const next = pubsub.subscribe()
-    assert.isTrue(pubsub.publish(2))
-    assert.strictEqual(pubsub.size(), 1)
-    assert.deepStrictEqual(next.pollUpTo(1), [2])
+    Assert.isTrue(pubsub.publish(2))
+    Assert.strictEquals(pubsub.size(), 1)
+    Assert.equals(next.pollUpTo(1), [2])
   })
 
   describe("replay", () => {
@@ -542,7 +543,7 @@ describe("PubSub", () => {
       pubsub.publish(slidOut)
       pubsub.publish({})
 
-      assert.isFalse(retains(replayWindow, slidOut))
+      Assert.isFalse(retains(replayWindow, slidOut))
     })
 
     it("does not retain values published outside an undrained replay window", () => {
@@ -555,8 +556,8 @@ describe("PubSub", () => {
       pubsub.publish(slidOut)
       pubsub.publish({})
 
-      assert.isFalse(retains(replayWindow, slidOut))
-      assert.strictEqual(replayWindow.take(), replayed)
+      Assert.isFalse(retains(replayWindow, slidOut))
+      Assert.strictEquals(replayWindow.take(), replayed)
     })
 
     it("does not retain values through a dropped replay node", () => {
@@ -567,8 +568,8 @@ describe("PubSub", () => {
       const second = {}
       pubsub.publish(second)
 
-      assert.isFalse(retains(droppedNode, first))
-      assert.isFalse(retains(droppedNode, second))
+      Assert.isFalse(retains(droppedNode, first))
+      Assert.isFalse(retains(droppedNode, second))
     })
 
     it("preserves replay order across multiple slides", () => {
@@ -582,8 +583,8 @@ describe("PubSub", () => {
         pubsub.publish(value)
       }
 
-      assert.deepStrictEqual(replayWindow.takeAll(), [6, 7, 8])
-      assert.deepStrictEqual(subscription.pollUpTo(Number.POSITIVE_INFINITY), [9, 10, 11, 12])
+      Assert.equals(replayWindow.takeAll(), [6, 7, 8])
+      Assert.equals(subscription.pollUpTo(Number.POSITIVE_INFINITY), [9, 10, 11, 12])
     })
 
     it.effect("unbounded", () =>
@@ -592,7 +593,7 @@ describe("PubSub", () => {
         const pubsub = yield* PubSub.unbounded<number>({ replay: 3 })
         yield* PubSub.publishAll(pubsub, messages)
         const sub = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [3, 4, 5])
+        Assert.equals(yield* PubSub.takeAll(sub), [3, 4, 5])
       }))
 
     it.effect("unbounded rounds up fractional replay", () =>
@@ -600,7 +601,7 @@ describe("PubSub", () => {
         const pubsub = yield* PubSub.unbounded<number>({ replay: 1.5 })
         yield* PubSub.publishAll(pubsub, [1, 2, 3, 4])
         const sub = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [3, 4])
+        Assert.equals(yield* PubSub.takeAll(sub), [3, 4])
       }))
 
     it.effect("unbounded disables non-positive replay", () =>
@@ -608,7 +609,7 @@ describe("PubSub", () => {
         const pubsub = yield* PubSub.unbounded<number>({ replay: -1 })
         yield* PubSub.publishAll(pubsub, [1, 2])
         const sub = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeUpTo(sub, 2), [])
+        Assert.equals(yield* PubSub.takeUpTo(sub, 2), [])
       }))
 
     it.effect("unbounded takeUpTo", () => {
@@ -623,11 +624,11 @@ describe("PubSub", () => {
               yield* PubSub.publish(pubsub, 6)
               const sub2 = yield* PubSub.subscribe(pubsub)
 
-              assert.strictEqual(yield* PubSub.remaining(sub1), 4)
-              assert.strictEqual(yield* PubSub.remaining(sub2), 3)
-              assert.deepStrictEqual(yield* PubSub.takeUpTo(sub1, 2), [3, 4])
-              assert.deepStrictEqual(yield* PubSub.takeUpTo(sub1, 2), [5, 6])
-              assert.deepStrictEqual(yield* PubSub.takeUpTo(sub2, 3), [4, 5, 6])
+              Assert.strictEquals(yield* PubSub.remaining(sub1), 4)
+              Assert.strictEquals(yield* PubSub.remaining(sub2), 3)
+              Assert.equals(yield* PubSub.takeUpTo(sub1, 2), [3, 4])
+              Assert.equals(yield* PubSub.takeUpTo(sub1, 2), [5, 6])
+              Assert.equals(yield* PubSub.takeUpTo(sub2, 3), [4, 5, 6])
             })
           )
         )
@@ -639,19 +640,19 @@ describe("PubSub", () => {
         const livePubSub = yield* PubSub.unbounded<number>()
         const live = yield* PubSub.subscribe(livePubSub)
         yield* PubSub.publishAll(livePubSub, [1, 2, 3])
-        assert.deepStrictEqual(yield* PubSub.takeUpTo(live, 1.9), [1])
+        Assert.equals(yield* PubSub.takeUpTo(live, 1.9), [1])
 
         const betweenPubSub = yield* PubSub.unbounded<number>()
         const between = yield* PubSub.subscribe(betweenPubSub)
         yield* PubSub.publishAll(betweenPubSub, [1, 2, 3])
-        assert.deepStrictEqual(yield* PubSub.takeBetween(between, 1.9, 2.9), [1, 2])
+        Assert.equals(yield* PubSub.takeBetween(between, 1.9, 2.9), [1, 2])
 
         const replayPubSub = yield* PubSub.unbounded<number>({ replay: 3 })
         yield* PubSub.publishAll(replayPubSub, [1, 2, 3])
         const replay = yield* PubSub.subscribe(replayPubSub)
-        assert.deepStrictEqual(yield* PubSub.takeUpTo(replay, 1.9), [1])
-        assert.deepStrictEqual(yield* PubSub.takeUpTo(replay, Number.NaN), [])
-        assert.deepStrictEqual(yield* PubSub.takeAll(replay), [2, 3])
+        Assert.equals(yield* PubSub.takeUpTo(replay, 1.9), [1])
+        Assert.equals(yield* PubSub.takeUpTo(replay, Number.NaN), [])
+        Assert.equals(yield* PubSub.takeAll(replay), [2, 3])
       }))
 
     it.effect("takeUpTo keeps its limit when run again after taking replayed messages", () =>
@@ -661,9 +662,9 @@ describe("PubSub", () => {
         const sub = yield* PubSub.subscribe(pubsub)
         const takeThree = PubSub.takeUpTo(sub, 3)
         yield* PubSub.publish(pubsub, 3)
-        assert.deepStrictEqual(yield* takeThree, [1, 2, 3])
+        Assert.equals(yield* takeThree, [1, 2, 3])
         yield* PubSub.publishAll(pubsub, [4, 5, 6])
-        assert.deepStrictEqual(yield* takeThree, [4, 5, 6])
+        Assert.equals(yield* takeThree, [4, 5, 6])
       }))
 
     it.effect("dropping", () =>
@@ -673,19 +674,19 @@ describe("PubSub", () => {
 
         yield* PubSub.publishAll(pubsub, messages)
         const sub = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [3, 4, 5])
+        Assert.equals(yield* PubSub.takeAll(sub), [3, 4, 5])
         yield* PubSub.publishAll(pubsub, [6, 7])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [6, 7])
+        Assert.equals(yield* PubSub.takeAll(sub), [6, 7])
 
         const sub2 = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub2), [5, 6, 7])
+        Assert.equals(yield* PubSub.takeAll(sub2), [5, 6, 7])
 
         yield* PubSub.publishAll(pubsub, [8, 9, 10, 11])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [8, 9])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub2), [8, 9])
+        Assert.equals(yield* PubSub.takeAll(sub), [8, 9])
+        Assert.equals(yield* PubSub.takeAll(sub2), [8, 9])
 
         const sub3 = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub3), [7, 8, 9])
+        Assert.equals(yield* PubSub.takeAll(sub3), [7, 8, 9])
       }))
 
     it.effect("sliding", () =>
@@ -695,19 +696,19 @@ describe("PubSub", () => {
 
         yield* PubSub.publishAll(pubsub, messages)
         const sub = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.take(sub), 3)
+        Assert.equals(yield* PubSub.take(sub), 3)
         yield* PubSub.publishAll(pubsub, [6, 7, 8, 9, 10])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [5, 6, 7, 8, 9, 10])
+        Assert.equals(yield* PubSub.takeAll(sub), [5, 6, 7, 8, 9, 10])
 
         const sub2 = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub2), [8, 9, 10])
+        Assert.equals(yield* PubSub.takeAll(sub2), [8, 9, 10])
 
         yield* PubSub.publishAll(pubsub, [11, 12, 13, 14, 15, 16])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub), [13, 14, 15, 16])
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub2), [13, 14, 15, 16])
+        Assert.equals(yield* PubSub.takeAll(sub), [13, 14, 15, 16])
+        Assert.equals(yield* PubSub.takeAll(sub2), [13, 14, 15, 16])
 
         const sub3 = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeAll(sub3), [14, 15, 16])
+        Assert.equals(yield* PubSub.takeAll(sub3), [14, 15, 16])
       }))
 
     it.effect("sliding preserves publish order with a lagging subscriber", () =>
@@ -719,7 +720,7 @@ describe("PubSub", () => {
         yield* PubSub.publishAll(pubsub, [3, 4, 5])
 
         const values = yield* PubSub.takeAll(subscription)
-        assert.isTrue(values.every((value, index) => index === 0 || values[index - 1] <= value))
+        Assert.isTrue(values.every((value, index) => index === 0 || values[index - 1] <= value))
       }))
   })
 
@@ -732,7 +733,7 @@ describe("PubSub", () => {
       yield* PubSub.shutdown(pubsub)
 
       const exit = yield* Fiber.await(fiber)
-      assert.isTrue(Exit.hasInterrupts(exit!))
+      Assert.isTrue(Exit.hasInterrupts(exit!))
     }))
 
   it.effect("publish succeeds after interrupting a suspended subscriber", () =>
@@ -743,8 +744,8 @@ describe("PubSub", () => {
 
       yield* Fiber.interrupt(fiber)
 
-      assert.isTrue(yield* PubSub.publish(pubsub, 42))
-      assert.strictEqual(yield* PubSub.take(subscription), 42)
+      Assert.isTrue(yield* PubSub.publish(pubsub, 42))
+      Assert.strictEquals(yield* PubSub.take(subscription), 42)
     }))
 
   // A small op budget makes the fiber yield at each point between starting a
@@ -760,7 +761,7 @@ describe("PubSub", () => {
       const ok = yield* Effect.scoped(test(Effect.provideService(Scheduler.MaxOpsBeforeYield, ops)))
       if (!ok) failed.push(ops)
     }
-    assert.deepStrictEqual(failed, [])
+    Assert.equals(failed, [])
   })
 
   it.effect("an interrupted take never swallows the next message", () =>
@@ -809,7 +810,7 @@ describe("PubSub", () => {
       const fiber = yield* Effect.forkChild(PubSub.takeAll(subscription), { startImmediately: true })
       yield* PubSub.shutdown(pubsub)
       const exit = yield* Fiber.await(fiber)
-      assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.isTrue(Exit.hasInterrupts(exit))
     }))
 
   it.effect("Stream.fromPubSub completes after shutdown", () =>
@@ -818,12 +819,12 @@ describe("PubSub", () => {
       const fiber = yield* Effect.forkChild(Stream.runCollect(Stream.fromPubSub(pubsub)))
 
       yield* Effect.yieldNow
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
 
       yield* PubSub.shutdown(pubsub)
 
       const result = yield* Fiber.join(fiber)
-      assert.deepStrictEqual(result, [])
+      Assert.equals(result, [])
     }))
 
   it.effect("publish returns false after shutdown", () =>
@@ -831,7 +832,7 @@ describe("PubSub", () => {
       const pubsub = yield* PubSub.unbounded<number>()
       yield* PubSub.shutdown(pubsub)
 
-      assert.strictEqual(yield* PubSub.publish(pubsub, 1), false)
+      Assert.strictEquals(yield* PubSub.publish(pubsub, 1), false)
     }))
 
   it.effect("publishAll returns false after shutdown", () =>
@@ -839,7 +840,7 @@ describe("PubSub", () => {
       const pubsub = yield* PubSub.unbounded<number>()
       yield* PubSub.shutdown(pubsub)
 
-      assert.strictEqual(yield* PubSub.publishAll(pubsub, [1, 2, 3]), false)
+      Assert.strictEquals(yield* PubSub.publishAll(pubsub, [1, 2, 3]), false)
     }))
 
   describe("end", () => {
@@ -857,7 +858,7 @@ describe("PubSub", () => {
 
         const first = yield* Fiber.join(fiber)
         const last = yield* PubSub.take(subscription)
-        assert.deepStrictEqual([first, last], [1, 0])
+        Assert.equals([first, last], [1, 0])
       }))
 
     it.effect("takeAll delivers data published during waiter registration before the final message", () =>
@@ -873,7 +874,7 @@ describe("PubSub", () => {
 
         const first = yield* Fiber.join(fiber)
         const last = yield* PubSub.takeAll(subscription)
-        assert.deepStrictEqual([first, last], [[1], [0]])
+        Assert.equals([first, last], [[1], [0]])
       }))
 
     it.effect("delivers buffered messages before the final message and rejects later publishes", () =>
@@ -882,16 +883,16 @@ describe("PubSub", () => {
         const subscription = yield* PubSub.subscribe(pubsub)
         yield* PubSub.publishAll(pubsub, [1, 2])
 
-        assert.isTrue(yield* PubSub.end(pubsub, 0))
-        assert.isFalse(yield* PubSub.end(pubsub, -1))
-        assert.isFalse(yield* PubSub.publish(pubsub, 3))
-        assert.isFalse(yield* PubSub.publishAll(pubsub, [3]))
-        assert.isFalse(PubSub.publishUnsafe(pubsub, 3))
+        Assert.isTrue(yield* PubSub.end(pubsub, 0))
+        Assert.isFalse(yield* PubSub.end(pubsub, -1))
+        Assert.isFalse(yield* PubSub.publish(pubsub, 3))
+        Assert.isFalse(yield* PubSub.publishAll(pubsub, [3]))
+        Assert.isFalse(PubSub.publishUnsafe(pubsub, 3))
 
-        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [1, 2])
-        assert.strictEqual(yield* PubSub.take(subscription), 0)
-        assert.strictEqual(yield* PubSub.take(subscription), 0)
-        assert.deepStrictEqual(yield* PubSub.takeAll(subscription), [0])
+        Assert.equals(yield* PubSub.takeAll(subscription), [1, 2])
+        Assert.strictEquals(yield* PubSub.take(subscription), 0)
+        Assert.strictEquals(yield* PubSub.take(subscription), 0)
+        Assert.equals(yield* PubSub.takeAll(subscription), [0])
       }))
 
     it.effect("wakes a suspended take", () =>
@@ -902,7 +903,7 @@ describe("PubSub", () => {
 
         yield* PubSub.end(pubsub, 0)
 
-        assert.strictEqual(yield* Fiber.join(fiber), 0)
+        Assert.strictEquals(yield* Fiber.join(fiber), 0)
       }))
 
     it.effect("is not dropped by a full dropping PubSub", () =>
@@ -913,8 +914,8 @@ describe("PubSub", () => {
 
         yield* PubSub.end(pubsub, 0)
 
-        assert.strictEqual(yield* PubSub.take(subscription), 1)
-        assert.strictEqual(yield* PubSub.take(subscription), 0)
+        Assert.strictEquals(yield* PubSub.take(subscription), 1)
+        Assert.strictEquals(yield* PubSub.take(subscription), 0)
       }))
 
     it.effect("late subscribers receive the replayed messages and then the final message", () =>
@@ -924,7 +925,7 @@ describe("PubSub", () => {
         yield* PubSub.end(pubsub, 0)
 
         const subscription = yield* PubSub.subscribe(pubsub)
-        assert.deepStrictEqual(yield* PubSub.takeBetween(subscription, 3, 3), [2, 3, 0])
+        Assert.equals(yield* PubSub.takeBetween(subscription, 3, 3), [2, 3, 0])
       }))
 
     it.effect("rejects a suspended backpressured publish instead of delivering it after the final message", () =>
@@ -936,15 +937,15 @@ describe("PubSub", () => {
         // The buffer stays full until the slow subscriber takes 1, so this
         // publish suspends.
         const publisher = yield* Effect.forkChild(PubSub.publish(pubsub, 2), { startImmediately: true })
-        assert.strictEqual(yield* PubSub.take(fast), 1)
+        Assert.strictEquals(yield* PubSub.take(fast), 1)
 
         yield* PubSub.end(pubsub, 0)
 
-        assert.strictEqual(yield* PubSub.take(fast), 0)
-        assert.strictEqual(yield* PubSub.take(slow), 1)
-        assert.isFalse(yield* Fiber.join(publisher))
-        assert.strictEqual(yield* PubSub.take(fast), 0)
-        assert.strictEqual(yield* PubSub.take(slow), 0)
+        Assert.strictEquals(yield* PubSub.take(fast), 0)
+        Assert.strictEquals(yield* PubSub.take(slow), 1)
+        Assert.isFalse(yield* Fiber.join(publisher))
+        Assert.strictEquals(yield* PubSub.take(fast), 0)
+        Assert.strictEquals(yield* PubSub.take(slow), 0)
       }))
 
     it.effect("delivers a backpressured publish to a waiting subscriber when the resumed publisher ends the PubSub", () =>
@@ -957,13 +958,13 @@ describe("PubSub", () => {
           PubSub.publish(pubsub, 2).pipe(Effect.andThen(PubSub.end(pubsub, 0))),
           { startImmediately: true }
         )
-        assert.strictEqual(yield* PubSub.take(fast), 1)
+        Assert.strictEquals(yield* PubSub.take(fast), 1)
         const waiting = yield* Effect.forkChild(PubSub.take(fast), { startImmediately: true })
 
-        assert.strictEqual(yield* PubSub.take(slow), 1)
+        Assert.strictEquals(yield* PubSub.take(slow), 1)
 
-        assert.strictEqual(yield* Fiber.join(waiting), 2)
-        assert.strictEqual(yield* PubSub.take(fast), 0)
+        Assert.strictEquals(yield* Fiber.join(waiting), 2)
+        Assert.strictEquals(yield* PubSub.take(fast), 0)
       }))
 
     it.effect("rejects a backpressured publish that yields before registering its surplus", () =>
@@ -980,9 +981,9 @@ describe("PubSub", () => {
         PubSub.endUnsafe(pubsub, 0)
         yield* Effect.yieldNow
 
-        assert.strictEqual(yield* PubSub.take(subscription), 1)
-        assert.strictEqual(yield* PubSub.take(subscription), 0)
-        assert.isFalse(yield* Fiber.join(publisher))
+        Assert.strictEquals(yield* PubSub.take(subscription), 1)
+        Assert.strictEquals(yield* PubSub.take(subscription), 0)
+        Assert.isFalse(yield* Fiber.join(publisher))
       }))
 
     it.effect("shutdown still interrupts subscribers", () =>
@@ -992,7 +993,7 @@ describe("PubSub", () => {
         yield* PubSub.end(pubsub, 0)
         yield* PubSub.shutdown(pubsub)
 
-        assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(PubSub.take(subscription))))
+        Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(PubSub.take(subscription))))
       }))
   })
 })

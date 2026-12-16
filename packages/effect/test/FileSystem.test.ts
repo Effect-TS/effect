@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   ByteSize,
   Effect,
@@ -11,6 +11,7 @@ import {
   PlatformError,
   Result
 } from "effect"
+import { Assert } from "effect/testing"
 
 const info = (type: FileSystem.File.Type): FileSystem.File.Info => ({
   type,
@@ -101,7 +102,7 @@ describe("FileSystem", () => {
     it.effect("traverses directories whose readLink reports that they are not links", () =>
       Effect.gen(function*() {
         const fs = makeFileSystem({})
-        assert.deepStrictEqual(yield* fs.glob("**"), ["a", "a/x.ts"])
+        Assert.equals(yield* fs.glob("**"), ["a", "a/x.ts"])
       }))
 
     it.effect.each<{ readonly pattern: string; readonly root?: string; readonly path: string }>([
@@ -115,7 +116,7 @@ describe("FileSystem", () => {
           const fs = makeFileSystem({
             stat: (probed) => probed === path ? Effect.fail(error) : undefined
           })
-          assert.deepStrictEqual(yield* Effect.exit(fs.glob(pattern, { root })), Exit.fail(error))
+          Assert.equals(yield* Effect.exit(fs.glob(pattern, { root })), Exit.fail(error))
         })
     )
 
@@ -123,13 +124,13 @@ describe("FileSystem", () => {
       Effect.gen(function*() {
         const error = failure("Busy", "readLink", "a")
         const fs = makeFileSystem({ readLink: () => Effect.fail(error) })
-        assert.deepStrictEqual(yield* Effect.exit(fs.glob("**")), Exit.fail(error))
+        Assert.equals(yield* Effect.exit(fs.glob("**")), Exit.fail(error))
       }))
 
     it.effect("propagates defects from probing stat", () =>
       Effect.gen(function*() {
         const fs = makeFileSystem({ stat: (path) => path === "a" ? Effect.die("boom") : undefined })
-        assert.isTrue(Exit.hasDies(yield* Effect.exit(fs.glob("a"))))
+        Assert.isTrue(Exit.hasDies(yield* Effect.exit(fs.glob("a"))))
       }))
 
     it.effect.each<{ readonly pattern: string; readonly root?: string }>([
@@ -145,7 +146,7 @@ describe("FileSystem", () => {
             directories: permissionTree,
             readDirectory: (path) => path === "secret" ? Effect.fail(error) : undefined
           })
-          assert.deepStrictEqual(yield* Effect.exit(fs.glob(pattern, { root })), Exit.fail(error))
+          Assert.equals(yield* Effect.exit(fs.glob(pattern, { root })), Exit.fail(error))
         })
     )
 
@@ -155,7 +156,7 @@ describe("FileSystem", () => {
         const fs = makeFileSystem({
           stat: (path) => path === "a" ? Effect.fail(error) : undefined
         })
-        assert.deepStrictEqual(yield* Effect.exit(fs.glob("a/*.ts")), Exit.fail(error))
+        Assert.equals(yield* Effect.exit(fs.glob("a/*.ts")), Exit.fail(error))
       }))
 
     it.effect("returns an empty array when the root is a file", () =>
@@ -164,7 +165,7 @@ describe("FileSystem", () => {
           readDirectory: (path) =>
             path === "a/x.ts" ? Effect.fail(failure("BadResource", "readDirectory", path)) : undefined
         })
-        assert.deepStrictEqual(yield* fs.glob("**", { root: "a/x.ts" }), [])
+        Assert.equals(yield* fs.glob("**", { root: "a/x.ts" }), [])
       }))
 
     it.effect("reads a literal prefix whose parent cannot be listed", () =>
@@ -174,7 +175,7 @@ describe("FileSystem", () => {
           readDirectory: (path) =>
             path === "." ? Effect.fail(failure("PermissionDenied", "readDirectory", path)) : undefined
         })
-        assert.deepStrictEqual(yield* fs.glob("src/*.ts"), ["src/x.ts"])
+        Assert.equals(yield* fs.glob("src/*.ts"), ["src/x.ts"])
       }))
 
     it.effect("skips unreadable directories reached through wildcards and missing literal prefixes", () =>
@@ -184,21 +185,21 @@ describe("FileSystem", () => {
           readDirectory: (path) =>
             path === "secret" ? Effect.fail(failure("PermissionDenied", "readDirectory", path)) : undefined
         })
-        assert.deepStrictEqual(yield* fs.glob("*/x.ts"), ["open/x.ts", "src/x.ts"])
-        assert.deepStrictEqual(yield* fs.glob("missing/**"), [])
+        Assert.equals(yield* fs.glob("*/x.ts"), ["open/x.ts", "src/x.ts"])
+        Assert.equals(yield* fs.glob("missing/**"), [])
       }))
 
     it.live("fails when a directory read fails while another read is still pending", () =>
       Effect.gen(function*() {
         const error = failure("Busy", "readDirectory", "d00")
         const fs = pendingInline(Effect.fail(error))
-        assert.deepStrictEqual(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second")), Exit.fail(error))
+        Assert.equals(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second")), Exit.fail(error))
       }))
 
     it.live("is interrupted when a directory read is interrupted while another read is still pending", () =>
       Effect.gen(function*() {
         const fs = pendingInline(Effect.interrupt)
-        assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second"))))
+        Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second"))))
       }))
 
     it.live("fails with an inline read error while forked reads are still pending", () =>
@@ -224,13 +225,13 @@ describe("FileSystem", () => {
                 Effect.never
               )
         })
-        assert.deepStrictEqual(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second")), Exit.fail(error))
+        Assert.equals(yield* Effect.exit(Effect.timeout(fs.glob("**"), "1 second")), Exit.fail(error))
       }))
 
     it.effect("propagates defects from readLink", () =>
       Effect.gen(function*() {
         const fs = makeFileSystem({ readLink: () => Effect.die("boom") })
-        assert.isTrue(Exit.hasDies(yield* Effect.exit(fs.glob("**"))))
+        Assert.isTrue(Exit.hasDies(yield* Effect.exit(fs.glob("**"))))
       }))
 
     it.effect.each<{ readonly pattern: string; readonly expected: ReadonlyArray<string> }>([
@@ -249,7 +250,7 @@ describe("FileSystem", () => {
         const fs = makeFileSystem({
           directories: { "/": ["C:", "a"], "/C:": ["x.ts"], "/a": ["x.ts"], "C:/": ["b"], "C:/b": ["x.ts"] }
         })
-        assert.deepStrictEqual(yield* fs.glob(pattern, { root: "missing" }), expected)
+        Assert.equals(yield* fs.glob(pattern, { root: "missing" }), expected)
       }))
 
     const inherited = ["d", "d/other", "d/other/x.ts", "d/sub", "d/sub/keep", "d/sub/x.ts", "d/x.ts"]
@@ -322,8 +323,8 @@ describe("FileSystem", () => {
             },
             stat: (path) => path === "d/sub/keep" ? Effect.succeed(info("File")) : undefined
           })
-          assert.deepStrictEqual(yield* fs.glob(input()), expected)
-          assert.deepStrictEqual(read.sort(), reads)
+          Assert.equals(yield* fs.glob(input()), expected)
+          Assert.equals(read.sort(), reads)
         })
     )
   })

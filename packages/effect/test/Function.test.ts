@@ -1,5 +1,5 @@
 import * as F from "effect/Function"
-import assert from "node:assert/strict"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
 
 describe("Function", () => {
@@ -9,7 +9,7 @@ describe("Function", () => {
         (that: number) => (self: number) => number,
         (self: number, that: number) => number
       >(2, (self: number, that: number) => self + that)
-      assert.strictEqual(sum(2, 3), 5)
+      Assert.strictEquals(sum(2, 3), 5)
     })
 
     it("arity 2 - data-last", () => {
@@ -17,7 +17,7 @@ describe("Function", () => {
         (that: number) => (self: number) => number,
         (self: number, that: number) => number
       >(2, (self: number, that: number) => self + that)
-      assert.strictEqual(F.pipe(2, sum(3)), 5)
+      Assert.strictEquals(F.pipe(2, sum(3)), 5)
     })
 
     it("arity 3 - data-first", () => {
@@ -25,7 +25,7 @@ describe("Function", () => {
         (b: number, c: number) => (a: number) => number,
         (a: number, b: number, c: number) => number
       >(3, (a: number, b: number, c: number) => a + b + c)
-      assert.strictEqual(add3(1, 2, 3), 6)
+      Assert.strictEquals(add3(1, 2, 3), 6)
     })
 
     it("arity 3 - data-last", () => {
@@ -33,25 +33,25 @@ describe("Function", () => {
         (b: number, c: number) => (a: number) => number,
         (a: number, b: number, c: number) => number
       >(3, (a: number, b: number, c: number) => a + b + c)
-      assert.strictEqual(F.pipe(1, add3(2, 3)), 6)
+      Assert.strictEquals(F.pipe(1, add3(2, 3)), 6)
     })
 
     it("arity 4 (default branch) - data-first", () => {
       const add4 = F.dual(4, (a: number, b: number, c: number, d: number) => a + b + c + d)
-      assert.strictEqual(add4(1, 2, 3, 4), 10)
+      Assert.strictEquals(add4(1, 2, 3, 4), 10)
     })
 
     it("arity 4 (default branch) - data-last", () => {
       const add4 = F.dual(4, (a: number, b: number, c: number, d: number) => a + b + c + d)
-      assert.strictEqual(F.pipe(1, add4(2, 3, 4)), 10)
+      Assert.strictEquals(F.pipe(1, add4(2, 3, 4)), 10)
     })
 
     it("throws RangeError for arity 0", () => {
-      assert.throws(() => F.dual(0 as any, () => {}), RangeError)
+      Assert.throws(() => F.dual(0 as any, () => {}), RangeError)
     })
 
     it("throws RangeError for arity 1", () => {
-      assert.throws(() => F.dual(1 as any, (_a: any) => {}), RangeError)
+      Assert.throws(() => F.dual(1 as any, (_a: any) => {}), RangeError)
     })
 
     it("predicate-based - data-first", () => {
@@ -62,7 +62,7 @@ describe("Function", () => {
         (args) => args.length === 2,
         (self: number, that: number) => self + that
       )
-      assert.strictEqual(sum(2, 3), 5)
+      Assert.strictEquals(sum(2, 3), 5)
     })
 
     it("predicate-based - data-last", () => {
@@ -73,7 +73,7 @@ describe("Function", () => {
         (args) => args.length === 2,
         (self: number, that: number) => self + that
       )
-      assert.strictEqual(F.pipe(2, sum(3)), 5)
+      Assert.strictEquals(F.pipe(2, sum(3)), 5)
     })
 
     it("predicate-based - passes the arguments object and forwards the receiver", () => {
@@ -91,100 +91,100 @@ describe("Function", () => {
         }
       )
       const receiver = { dual }
-      assert.deepStrictEqual(receiver.dual(1, 2, 3), [receiver, 1, 2, 3])
-      assert.deepStrictEqual(F.pipe(1, receiver.dual(2, 3)), [undefined, 1, 2, 3])
-      assert.deepStrictEqual(seen, ["[object Arguments]", "[object Arguments]"])
+      Assert.equals(receiver.dual(1, 2, 3), [receiver, 1, 2, 3])
+      Assert.equals(F.pipe(1, receiver.dual(2, 3)), [undefined, 1, 2, 3])
+      Assert.equals(seen, ["[object Arguments]", "[object Arguments]"])
     })
   })
 
   describe("apply", () => {
     it("applies a value to a function", () => {
       const len = (s: string) => s.length
-      assert.strictEqual(F.apply("hello")(len), 5)
+      Assert.strictEquals(F.apply("hello")(len), 5)
     })
 
     it("works with pipe", () => {
       const double = (n: number) => n * 2
-      assert.strictEqual(F.pipe(double, F.apply(3)), 6)
+      Assert.strictEquals(F.pipe(double, F.apply(3)), 6)
     })
   })
 
   describe("identity", () => {
     it("returns the same value for primitives", () => {
-      assert.strictEqual(F.identity(5), 5)
-      assert.strictEqual(F.identity("hello"), "hello")
-      assert.strictEqual(F.identity(true), true)
-      assert.strictEqual(F.identity(null), null)
-      assert.strictEqual(F.identity(undefined), undefined)
+      Assert.strictEquals(F.identity(5), 5)
+      Assert.strictEquals(F.identity("hello"), "hello")
+      Assert.isTrue(F.identity(true))
+      Assert.isNull(F.identity(null))
+      Assert.isUndefined(F.identity(undefined))
     })
 
     it("returns the same reference for objects", () => {
       const obj = { a: 1 }
-      assert.strictEqual(F.identity(obj), obj)
+      Assert.strictEquals(F.identity(obj), obj)
     })
   })
 
   describe("satisfies", () => {
     it("returns value unchanged", () => {
-      assert.strictEqual(F.satisfies<number>()(5), 5)
+      Assert.strictEquals(F.satisfies<number>()(5), 5)
     })
   })
 
   describe("cast", () => {
     it("returns value unchanged at runtime", () => {
-      assert.strictEqual(F.cast(42), 42)
+      Assert.strictEquals(F.cast(42), 42)
     })
   })
 
   describe("constant", () => {
     it("returns the same value every time", () => {
       const c = F.constant(42)
-      assert.strictEqual(c(), 42)
-      assert.strictEqual(c(), 42)
+      Assert.strictEquals(c(), 42)
+      Assert.strictEquals(c(), 42)
     })
 
     it("returns reference-equal objects", () => {
       const obj = { a: 1 }
       const c = F.constant(obj)
-      assert.strictEqual(c(), obj)
-      assert.strictEqual(c() === c(), true)
+      Assert.strictEquals(c(), obj)
+      Assert.strictEquals(c() === c(), true)
     })
   })
 
   describe("constTrue", () => {
     it("returns true", () => {
-      assert.strictEqual(F.constTrue(), true)
+      Assert.isTrue(F.constTrue())
     })
   })
 
   describe("constFalse", () => {
     it("returns false", () => {
-      assert.strictEqual(F.constFalse(), false)
+      Assert.isFalse(F.constFalse())
     })
   })
 
   describe("constNull", () => {
     it("returns null", () => {
-      assert.strictEqual(F.constNull(), null)
+      Assert.isNull(F.constNull())
     })
   })
 
   describe("constUndefined", () => {
     it("returns undefined", () => {
-      assert.strictEqual(F.constUndefined(), undefined)
+      Assert.isUndefined(F.constUndefined())
     })
   })
 
   describe("constVoid", () => {
     it("returns undefined", () => {
-      assert.strictEqual(F.constVoid(), undefined)
+      Assert.isUndefined(F.constVoid())
     })
   })
 
   describe("flip", () => {
     it("reverses the order of curried arguments", () => {
       const f = (a: number) => (b: string) => a - b.length
-      assert.strictEqual(F.flip(f)("aaa")(2), -1)
+      Assert.strictEquals(F.flip(f)("aaa")(2), -1)
     })
   })
 
@@ -193,19 +193,20 @@ describe("Function", () => {
     const double = (n: number) => n * 2
 
     it("data-first: composes left-to-right", () => {
-      assert.strictEqual(F.compose(increment, double)(2), 6)
+      Assert.strictEquals(F.compose(increment, double)(2), 6)
     })
 
     it("data-last: composes with pipe", () => {
-      assert.strictEqual(F.pipe(increment, F.compose(double))(2), 6)
+      Assert.strictEquals(F.pipe(increment, F.compose(double))(2), 6)
     })
   })
 
   describe("absurd", () => {
     it("throws an error when called", () => {
-      assert.throws(() => F.absurd(undefined as never), {
-        message: "Called `absurd` function which should be uncallable"
-      })
+      Assert.strictEquals(
+        Assert.throws(() => F.absurd(undefined as never), Error).message,
+        "Called `absurd` function which should be uncallable"
+      )
     })
   })
 
@@ -213,7 +214,7 @@ describe("Function", () => {
     it("converts a multi-arg function to accept a tuple", () => {
       const add = (a: number, b: number) => a + b
       const addTupled = F.tupled(add)
-      assert.strictEqual(addTupled([1, 2]), 3)
+      Assert.strictEquals(addTupled([1, 2]), 3)
     })
   })
 
@@ -221,25 +222,25 @@ describe("Function", () => {
     it("converts a tuple-accepting function to multi-arg", () => {
       const first = (tuple: [number, string]) => tuple[0]
       const firstUntupled = F.untupled(first)
-      assert.strictEqual(firstUntupled(1, "a"), 1)
+      Assert.strictEquals(firstUntupled(1, "a"), 1)
     })
   })
 
   describe("pipe", () => {
     it("returns value with no functions", () => {
-      assert.strictEqual(F.pipe(5), 5)
+      Assert.strictEquals(F.pipe(5), 5)
     })
 
     it("applies one function", () => {
-      assert.strictEqual(F.pipe(5, (n) => n + 1), 6)
+      Assert.strictEquals(F.pipe(5, (n) => n + 1), 6)
     })
 
     it("applies two functions", () => {
-      assert.strictEqual(F.pipe(5, (n) => n + 1, (n) => n * 2), 12)
+      Assert.strictEquals(F.pipe(5, (n) => n + 1, (n) => n * 2), 12)
     })
 
     it("applies a long chain", () => {
-      assert.strictEqual(
+      Assert.strictEquals(
         F.pipe(
           1,
           (n) => n + 1,
@@ -262,24 +263,24 @@ describe("Function", () => {
         (n) => n.toString(),
         (s) => s.length
       )
-      assert.strictEqual(result, 1)
+      Assert.strictEquals(result, 1)
     })
   })
 
   describe("flow", () => {
     it("single function returns it unchanged", () => {
       const f = (n: number) => n + 1
-      assert.strictEqual(F.flow(f)(1), 2)
+      Assert.strictEquals(F.flow(f)(1), 2)
     })
 
     it("composes two functions", () => {
       const len = (s: string) => s.length
       const double = (n: number) => n * 2
-      assert.strictEqual(F.flow(len, double)("aaa"), 6)
+      Assert.strictEquals(F.flow(len, double)("aaa"), 6)
     })
 
     it("composes three functions", () => {
-      assert.strictEqual(
+      Assert.strictEquals(
         F.flow(
           (s: string) => s.length,
           (n) => n * 2,
@@ -301,7 +302,7 @@ describe("Function", () => {
         (n) => n + 1,
         (n) => n + 1
       )(0)
-      assert.strictEqual(result, 9)
+      Assert.strictEquals(result, 9)
     })
 
     it("first function can accept multiple arguments", () => {
@@ -309,20 +310,20 @@ describe("Function", () => {
         (a: number, b: number) => a + b,
         (n) => n * 2
       )
-      assert.strictEqual(f(1, 2), 6)
+      Assert.strictEquals(f(1, 2), 6)
     })
   })
 
   describe("hole", () => {
     it("throws when called", () => {
-      assert.throws(() => F.hole<string>())
+      Assert.throws(() => F.hole<string>())
     })
   })
 
   describe("SK", () => {
     it("returns the second argument", () => {
-      assert.strictEqual(F.SK(0, "hello"), "hello")
-      assert.strictEqual(F.SK("a", 42), 42)
+      Assert.strictEquals(F.SK(0, "hello"), "hello")
+      Assert.strictEquals(F.SK("a", 42), 42)
     })
   })
 
@@ -334,9 +335,9 @@ describe("Function", () => {
         return obj.n * 2
       })
       const key = { n: 5 }
-      assert.strictEqual(f(key), 10)
-      assert.strictEqual(f(key), 10)
-      assert.strictEqual(callCount, 1)
+      Assert.strictEquals(f(key), 10)
+      Assert.strictEquals(f(key), 10)
+      Assert.strictEquals(callCount, 1)
     })
 
     it("recomputes for different object references", () => {
@@ -345,9 +346,9 @@ describe("Function", () => {
         callCount++
         return obj.n * 2
       })
-      assert.strictEqual(f({ n: 5 }), 10)
-      assert.strictEqual(f({ n: 5 }), 10)
-      assert.strictEqual(callCount, 2)
+      Assert.strictEquals(f({ n: 5 }), 10)
+      Assert.strictEquals(f({ n: 5 }), 10)
+      Assert.strictEquals(callCount, 2)
     })
   })
 
@@ -361,9 +362,9 @@ describe("Function", () => {
         return obj === input ? output : obj
       })
 
-      assert.strictEqual(f(input), output)
-      assert.strictEqual(f(output), output)
-      assert.strictEqual(callCount, 1)
+      Assert.strictEquals(f(input), output)
+      Assert.strictEquals(f(output), output)
+      Assert.strictEquals(callCount, 1)
     })
 
     it("caches an input that is already a fixed point", () => {
@@ -374,9 +375,9 @@ describe("Function", () => {
       })
       const input = {}
 
-      assert.strictEqual(f(input), input)
-      assert.strictEqual(f(input), input)
-      assert.strictEqual(callCount, 1)
+      Assert.strictEquals(f(input), input)
+      Assert.strictEquals(f(input), input)
+      Assert.strictEquals(callCount, 1)
     })
   })
 })

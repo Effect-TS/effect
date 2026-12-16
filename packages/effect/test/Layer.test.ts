@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Channel, Context, Fiber, References, Stream, Tracer } from "effect"
 import * as Arr from "effect/Array"
 import * as Cause from "effect/Cause"
@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer"
 import * as Ref from "effect/Ref"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
+import { Assert } from "effect/testing"
 
 describe("Layer", () => {
   it.effect("layers can be acquired in parallel", () =>
@@ -29,7 +30,7 @@ describe("Layer", () => {
       const fiber = yield* Effect.forkDetach(Effect.scoped(env))
       yield* latch.await
       const result = yield* Fiber.interrupt(fiber)
-      assert.isUndefined(result)
+      Assert.isUndefined(result)
     }))
 
   it.effect("sharing with merge", () =>
@@ -38,7 +39,7 @@ describe("Layer", () => {
       const layer = makeLayer1(array)
       const env = layer.pipe(Layer.merge(layer), Layer.build)
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(array, [acquire1, release1])
+      Assert.equals(array, [acquire1, release1])
     }))
 
   it.effect("preserves a failure when a shared layer build is interrupted", () =>
@@ -68,7 +69,7 @@ describe("Layer", () => {
         )
 
         const exit = yield* Layer.mergeAll(runtime, outerShared).pipe(Layer.build, Effect.scoped, Effect.exit)
-        assert.isTrue(kind === "die" ? Exit.hasDies(exit) : Exit.hasFails(exit))
+        Assert.isTrue(kind === "die" ? Exit.hasDies(exit) : Exit.hasFails(exit))
       }
     }))
 
@@ -80,7 +81,7 @@ describe("Layer", () => {
       const result = yield* env.pipe(
         Effect.map((context) => Context.get(context, Service1Tag))
       )
-      assert.strictEqual(result, service1)
+      Assert.strictEquals(result, service1)
     }))
 
   it.effect("suspend is lazy", () =>
@@ -91,11 +92,11 @@ describe("Layer", () => {
         return Layer.succeed(Service1Tag)(new Service1())
       })
 
-      assert.strictEqual(evaluated, 0)
+      Assert.strictEquals(evaluated, 0)
       yield* Effect.scoped(Layer.build(layer))
-      assert.strictEqual(evaluated, 1)
+      Assert.strictEquals(evaluated, 1)
       yield* Effect.scoped(Layer.build(layer))
-      assert.strictEqual(evaluated, 2)
+      Assert.strictEquals(evaluated, 2)
     }))
 
   it.effect("suspend preserves sharing", () =>
@@ -109,8 +110,8 @@ describe("Layer", () => {
 
       yield* Effect.scoped(layer.pipe(Layer.merge(layer), Layer.build))
 
-      assert.strictEqual(evaluated, 1)
-      assert.deepStrictEqual(array, [acquire1, release1])
+      Assert.strictEquals(evaluated, 1)
+      Assert.equals(array, [acquire1, release1])
     }))
 
   it.effect("finalizers", () =>
@@ -120,10 +121,10 @@ describe("Layer", () => {
       const layer2 = makeLayer2(arr)
       const env = layer1.pipe(Layer.merge(layer2), Layer.build)
       yield* Effect.scoped(env)
-      assert.isDefined(arr.slice(0, 2).find((s) => s === acquire1))
-      assert.isDefined(arr.slice(0, 2).find((s) => s === acquire2))
-      assert.isDefined(arr.slice(2, 4).find((s) => s === release1))
-      assert.isDefined(arr.slice(2, 4).find((s) => s === release2))
+      Assert.defined(arr.slice(0, 2).find((s) => s === acquire1))
+      Assert.defined(arr.slice(0, 2).find((s) => s === acquire2))
+      Assert.defined(arr.slice(2, 4).find((s) => s === release1))
+      Assert.defined(arr.slice(2, 4).find((s) => s === release2))
     }))
 
   it.effect("catch - uses an alternative layer", () =>
@@ -137,7 +138,7 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, release1, acquire2, release2])
+      Assert.equals(arr, [acquire1, release1, acquire2, release2])
     }))
 
   it.effect("catchTag - uses an alternative layer", () =>
@@ -152,7 +153,7 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, release1, acquire2, release2])
+      Assert.equals(arr, [acquire1, release1, acquire2, release2])
     }))
 
   it.effect("catchCause recovers with a fallback layer and exposes the original cause", () =>
@@ -169,9 +170,9 @@ describe("Layer", () => {
         Effect.scoped
       )
 
-      assert.strictEqual(yield* Context.get(context, Service1Tag).one(), 1)
-      assert.strictEqual(causes.length, 1)
-      assert.isTrue(Cause.hasFails(causes[0]))
+      Assert.strictEquals(yield* Context.get(context, Service1Tag).one(), 1)
+      Assert.strictEquals(causes.length, 1)
+      Assert.isTrue(Cause.hasFails(causes[0]))
     }))
 
   it.effect("tap - executes effect with success services and preserves output", () =>
@@ -187,8 +188,8 @@ describe("Layer", () => {
       )
       const context = yield* Effect.scoped(env)
       const service = Context.get(context, Service1Tag)
-      assert.strictEqual(yield* service.one(), 1)
-      assert.deepStrictEqual(arr, [acquire1, "tap:Service1", release1])
+      Assert.strictEquals(yield* service.one(), 1)
+      Assert.equals(arr, [acquire1, "tap:Service1", release1])
     }))
 
   it.effect("tapError - executes effect and preserves original error", () =>
@@ -204,8 +205,8 @@ describe("Layer", () => {
         Effect.scoped,
         Effect.flip
       )
-      assert.strictEqual(error, "failed!")
-      assert.deepStrictEqual(arr, ["tapError:failed!"])
+      Assert.strictEquals(error, "failed!")
+      Assert.equals(arr, ["tapError:failed!"])
     }))
 
   it.effect("tapCause - executes effect and preserves original cause", () =>
@@ -221,11 +222,11 @@ describe("Layer", () => {
         Effect.scoped,
         Effect.exit
       )
-      assert.strictEqual(exit._tag, "Failure")
+      Assert.strictEquals(exit._tag, "Failure")
       if (exit._tag === "Failure") {
-        assert.isTrue(Cause.hasDies(exit.cause))
+        Assert.isTrue(Cause.hasDies(exit.cause))
       }
-      assert.deepStrictEqual(arr, ["tapCause:true"])
+      Assert.equals(arr, ["tapCause:true"])
     }))
 
   it.effect("fresh with merge", () =>
@@ -234,7 +235,7 @@ describe("Layer", () => {
       const layer = makeLayer1(arr)
       const env = layer.pipe(Layer.merge(Layer.fresh(layer)), Layer.build)
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, acquire1, release1, release1])
+      Assert.equals(arr, [acquire1, acquire1, release1, release1])
     }))
 
   it.effect("fresh with provide", () =>
@@ -246,7 +247,7 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, acquire1, release1, release1])
+      Assert.equals(arr, [acquire1, acquire1, release1, release1])
     }))
 
   it.effect("with multiple layers", () =>
@@ -259,7 +260,7 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, acquire1, release1, release1])
+      Assert.equals(arr, [acquire1, acquire1, release1, release1])
     }))
   it.effect("with identical fresh layers", () =>
     Effect.gen(function*() {
@@ -278,7 +279,7 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [
+      Assert.equals(arr, [
         acquire1,
         acquire2,
         acquire1,
@@ -298,10 +299,10 @@ describe("Layer", () => {
       const fiber = yield* Effect.forkChild(Effect.scoped(env))
       yield* Fiber.interrupt(fiber)
       if (arr.find((s) => s === acquire1) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release1))
+        Assert.isTrue(arr.some((s) => s === release1))
       }
       if (arr.find((s) => s === acquire2) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release2))
+        Assert.isTrue(arr.some((s) => s === release2))
       }
     }))
   it.effect("interruption with provide", () =>
@@ -313,10 +314,10 @@ describe("Layer", () => {
       const fiber = yield* Effect.forkChild(Effect.scoped(env))
       yield* Fiber.interrupt(fiber)
       if (arr.find((s) => s === acquire1) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release1))
+        Assert.isTrue(arr.some((s) => s === release1))
       }
       if (arr.find((s) => s === acquire2) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release2))
+        Assert.isTrue(arr.some((s) => s === release2))
       }
     }))
   it.effect("interruption with multiple layers", () =>
@@ -334,13 +335,13 @@ describe("Layer", () => {
       const fiber = yield* Effect.forkChild(Effect.scoped(env))
       yield* Fiber.interrupt(fiber)
       if (arr.find((s) => s === acquire1) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release1))
+        Assert.isTrue(arr.some((s) => s === release1))
       }
       if (arr.find((s) => s === acquire2) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release2))
+        Assert.isTrue(arr.some((s) => s === release2))
       }
       if (arr.find((s) => s === acquire3) !== undefined) {
-        assert.isTrue(arr.some((s) => s === release3))
+        Assert.isTrue(arr.some((s) => s === release3))
       }
     }))
 
@@ -351,7 +352,7 @@ describe("Layer", () => {
       const layer2 = makeLayer2(arr)
       const env = layer2.pipe(Layer.provide(layer1), Layer.build)
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, acquire2, release2, release1])
+      Assert.equals(arr, [acquire1, acquire2, release2, release1])
     }))
 
   it.effect("finalizers with multiple layers with provideTo", () =>
@@ -362,7 +363,7 @@ describe("Layer", () => {
       const layer3 = makeLayer3(arr)
       const env = layer3.pipe(Layer.provide(layer2), Layer.provide(layer1), Layer.build)
       yield* Effect.scoped(env)
-      assert.deepStrictEqual(arr, [acquire1, acquire2, acquire3, release3, release2, release1])
+      Assert.equals(arr, [acquire1, acquire2, acquire3, release3, release2, release1])
     }))
 
   it.effect("orDie does not interfere with sharing", () =>
@@ -378,12 +379,12 @@ describe("Layer", () => {
         Layer.build
       )
       yield* Effect.scoped(env)
-      assert.strictEqual(arr[0], acquire1)
-      assert.isTrue(arr.slice(1, 3).some((s) => s === acquire2))
-      assert.isTrue(arr.slice(1, 3).some((s) => s === acquire3))
-      assert.isTrue(arr.slice(3, 5).some((s) => s === release3))
-      assert.isTrue(arr.slice(3, 5).some((s) => s === release2))
-      assert.strictEqual(arr[5], release1)
+      Assert.strictEquals(arr[0], acquire1)
+      Assert.isTrue(arr.slice(1, 3).some((s) => s === acquire2))
+      Assert.isTrue(arr.slice(1, 3).some((s) => s === acquire3))
+      Assert.isTrue(arr.slice(3, 5).some((s) => s === release3))
+      Assert.isTrue(arr.slice(3, 5).some((s) => s === release2))
+      Assert.strictEquals(arr[5], release1)
     }))
 
   it.effect("launch keeps the layer open until interrupted and then finalizes", () =>
@@ -393,9 +394,9 @@ describe("Layer", () => {
       const arr: Array<string> = []
       const fiber = yield* Effect.forkChild(Layer.launch(makeLayer1(arr)))
       yield* Effect.yieldNow
-      assert.deepStrictEqual(arr, [acquire1])
+      Assert.equals(arr, [acquire1])
       yield* Fiber.interrupt(fiber)
-      assert.deepStrictEqual(arr, [acquire1, release1])
+      Assert.equals(arr, [acquire1, release1])
     }))
 
   describe("mock", () => {
@@ -408,7 +409,7 @@ describe("Layer", () => {
         }>()("Service1") {}
         yield* Effect.gen(function*() {
           const service = yield* Service1
-          assert.strictEqual(yield* service.one, 123)
+          Assert.strictEquals(yield* service.one, 123)
           yield* service.two().pipe(
             Effect.catchDefect(Effect.fail),
             Effect.flip
@@ -435,7 +436,7 @@ describe("Layer", () => {
         }>()("Service1") {}
         yield* Effect.gen(function*() {
           const service = yield* Service1
-          assert.strictEqual(yield* service.one, 123)
+          Assert.strictEquals(yield* service.one, 123)
           yield* service.two().pipe(
             Effect.catchDefect(Effect.fail),
             Effect.flip
@@ -463,13 +464,13 @@ describe("Layer", () => {
             Effect.catchDefect(Effect.fail),
             Effect.flip
           )
-          assert.strictEqual((effectDefect as Error).name, "UnimplementedError")
+          Assert.strictEquals((effectDefect as Error).name, "UnimplementedError")
 
           const channelExit = yield* service.channel.pipe(
             Channel.runDrain,
             Effect.exit
           )
-          assert.strictEqual(channelExit._tag, "Failure")
+          Assert.strictEquals(channelExit._tag, "Failure")
 
           const transformed = yield* (service.channel as unknown as {
             transform: () => Effect.Effect<Effect.Effect<never>>
@@ -478,7 +479,7 @@ describe("Layer", () => {
             Effect.catchDefect(Effect.fail),
             Effect.flip
           )
-          assert.strictEqual((transformedDefect as Error).name, "UnimplementedError")
+          Assert.strictEquals((transformedDefect as Error).name, "UnimplementedError")
         }).pipe(
           Effect.provide(Layer.mock(Service1)({}))
         )
@@ -504,9 +505,9 @@ describe("Layer", () => {
         const context = yield* Effect.retry(build, { times: 1 })
         const resource = Context.get(context, Resource)
 
-        assert.isTrue(resource.live)
+        Assert.isTrue(resource.live)
         yield* Scope.close(owner, Exit.void)
-        assert.isFalse(resource.live)
+        Assert.isFalse(resource.live)
       }).pipe(Effect.scoped))
 
     it.effect("memoizes composed layers by identity", () =>
@@ -526,16 +527,16 @@ describe("Layer", () => {
 
         const provided = probe.pipe(Layer.provide(dep))
         yield* Effect.scoped(Layer.build(Layer.mergeAll(provided, provided)))
-        assert.strictEqual(builds, 1)
+        Assert.strictEquals(builds, 1)
 
         builds = 0
         const merged = Layer.mergeAll(probe, dep)
         yield* Effect.scoped(Layer.build(Layer.mergeAll(merged, merged)))
-        assert.strictEqual(builds, 1)
+        Assert.strictEquals(builds, 1)
 
         builds = 0
         yield* Effect.scoped(Layer.build(Layer.mergeAll(provided, Layer.fresh(provided))))
-        assert.strictEqual(builds, 2)
+        Assert.strictEquals(builds, 2)
       }))
 
     class Shared extends Context.Service<Shared, { readonly n: number }>()("Shared") {}
@@ -575,8 +576,8 @@ describe("Layer", () => {
             startImmediately: true
           })
           yield* settle
-          assert.isDefined(waiter.pollUnsafe(), `waiter hung with ${ops} ops`)
-          assert.isDefined(later.pollUnsafe(), `later requester hung with ${ops} ops`)
+          Assert.defined(waiter.pollUnsafe(), `waiter hung with ${ops} ops`)
+          Assert.defined(later.pollUnsafe(), `later requester hung with ${ops} ops`)
         }
       }))
 
@@ -598,7 +599,7 @@ describe("Layer", () => {
             yield* Fiber.interrupt(reuse)
             if (!closed) yield* Scope.close(scope2, Exit.void)
             yield* Scope.close(scope1, Exit.void)
-            assert.strictEqual(yield* Ref.get(released), 1, `closed scope: ${closed}, ${ops} ops`)
+            Assert.strictEquals(yield* Ref.get(released), 1, `closed scope: ${closed}, ${ops} ops`)
           }
         }
       }))
@@ -612,13 +613,13 @@ describe("Layer", () => {
         const scope2 = yield* Scope.make()
         yield* Layer.buildWithMemoMap(layer, memoMap, scope1)
         const reuse = memoMap.get(layer, scope2)
-        assert.isDefined(reuse)
+        Assert.defined(reuse)
         yield* reuse
         yield* reuse
         yield* Scope.close(scope2, Exit.void)
-        assert.strictEqual(yield* Ref.get(released), 0)
+        Assert.strictEquals(yield* Ref.get(released), 0)
         yield* Scope.close(scope1, Exit.void)
-        assert.strictEqual(yield* Ref.get(released), 1)
+        Assert.strictEquals(yield* Ref.get(released), 1)
       }))
 
     it.effect("a get effect that never runs does not keep the shared layer alive", () =>
@@ -629,10 +630,10 @@ describe("Layer", () => {
         const scope1 = yield* Scope.make()
         const scope2 = yield* Scope.make()
         yield* Layer.buildWithMemoMap(layer, memoMap, scope1)
-        assert.isDefined(memoMap.get(layer, scope2))
+        Assert.defined(memoMap.get(layer, scope2))
         yield* Scope.close(scope2, Exit.void)
         yield* Scope.close(scope1, Exit.void)
-        assert.strictEqual(yield* Ref.get(released), 1)
+        Assert.strictEquals(yield* Ref.get(released), 1)
       }))
 
     it("does not memoize a build before its Effect executes", () => {
@@ -643,7 +644,7 @@ describe("Layer", () => {
       // @effect-diagnostics-next-line floatingEffect:off
       Layer.buildWithMemoMap(layer, memoMap, scope)
 
-      assert.strictEqual((memoMap as any).map.size, 0)
+      Assert.strictEquals((memoMap as any).map.size, 0)
     })
 
     it.effect("memoizes suspend across builds", () =>
@@ -662,12 +663,12 @@ describe("Layer", () => {
         yield* Layer.buildWithMemoMap(layer, memoMap, scope2)
         yield* Scope.close(scope2, Exit.void)
 
-        assert.strictEqual(evaluated, 1)
-        assert.deepStrictEqual(arr, [acquire1])
+        Assert.strictEquals(evaluated, 1)
+        Assert.equals(arr, [acquire1])
 
         yield* Scope.close(scope1, Exit.void)
 
-        assert.deepStrictEqual(arr, [acquire1, release1])
+        Assert.equals(arr, [acquire1, release1])
       }))
 
     it.effect("memoizes layer across builds", () =>
@@ -687,7 +688,7 @@ describe("Layer", () => {
         yield* Layer.buildWithMemoMap(layer2, memoMap, scope1)
         yield* Scope.close(scope1, Exit.void)
 
-        assert.deepStrictEqual(arr, [acquire1, acquire2, release2, acquire2, release2, release1])
+        Assert.equals(arr, [acquire1, acquire2, release2, acquire2, release2, release1])
       }))
 
     it.effect("layers are not released early", () =>
@@ -706,7 +707,7 @@ describe("Layer", () => {
         yield* Scope.close(scope1, Exit.void)
         yield* Scope.close(scope2, Exit.void)
 
-        assert.deepStrictEqual(arr, [acquire1, acquire2, release2, release1])
+        Assert.equals(arr, [acquire1, acquire2, release2, release1])
       }))
 
     it.effect("forked memo maps reuse parent layers but isolate child layers", () =>
@@ -716,7 +717,7 @@ describe("Layer", () => {
         const arr: Array<string> = []
         const parent = yield* Layer.makeMemoMap
         const child = yield* Layer.forkMemoMap(parent)
-        assert.strictEqual((child as any)["~effect/Layer/MemoMap"], "~effect/Layer/MemoMap")
+        Assert.strictEquals((child as any)["~effect/Layer/MemoMap"], "~effect/Layer/MemoMap")
 
         const scope1 = yield* Scope.make()
         const scope2 = yield* Scope.make()
@@ -731,7 +732,7 @@ describe("Layer", () => {
         yield* Scope.close(scope2, Exit.void)
         yield* Scope.close(scope1, Exit.void)
 
-        assert.deepStrictEqual(arr, [acquire1, acquire2, acquire2, release2, release2, release1])
+        Assert.equals(arr, [acquire1, acquire2, acquire2, release2, release2, release1])
       }))
 
     it.effect("forked memo maps build fresh layers again but reuse other parent layers", () =>
@@ -753,7 +754,7 @@ describe("Layer", () => {
         yield* Scope.close(scope2, Exit.void)
         yield* Scope.close(scope1, Exit.void)
 
-        assert.deepStrictEqual(arr, [acquire1, acquire2, acquire1, release1, release2, release1])
+        Assert.equals(arr, [acquire1, acquire2, acquire1, release1, release2, release1])
       }))
   })
 
@@ -765,13 +766,13 @@ describe("Layer", () => {
 
         // By default the frame records this call site, not Layer's internals.
         const captured = yield* Effect.provide(Frame, Layer.withSpan(layer, "captured"))
-        assert.include(captured!.stack()!, "Layer.test.ts")
+        Assert.includes(captured!.stack()!, "Layer.test.ts")
 
         const disabled = yield* Effect.provide(
           Frame,
           layer.pipe(Layer.withSpan("disabled", { captureStackTrace: false }))
         )
-        assert.isUndefined(disabled!.stack())
+        Assert.isUndefined(disabled!.stack())
 
         let calls = 0
         const supplied = yield* Effect.provide(
@@ -783,9 +784,9 @@ describe("Layer", () => {
             }
           })
         )
-        assert.strictEqual(calls, 0)
-        assert.strictEqual(supplied!.stack(), "at construct (app.ts:1:1)")
-        assert.strictEqual(calls, 1)
+        Assert.strictEquals(calls, 0)
+        Assert.strictEquals(supplied!.stack(), "at construct (app.ts:1:1)")
+        Assert.strictEquals(calls, 1)
       }))
 
     it.effect("withSpan supports data-first usage and runs the onEnd finalizer", () =>
@@ -802,13 +803,13 @@ describe("Layer", () => {
           onEnd: (_span, exit) => Effect.sync(() => exits.push(exit))
         }).pipe(Layer.buildWithScope(scope))
 
-        assert.strictEqual(Context.get(context, SpanName), "layer-span")
-        assert.deepStrictEqual(exits, [])
+        Assert.strictEquals(Context.get(context, SpanName), "layer-span")
+        Assert.equals(exits, [])
 
         yield* Scope.close(scope, Exit.void)
 
-        assert.strictEqual(exits.length, 1)
-        assert.strictEqual(exits[0]._tag, "Success")
+        Assert.strictEquals(exits.length, 1)
+        Assert.strictEquals(exits[0]._tag, "Success")
       }))
 
     it.effect("withParentSpan supports data-last usage with external spans", () =>
@@ -829,7 +830,7 @@ describe("Layer", () => {
           Effect.scoped
         )
 
-        assert.strictEqual(Context.get(context, SpanId), parent.spanId)
+        Assert.strictEquals(Context.get(context, SpanId), parent.spanId)
       }))
   })
 })

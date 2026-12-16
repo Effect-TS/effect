@@ -1,31 +1,32 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, Scope, TxPubSub, TxQueue } from "effect"
+import { Assert } from "effect/testing"
 
 describe("TxPubSub", () => {
   describe("constructors", () => {
     it.effect("bounded creates pubsub with specified capacity", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.bounded<number>(16))
-        assert.strictEqual(TxPubSub.capacity(hub), 16)
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isShutdown(hub)), false)
+        Assert.strictEquals(TxPubSub.capacity(hub), 16)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isShutdown(hub)), false)
       }))
 
     it.effect("unbounded creates pubsub with unlimited capacity", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.unbounded<string>())
-        assert.strictEqual(TxPubSub.capacity(hub), Number.POSITIVE_INFINITY)
+        Assert.strictEquals(TxPubSub.capacity(hub), Number.POSITIVE_INFINITY)
       }))
 
     it.effect("dropping creates pubsub with dropping strategy", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.dropping<number>(4))
-        assert.strictEqual(TxPubSub.capacity(hub), 4)
+        Assert.strictEquals(TxPubSub.capacity(hub), 4)
       }))
 
     it.effect("sliding creates pubsub with sliding strategy", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.sliding<number>(4))
-        assert.strictEqual(TxPubSub.capacity(hub), 4)
+        Assert.strictEquals(TxPubSub.capacity(hub), 4)
       }))
   })
 
@@ -34,7 +35,7 @@ describe("TxPubSub", () => {
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.unbounded<string>())
         const result = yield* Effect.tx(TxPubSub.publish(hub, "hello"))
-        assert.strictEqual(result, true)
+        Assert.strictEquals(result, true)
       }))
 
     it.effect("subscribe then publish then take", () =>
@@ -46,7 +47,7 @@ describe("TxPubSub", () => {
             const sub = yield* TxPubSub.subscribe(hub)
             yield* Effect.tx(TxPubSub.publish(hub, "hello"))
             const msg = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(msg, "hello")
+            Assert.strictEquals(msg, "hello")
           })
         )
       }))
@@ -68,10 +69,10 @@ describe("TxPubSub", () => {
             const v2a = yield* Effect.tx(TxQueue.take(sub2))
             const v2b = yield* Effect.tx(TxQueue.take(sub2))
 
-            assert.strictEqual(v1a, 1)
-            assert.strictEqual(v1b, 2)
-            assert.strictEqual(v2a, 1)
-            assert.strictEqual(v2b, 2)
+            Assert.strictEquals(v1a, 1)
+            Assert.strictEquals(v1b, 2)
+            Assert.strictEquals(v2a, 1)
+            Assert.strictEquals(v2b, 2)
           })
         )
       }))
@@ -88,9 +89,9 @@ describe("TxPubSub", () => {
             const v1 = yield* Effect.tx(TxQueue.take(sub))
             const v2 = yield* Effect.tx(TxQueue.take(sub))
             const v3 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v1, 1)
-            assert.strictEqual(v2, 2)
-            assert.strictEqual(v3, 3)
+            Assert.strictEquals(v1, 1)
+            Assert.strictEquals(v2, 2)
+            Assert.strictEquals(v3, 3)
           })
         )
       }))
@@ -115,9 +116,9 @@ describe("TxPubSub", () => {
               yield* Effect.yieldNow
             }
 
-            assert.strictEqual(yield* TxQueue.take(sub), 1)
-            assert.strictEqual(yield* Fiber.join(fiber), true)
-            assert.deepStrictEqual(yield* TxQueue.poll(sub), Option.some(2))
+            Assert.strictEquals(yield* TxQueue.take(sub), 1)
+            Assert.strictEquals(yield* Fiber.join(fiber), true)
+            Assert.equals(yield* TxQueue.poll(sub), Option.some(2))
           })
         )
       }))
@@ -137,8 +138,8 @@ describe("TxPubSub", () => {
 
             const v1 = yield* Effect.tx(TxQueue.take(sub))
             const v2 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v1, 2)
-            assert.strictEqual(v2, 3)
+            Assert.strictEquals(v1, 2)
+            Assert.strictEquals(v2, 3)
           })
         )
       }))
@@ -161,15 +162,15 @@ describe("TxPubSub", () => {
 
             // Take one to make space, unblocking the publisher
             const v1 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v1, 1)
+            Assert.strictEquals(v1, 1)
 
             // Publisher should now complete
             yield* Fiber.join(fiber)
 
             const v2 = yield* Effect.tx(TxQueue.take(sub))
             const v3 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v2, 2)
-            assert.strictEqual(v3, 3)
+            Assert.strictEquals(v2, 2)
+            Assert.strictEquals(v3, 3)
           })
         )
       }))
@@ -185,12 +186,12 @@ describe("TxPubSub", () => {
             yield* Effect.tx(TxPubSub.publish(hub, 1))
             yield* Effect.tx(TxPubSub.publish(hub, 2))
             const accepted = yield* Effect.tx(TxPubSub.publish(hub, 3)) // should be dropped
-            assert.strictEqual(accepted, false)
+            Assert.strictEquals(accepted, false)
 
             const v1 = yield* Effect.tx(TxQueue.take(sub))
             const v2 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v1, 1)
-            assert.strictEqual(v2, 2)
+            Assert.strictEquals(v1, 1)
+            Assert.strictEquals(v2, 2)
           })
         )
       }))
@@ -209,8 +210,8 @@ describe("TxPubSub", () => {
 
             const v1 = yield* Effect.tx(TxQueue.take(sub))
             const v2 = yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(v1, 2)
-            assert.strictEqual(v2, 3)
+            Assert.strictEquals(v1, 2)
+            Assert.strictEquals(v2, 3)
           })
         )
       }))
@@ -225,12 +226,12 @@ describe("TxPubSub", () => {
 
             for (let i = 0; i < 100; i++) {
               const accepted = yield* Effect.tx(TxPubSub.publish(hub, i))
-              assert.strictEqual(accepted, true)
+              Assert.strictEquals(accepted, true)
             }
 
             for (let i = 0; i < 100; i++) {
               const v = yield* Effect.tx(TxQueue.take(sub))
-              assert.strictEqual(v, i)
+              Assert.strictEquals(v, i)
             }
           })
         )
@@ -242,17 +243,17 @@ describe("TxPubSub", () => {
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.unbounded<number>())
 
-        assert.strictEqual(yield* Effect.tx(TxPubSub.size(hub)), 0)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.size(hub)), 0)
 
         yield* Effect.scoped(
           Effect.gen(function*() {
             const sub = yield* TxPubSub.subscribe(hub)
             yield* Effect.tx(TxPubSub.publish(hub, 1))
             yield* Effect.tx(TxPubSub.publish(hub, 2))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.size(hub)), 2)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.size(hub)), 2)
 
             yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.size(hub)), 1)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.size(hub)), 1)
           })
         )
       }))
@@ -260,20 +261,20 @@ describe("TxPubSub", () => {
     it.effect("isEmpty and isNonEmpty reflect subscriber queues", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.unbounded<number>())
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isEmpty(hub)), true)
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), false)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isEmpty(hub)), true)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), false)
 
         yield* Effect.scoped(
           Effect.gen(function*() {
             const sub = yield* TxPubSub.subscribe(hub)
 
             yield* Effect.tx(TxPubSub.publish(hub, 1))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isEmpty(hub)), false)
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), true)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isEmpty(hub)), false)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), true)
 
             yield* Effect.tx(TxQueue.take(sub))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isEmpty(hub)), true)
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), false)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isEmpty(hub)), true)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isNonEmpty(hub)), false)
           })
         )
       }))
@@ -281,16 +282,16 @@ describe("TxPubSub", () => {
     it.effect("isFull checks if any subscriber queue is at capacity", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.bounded<number>(2))
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isFull(hub)), false)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isFull(hub)), false)
 
         yield* Effect.scoped(
           Effect.gen(function*() {
             yield* TxPubSub.subscribe(hub)
             yield* Effect.tx(TxPubSub.publish(hub, 1))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isFull(hub)), false)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isFull(hub)), false)
 
             yield* Effect.tx(TxPubSub.publish(hub, 2))
-            assert.strictEqual(yield* Effect.tx(TxPubSub.isFull(hub)), true)
+            Assert.strictEquals(yield* Effect.tx(TxPubSub.isFull(hub)), true)
           })
         )
       }))
@@ -302,9 +303,9 @@ describe("TxPubSub", () => {
         const hub = yield* Effect.tx(TxPubSub.unbounded<number>())
         yield* Effect.tx(TxPubSub.shutdown(hub))
 
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isShutdown(hub)), true)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isShutdown(hub)), true)
         const accepted = yield* Effect.tx(TxPubSub.publish(hub, 1))
-        assert.strictEqual(accepted, false)
+        Assert.strictEquals(accepted, false)
       }))
 
     it.effect("shutdown is idempotent", () =>
@@ -312,7 +313,7 @@ describe("TxPubSub", () => {
         const hub = yield* Effect.tx(TxPubSub.unbounded<number>())
         yield* Effect.tx(TxPubSub.shutdown(hub))
         yield* Effect.tx(TxPubSub.shutdown(hub)) // second call should not throw
-        assert.strictEqual(yield* Effect.tx(TxPubSub.isShutdown(hub)), true)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.isShutdown(hub)), true)
       }))
 
     it.effect("awaitShutdown blocks until shutdown", () =>
@@ -341,7 +342,7 @@ describe("TxPubSub", () => {
         yield* Effect.tx(TxPubSub.shutdown(hub))
 
         const release = yield* Effect.exit(Scope.close(scope, Exit.void))
-        assert(Exit.isSuccess(release))
+        Assert.ok(Exit.isSuccess(release))
       }))
 
     it.effect("closing scope removes subscriber", () =>
@@ -357,8 +358,8 @@ describe("TxPubSub", () => {
 
         // Publish should succeed with no subscribers
         const result = yield* Effect.tx(TxPubSub.publish(hub, 1))
-        assert.strictEqual(result, true)
-        assert.strictEqual(yield* Effect.tx(TxPubSub.size(hub)), 0)
+        Assert.strictEquals(result, true)
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.size(hub)), 0)
       }))
 
     it.effect("subscriber receives messages only while scope is open", () =>
@@ -378,8 +379,8 @@ describe("TxPubSub", () => {
 
         // After scope closes, new messages should not accumulate
         yield* Effect.tx(TxPubSub.publish(hub, 3))
-        assert.strictEqual(yield* Effect.tx(TxPubSub.size(hub)), 0)
-        assert.deepStrictEqual(results, [1, 2])
+        Assert.strictEquals(yield* Effect.tx(TxPubSub.size(hub)), 0)
+        Assert.equals(results, [1, 2])
       }))
   })
 
@@ -387,10 +388,10 @@ describe("TxPubSub", () => {
     it.effect("isTxPubSub returns true for TxPubSub instances", () =>
       Effect.gen(function*() {
         const hub = yield* Effect.tx(TxPubSub.unbounded<number>())
-        assert.strictEqual(TxPubSub.isTxPubSub(hub), true)
-        assert.strictEqual(TxPubSub.isTxPubSub({}), false)
-        assert.strictEqual(TxPubSub.isTxPubSub(null), false)
-        assert.strictEqual(TxPubSub.isTxPubSub(42), false)
+        Assert.isTrue(TxPubSub.isTxPubSub(hub))
+        Assert.isFalse(TxPubSub.isTxPubSub({}))
+        Assert.isFalse(TxPubSub.isTxPubSub(null))
+        Assert.isFalse(TxPubSub.isTxPubSub(42))
       }))
   })
 
@@ -419,11 +420,11 @@ describe("TxPubSub", () => {
               items2.push(yield* Effect.tx(TxQueue.take(sub2)))
             }
 
-            assert.strictEqual(items1.length, 6)
-            assert.strictEqual(items2.length, 6)
+            Assert.strictEquals(items1.length, 6)
+            Assert.strictEquals(items2.length, 6)
             // Both should have the same items (though order across publishers may vary)
-            assert.deepStrictEqual(items1.sort(), [1, 2, 3, 4, 5, 6])
-            assert.deepStrictEqual(items2.sort(), [1, 2, 3, 4, 5, 6])
+            Assert.equals(items1.sort(), [1, 2, 3, 4, 5, 6])
+            Assert.equals(items2.sort(), [1, 2, 3, 4, 5, 6])
           })
         )
       }))

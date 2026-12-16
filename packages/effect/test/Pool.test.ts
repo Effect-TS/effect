@@ -1,7 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Clock, Deferred, Duration, Effect, Exit, Fiber, pipe, Pool, Ref, Schedule, Scheduler, Scope } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
 const waitUntil = (predicate: () => boolean) =>
@@ -25,7 +24,7 @@ describe("Pool", () => {
       yield* TestClock.adjust("100 millis")
       yield* Fiber.join(chained)
       yield* Fiber.joinAll(others)
-      deepStrictEqual(admitted, [0, 1, 2, 3, 4, 5])
+      Assert.equals(admitted, [0, 1, 2, 3, 4, 5])
     }))
 
   it.effect("an item's release returns its lease when its effect runs, not when it is built", () =>
@@ -34,9 +33,9 @@ describe("Pool", () => {
       yield* Scope.provide(Pool.get(pool), yield* Scope.make())
       const [item] = pool.state.items
       const release = item.release(Exit.void)
-      strictEqual(item.refCount, 1)
+      Assert.strictEquals(item.refCount, 1)
       yield* release
-      strictEqual(item.refCount, 0)
+      Assert.strictEquals(item.refCount, 0)
     }))
 
   it.effect("preallocates pool items", () =>
@@ -49,7 +48,7 @@ describe("Pool", () => {
       yield* Pool.make({ acquire: get, size: 10 })
       yield* Effect.repeat(Ref.get(count), { until: (n) => n === 10 })
       const result = yield* Ref.get(count)
-      strictEqual(result, 10)
+      Assert.strictEquals(result, 10)
     }))
 
   // it.effect("benchmark", () =>
@@ -75,7 +74,7 @@ describe("Pool", () => {
       yield* Effect.repeat(Ref.get(count), { until: (n) => n === 10 })
       yield* Scope.close(scope, Exit.succeed(void 0))
       const result = yield* Ref.get(count)
-      strictEqual(result, 0)
+      Assert.strictEquals(result, 0)
     }))
 
   it.effect("shutdown waits for borrowed items before releasing owner dependencies", () =>
@@ -96,7 +95,7 @@ describe("Pool", () => {
       yield* Effect.yieldNow
       yield* Scope.close(borrower, Exit.void)
       yield* Fiber.join(closing)
-      deepStrictEqual(events, ["resource-released", "owner-dependency-released"])
+      Assert.equals(events, ["resource-released", "owner-dependency-released"])
     }))
 
   it.effect("a later finalizer of the pool's scope can get an item after idle items expire", () =>
@@ -121,8 +120,8 @@ describe("Pool", () => {
       // the close so a hang cannot block the test's cleanup.
       const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void))
       for (let i = 0; i < 100 && closing.pollUnsafe() === undefined; i++) yield* Effect.yieldNow
-      assert.isDefined(closing.pollUnsafe(), "Scope.close did not return")
-      deepStrictEqual(result, Exit.succeed(2))
+      Assert.defined(closing.pollUnsafe(), "Scope.close did not return")
+      Assert.equals(result, Exit.succeed(2))
     }))
 
   it.effect("defects don't prevent cleanup", () =>
@@ -137,7 +136,7 @@ describe("Pool", () => {
       yield* Effect.repeat(Ref.get(count), { until: (n) => n === 10 })
       yield* Scope.close(scope, Exit.succeed(void 0))
       const result = yield* Ref.get(count)
-      strictEqual(result, 0)
+      Assert.strictEquals(result, 0)
     }))
 
   it.effect("acquire one item", () =>
@@ -150,7 +149,7 @@ describe("Pool", () => {
       const pool = yield* Pool.make({ acquire: get, size: 10 })
       yield* Effect.repeat(Ref.get(count), { until: (n) => n === 10 })
       const item = yield* Pool.get(pool)
-      strictEqual(item, 1)
+      Assert.strictEquals(item, 1)
     }))
 
   it.effect("keeps failed background capacity until a borrower reaches it", () =>
@@ -180,14 +179,14 @@ describe("Pool", () => {
       yield* Deferred.await(failed)
       yield* waitUntil(() => pool.state.items.size === 2)
       for (let i = 0; i < 5; i++) {
-        strictEqual(yield* Pool.use(pool, Effect.succeed), 1)
+        Assert.strictEquals(yield* Pool.use(pool, Effect.succeed), 1)
       }
-      strictEqual(attempts, 2)
-      strictEqual(pool.state.items.size, 2)
+      Assert.strictEquals(attempts, 2)
+      Assert.strictEquals(pool.state.items.size, 2)
       const owner = yield* Scope.make()
-      strictEqual(yield* Scope.provide(Pool.get(pool), owner), 1)
-      strictEqual(yield* Pool.use(pool, Effect.succeed), 3)
-      strictEqual(attempts, 3)
+      Assert.strictEquals(yield* Scope.provide(Pool.get(pool), owner), 1)
+      Assert.strictEquals(yield* Pool.use(pool, Effect.succeed), 3)
+      Assert.strictEquals(attempts, 3)
       yield* Scope.close(owner, Exit.void)
     }))
 
@@ -205,7 +204,7 @@ describe("Pool", () => {
         Effect.forkChild({ startImmediately: true })
       )
       yield* Effect.sleep(10)
-      assert.isUndefined(result.pollUnsafe())
+      Assert.isUndefined(result.pollUnsafe())
     }))
 
   it.effect("reuse released items", () =>
@@ -218,7 +217,7 @@ describe("Pool", () => {
       const pool = yield* Pool.make({ acquire: get, size: 10 })
       yield* Effect.replicateEffect(99)(Effect.scoped(Pool.get(pool)))
       const result = yield* Ref.get(count)
-      strictEqual(result, 10)
+      Assert.strictEquals(result, 10)
     }))
 
   it.effect("invalidate item", () =>
@@ -234,8 +233,8 @@ describe("Pool", () => {
       yield* Effect.repeat(Ref.get(count), { until: (n) => n === 10 })
       const result = yield* Effect.scoped(Pool.get(pool))
       const value = yield* Ref.get(count)
-      strictEqual(result, 2)
-      strictEqual(value, 10)
+      Assert.strictEquals(result, 2)
+      Assert.strictEquals(value, 10)
     }))
 
   it.effect("invalidate all items in pool and check that pool.get doesn't hang forever", () =>
@@ -253,9 +252,9 @@ describe("Pool", () => {
       const result = yield* Effect.scoped(Pool.get(pool))
       const allocatedCount = yield* Ref.get(allocated)
       const finalizedCount = yield* Ref.get(finalized)
-      strictEqual(result, 3)
-      strictEqual(allocatedCount, 4)
-      strictEqual(finalizedCount, 2)
+      Assert.strictEquals(result, 3)
+      Assert.strictEquals(allocatedCount, 4)
+      Assert.strictEquals(finalizedCount, 2)
     }))
 
   it.live("retry on failed acquire should not exhaust pool", () =>
@@ -270,7 +269,7 @@ describe("Pool", () => {
         }),
         Effect.flip
       )
-      strictEqual(result, "error")
+      Assert.strictEquals(result, "error")
     }))
 
   it.live("every borrower gets a failed acquisition wherever it yields", () =>
@@ -293,7 +292,7 @@ describe("Pool", () => {
           const results = yield* Fiber.joinAll(fibers).pipe(
             Effect.timeoutOrElse({ duration: Duration.seconds(1), orElse: () => Effect.succeed("timeout") })
           )
-          deepStrictEqual(
+          Assert.equals(
             results,
             Array(borrowers).fill("error"),
             `${borrowers} borrowers, MaxOpsBeforeYield ${budget}`
@@ -318,7 +317,7 @@ describe("Pool", () => {
           Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
           Effect.timeout(Duration.seconds(1))
         )
-        strictEqual(error, "fresh", `MaxOpsBeforeYield ${budget}`)
+        Assert.strictEquals(error, "fresh", `MaxOpsBeforeYield ${budget}`)
       }
     }))
 
@@ -352,12 +351,12 @@ describe("Pool", () => {
       })
       const failed = yield* Effect.forkChild(Effect.flip(Effect.scoped(Pool.get(pool))))
       yield* TestClock.adjust("20 millis")
-      strictEqual(yield* Fiber.join(failed), "boom")
+      Assert.strictEquals(yield* Fiber.join(failed), "boom")
       yield* TestClock.adjust("1 second")
-      strictEqual(attempts, 1)
+      Assert.strictEquals(attempts, 1)
       const next = yield* Effect.forkChild(Effect.scoped(Pool.get(pool)))
       yield* TestClock.adjust("20 millis")
-      strictEqual(yield* Fiber.join(next), 2)
+      Assert.strictEquals(yield* Fiber.join(next), 2)
     }))
 
   it.effect("compositional retry", () =>
@@ -372,7 +371,7 @@ describe("Pool", () => {
       )
       const pool = yield* Pool.make({ acquire: get, size: 10 })
       const result = yield* Effect.retry(Effect.scoped(Pool.get(pool)), Schedule.forever)
-      strictEqual(result, 11)
+      Assert.strictEquals(result, 11)
     }))
 
   describe("usage TTL idle timeout", () => {
@@ -388,9 +387,9 @@ describe("Pool", () => {
         yield* TestClock.adjust(50)
         yield* Pool.use(pool, Effect.succeed)
         yield* TestClock.adjust(999)
-        strictEqual(pool.state.items.size, 1)
+        Assert.strictEquals(pool.state.items.size, 1)
         yield* TestClock.adjust(1)
-        strictEqual(pool.state.items.size, 0)
+        Assert.strictEquals(pool.state.items.size, 0)
       }))
 
     it.effect("shrinks to min in idle order rather than acquisition order", () =>
@@ -410,9 +409,9 @@ describe("Pool", () => {
         const first = yield* Scope.fork(yield* Effect.scope)
         const second = yield* Scope.fork(yield* Effect.scope)
         const third = yield* Scope.fork(yield* Effect.scope)
-        strictEqual(yield* Pool.get(pool).pipe(Scope.provide(first)), 1)
-        strictEqual(yield* Pool.get(pool).pipe(Scope.provide(second)), 2)
-        strictEqual(yield* Pool.get(pool).pipe(Scope.provide(third)), 3)
+        Assert.strictEquals(yield* Pool.get(pool).pipe(Scope.provide(first)), 1)
+        Assert.strictEquals(yield* Pool.get(pool).pipe(Scope.provide(second)), 2)
+        Assert.strictEquals(yield* Pool.get(pool).pipe(Scope.provide(third)), 3)
 
         yield* TestClock.adjust(100)
         yield* Scope.close(second, Exit.void)
@@ -421,14 +420,14 @@ describe("Pool", () => {
         yield* TestClock.adjust(100)
         yield* Scope.close(third, Exit.void)
         yield* TestClock.adjust(700)
-        deepStrictEqual(finalized, [])
+        Assert.equals(finalized, [])
         yield* TestClock.adjust(1000)
-        deepStrictEqual(finalized, [2, 1])
-        strictEqual(pool.state.items.size, 1)
+        Assert.equals(finalized, [2, 1])
+        Assert.strictEquals(pool.state.items.size, 1)
         yield* TestClock.adjust(2000)
-        deepStrictEqual(finalized, [2, 1])
-        strictEqual(yield* Pool.use(pool, Effect.succeed), 3)
-        strictEqual(acquired, 3)
+        Assert.equals(finalized, [2, 1])
+        Assert.strictEquals(yield* Pool.use(pool, Effect.succeed), 3)
+        Assert.strictEquals(acquired, 3)
       }))
 
     it.effect("retains items used every 3 seconds across TTL sweeps", () =>
@@ -445,7 +444,7 @@ describe("Pool", () => {
           yield* Effect.scoped(Pool.get(pool))
           yield* TestClock.adjust("3 seconds")
         }
-        strictEqual(acquired, 1)
+        Assert.strictEquals(acquired, 1)
       }))
 
     it.effect("measures idle time with the pool clock when a release runs under another clock", () =>
@@ -462,9 +461,9 @@ describe("Pool", () => {
           Effect.provideService(Clock.Clock, { ...clock, currentTimeMillisUnsafe: () => 1_000_000 })
         )
         yield* TestClock.adjust(999)
-        strictEqual(pool.state.items.size, 1)
+        Assert.strictEquals(pool.state.items.size, 1)
         yield* TestClock.adjust(1)
-        strictEqual(pool.state.items.size, 0)
+        Assert.strictEquals(pool.state.items.size, 0)
       }))
   })
 
@@ -495,8 +494,8 @@ describe("Pool", () => {
       const max = yield* Ref.get(count)
       yield* TestClock.adjust(Duration.seconds(60))
       const min = yield* Ref.get(count)
-      strictEqual(min, 10)
-      strictEqual(max, 15)
+      Assert.strictEquals(min, 10)
+      Assert.strictEquals(max, 15)
     }))
 
   it.effect("max pool size with concurrency: 3", () =>
@@ -527,8 +526,8 @@ describe("Pool", () => {
       const max = yield* Ref.get(count)
       yield* TestClock.adjust(Duration.seconds(60))
       const min = yield* Ref.get(count)
-      strictEqual(min, 10)
-      strictEqual(max, 15)
+      Assert.strictEquals(min, 10)
+      Assert.strictEquals(max, 15)
     }))
 
   it.effect("usage TTL retains shared items with active borrowers", () =>
@@ -543,17 +542,17 @@ describe("Pool", () => {
       })
 
       const scope1 = yield* Scope.fork(yield* Effect.scope)
-      strictEqual(yield* Scope.provide(Pool.get(pool), scope1), 1)
-      strictEqual(yield* Pool.get(pool), 1)
-      strictEqual(yield* Effect.scoped(Pool.get(pool)), 2)
+      Assert.strictEquals(yield* Scope.provide(Pool.get(pool), scope1), 1)
+      Assert.strictEquals(yield* Pool.get(pool), 1)
+      Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), 2)
       yield* TestClock.adjust(Duration.seconds(60))
-      strictEqual(pool.state.invalidated.size, 0)
-      strictEqual(pool.state.items.size, 1)
+      Assert.strictEquals(pool.state.invalidated.size, 0)
+      Assert.strictEquals(pool.state.items.size, 1)
       yield* Scope.close(scope1, Exit.void)
-      strictEqual(yield* Pool.get(pool), 1)
-      strictEqual(yield* Pool.get(pool), 3)
-      strictEqual(yield* Pool.get(pool), 3)
-      strictEqual(acquired, 3)
+      Assert.strictEquals(yield* Pool.get(pool), 1)
+      Assert.strictEquals(yield* Pool.get(pool), 3)
+      Assert.strictEquals(yield* Pool.get(pool), 3)
+      Assert.strictEquals(acquired, 3)
     }))
 
   it.effect("reserve takes an item out of shared circulation", () =>
@@ -572,13 +571,13 @@ describe("Pool", () => {
       })
 
       const scope1 = yield* Scope.make()
-      strictEqual(yield* Scope.provide(Pool.get(pool), scope1), 1)
+      Assert.strictEquals(yield* Scope.provide(Pool.get(pool), scope1), 1)
       const reservation = yield* Scope.make()
       yield* Scope.provide(Pool.reserve(pool, 1), reservation)
       // The reserved item counts as fully used, so the pool opens a second one
       // and both checkouts share it.
-      strictEqual(yield* Scope.provide(Pool.get(pool), scope1), 2)
-      strictEqual(yield* Scope.provide(Pool.get(pool), scope1), 2)
+      Assert.strictEquals(yield* Scope.provide(Pool.get(pool), scope1), 2)
+      Assert.strictEquals(yield* Scope.provide(Pool.get(pool), scope1), 2)
       // Everything is saturated, so this checkout has to wait for the
       // reservation to release its capacity.
       const fiber = yield* pipe(
@@ -586,8 +585,8 @@ describe("Pool", () => {
         Effect.forkChild({ startImmediately: true })
       )
       yield* Scope.close(reservation, Exit.void)
-      strictEqual(yield* Fiber.join(fiber), 1)
-      strictEqual(yield* Ref.get(count), 2)
+      Assert.strictEquals(yield* Fiber.join(fiber), 1)
+      Assert.strictEquals(yield* Ref.get(count), 2)
       yield* Scope.close(scope1, Exit.void)
     }))
 
@@ -608,8 +607,8 @@ describe("Pool", () => {
       const result = yield* Fiber.join(next)
       yield* Scope.close(owner, Exit.void)
 
-      assert.isUndefined(beforeRelease)
-      assert.strictEqual(result, "resource")
+      Assert.isUndefined(beforeRelease)
+      Assert.strictEquals(result, "resource")
     }))
 
   it.effect("overlapping reservations keep an item reserved until both close", () =>
@@ -623,19 +622,19 @@ describe("Pool", () => {
       yield* Pool.reserve(pool, "resource").pipe(Scope.provide(second))
       // One lease plus one reservation; the overlapping reservation must not
       // count usage again.
-      assert.strictEqual(pool.state.usage, 2)
+      Assert.strictEquals(pool.state.usage, 2)
 
       yield* Scope.close(first, Exit.void)
-      assert.strictEqual(pool.state.usage, 2)
+      Assert.strictEquals(pool.state.usage, 2)
       const next = yield* Pool.use(pool, Effect.succeed).pipe(Effect.forkChild({ startImmediately: true }))
       const beforeRelease = next.pollUnsafe()
       yield* Scope.close(second, Exit.void)
       const result = yield* Fiber.join(next)
       yield* Scope.close(owner, Exit.void)
 
-      assert.isUndefined(beforeRelease)
-      assert.strictEqual(result, "resource")
-      assert.strictEqual(pool.state.usage, 0)
+      Assert.isUndefined(beforeRelease)
+      Assert.strictEquals(result, "resource")
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("releasing a reservation wakes all available slots after borrowers return", () =>
@@ -658,9 +657,9 @@ describe("Pool", () => {
       yield* Fiber.interrupt(second)
       yield* Scope.close(borrowers, Exit.void)
 
-      assert.deepStrictEqual(beforeRelease, [undefined, undefined])
-      assert.deepStrictEqual(afterRelease, [Exit.succeed("resource"), Exit.succeed("resource")])
-      assert.strictEqual(pool.state.usage, 0)
+      Assert.equals(beforeRelease, [undefined, undefined])
+      Assert.equals(afterRelease, [Exit.succeed("resource"), Exit.succeed("resource")])
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("usage TTL preserves reservations and waits for capacity", () =>
@@ -679,21 +678,21 @@ describe("Pool", () => {
       yield* Pool.reserve(pool, 1).pipe(Scope.provide(reservation))
       yield* Pool.use(pool, Effect.succeed)
       yield* TestClock.adjust(1000)
-      assert.strictEqual(pool.state.items.size, 1)
-      assert.strictEqual(pool.state.invalidated.size, 0)
+      Assert.strictEquals(pool.state.items.size, 1)
+      Assert.strictEquals(pool.state.invalidated.size, 0)
 
       const first = yield* Pool.get(pool).pipe(Scope.provide(owner))
       const second = yield* Pool.get(pool).pipe(Scope.provide(owner))
       const next = yield* Pool.use(pool, Effect.succeed).pipe(Effect.forkChild({ startImmediately: true }))
-      assert.isUndefined(next.pollUnsafe())
+      Assert.isUndefined(next.pollUnsafe())
       yield* Scope.close(reservation, Exit.void)
       const result = yield* Fiber.join(next)
       yield* Scope.close(owner, Exit.void)
 
-      assert.deepStrictEqual([first, second], [3, 3])
-      assert.strictEqual(result, 1)
-      assert.strictEqual(acquired, 3)
-      assert.strictEqual(pool.state.usage, 0)
+      Assert.equals([first, second], [3, 3])
+      Assert.strictEquals(result, 1)
+      Assert.strictEquals(acquired, 3)
+      Assert.strictEquals(pool.state.usage, 0)
 
       const lease = yield* Scope.fork(yield* Effect.scope)
       const held = yield* Scope.fork(yield* Effect.scope)
@@ -702,12 +701,12 @@ describe("Pool", () => {
       yield* TestClock.adjust(50)
       yield* Scope.close(lease, Exit.void)
       yield* TestClock.adjust(970)
-      assert.strictEqual(pool.state.items.size, 1)
+      Assert.strictEquals(pool.state.items.size, 1)
       yield* Scope.close(held, Exit.void)
       yield* TestClock.adjust(29)
-      assert.strictEqual(pool.state.items.size, 1)
+      Assert.strictEquals(pool.state.items.size, 1)
       yield* TestClock.adjust(1)
-      assert.strictEqual(pool.state.items.size, 0)
+      Assert.strictEquals(pool.state.items.size, 0)
     }))
 
   it.effect("reserve is a no-op with concurrency one", () =>
@@ -724,7 +723,7 @@ describe("Pool", () => {
       yield* Scope.close(reservation, Exit.void)
       yield* Fiber.interrupt(next)
 
-      assert.deepStrictEqual(beforeRelease, Exit.succeed("resource"))
+      Assert.equals(beforeRelease, Exit.succeed("resource"))
     }))
 
   it.effect.each([false, true])(
@@ -757,13 +756,13 @@ describe("Pool", () => {
         yield* Scope.close(poolScope, Exit.void)
 
         if (shutdown) {
-          assert.isTrue(Exit.hasInterrupts(next))
-          assert.deepStrictEqual(released, [1])
+          Assert.isTrue(Exit.hasInterrupts(next))
+          Assert.equals(released, [1])
         } else {
-          assert.deepStrictEqual(next, Exit.succeed(2))
-          assert.deepStrictEqual(released, [1, 2])
+          Assert.equals(next, Exit.succeed(2))
+          Assert.equals(released, [1, 2])
         }
-        assert.strictEqual(pool.state.usage, 0)
+        Assert.strictEquals(pool.state.usage, 0)
       })
   )
 
@@ -795,8 +794,8 @@ describe("Pool", () => {
       const max = yield* Ref.get(count)
       yield* TestClock.adjust(Duration.seconds(60))
       const min = yield* Ref.get(count)
-      strictEqual(min, 0)
-      strictEqual(max, 10)
+      Assert.strictEquals(min, 0)
+      Assert.strictEquals(max, 10)
     }))
 
   it.effect("max pool size creation strategy", () =>
@@ -823,9 +822,9 @@ describe("Pool", () => {
       const two = yield* Ref.get(invalidated)
       yield* Scope.close(scope, Exit.void)
       const three = yield* Ref.get(invalidated)
-      strictEqual(one, 0)
-      strictEqual(two, 0)
-      strictEqual(three, 15)
+      Assert.strictEquals(one, 0)
+      Assert.strictEquals(two, 0)
+      Assert.strictEquals(three, 15)
     }))
 
   it.effect("shutdown robustness", () =>
@@ -844,7 +843,7 @@ describe("Pool", () => {
       )
       yield* Scope.close(scope, Exit.succeed(void 0))
       const result = yield* Effect.repeat(Ref.get(count), { until: (n) => n === 0 })
-      strictEqual(result, 0)
+      Assert.strictEquals(result, 0)
     }))
 
   it.effect("shutdown with pending takers", () =>
@@ -864,7 +863,7 @@ describe("Pool", () => {
       )
       yield* Scope.close(scope, Exit.succeed(void 0))
       const result = yield* Effect.repeat(Ref.get(count), { until: (n) => n === 0 })
-      strictEqual(result, 0)
+      Assert.strictEquals(result, 0)
     }))
 
   it.effect("get is interruptible", () =>
@@ -879,7 +878,7 @@ describe("Pool", () => {
       yield* Effect.repeat(Pool.get(pool), { times: 9 })
       const fiber = yield* Effect.forkChild(Pool.get(pool))
       yield* Fiber.interrupt(fiber)
-      deepStrictEqual(fiber.pollUnsafe(), Exit.interrupt(fiberId))
+      Assert.equals(fiber.pollUnsafe(), Exit.interrupt(fiberId))
     }))
 
   it.effect("get is interruptible with dynamic size", () =>
@@ -890,7 +889,7 @@ describe("Pool", () => {
       yield* Effect.repeat(Pool.get(pool), { times: 9 })
       const fiber = yield* Effect.forkChild(Pool.get(pool))
       yield* Fiber.interrupt(fiber)
-      deepStrictEqual(yield* Fiber.await(fiber), Exit.interrupt(fiberId))
+      Assert.equals(yield* Fiber.await(fiber), Exit.interrupt(fiberId))
     }))
 
   it.effect("interrupts pending gets without leaking usage", () =>
@@ -904,10 +903,10 @@ describe("Pool", () => {
       }
       yield* waitUntil(() => pool.state.waiters.size === fibers.length)
       yield* Effect.all(fibers.map(Fiber.interrupt), { concurrency: "unbounded", discard: true })
-      strictEqual(pool.state.waiters.size, 0)
-      strictEqual(pool.state.usage, 1)
+      Assert.strictEquals(pool.state.waiters.size, 0)
+      Assert.strictEquals(pool.state.usage, 1)
       yield* Scope.close(scope, Exit.void)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("does not re-wake waiters registered during notification", () =>
@@ -926,8 +925,8 @@ describe("Pool", () => {
       yield* waitUntil(() => pool.state.waiters.size === fibers.length)
       yield* Deferred.succeed(acquire, undefined)
       yield* Effect.all(fibers.map(Fiber.join), { concurrency: "unbounded", discard: true })
-      strictEqual(pool.state.waiters.size, 0)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(pool.state.waiters.size, 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("use borrows and returns an item", () =>
@@ -950,16 +949,16 @@ describe("Pool", () => {
       // A borrow takes the item used most recently, so a sequence of them
       // stays on one item and leaves the other free to be reclaimed. Spreading
       // over both would leave neither warm and neither ever idle.
-      deepStrictEqual(results, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
-      strictEqual(yield* Ref.get(count), 2)
+      Assert.equals(results, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
+      Assert.strictEquals(yield* Ref.get(count), 2)
     }))
 
   it.effect("use releases the item on failure", () =>
     Effect.gen(function*() {
       const pool = yield* Pool.make({ acquire: Effect.succeed("resource"), size: 1 })
       const failure = yield* Effect.flip(Pool.use(pool, () => Effect.fail("boom")))
-      strictEqual(failure, "boom")
-      strictEqual(yield* Pool.use(pool, (item) => Effect.succeed(item)), "resource")
+      Assert.strictEquals(failure, "boom")
+      Assert.strictEquals(yield* Pool.use(pool, (item) => Effect.succeed(item)), "resource")
     }))
 
   it.effect("use releases the item on interruption", () =>
@@ -972,7 +971,7 @@ describe("Pool", () => {
       )
       yield* Deferred.await(started)
       yield* Fiber.interrupt(fiber)
-      strictEqual(yield* Pool.use(pool, (item) => Effect.succeed(item)), "resource")
+      Assert.strictEquals(yield* Pool.use(pool, (item) => Effect.succeed(item)), "resource")
     }))
 
   it.effect("an interrupted use returns its lease", () =>
@@ -984,9 +983,9 @@ describe("Pool", () => {
           { startImmediately: true }
         )
         yield* Fiber.interrupt(fiber)
-        strictEqual(pool.state.usage, 0, `MaxOpsBeforeYield ${budget}`)
+        Assert.strictEquals(pool.state.usage, 0, `MaxOpsBeforeYield ${budget}`)
         const next = yield* Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true })
-        assert.isDefined(next.pollUnsafe(), `MaxOpsBeforeYield ${budget}`)
+        Assert.defined(next.pollUnsafe(), `MaxOpsBeforeYield ${budget}`)
       }
     }))
 
@@ -999,10 +998,10 @@ describe("Pool", () => {
         Pool.use(pool, (item) => Effect.succeed(item)),
         { startImmediately: true }
       )
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* Scope.close(scope, Exit.void)
-      strictEqual(yield* Fiber.join(fiber), "resource")
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(yield* Fiber.join(fiber), "resource")
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("serves a waiter before a later borrower takes the released item", () =>
@@ -1018,7 +1017,7 @@ describe("Pool", () => {
       yield* Effect.yieldNow
       const waitedBorrows = yield* Pool.use(pool, () => Effect.sync(() => busyBorrows))
       yield* Fiber.join(busy)
-      assert.isAtMost(waitedBorrows, 1)
+      Assert.lessThanOrEqualTo(waitedBorrows, 1)
     }))
 
   it.effect("wakes the next waiter when a woken waiter interrupts another", () =>
@@ -1037,11 +1036,11 @@ describe("Pool", () => {
       const c = yield* Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true })
       // Frees two slots: one for `a`, and one for `c` once `a` interrupts `b`.
       yield* Scope.close(reservation, Exit.void)
-      strictEqual(yield* Fiber.join(c), "resource")
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(b)))
+      Assert.strictEquals(yield* Fiber.join(c), "resource")
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(b)))
       yield* Fiber.interrupt(a)
       yield* Scope.close(owner, Exit.void)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("serves a waiter while another acquisition is still pending", () =>
@@ -1057,8 +1056,8 @@ describe("Pool", () => {
       })
       const waiter = yield* Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true })
       yield* Deferred.succeed(acquisitions[0], undefined)
-      strictEqual(yield* Fiber.join(waiter), 0)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(yield* Fiber.join(waiter), 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("wakes the next waiter when a woken waiter is interrupted before it takes the item", () =>
@@ -1086,9 +1085,9 @@ describe("Pool", () => {
       yieldOnce = true
       yield* Effect.yieldNow
       yield* Fiber.interrupt(first)
-      strictEqual(yield* Fiber.join(second), "resource")
-      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(first)))
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(yield* Fiber.join(second), "resource")
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(first)))
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("wakes the next waiter when a woken waiter has yet to take its item", () =>
@@ -1116,9 +1115,9 @@ describe("Pool", () => {
       yield* Scope.close(owners[1], Exit.void)
       yield* Effect.yieldNow
       hold = false
-      assert.isNumber(yield* Fiber.join(second))
+      Assert.isNumber(yield* Fiber.join(second))
       yield* Fiber.interrupt(first)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("wakes the next waiter when a waiter is woken during its interruption", () =>
@@ -1137,7 +1136,7 @@ describe("Pool", () => {
         const second = yield* Effect.forkChild(Pool.use(pool, Effect.succeed), { startImmediately: true })
         yield* Scope.close(owner, Exit.void)
         first.interruptUnsafe()
-        strictEqual(yield* Fiber.join(second), "resource", `MaxOpsBeforeYield ${budget}`)
+        Assert.strictEquals(yield* Fiber.join(second), "resource", `MaxOpsBeforeYield ${budget}`)
       }
     }))
 
@@ -1150,8 +1149,8 @@ describe("Pool", () => {
         timeToLive: Duration.infinity
       })
       const failure = yield* Effect.flip(Pool.use(pool, () => Effect.void))
-      strictEqual(failure, "nope")
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(failure, "nope")
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("finalizer is called for failed allocations", () =>
@@ -1169,9 +1168,9 @@ describe("Pool", () => {
         Scope.provide(scope)
       )
       yield* Effect.repeat(Ref.get(released), { until: (n) => n === 10 })
-      strictEqual(yield* Effect.scoped(Pool.get(pool)), 11)
-      strictEqual(yield* Ref.get(allocations), 11)
-      strictEqual(yield* Ref.get(released), 10)
+      Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), 11)
+      Assert.strictEquals(yield* Ref.get(allocations), 11)
+      Assert.strictEquals(yield* Ref.get(released), 10)
       yield* Scope.close(scope, Exit.void)
     }))
   it.effect("runs strategy callbacks for a replacement before failed background cleanup", () =>
@@ -1205,11 +1204,11 @@ describe("Pool", () => {
       })
       yield* Effect.addFinalizer(() => Deferred.succeed(resumeCleanup, undefined))
       yield* Deferred.await(cleanupStarted)
-      strictEqual(yield* Effect.scoped(Pool.get(pool)), "replacement")
+      Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), "replacement")
       yield* Effect.yieldNow
-      strictEqual(yield* Deferred.isDone(replacementAcquired), true)
-      strictEqual(acquired, 2)
-      strictEqual(callbacks, 1)
+      Assert.strictEquals(yield* Deferred.isDone(replacementAcquired), true)
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(callbacks, 1)
       yield* Deferred.succeed(resumeCleanup, undefined)
     }))
 
@@ -1248,9 +1247,9 @@ describe("Pool", () => {
       yield* Scope.close(borrower, Exit.void)
       // Reclaiming the item frees the slot `borrower` returned.
       yield* Deferred.succeed(reclaim, undefined)
-      strictEqual(yield* Fiber.join(waiter), "resource")
+      Assert.strictEquals(yield* Fiber.join(waiter), "resource")
       yield* Scope.close(owner, Exit.void)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   it.effect("admits one waiter per released lease", () =>
@@ -1280,8 +1279,8 @@ describe("Pool", () => {
       // against an item that has room for them.
       yield* Deferred.succeed(release, undefined)
       yield* Effect.all(fibers.map(Fiber.join))
-      strictEqual(yield* Ref.get(acquired), 8)
-      strictEqual(pool.state.usage, 0)
+      Assert.strictEquals(yield* Ref.get(acquired), 8)
+      Assert.strictEquals(pool.state.usage, 0)
     }))
 
   // Full GCs stall every concurrent test in the file, so run these on their own
@@ -1313,11 +1312,11 @@ describe("Pool", () => {
               yield* Pool.invalidate(pool, value)
             }))
           }
-          strictEqual(finalized, 2)
+          Assert.strictEquals(finalized, 2)
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          for (const reference of references) assert.isUndefined(reference.deref())
-          strictEqual(pool.state.items.size, 1)
+          Assert.isUndefined(control.deref())
+          for (const reference of references) Assert.isUndefined(reference.deref())
+          Assert.strictEquals(pool.state.items.size, 1)
         }))
 
       it.effect("releases consumed acquisition failures", () =>
@@ -1335,13 +1334,13 @@ describe("Pool", () => {
             timeToLive: "1 hour"
           })
           for (let i = 0; i < 2; i++) {
-            assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.scoped(Pool.get(pool)))))
+            Assert.isExitFailure(yield* Effect.exit(Effect.scoped(Pool.get(pool))))
           }
-          assert.lengthOf(references, 2)
+          Assert.strictEquals(references.length, 2)
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          for (const reference of references) assert.isUndefined(reference.deref())
-          strictEqual(pool.state.items.size, 0)
+          Assert.isUndefined(control.deref())
+          for (const reference of references) Assert.isUndefined(reference.deref())
+          Assert.strictEquals(pool.state.items.size, 0)
         }))
 
       it.effect("retries background failures during asynchronous cleanup without requeueing them", () =>
@@ -1372,16 +1371,16 @@ describe("Pool", () => {
           })
           yield* Effect.addFinalizer(() => Deferred.succeed(resumeCleanup, undefined))
           yield* Deferred.await(cleanupStarted)
-          strictEqual(yield* Effect.scoped(Pool.get(pool)), "replacement")
-          strictEqual(finalized, 0)
+          Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), "replacement")
+          Assert.strictEquals(finalized, 0)
           yield* Deferred.succeed(resumeCleanup, undefined)
-          strictEqual(acquired, 2)
-          strictEqual(finalized, 1)
-          assert.lengthOf(references, 1)
+          Assert.strictEquals(acquired, 2)
+          Assert.strictEquals(finalized, 1)
+          Assert.strictEquals(references.length, 1)
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          assert.isUndefined(references[0].deref())
-          strictEqual(pool.state.items.size, 1)
+          Assert.isUndefined(control.deref())
+          Assert.isUndefined(references[0].deref())
+          Assert.strictEquals(pool.state.items.size, 1)
         }))
 
       it.effect("releases resources after shutdown while the pool remains reachable", () =>
@@ -1407,12 +1406,12 @@ describe("Pool", () => {
               references.push(new WeakRef(value))
             }))
           yield* Scope.close(scope, Exit.void)
-          strictEqual(finalized, 1)
-          assert.lengthOf(references, 1)
+          Assert.strictEquals(finalized, 1)
+          Assert.strictEquals(references.length, 1)
           yield* collectGarbage
-          assert.isUndefined(control.deref())
-          assert.isUndefined(references[0].deref())
-          strictEqual(pool.state.items.size, 0)
+          Assert.isUndefined(control.deref())
+          Assert.isUndefined(references[0].deref())
+          Assert.strictEquals(pool.state.items.size, 0)
         }))
     }
   )
@@ -1438,16 +1437,16 @@ describe("Pool", () => {
         const first = yield* Scope.fork(yield* Effect.scope)
         const second = yield* Scope.fork(yield* Effect.scope)
         const value = yield* Scope.provide(Pool.get(pool), first)
-        strictEqual(yield* Scope.provide(Pool.get(pool), second), value)
+        Assert.strictEquals(yield* Scope.provide(Pool.get(pool), second), value)
         yield* Pool.invalidate(pool, value)
-        deepStrictEqual(finalized, [])
+        Assert.equals(finalized, [])
         yield* Scope.close(first, Exit.void)
-        deepStrictEqual(finalized, [])
+        Assert.equals(finalized, [])
         yield* Scope.close(second, Exit.void)
-        deepStrictEqual(finalized, [value])
-        strictEqual(yield* Effect.scoped(Pool.get(pool)), 2)
+        Assert.equals(finalized, [value])
+        Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), 2)
       }))
-      deepStrictEqual(finalized, [1, 2])
+      Assert.equals(finalized, [1, 2])
     }))
 
   for (const [removal, removed] of [["no", undefined], ["middle", 2], ["tail", 3]] as const) {
@@ -1469,32 +1468,32 @@ describe("Pool", () => {
         })
         yield* Effect.scoped(Effect.gen(function*() {
           for (let i = 0; i < 3; i++) yield* Pool.get(pool)
-          strictEqual(acquired, 3)
+          Assert.strictEquals(acquired, 3)
         }))
         if (removed !== undefined) {
           yield* Pool.invalidate(pool, removed)
-          deepStrictEqual(finalized, [removed])
+          Assert.equals(finalized, [removed])
           yield* Effect.scoped(Effect.gen(function*() {
             for (let i = 0; i < 3; i++) yield* Pool.get(pool)
-            strictEqual(acquired, 4)
+            Assert.strictEquals(acquired, 4)
           }))
         }
         const expected = removed === undefined ? [1, 2] : [removed, ...[1, 2, 3].filter((n) => n !== removed)]
         yield* TestClock.adjust("1 second")
-        deepStrictEqual(finalized, expected)
+        Assert.equals(finalized, expected)
         yield* TestClock.adjust("5 seconds")
-        deepStrictEqual(finalized, expected)
-        strictEqual(pool.state.items.size, 1)
-        strictEqual(yield* Effect.scoped(Pool.get(pool)), removed === undefined ? 3 : 4)
+        Assert.equals(finalized, expected)
+        Assert.strictEquals(pool.state.items.size, 1)
+        Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), removed === undefined ? 3 : 4)
         if (removed !== undefined) {
           yield* Effect.scoped(Effect.gen(function*() {
             for (let i = 0; i < 3; i++) yield* Pool.get(pool)
-            strictEqual(acquired, 6)
+            Assert.strictEquals(acquired, 6)
           }))
           yield* TestClock.adjust("1 second")
-          deepStrictEqual(finalized, [...expected, 4, 5])
-          strictEqual(pool.state.items.size, 1)
-          strictEqual(yield* Effect.scoped(Pool.get(pool)), 6)
+          Assert.equals(finalized, [...expected, 4, 5])
+          Assert.strictEquals(pool.state.items.size, 1)
+          Assert.strictEquals(yield* Effect.scoped(Pool.get(pool)), 6)
         }
       }))
   }
@@ -1519,7 +1518,7 @@ describe("Pool", () => {
         const completed = yield* Effect.andThen(Effect.yieldNow, Pool.stats(pool)).pipe(
           Effect.repeat({ until: (stats) => stats.idle === 1 })
         )
-        deepStrictEqual([waiting, interrupted, completed], [
+        Assert.equals([waiting, interrupted, completed], [
           { idle: 0, used: 0, acquiring: 1, pending: 1, min: 0, max: 2 },
           { idle: 0, used: 0, acquiring: 1, pending: 0, min: 0, max: 2 },
           { idle: 1, used: 0, acquiring: 0, pending: 0, min: 0, max: 2 }
@@ -1537,7 +1536,7 @@ describe("Pool", () => {
         yield* Deferred.await(started)
         const acquiring = yield* Pool.stats(pool)
         yield* Scope.close(scope, Exit.void)
-        deepStrictEqual([acquiring, yield* Pool.stats(pool)], [
+        Assert.equals([acquiring, yield* Pool.stats(pool)], [
           { idle: 0, used: 0, acquiring: 1, pending: 0, min: 1, max: 1 },
           { idle: 0, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 }
         ])
@@ -1548,23 +1547,23 @@ describe("Pool", () => {
         let acquired = 0
         const pool = yield* Pool.make({ acquire: Effect.sync(() => ++acquired), size: 2, concurrency: 2 })
         yield* waitUntil(() => acquired === 2)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 2, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 2, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
 
         const leases = yield* Scope.fork(yield* Effect.scope)
         yield* Scope.provide(Pool.get(pool), leases)
         yield* Scope.provide(Pool.get(pool), leases)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
         yield* Scope.provide(Pool.get(pool), leases)
         yield* Scope.provide(Pool.get(pool), leases)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 0, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 0, min: 2, max: 2 })
 
         const waiter = yield* Scope.fork(yield* Effect.scope)
         const fiber = yield* Scope.provide(Pool.get(pool), waiter).pipe(Effect.forkChild({ startImmediately: true }))
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 1, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 0, used: 2, acquiring: 0, pending: 1, min: 2, max: 2 })
 
         yield* Scope.close(leases, Exit.void)
         yield* Fiber.join(fiber)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 2, max: 2 })
         yield* Scope.close(waiter, Exit.void)
       }))
 
@@ -1576,9 +1575,9 @@ describe("Pool", () => {
         yield* Scope.provide(Pool.get(pool), lease)
         yield* Scope.provide(Pool.reserve(pool, "resource"), reservation)
         yield* Scope.close(lease, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 0, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
         yield* Scope.close(reservation, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
       }))
 
     it.effect("counts an invalidated item as used until its last borrower returns", () =>
@@ -1590,9 +1589,9 @@ describe("Pool", () => {
         yield* Pool.invalidate(pool, item)
         yield* waitUntil(() => acquired === 2)
         // The invalidated session is still open, so both count against `max`.
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 1, acquiring: 0, pending: 0, min: 1, max: 1 })
         yield* Scope.close(lease, Exit.void)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 1, max: 1 })
       }))
 
     it.effect("does not count failed acquisitions", () =>
@@ -1603,7 +1602,7 @@ describe("Pool", () => {
           size: 2
         })
         yield* waitUntil(() => pool.state.items.size === 2)
-        deepStrictEqual(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
+        Assert.equals(yield* Pool.stats(pool), { idle: 1, used: 0, acquiring: 0, pending: 0, min: 2, max: 2 })
       }))
   })
 })

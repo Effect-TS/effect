@@ -1,7 +1,7 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cache, Context, Data, Deferred, Duration, Effect, Exit, Fiber, Latch, MutableHashMap, Option } from "effect"
 import { Persistable, PersistedCache, Persistence } from "effect/persistence"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
 describe("Cache", () => {
@@ -19,16 +19,16 @@ describe("Cache", () => {
         for (let i = 0; i < 10; i++) {
           const key = { region: "us-east-1" }
           references.push(new WeakRef(key))
-          assert.strictEqual(yield* Cache.get(cache, key), 1)
+          Assert.strictEquals(yield* Cache.get(cache, key), 1)
         }
-        assert.strictEqual(lookups, 1)
-        assert.strictEqual(yield* Cache.size(cache), 1)
+        Assert.strictEquals(lookups, 1)
+        Assert.strictEquals(yield* Cache.size(cache), 1)
         // The last key may still be held by the cache.
         references.pop()
         yield* collectGarbage
-        assert.isUndefined(control.deref())
-        for (const reference of references) assert.isUndefined(reference.deref())
-        assert.strictEqual(yield* Cache.size(cache), 1)
+        Assert.isUndefined(control.deref())
+        for (const reference of references) Assert.isUndefined(reference.deref())
+        Assert.strictEquals(yield* Cache.size(cache), 1)
       })
   )
 
@@ -40,7 +40,7 @@ describe("Cache", () => {
           lookup: (key) => Effect.succeed(key.length)
         })
 
-        assert.strictEqual(cache.capacity, 10)
+        Assert.strictEquals(cache.capacity, 10)
       }))
 
     it.effect("make - creates cache with default infinite TTL", () =>
@@ -53,7 +53,7 @@ describe("Cache", () => {
         // Add value and verify it doesn't expire
         yield* Cache.get(cache, "test")
         yield* TestClock.adjust(Duration.hours(1000))
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("make - creates cache with custom TTL", () =>
@@ -66,10 +66,10 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
         yield* TestClock.adjust("30 minutes")
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
 
         yield* TestClock.adjust("31 minutes")
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("make - uses a numeric zero TTL", () =>
@@ -82,7 +82,7 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
 
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("make - lookup function context is preserved", () =>
@@ -101,7 +101,7 @@ describe("Cache", () => {
           Effect.provideService(TestService, TestService.of({ value: 42 }))
         )
 
-        assert.strictEqual(result, 42)
+        Assert.strictEquals(result, 42)
       }))
 
     it.effect("make - spans are connected", () =>
@@ -120,14 +120,14 @@ describe("Cache", () => {
         const result = yield* program.pipe(
           Effect.withSpan("parent")
         )
-        assert.strictEqual(result.name, "lookup")
+        Assert.strictEquals(result.name, "lookup")
         if (Option.isNone(result.parent)) {
           return yield* Effect.die("Expected parent span")
         }
         if (result.parent.value._tag !== "Span") {
           return yield* Effect.die("Expected span parent")
         }
-        assert.strictEqual(result.parent.value.name, "parent")
+        Assert.strictEquals(result.parent.value.name, "parent")
       }))
 
     it.effect("makeWith - creates cache with function-based TTL", () =>
@@ -146,20 +146,20 @@ describe("Cache", () => {
         // Success with long TTL
         yield* Cache.get(cache, "long")
         yield* TestClock.adjust("30 minutes")
-        assert.isTrue(yield* Cache.has(cache, "long"))
+        Assert.isTrue(yield* Cache.has(cache, "long"))
 
         // Success with short TTL
         yield* Cache.get(cache, "short")
-        assert.isTrue(yield* Cache.has(cache, "short"))
+        Assert.isTrue(yield* Cache.has(cache, "short"))
         yield* TestClock.adjust(Duration.sum(Duration.minutes(1), Duration.seconds(1)))
-        assert.isFalse(yield* Cache.has(cache, "short"))
-        assert.isTrue(yield* Cache.has(cache, "long"))
+        Assert.isFalse(yield* Cache.has(cache, "short"))
+        Assert.isTrue(yield* Cache.has(cache, "long"))
 
         // Failure with very short TTL
         yield* Effect.exit(Cache.get(cache, "fail"))
-        assert.isTrue(yield* Cache.has(cache, "fail"))
+        Assert.isTrue(yield* Cache.has(cache, "fail"))
         yield* TestClock.adjust("2 seconds")
-        assert.isFalse(yield* Cache.has(cache, "fail"))
+        Assert.isFalse(yield* Cache.has(cache, "fail"))
       }))
 
     it.effect("makeWith - TTL function receives correct parameters", () =>
@@ -180,15 +180,15 @@ describe("Cache", () => {
         yield* Cache.get(cache, "test")
         yield* Effect.exit(Cache.get(cache, "fail"))
 
-        assert.strictEqual(receivedParams.length, 2)
-        assert.strictEqual(receivedParams[0].key, "test")
-        assert.isTrue(Exit.isSuccess(receivedParams[0].exit))
-        assert(Exit.isSuccess(receivedParams[0].exit))
-        assert.strictEqual(receivedParams[0].exit.value, 4)
+        Assert.strictEquals(receivedParams.length, 2)
+        Assert.strictEquals(receivedParams[0].key, "test")
+        Assert.isExitSuccess(receivedParams[0].exit)
+        Assert.ok(Exit.isSuccess(receivedParams[0].exit))
+        Assert.strictEquals(receivedParams[0].exit.value, 4)
 
-        assert.strictEqual(receivedParams[1].key, "fail")
-        assert.isTrue(Exit.isFailure(receivedParams[1].exit))
-        assert.deepStrictEqual(receivedParams[1].exit, Exit.fail("error"))
+        Assert.strictEquals(receivedParams[1].key, "fail")
+        Assert.isExitFailure(receivedParams[1].exit)
+        Assert.equals<unknown>(receivedParams[1].exit, Exit.fail("error"))
       }))
   })
 
@@ -201,8 +201,8 @@ describe("Cache", () => {
             { capacity: 1, timeToLive: () => Duration.zero }
           )
 
-          assert.strictEqual(yield* Cache.get(cache, "key"), 42)
-          assert.strictEqual(yield* Cache.size(cache), 0)
+          Assert.strictEquals(yield* Cache.get(cache, "key"), 42)
+          Assert.strictEquals(yield* Cache.size(cache), 0)
         }))
 
       it.effect("removes a suspended zero-TTL lookup after completion", () =>
@@ -216,11 +216,11 @@ describe("Cache", () => {
 
           const getter = yield* Cache.get(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
           yield* started.await
-          assert.strictEqual(yield* Cache.size(cache), 1)
+          Assert.strictEquals(yield* Cache.size(cache), 1)
 
           yield* Deferred.succeed(gate, 42)
-          assert.strictEqual(yield* Fiber.join(getter), 42)
-          assert.strictEqual(yield* Cache.size(cache), 0)
+          Assert.strictEquals(yield* Fiber.join(getter), 42)
+          Assert.strictEquals(yield* Cache.size(cache), 0)
         }))
 
       it.effect("zero-TTL failure does not evict a live entry at capacity", () =>
@@ -231,14 +231,14 @@ describe("Cache", () => {
           )
 
           yield* Cache.get(cache, "a")
-          assert.deepStrictEqual(yield* Effect.exit(Cache.get(cache, "bad")), Exit.fail("error"))
-          assert.strictEqual(yield* Cache.size(cache), 1)
+          Assert.equals(yield* Effect.exit(Cache.get(cache, "bad")), Exit.fail("error"))
+          Assert.strictEquals(yield* Cache.size(cache), 1)
           // Do not enumerate keys here: that would prune the expired entry and hide the eviction.
           yield* Cache.get(cache, "b")
 
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "a"), Option.some(1))
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "b"), Option.some(1))
-          assert.strictEqual(yield* Cache.size(cache), 2)
+          Assert.equals(yield* Cache.getSuccess(cache, "a"), Option.some(1))
+          Assert.equals(yield* Cache.getSuccess(cache, "b"), Option.some(1))
+          Assert.strictEquals(yield* Cache.size(cache), 2)
         }))
 
       it.effect("zero-TTL lookup after expiration does not evict a live entry", () =>
@@ -256,13 +256,13 @@ describe("Cache", () => {
           yield* Cache.get(cache, "a")
           yield* Cache.get(cache, "k")
           yield* TestClock.adjust("2 minutes")
-          assert.deepStrictEqual(yield* Effect.exit(Cache.get(cache, "k")), Exit.fail("error"))
+          Assert.equals(yield* Effect.exit(Cache.get(cache, "k")), Exit.fail("error"))
           // Do not enumerate keys: that would prune the stale entry and hide the eviction.
           yield* Cache.get(cache, "b")
 
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "a"), Option.some(1))
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "b"), Option.some(1))
-          assert.strictEqual(yield* Cache.size(cache), 2)
+          Assert.equals(yield* Cache.getSuccess(cache, "a"), Option.some(1))
+          Assert.equals(yield* Cache.getSuccess(cache, "b"), Option.some(1))
+          Assert.strictEquals(yield* Cache.size(cache), 2)
         }))
 
       it.effect("zero-TTL completion does not remove a newer set value", () =>
@@ -282,9 +282,9 @@ describe("Cache", () => {
           yield* Cache.set(cache, "key", 99)
           yield* Deferred.fail(gate, "error")
 
-          assert.deepStrictEqual(yield* Fiber.join(getter), Exit.fail("error"))
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
-          assert.strictEqual(yield* Cache.size(cache), 1)
+          Assert.equals(yield* Fiber.join(getter), Exit.fail("error"))
+          Assert.equals(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+          Assert.strictEquals(yield* Cache.size(cache), 1)
         }))
 
       it.effect("does not retain synchronously interrupted lookups", () =>
@@ -298,7 +298,7 @@ describe("Cache", () => {
           yield* Effect.exit(Cache.get(cache, "key"))
           const second = yield* Effect.exit(Cache.get(cache, "key"))
 
-          assert.deepStrictEqual(second, Exit.succeed(42))
+          Assert.equals(second, Exit.succeed(42))
         }))
 
       it.effect("cache hit - returns existing cached value", () =>
@@ -309,8 +309,8 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.get(cache, "test")
 
-          assert.strictEqual(result, 4)
-          assert.strictEqual(lookupCount(), 1)
+          Assert.strictEquals(result, 4)
+          Assert.strictEquals(lookupCount(), 1)
         }))
 
       it.effect("cache hit - multiple different keys", () =>
@@ -324,9 +324,9 @@ describe("Cache", () => {
           const result2 = yield* Cache.get(cache, "ab")
           const result3 = yield* Cache.get(cache, "abc")
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
-          assert.strictEqual(result3, 3)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
+          Assert.strictEquals(result3, 3)
         }))
 
       it.effect("cache hit - same key multiple times doesn't invoke lookup again", () =>
@@ -340,8 +340,8 @@ describe("Cache", () => {
             Cache.get(cache, "test")
           ])
 
-          assert.deepStrictEqual(results, [4, 4, 4])
-          assert.strictEqual(lookupCount(), 1)
+          Assert.equals(results, [4, 4, 4])
+          Assert.strictEquals(lookupCount(), 1)
         }))
 
       it.effect("cache miss - invokes lookup for non-existent key", () =>
@@ -351,8 +351,8 @@ describe("Cache", () => {
 
           const result = yield* Cache.get(cache, "test")
 
-          assert.strictEqual(result, 42)
-          assert.strictEqual(lookupCount(), 1)
+          Assert.strictEquals(result, 42)
+          Assert.strictEquals(lookupCount(), 1)
         }))
 
       it.effect("cache miss - invokes lookup again after TTL expiration", () =>
@@ -365,15 +365,15 @@ describe("Cache", () => {
           })
 
           const result1 = yield* Cache.get(cache, "test")
-          assert.strictEqual(result1, 1)
+          Assert.strictEquals(result1, 1)
 
           yield* TestClock.adjust("30 minutes")
           const result2 = yield* Cache.get(cache, "test")
-          assert.strictEqual(result2, 1)
+          Assert.strictEquals(result2, 1)
 
           yield* TestClock.adjust("31 minutes")
           const result3 = yield* Cache.get(cache, "test")
-          assert.strictEqual(result3, 2)
+          Assert.strictEquals(result3, 2)
         }))
 
       it.effect("error handling - lookup function fails", () =>
@@ -385,7 +385,7 @@ describe("Cache", () => {
 
           const result = yield* Effect.exit(Cache.get(cache, "test"))
 
-          assert.deepStrictEqual(result, Exit.fail("lookup error"))
+          Assert.equals(result, Exit.fail("lookup error"))
         }))
 
       it.effect("concurrent access - multiple fibers getting same key only invoke lookup once", () =>
@@ -402,8 +402,8 @@ describe("Cache", () => {
           yield* TestClock.adjust(Duration.millis(150))
           const results = yield* Fiber.join(resultsFiber)
 
-          assert.strictEqual(lookupCount, 1)
-          assert.deepStrictEqual(results, [1, 1, 1])
+          Assert.strictEquals(lookupCount, 1)
+          Assert.equals(results, [1, 1, 1])
         }))
 
       it.effect("concurrent access - race between get and invalidate", () =>
@@ -428,9 +428,9 @@ describe("Cache", () => {
           const result1 = yield* Fiber.join(fiber1)
           const result2 = yield* Fiber.join(fiber2)
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
-          assert.strictEqual(lookupCount, 2)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
+          Assert.strictEquals(lookupCount, 2)
         }))
 
       it.effect("concurrent access - interrupting the first consumer does not interrupt the second", () =>
@@ -455,8 +455,8 @@ describe("Cache", () => {
           yield* Fiber.interrupt(first)
           yield* lookupComplete.open
 
-          assert.deepStrictEqual(yield* Fiber.await(second), Exit.succeed(42))
-          assert.deepStrictEqual(yield* Fiber.await(third), Exit.succeed(42))
+          Assert.equals(yield* Fiber.await(second), Exit.succeed(42))
+          Assert.equals(yield* Fiber.await(third), Exit.succeed(42))
         }))
 
       it.effect.each(["get", "refresh"] as const)(
@@ -478,12 +478,12 @@ describe("Cache", () => {
             yield* Fiber.interrupt(first)
             yield* TestClock.adjust("2 minutes")
             yield* complete.open
-            assert.strictEqual(yield* Fiber.join(second), 1)
+            Assert.strictEquals(yield* Fiber.join(second), 1)
 
             yield* TestClock.adjust("30 seconds")
-            assert.strictEqual(yield* Cache.get(cache, "key"), 1)
+            Assert.strictEquals(yield* Cache.get(cache, "key"), 1)
             yield* TestClock.adjust("31 seconds")
-            assert.strictEqual(yield* Cache.get(cache, "key"), 2)
+            Assert.strictEquals(yield* Cache.get(cache, "key"), 2)
           })
       )
 
@@ -509,10 +509,10 @@ describe("Cache", () => {
           yield* Fiber.interrupt(waiter)
           yield* finish.open
 
-          assert.deepStrictEqual(yield* Fiber.await(first), Exit.succeed(42))
-          assert.deepStrictEqual(yield* Fiber.await(second), Exit.succeed(42))
-          assert.deepStrictEqual(yield* Cache.getOption(cache, "key"), Option.some(42))
-          assert.strictEqual(lookups, 1)
+          Assert.equals(yield* Fiber.await(first), Exit.succeed(42))
+          Assert.equals(yield* Fiber.await(second), Exit.succeed(42))
+          Assert.equals(yield* Cache.getOption(cache, "key"), Option.some(42))
+          Assert.strictEquals(lookups, 1)
         }))
 
       it.effect("interrupting a get as its lookup starts abandons the entry", () =>
@@ -541,10 +541,10 @@ describe("Cache", () => {
           // Do not yield here: interruption must race with the lookup starting.
           yield* Fiber.interrupt(getter)
 
-          assert.strictEqual(yield* Cache.size(cache), 0)
-          assert.isTrue(interrupted)
-          assert.strictEqual(yield* Cache.get(cache, "key"), "ok")
-          assert.strictEqual(calls, 2)
+          Assert.strictEquals(yield* Cache.size(cache), 0)
+          Assert.isTrue(interrupted)
+          Assert.strictEquals(yield* Cache.get(cache, "key"), "ok")
+          Assert.strictEquals(calls, 2)
         }))
 
       it.effect("concurrent access - interrupting the last consumer interrupts the lookup", () =>
@@ -570,7 +570,7 @@ describe("Cache", () => {
           yield* Fiber.interrupt(fiber)
 
           yield* lookupInterrupted.await
-          assert.strictEqual(yield* Cache.get(cache, "K1"), 42)
+          Assert.strictEquals(yield* Cache.get(cache, "K1"), 42)
         }))
 
       it.effect("concurrent access - interrupted lookup does not remove a newer set value", () =>
@@ -592,7 +592,7 @@ describe("Cache", () => {
           yield* Fiber.interrupt(getter)
           yield* lookupInterrupted.await
 
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+          Assert.equals(yield* Cache.getSuccess(cache, "key"), Option.some(99))
         }))
 
       it.effect("concurrent access - a get made while an abandoned lookup is finalizing starts a new lookup", () =>
@@ -621,9 +621,9 @@ describe("Cache", () => {
           yield* finishFinalizer.open
           yield* Fiber.join(interruptGetter)
 
-          assert.deepStrictEqual(yield* Fiber.await(fresh), Exit.succeed(2))
-          assert.strictEqual(yield* Cache.get(cache, "key"), 2)
-          assert.strictEqual(lookups, 2)
+          Assert.equals(yield* Fiber.await(fresh), Exit.succeed(2))
+          Assert.strictEquals(yield* Cache.get(cache, "key"), 2)
+          Assert.strictEquals(lookups, 2)
         }))
 
       it.effect.each(["get", "refresh"] as const)(
@@ -642,10 +642,10 @@ describe("Cache", () => {
             const fresh = yield* Cache.get(cache, "k").pipe(Effect.forkChild({ startImmediately: true }))
             yield* Deferred.succeed(gate, undefined)
 
-            assert.strictEqual(yield* Fiber.join(first), 1)
-            assert.strictEqual(yield* Fiber.join(shared), 1)
-            assert.strictEqual(yield* Fiber.join(fresh), 2)
-            assert.strictEqual(lookups(), 2)
+            Assert.strictEquals(yield* Fiber.join(first), 1)
+            Assert.strictEquals(yield* Fiber.join(shared), 1)
+            Assert.strictEquals(yield* Fiber.join(fresh), 2)
+            Assert.strictEquals(lookups(), 2)
           })
       )
 
@@ -661,8 +661,8 @@ describe("Cache", () => {
           )
           yield* Deferred.succeed(gate, undefined)
 
-          assert.strictEqual(yield* Fiber.join(first), 1)
-          assert.deepStrictEqual(yield* Fiber.join(waiter), [1, 2])
+          Assert.strictEquals(yield* Fiber.join(first), 1)
+          Assert.equals(yield* Fiber.join(waiter), [1, 2])
         }))
 
       it.effect("a waiter leaving during lookup startup does not interrupt the first caller", () =>
@@ -676,8 +676,8 @@ describe("Cache", () => {
           yield* Fiber.interrupt(waiter)
           yield* Deferred.succeed(gate, undefined)
 
-          assert.deepStrictEqual(yield* Fiber.await(first), Exit.succeed(1))
-          assert.strictEqual(lookups(), 1)
+          Assert.equals(yield* Fiber.await(first), Exit.succeed(1))
+          Assert.strictEquals(lookups(), 1)
         }))
 
       it.effect("throwing lookup and timeToLive callbacks do not leave entries behind", () =>
@@ -704,11 +704,11 @@ describe("Cache", () => {
           const first = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild)
           yield* Deferred.await(started)
           const joined = yield* Cache.get(cache, "k").pipe(Effect.exit, Effect.forkChild({ startImmediately: true }))
-          assert.isTrue(Exit.isFailure(yield* Fiber.join(first)))
-          assert.isTrue(Exit.isFailure(yield* Fiber.join(joined)))
+          Assert.isExitFailure(yield* Fiber.join(first))
+          Assert.isExitFailure(yield* Fiber.join(joined))
 
-          assert.isTrue(Exit.isFailure(yield* Effect.exit(Cache.get(cache, "k"))))
-          assert.strictEqual(yield* Cache.get(cache, "k"), 3)
+          Assert.isExitFailure(yield* Effect.exit(Cache.get(cache, "k")))
+          Assert.strictEquals(yield* Cache.get(cache, "k"), 3)
         }))
     })
 
@@ -723,7 +723,7 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.some(4))
+          Assert.equals(result, Option.some(4))
         }))
 
       it.effect("returns None for non-existent key", () =>
@@ -735,7 +735,7 @@ describe("Cache", () => {
 
           const result = yield* Cache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for expired value", () =>
@@ -750,7 +750,7 @@ describe("Cache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* Cache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("waits for value being computed and returns result", () =>
@@ -769,8 +769,8 @@ describe("Cache", () => {
           const getResult = yield* Fiber.join(getFiber)
           const optionResult = yield* Fiber.join(optionFiber)
 
-          assert.strictEqual(getResult, 42)
-          assert.deepStrictEqual(optionResult, Option.some(42))
+          Assert.strictEquals(getResult, 42)
+          Assert.equals(optionResult, Option.some(42))
         }))
     })
 
@@ -785,7 +785,7 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.some(4))
+          Assert.equals(result, Option.some(4))
         }))
 
       it.effect("returns None for failed cached value", () =>
@@ -798,7 +798,7 @@ describe("Cache", () => {
           yield* Effect.exit(Cache.get(cache, "test"))
           const result = yield* Cache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for non-existent key", () =>
@@ -810,7 +810,7 @@ describe("Cache", () => {
 
           const result = yield* Cache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for expired value", () =>
@@ -825,7 +825,7 @@ describe("Cache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* Cache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
     })
   })
@@ -839,8 +839,8 @@ describe("Cache", () => {
           yield* Cache.set(cache, "test", 42)
           const result = yield* Cache.get(cache, "test")
 
-          assert.strictEqual(result, 42)
-          assert.strictEqual(lookupCount(), 0)
+          Assert.strictEquals(result, 42)
+          Assert.strictEquals(lookupCount(), 0)
         }))
 
       it.effect("overwrites existing key", () =>
@@ -854,7 +854,7 @@ describe("Cache", () => {
           yield* Cache.set(cache, "test", 100)
           const result = yield* Cache.get(cache, "test")
 
-          assert.strictEqual(result, 100)
+          Assert.strictEquals(result, 100)
         }))
 
       it.effect("set with TTL - value expires", () =>
@@ -866,10 +866,10 @@ describe("Cache", () => {
           })
 
           yield* Cache.set(cache, "test", 42)
-          assert.isTrue(yield* Cache.has(cache, "test"))
+          Assert.isTrue(yield* Cache.has(cache, "test"))
 
           yield* TestClock.adjust("2 hours")
-          assert.isFalse(yield* Cache.has(cache, "test"))
+          Assert.isFalse(yield* Cache.has(cache, "test"))
         }))
 
       it.effect("set doesn't invoke lookup function", () =>
@@ -880,7 +880,7 @@ describe("Cache", () => {
           yield* Cache.set(cache, "test2", 43)
           yield* Cache.set(cache, "test3", 44)
 
-          assert.strictEqual(lookupCount(), 0)
+          Assert.strictEquals(lookupCount(), 0)
         }))
 
       it.effect("set enforces capacity", () =>
@@ -893,11 +893,11 @@ describe("Cache", () => {
           yield* Cache.set(cache, "a", 1)
           yield* Cache.set(cache, "b", 2)
           const sizeBefore = yield* Cache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           yield* Cache.set(cache, "c", 3)
           const sizeAfter = yield* Cache.size(cache)
-          assert.strictEqual(sizeAfter, 2)
+          Assert.strictEquals(sizeAfter, 2)
         }))
     })
 
@@ -912,7 +912,7 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.has(cache, "test")
 
-          assert.isTrue(result)
+          Assert.isTrue(result)
         }))
 
       it.effect("returns false for non-existent key", () =>
@@ -924,7 +924,7 @@ describe("Cache", () => {
 
           const result = yield* Cache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("returns false for expired key", () =>
@@ -939,7 +939,7 @@ describe("Cache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* Cache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
     })
 
@@ -955,7 +955,7 @@ describe("Cache", () => {
           yield* Cache.invalidate(cache, "test")
           const result = yield* Cache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("invalidating non-existent key doesn't error", () =>
@@ -968,7 +968,7 @@ describe("Cache", () => {
           yield* Cache.invalidate(cache, "test")
           const result = yield* Cache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("get after invalidate invokes lookup again", () =>
@@ -983,8 +983,8 @@ describe("Cache", () => {
           yield* Cache.invalidate(cache, "test")
           const result2 = yield* Cache.get(cache, "test")
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
         }))
     })
 
@@ -1015,10 +1015,10 @@ describe("Cache", () => {
             const original = yield* Fiber.join(lookup)
             const invalidated = yield* Fiber.join(invalidator)
 
-            assert.deepStrictEqual(original, exit)
-            assert.deepStrictEqual(values, Exit.isSuccess(exit) ? [1] : [])
-            assert.isFalse(invalidated)
-            assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+            Assert.equals(original, exit)
+            Assert.equals(values, Exit.isSuccess(exit) ? [1] : [])
+            Assert.isFalse(invalidated)
+            Assert.equals(yield* Cache.getSuccess(cache, "key"), Option.some(99))
           })
       )
 
@@ -1032,8 +1032,8 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.invalidateWhen(cache, "test", (value) => value === 4)
 
-          assert.isTrue(result)
-          assert.isFalse(yield* Cache.has(cache, "test"))
+          Assert.isTrue(result)
+          Assert.isFalse(yield* Cache.has(cache, "test"))
         }))
 
       it.effect("doesn't invalidate when predicate doesn't match", () =>
@@ -1046,8 +1046,8 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.invalidateWhen(cache, "test", (value) => value === 5)
 
-          assert.isFalse(result)
-          assert.isTrue(yield* Cache.has(cache, "test"))
+          Assert.isFalse(result)
+          Assert.isTrue(yield* Cache.has(cache, "test"))
         }))
 
       it.effect("returns false for non-existent key", () =>
@@ -1059,7 +1059,7 @@ describe("Cache", () => {
 
           const result = yield* Cache.invalidateWhen(cache, "test", () => true)
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("returns false for failed cached value", () =>
@@ -1072,7 +1072,7 @@ describe("Cache", () => {
           yield* Effect.exit(Cache.get(cache, "test"))
           const result = yield* Cache.invalidateWhen(cache, "test", () => true)
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
     })
 
@@ -1088,7 +1088,7 @@ describe("Cache", () => {
           yield* Cache.get(cache, "test")
           const result = yield* Cache.refresh(cache, "test")
 
-          assert.strictEqual(result, 2)
+          Assert.strictEquals(result, 2)
         }))
 
       it.effect("refresh non-existent key invokes lookup and enforces capacity", () =>
@@ -1102,9 +1102,9 @@ describe("Cache", () => {
           yield* Cache.set(cache, "other", 99)
           const result = yield* Cache.refresh(cache, "test")
 
-          assert.strictEqual(result, 1)
-          assert.strictEqual(yield* Cache.size(cache), 1)
-          assert.deepStrictEqual(Array.from(yield* Cache.keys(cache)), ["test"])
+          Assert.strictEquals(result, 1)
+          Assert.strictEquals(yield* Cache.size(cache), 1)
+          Assert.equals(Array.from(yield* Cache.keys(cache)), ["test"])
         }))
 
       it.effect("refresh enforces capacity when the existing key is evicted during lookup", () =>
@@ -1120,15 +1120,15 @@ describe("Cache", () => {
           const refresh = yield* Cache.refresh(cache, "a").pipe(Effect.forkChild({ startImmediately: true }))
           yield* Deferred.await(started)
           yield* Cache.set(cache, "b", 99)
-          assert.isFalse(yield* Cache.has(cache, "a"))
+          Assert.isFalse(yield* Cache.has(cache, "a"))
 
           yield* Deferred.succeed(result, 2)
-          assert.strictEqual(yield* Fiber.join(refresh), 2)
-          assert.deepStrictEqual({
+          Assert.strictEquals(yield* Fiber.join(refresh), 2)
+          Assert.equals({
             size: yield* Cache.size(cache),
             keys: Array.from(yield* Cache.keys(cache)).sort()
           }, { size: 1, keys: ["a"] })
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "a"), Option.some(2))
+          Assert.equals(yield* Cache.getSuccess(cache, "a"), Option.some(2))
         }))
 
       it.effect("repro: interrupting a missing-key refresh does not remove a newer set value", () =>
@@ -1142,11 +1142,11 @@ describe("Cache", () => {
           const refresh = yield* Cache.refresh(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
           yield* lookupStarted.await
           yield* Cache.set(cache, "key", 99)
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+          Assert.equals(yield* Cache.getSuccess(cache, "key"), Option.some(99))
 
           yield* Fiber.interrupt(refresh)
 
-          assert.deepStrictEqual(yield* Cache.getSuccess(cache, "key"), Option.some(99))
+          Assert.equals(yield* Cache.getSuccess(cache, "key"), Option.some(99))
         }))
 
       it.effect("interrupting a missing-key refresh removes its pending entry", () =>
@@ -1159,11 +1159,11 @@ describe("Cache", () => {
 
           const refresh = yield* Cache.refresh(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
           yield* lookupStarted.await
-          assert.isTrue(yield* Cache.has(cache, "key"))
+          Assert.isTrue(yield* Cache.has(cache, "key"))
 
           yield* Fiber.interrupt(refresh)
 
-          assert.isFalse(yield* Cache.has(cache, "key"))
+          Assert.isFalse(yield* Cache.has(cache, "key"))
         }))
 
       it.effect.each([false, true])(
@@ -1181,8 +1181,8 @@ describe("Cache", () => {
             yield* Cache.set(cache, "key", 99)
             yield* Deferred.fail(gate, "error")
 
-            assert.deepStrictEqual(yield* Fiber.await(refresh), Exit.fail("error"))
-            assert.deepStrictEqual(
+            Assert.equals(yield* Fiber.await(refresh), Exit.fail("error"))
+            Assert.equals(
               yield* Cache.getSuccess(cache, "key"),
               existing ? Option.none() : Option.some(99)
             )
@@ -1196,8 +1196,8 @@ describe("Cache", () => {
             timeToLive: () => 0
           })
 
-          assert.deepStrictEqual(yield* Effect.exit(Cache.refresh(cache, "key")), Exit.fail("error"))
-          assert.isFalse(yield* Cache.has(cache, "key"))
+          Assert.equals(yield* Effect.exit(Cache.refresh(cache, "key")), Exit.fail("error"))
+          Assert.isFalse(yield* Cache.has(cache, "key"))
         }))
 
       it.effect("refresh updates TTL", () =>
@@ -1213,7 +1213,7 @@ describe("Cache", () => {
           yield* Cache.refresh(cache, "test")
           yield* TestClock.adjust("40 minutes")
 
-          assert.isTrue(yield* Cache.has(cache, "test"))
+          Assert.isTrue(yield* Cache.has(cache, "test"))
         }))
 
       it.effect("concurrent refresh calls each invoke lookup independently", () =>
@@ -1234,8 +1234,8 @@ describe("Cache", () => {
           ], { concurrency: "unbounded" })
 
           // Each refresh calls lookup independently
-          assert.strictEqual(lookupCount, 3)
-          assert.deepStrictEqual(results, [1, 2, 3])
+          Assert.strictEquals(lookupCount, 3)
+          Assert.equals(results, [1, 2, 3])
         }))
 
       it.effect("refresh publishes its value after forked children shut down", () =>
@@ -1255,9 +1255,9 @@ describe("Cache", () => {
           })
 
           yield* Cache.set(cache, "k", 0)
-          assert.strictEqual(yield* Cache.refresh(cache, "k"), 1)
-          assert.strictEqual(seen, 0)
-          assert.strictEqual(yield* Cache.get(cache, "k"), 1)
+          Assert.strictEquals(yield* Cache.refresh(cache, "k"), 1)
+          Assert.strictEquals(seen, 0)
+          Assert.strictEquals(yield* Cache.get(cache, "k"), 1)
         }))
 
       it.effect(
@@ -1270,15 +1270,15 @@ describe("Cache", () => {
             yield* Cache.set(cache, "k", 0)
             const first = yield* Cache.refresh(cache, "k").pipe(Effect.forkChild)
             yield* Deferred.await(started)
-            assert.strictEqual(yield* Cache.get(cache, "k"), 0)
+            Assert.strictEquals(yield* Cache.get(cache, "k"), 0)
             yield* Cache.invalidateAll(cache)
             const second = yield* Cache.get(cache, "k").pipe(Effect.forkChild)
             yield* Effect.yieldNow
             yield* Deferred.succeed(gate, undefined)
 
-            assert.strictEqual(yield* Fiber.join(first), 1)
-            assert.strictEqual(yield* Fiber.join(second), 2)
-            assert.strictEqual(lookups(), 2)
+            Assert.strictEquals(yield* Fiber.join(first), 1)
+            Assert.strictEquals(yield* Fiber.join(second), 2)
+            Assert.strictEquals(lookups(), 2)
           })
       )
     })
@@ -1297,9 +1297,9 @@ describe("Cache", () => {
 
           yield* Cache.invalidateAll(cache)
 
-          assert.isFalse(yield* Cache.has(cache, "a"))
-          assert.isFalse(yield* Cache.has(cache, "b"))
-          assert.isFalse(yield* Cache.has(cache, "c"))
+          Assert.isFalse(yield* Cache.has(cache, "a"))
+          Assert.isFalse(yield* Cache.has(cache, "b"))
+          Assert.isFalse(yield* Cache.has(cache, "c"))
         }))
 
       it.effect("size becomes 0 after invalidateAll", () =>
@@ -1316,7 +1316,7 @@ describe("Cache", () => {
           yield* Cache.invalidateAll(cache)
           const size = yield* Cache.size(cache)
 
-          assert.strictEqual(size, 0)
+          Assert.strictEquals(size, 0)
         }))
 
       it.effect("all keys return None after invalidateAll", () =>
@@ -1334,8 +1334,8 @@ describe("Cache", () => {
           const result1 = yield* Cache.getOption(cache, "a")
           const result2 = yield* Cache.getOption(cache, "b")
 
-          assert.deepStrictEqual(result1, Option.none())
-          assert.deepStrictEqual(result2, Option.none())
+          Assert.equals(result1, Option.none())
+          Assert.equals(result2, Option.none())
         }))
     })
   })
@@ -1351,7 +1351,7 @@ describe("Cache", () => {
 
           const size = yield* Cache.size(cache)
 
-          assert.strictEqual(size, 0)
+          Assert.strictEquals(size, 0)
         }))
 
       it.effect("returns correct count after adding entries", () =>
@@ -1367,7 +1367,7 @@ describe("Cache", () => {
 
           const size = yield* Cache.size(cache)
 
-          assert.strictEqual(size, 3)
+          Assert.strictEquals(size, 3)
         }))
 
       it.effect("decreases after invalidation", () =>
@@ -1384,7 +1384,7 @@ describe("Cache", () => {
 
           const size = yield* Cache.size(cache)
 
-          assert.strictEqual(size, 2)
+          Assert.strictEquals(size, 2)
         }))
 
       it.effect("expired entries are counted until accessed", () =>
@@ -1402,12 +1402,12 @@ describe("Cache", () => {
 
           // Size still includes expired entries
           const sizeBefore = yield* Cache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           // Accessing expired entries removes them
           yield* Cache.has(cache, "a")
           const sizeAfter = yield* Cache.size(cache)
-          assert.strictEqual(sizeAfter, 1)
+          Assert.strictEquals(sizeAfter, 1)
         }))
     })
 
@@ -1425,7 +1425,7 @@ describe("Cache", () => {
 
           const keys = yield* Cache.keys(cache)
 
-          assert.deepStrictEqual(Array.from(keys).sort(), ["a", "b", "c"])
+          Assert.equals(Array.from(keys).sort(), ["a", "b", "c"])
         }))
 
       it.effect("excludes keys for expired entries", () =>
@@ -1443,7 +1443,7 @@ describe("Cache", () => {
 
           const keys = yield* Cache.keys(cache)
 
-          assert.deepStrictEqual(Array.from(keys).sort(), [])
+          Assert.equals(Array.from(keys).sort(), [])
         }))
 
       it.effect("empty after invalidateAll", () =>
@@ -1459,7 +1459,7 @@ describe("Cache", () => {
 
           const keys = yield* Cache.keys(cache)
 
-          assert.deepStrictEqual(Array.from(keys), [])
+          Assert.equals(Array.from(keys), [])
         }))
     })
 
@@ -1479,7 +1479,7 @@ describe("Cache", () => {
           const values = yield* Cache.values(cache)
           const valuesArray = Array.from(values).sort()
 
-          assert.deepStrictEqual(valuesArray, [1, 2, 3])
+          Assert.equals(valuesArray, [1, 2, 3])
         }))
 
       it.effect("doesn't include failed lookups", () =>
@@ -1497,7 +1497,7 @@ describe("Cache", () => {
           const values = yield* Cache.values(cache)
           const valuesArray = Array.from(values).sort()
 
-          assert.deepStrictEqual(valuesArray, [1, 2])
+          Assert.equals(valuesArray, [1, 2])
         }))
 
       it.effect("doesn't include expired values", () =>
@@ -1516,7 +1516,7 @@ describe("Cache", () => {
           const values = yield* Cache.values(cache)
           const valuesArray = Array.from(values)
 
-          assert.deepStrictEqual(valuesArray, [])
+          Assert.equals(valuesArray, [])
         }))
     })
 
@@ -1536,7 +1536,7 @@ describe("Cache", () => {
           const entries = yield* Cache.entries(cache)
           const entriesArray = Array.from(entries).sort(([a], [b]) => a.localeCompare(b))
 
-          assert.deepStrictEqual(entriesArray, [["a", 1], ["ab", 2], ["abc", 3]])
+          Assert.equals(entriesArray, [["a", 1], ["ab", 2], ["abc", 3]])
         }))
 
       it.effect("filters out failed lookups", () =>
@@ -1554,7 +1554,7 @@ describe("Cache", () => {
           const entries = yield* Cache.entries(cache)
           const entriesArray = Array.from(entries).sort(([a], [b]) => a.localeCompare(b))
 
-          assert.deepStrictEqual(entriesArray, [["a", 1], ["ab", 2]])
+          Assert.equals(entriesArray, [["a", 1], ["ab", 2]])
         }))
 
       it.effect("filters out expired entries", () =>
@@ -1573,7 +1573,7 @@ describe("Cache", () => {
           const entries = yield* Cache.entries(cache)
           const entriesArray = Array.from(entries)
 
-          assert.deepStrictEqual(entriesArray, [])
+          Assert.equals(entriesArray, [])
         }))
 
       it.effect("removes expired entries as side effect", () =>
@@ -1590,7 +1590,7 @@ describe("Cache", () => {
           yield* TestClock.adjust("2 hours")
 
           const sizeBefore = yield* Cache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           const entriesResult = yield* Cache.entries(cache)
           const entriesArray = Array.from(entriesResult)
@@ -1598,8 +1598,8 @@ describe("Cache", () => {
           const sizeAfter = yield* Cache.size(cache)
 
           // entries() should remove expired entries as side effect
-          assert.strictEqual(sizeAfter, 0)
-          assert.strictEqual(entriesArray.length, 0)
+          Assert.strictEquals(sizeAfter, 0)
+          Assert.strictEquals(entriesArray.length, 0)
         }))
     })
   })
@@ -1617,10 +1617,10 @@ describe("Cache", () => {
         yield* Cache.get(cache, "c")
         yield* Cache.get(cache, "d")
 
-        assert.isFalse(yield* Cache.has(cache, "a"))
-        assert.isTrue(yield* Cache.has(cache, "b"))
-        assert.isTrue(yield* Cache.has(cache, "c"))
-        assert.isTrue(yield* Cache.has(cache, "d"))
+        Assert.isFalse(yield* Cache.has(cache, "a"))
+        Assert.isTrue(yield* Cache.has(cache, "b"))
+        Assert.isTrue(yield* Cache.has(cache, "c"))
+        Assert.isTrue(yield* Cache.has(cache, "d"))
       }))
 
     it.effect("LRU eviction - access order determines eviction", () =>
@@ -1638,10 +1638,10 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "d")
 
-        assert.isTrue(yield* Cache.has(cache, "a"))
-        assert.isFalse(yield* Cache.has(cache, "b"))
-        assert.isTrue(yield* Cache.has(cache, "c"))
-        assert.isTrue(yield* Cache.has(cache, "d"))
+        Assert.isTrue(yield* Cache.has(cache, "a"))
+        Assert.isFalse(yield* Cache.has(cache, "b"))
+        Assert.isTrue(yield* Cache.has(cache, "c"))
+        Assert.isTrue(yield* Cache.has(cache, "d"))
       }))
 
     it.effect("capacity of 1", () =>
@@ -1652,11 +1652,11 @@ describe("Cache", () => {
         })
 
         yield* Cache.get(cache, "a")
-        assert.isTrue(yield* Cache.has(cache, "a"))
+        Assert.isTrue(yield* Cache.has(cache, "a"))
 
         yield* Cache.get(cache, "b")
-        assert.isFalse(yield* Cache.has(cache, "a"))
-        assert.isTrue(yield* Cache.has(cache, "b"))
+        Assert.isFalse(yield* Cache.has(cache, "a"))
+        Assert.isTrue(yield* Cache.has(cache, "b"))
       }))
 
     it.effect("very large capacity", () =>
@@ -1672,9 +1672,9 @@ describe("Cache", () => {
         }
 
         const size = yield* Cache.size(cache)
-        assert.strictEqual(size, 100)
-        assert.isTrue(yield* Cache.has(cache, "key0"))
-        assert.isTrue(yield* Cache.has(cache, "key99"))
+        Assert.strictEquals(size, 100)
+        Assert.isTrue(yield* Cache.has(cache, "key0"))
+        Assert.isTrue(yield* Cache.has(cache, "key99"))
       }))
   })
 
@@ -1689,10 +1689,10 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
         yield* TestClock.adjust("59 minutes")
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
 
         yield* TestClock.adjust("2 minutes")
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("fixed TTL - get after expiration invokes lookup", () =>
@@ -1708,8 +1708,8 @@ describe("Cache", () => {
         yield* TestClock.adjust("2 hours")
         const result2 = yield* Cache.get(cache, "test")
 
-        assert.strictEqual(result1, 1)
-        assert.strictEqual(result2, 2)
+        Assert.strictEquals(result1, 1)
+        Assert.strictEquals(result2, 2)
       }))
 
     it.effect("fixed TTL - has returns false for expired entries", () =>
@@ -1721,10 +1721,10 @@ describe("Cache", () => {
         })
 
         yield* Cache.get(cache, "test")
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
 
         yield* TestClock.adjust("31 minutes")
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("function-based TTL - different TTL for success vs failure", () =>
@@ -1741,8 +1741,8 @@ describe("Cache", () => {
         yield* Effect.exit(Cache.get(cache, "fail"))
 
         yield* TestClock.adjust("30 minutes")
-        assert.isTrue(yield* Cache.has(cache, "success"))
-        assert.isFalse(yield* Cache.has(cache, "fail"))
+        Assert.isTrue(yield* Cache.has(cache, "success"))
+        Assert.isFalse(yield* Cache.has(cache, "fail"))
       }))
 
     it.effect("function-based TTL - TTL based on key", () =>
@@ -1756,8 +1756,8 @@ describe("Cache", () => {
         yield* Cache.get(cache, "long")
 
         yield* TestClock.adjust("30 minutes")
-        assert.isFalse(yield* Cache.has(cache, "short"))
-        assert.isTrue(yield* Cache.has(cache, "long"))
+        Assert.isFalse(yield* Cache.has(cache, "short"))
+        Assert.isTrue(yield* Cache.has(cache, "long"))
       }))
 
     it.effect("function-based TTL - TTL based on value", () =>
@@ -1774,8 +1774,8 @@ describe("Cache", () => {
         yield* Cache.get(cache, "abcd")
 
         yield* TestClock.adjust("30 minutes")
-        assert.isFalse(yield* Cache.has(cache, "ab"))
-        assert.isTrue(yield* Cache.has(cache, "abcd"))
+        Assert.isFalse(yield* Cache.has(cache, "ab"))
+        Assert.isTrue(yield* Cache.has(cache, "abcd"))
       }))
 
     it.effect("infinite TTL", () =>
@@ -1787,7 +1787,7 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
         yield* TestClock.adjust(Duration.hours(1000))
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("zero duration TTL", () =>
@@ -1800,7 +1800,7 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
         // Entry should expire immediately
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("TTL updates on refresh", () =>
@@ -1819,11 +1819,11 @@ describe("Cache", () => {
         yield* TestClock.adjust("30 minutes")
 
         // Should still be present (45 + 30 = 75 minutes, but refresh reset TTL)
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
 
         yield* TestClock.adjust("31 minutes")
         // Now it should be expired (30 + 31 = 61 minutes after refresh)
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
   })
 
@@ -1838,9 +1838,9 @@ describe("Cache", () => {
         const result1 = yield* Effect.exit(Cache.get(cache, "test"))
         const result2 = yield* Effect.exit(Cache.get(cache, "test"))
 
-        assert.isTrue(Exit.isFailure(result1))
-        assert.isTrue(Exit.isFailure(result2))
-        assert.deepStrictEqual(result1, result2)
+        Assert.isExitFailure(result1)
+        Assert.isExitFailure(result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("subsequent gets return same failure", () =>
@@ -1855,7 +1855,7 @@ describe("Cache", () => {
         yield* Effect.exit(Cache.get(cache, "test"))
         yield* Effect.exit(Cache.get(cache, "test"))
 
-        assert.strictEqual(lookupCount, 1)
+        Assert.strictEquals(lookupCount, 1)
       }))
 
     it.effect("can refresh after failure", () =>
@@ -1867,11 +1867,11 @@ describe("Cache", () => {
         })
 
         const result1 = yield* Effect.exit(Cache.get(cache, "test"))
-        assert.isTrue(Exit.isFailure(result1))
+        Assert.isExitFailure(result1)
 
         shouldFail = false
         const result2 = yield* Cache.refresh(cache, "test")
-        assert.strictEqual(result2, 42)
+        Assert.strictEquals(result2, 42)
       }))
 
     it.effect("multiple fibers encountering same error", () =>
@@ -1897,10 +1897,10 @@ describe("Cache", () => {
         yield* TestClock.adjust("150 millis")
         const results = yield* Fiber.join(fiber)
 
-        assert.strictEqual(lookupCount, 1)
-        assert.isTrue(results.every(Exit.isFailure))
-        assert.deepStrictEqual(results[0], results[1])
-        assert.deepStrictEqual(results[1], results[2])
+        Assert.strictEquals(lookupCount, 1)
+        Assert.isTrue(results.every(Exit.isFailure))
+        Assert.equals(results[0], results[1])
+        Assert.equals(results[1], results[2])
       }))
   })
 
@@ -1922,9 +1922,9 @@ describe("Cache", () => {
         yield* Cache.get(cache, "c")
         yield* TestClock.adjust("30 minutes")
 
-        assert.isFalse(yield* Cache.has(cache, "a")) // Expired at 60 min, now at 90 min
-        assert.isFalse(yield* Cache.has(cache, "b")) // Expired at 90 min, now at 90 min
-        assert.isTrue(yield* Cache.has(cache, "c")) // Expires at 120 min, now at 90 min
+        Assert.isFalse(yield* Cache.has(cache, "a")) // Expired at 60 min, now at 90 min
+        Assert.isFalse(yield* Cache.has(cache, "b")) // Expired at 90 min, now at 90 min
+        Assert.isTrue(yield* Cache.has(cache, "c")) // Expires at 120 min, now at 90 min
       }))
 
     it.effect("with TestClock - set specific time", () =>
@@ -1937,10 +1937,10 @@ describe("Cache", () => {
 
         yield* Cache.get(cache, "test")
         yield* TestClock.setTime(500)
-        assert.isTrue(yield* Cache.has(cache, "test"))
+        Assert.isTrue(yield* Cache.has(cache, "test"))
 
         yield* TestClock.setTime(1500)
-        assert.isFalse(yield* Cache.has(cache, "test"))
+        Assert.isFalse(yield* Cache.has(cache, "test"))
       }))
 
     it.effect("with different key types - string keys", () =>
@@ -1953,8 +1953,8 @@ describe("Cache", () => {
         yield* Cache.get(cache, "hello")
         yield* Cache.get(cache, "world")
 
-        assert.strictEqual(yield* Cache.get(cache, "hello"), 5)
-        assert.strictEqual(yield* Cache.get(cache, "world"), 5)
+        Assert.strictEquals(yield* Cache.get(cache, "hello"), 5)
+        Assert.strictEquals(yield* Cache.get(cache, "world"), 5)
       }))
 
     it.effect("with different key types - number keys", () =>
@@ -1968,9 +1968,9 @@ describe("Cache", () => {
         yield* Cache.get(cache, 2)
         yield* Cache.get(cache, 3)
 
-        assert.strictEqual(yield* Cache.get(cache, 1), "number: 1")
-        assert.strictEqual(yield* Cache.get(cache, 2), "number: 2")
-        assert.strictEqual(yield* Cache.get(cache, 3), "number: 3")
+        Assert.strictEquals(yield* Cache.get(cache, 1), "number: 1")
+        Assert.strictEquals(yield* Cache.get(cache, 2), "number: 2")
+        Assert.strictEquals(yield* Cache.get(cache, 3), "number: 3")
       }))
 
     it.effect("with different key types - complex object keys", () =>
@@ -1989,9 +1989,9 @@ describe("Cache", () => {
         yield* Cache.get(cache, key1)
         yield* Cache.get(cache, key2)
 
-        assert.strictEqual(yield* Cache.get(cache, key1), "test-1")
-        assert.strictEqual(yield* Cache.get(cache, key2), "test-2")
-        assert.strictEqual(yield* Cache.get(cache, key3), "test-1") // Uses cached value
+        Assert.strictEquals(yield* Cache.get(cache, key1), "test-1")
+        Assert.strictEquals(yield* Cache.get(cache, key2), "test-2")
+        Assert.strictEquals(yield* Cache.get(cache, key3), "test-1") // Uses cached value
       }))
   })
 })
@@ -2016,7 +2016,7 @@ describe("PersistedCache", () => {
       const recreated = yield* PersistedCache.make(lookup, options)
       yield* Effect.exit(recreated.get(key))
 
-      assert.strictEqual(calls, 1)
+      Assert.strictEquals(calls, 1)
     }).pipe(Effect.provide(Persistence.layerMemory)))
 })
 

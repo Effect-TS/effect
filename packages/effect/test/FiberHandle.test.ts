@@ -1,7 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, FiberHandle, Option, pipe, Ref, Scope } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { assertRegistersDuringStartup } from "./utils/forkRegistration.ts"
 
 const makeWorker = Effect.gen(function*() {
@@ -54,7 +53,7 @@ describe("FiberHandle", () => {
       yield* Fiber.join(closing)
       yield* Fiber.await(previous)
 
-      assert.deepStrictEqual(events, ["worker cleanup done", "resource released"])
+      Assert.equals(events, ["worker cleanup done", "resource released"])
     }))
 
   it.effect("run defers startup", () =>
@@ -68,9 +67,9 @@ describe("FiberHandle", () => {
         }),
         { startImmediately: false }
       )
-      assert.isFalse(started)
+      Assert.isFalse(started)
       yield* Fiber.join(fiber)
-      assert.isTrue(started)
+      Assert.isTrue(started)
     }))
 
   it.effect("interrupts the current fiber when the scope closes", () =>
@@ -85,7 +84,7 @@ describe("FiberHandle", () => {
         Effect.scoped
       )
 
-      strictEqual(yield* (Ref.get(ref)), 1)
+      Assert.strictEquals(yield* (Ref.get(ref)), 1)
     }))
 
   it.effect("retains ownership of a replacement made by a synchronous finalizer", () =>
@@ -101,13 +100,13 @@ describe("FiberHandle", () => {
       }))))
       const replacement = run(Effect.never)
       fibers.push(previous, replacement)
-      assert.strictEqual(fibers.length, 3)
+      Assert.strictEquals(fibers.length, 3)
 
       yield* Scope.close(scope, Exit.void)
 
-      assert.isDefined(previous.pollUnsafe())
-      assert.isDefined(replacement.pollUnsafe())
-      assert.isDefined(fibers[0].pollUnsafe(), "fiber started by the finalizer still running after scope close")
+      Assert.defined(previous.pollUnsafe())
+      Assert.defined(replacement.pollUnsafe())
+      Assert.defined(fibers[0].pollUnsafe(), "fiber started by the finalizer still running after scope close")
     }))
 
   it.effect("runtime", () =>
@@ -125,36 +124,36 @@ describe("FiberHandle", () => {
             onlyIfMissing: true
           })
           yield* Effect.yieldNow
-          strictEqual(yield* Ref.get(ref), 1)
+          Assert.strictEquals(yield* Ref.get(ref), 1)
         }),
         Effect.scoped
       )
 
-      strictEqual(yield* Ref.get(ref), 2)
+      Assert.strictEquals(yield* Ref.get(ref), 2)
     }))
 
   it.effect("get and getUnsafe", () =>
     Effect.gen(function*() {
       const handle = yield* FiberHandle.make<string>()
 
-      assert.deepStrictEqual(FiberHandle.getUnsafe(handle), Option.none())
-      assert.deepStrictEqual(yield* FiberHandle.get(handle), Option.none())
+      Assert.isNone(FiberHandle.getUnsafe(handle))
+      Assert.equals(yield* FiberHandle.get(handle), Option.none())
 
       const fiber = yield* FiberHandle.run(handle, Effect.never)
 
       const unsafeFiber = FiberHandle.getUnsafe(handle)
       if (Option.isNone(unsafeFiber)) {
-        assert.fail("expected Option.some from getUnsafe")
+        Assert.fail("expected Option.some from getUnsafe")
         return
       }
-      strictEqual(unsafeFiber.value, fiber)
+      Assert.strictEquals(unsafeFiber.value, fiber)
 
       const safeFiber = yield* FiberHandle.get(handle)
       if (Option.isNone(safeFiber)) {
-        assert.fail("expected Option.some from get")
+        Assert.fail("expected Option.some from get")
         return
       }
-      strictEqual(safeFiber.value, fiber)
+      Assert.strictEquals(safeFiber.value, fiber)
     }))
 
   it.effect("join ignores managed replacement interruptions and reports child errors without closing the handle", () =>
@@ -167,12 +166,12 @@ describe("FiberHandle", () => {
       const fail = yield* Deferred.make<void>()
       yield* FiberHandle.run(handle, Deferred.await(fail).pipe(Effect.andThen(Effect.fail("fail"))))
       yield* Deferred.succeed(release, undefined)
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(worker)))
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(worker)))
       yield* Deferred.succeed(fail, undefined)
       const result = yield* Effect.flip(FiberHandle.join(handle))
-      strictEqual(result, "fail")
+      Assert.strictEquals(result, "fail")
       const next = yield* FiberHandle.run(handle, Effect.succeed("next"))
-      strictEqual(yield* Fiber.join(next), "next")
+      Assert.strictEquals(yield* Fiber.join(next), "next")
     }))
 
   it.effect("onlyIfMissing keeps the current fiber and interrupts rejected starts", () =>
@@ -182,9 +181,9 @@ describe("FiberHandle", () => {
       const fiberB = yield* FiberHandle.run(handle, Effect.never, { onlyIfMissing: true })
       const fiberC = yield* FiberHandle.run(handle, Effect.never, { onlyIfMissing: true })
       yield* Effect.yieldNow
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
-      strictEqual(fiberA.pollUnsafe(), undefined)
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
+      Assert.isUndefined(fiberA.pollUnsafe())
     }))
 
   it.effect("onlyIfMissing keeps the same registered fiber", () =>
@@ -194,9 +193,9 @@ describe("FiberHandle", () => {
       FiberHandle.setUnsafe(handle, worker.fiber)
       FiberHandle.setUnsafe(handle, worker.fiber, { onlyIfMissing: true })
 
-      strictEqual(Option.getOrUndefined(FiberHandle.getUnsafe(handle)), worker.fiber)
-      strictEqual(worker.fiber.pollUnsafe(), undefined)
-      strictEqual(yield* Ref.get(worker.cleanups), 0)
+      Assert.strictEquals(Option.getOrUndefined(FiberHandle.getUnsafe(handle)), worker.fiber)
+      Assert.isUndefined(worker.fiber.pollUnsafe())
+      Assert.strictEquals(yield* Ref.get(worker.cleanups), 0)
     }))
 
   for (const propagateInterruption of [false, true]) {
@@ -211,7 +210,7 @@ describe("FiberHandle", () => {
         })
 
         yield* Fiber.interrupt(worker.fiber)
-        strictEqual(yield* Deferred.isDone(handle.deferred), propagateInterruption)
+        Assert.strictEquals(yield* Deferred.isDone(handle.deferred), propagateInterruption)
       }))
   }
 
@@ -228,11 +227,11 @@ describe("FiberHandle", () => {
 
       const current = FiberHandle.getUnsafe(handle)
       if (Option.isNone(current)) {
-        assert.fail("expected FiberHandle.clear to preserve the newer fiber")
+        Assert.fail("expected FiberHandle.clear to preserve the newer fiber")
         return
       }
-      strictEqual(current.value, nextFiber)
-      strictEqual(nextFiber.pollUnsafe(), undefined)
+      Assert.strictEquals(current.value, nextFiber)
+      Assert.isUndefined(nextFiber.pollUnsafe())
     }))
 
   it.effect("runtime onlyIfMissing", () =>
@@ -242,9 +241,9 @@ describe("FiberHandle", () => {
       const fiberB = run(Effect.never, { onlyIfMissing: true })
       const fiberC = run(Effect.never, { onlyIfMissing: true })
       yield* Effect.yieldNow
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
-      strictEqual(fiberA.pollUnsafe(), undefined)
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberB)))
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiberC)))
+      Assert.isUndefined(fiberA.pollUnsafe())
     }))
 
   it.effect("propagateInterruption: false", () =>
@@ -255,7 +254,7 @@ describe("FiberHandle", () => {
       })
       yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
-      assertFalse(yield* Deferred.isDone(handle.deferred))
+      Assert.isFalse(yield* Deferred.isDone(handle.deferred))
     }))
 
   it.effect("propagateInterruption: true", () =>
@@ -266,7 +265,7 @@ describe("FiberHandle", () => {
       })
       yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
-      assertTrue(Exit.hasInterrupts(
+      Assert.isTrue(Exit.hasInterrupts(
         yield* FiberHandle.join(handle).pipe(
           Effect.exit
         )
@@ -280,15 +279,15 @@ describe("FiberHandle", () => {
 
       const fiber = yield* Effect.forkChild(FiberHandle.awaitEmpty(handle))
       yield* TestClock.adjust(500)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust(500)
-      assert.isDefined(fiber.pollUnsafe())
+      Assert.defined(fiber.pollUnsafe())
     }))
 
   it.effect("makeRuntimePromise", () =>
     Effect.gen(function*() {
       const run = yield* FiberHandle.makeRuntimePromise()
       const result = yield* Effect.promise(() => run(Effect.succeed("done")))
-      strictEqual(result, "done")
+      Assert.strictEquals(result, "done")
     }))
 })

@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Clock from "effect/Clock"
 import * as Console from "effect/Console"
 import * as Duration from "effect/Duration"
@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as Scheduler from "effect/Scheduler"
 import * as Supervisor from "effect/Supervisor"
+import { Assert } from "effect/testing"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 import { vi } from "vitest"
@@ -34,9 +35,9 @@ describe("TestClock", () => {
           (duration) => Effect.forkChild(Effect.sleep(duration), { startImmediately: true })
         ).pipe(Effect.provideService(Supervisor.Supervisor, supervisor))
         const { sleeps } = yield* TestClock.testClockWith((clock) => Effect.sync(() => clock.stateUnsafe()))
-        assert.deepStrictEqual(sleeps.map(([deadline]) => deadline), [60_000, 120_000])
-        assert.strictEqual(sleeps[0][1], blocks.get(sooner))
-        assert.strictEqual(sleeps[1][1], blocks.get(later))
+        Assert.equals(sleeps.map(([deadline]) => deadline), [60_000, 120_000])
+        Assert.strictEquals(sleeps[0][1], blocks.get(sooner))
+        Assert.strictEquals(sleeps[1][1], blocks.get(later))
       }))
 
     it.effect("a test's Supervisor never sees the warning timer", () =>
@@ -47,7 +48,7 @@ describe("TestClock", () => {
         )
         yield* TestClock.adjust("1 minute")
         yield* Fiber.join(sleeper)
-        assert.deepStrictEqual(started, [sleeper])
+        Assert.equals(started, [sleeper])
       }))
   })
 
@@ -86,8 +87,8 @@ describe("TestClock", () => {
               yield* Effect.sleep("10 millis")
             }
           }).pipe(Effect.timeout("3 seconds"), TestClock.withLive)
-          assert.deepStrictEqual(captured, ["ordinary output"])
-          assert.isTrue(containsWarning(output))
+          Assert.equals(captured, ["ordinary output"])
+          Assert.isTrue(containsWarning(output))
         }).pipe(
           // The environment `it.effect` provides, with a shorter warning delay. `it.live`
           // starts without TestConsole, so the clock captures the real console.
@@ -120,7 +121,7 @@ describe("TestClock", () => {
           Effect.forkChild
         )
         yield* testClock.adjust("2 minutes")
-        assert.isFalse(observed.has(60_000))
+        Assert.isFalse(observed.has(60_000))
       }))
   }
 
@@ -131,7 +132,7 @@ describe("TestClock", () => {
         elapsed = true
       }).pipe(Effect.delay("10 hours"), Effect.forkChild)
       yield* TestClock.adjust("11 hours")
-      assert.isTrue(elapsed)
+      Assert.isTrue(elapsed)
     }))
 
   it.effect("sleep - delays effects until time is adjusted", () =>
@@ -141,10 +142,10 @@ describe("TestClock", () => {
         elapsed = true
       }).pipe(Effect.delay("10 hours"), Effect.forkChild)
       yield* TestClock.adjust("9 hours")
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust("11 hours")
-      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
-      assert.isTrue(elapsed)
+      Assert.equals(fiber.pollUnsafe(), Exit.void)
+      Assert.isTrue(elapsed)
     }))
 
   it.effect("sleep - preserves interruption masking in a finalizer on first use", () =>
@@ -162,11 +163,11 @@ describe("TestClock", () => {
       )
       fiber.interruptUnsafe()
       yield* Effect.yieldNow
-      assert.deepStrictEqual(events, ["cleanup started"])
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.equals(events, ["cleanup started"])
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* clock.adjust("1 second")
       yield* Fiber.await(fiber)
-      assert.deepStrictEqual(events, ["cleanup started", "cleanup finished"])
+      Assert.equals(events, ["cleanup started", "cleanup finished"])
     }))
 
   it.effect("sleep - handles multiple sleeps", () =>
@@ -179,9 +180,9 @@ describe("TestClock", () => {
         message += "Hello, "
       }).pipe(Effect.delay("1 hour"), Effect.forkScoped)
       yield* TestClock.adjust("1 hour")
-      assert.strictEqual(message, "Hello, ")
+      Assert.strictEquals(message, "Hello, ")
       yield* TestClock.adjust("4 hours")
-      assert.strictEqual(message, "Hello, World!")
+      Assert.strictEquals(message, "Hello, World!")
     }))
 
   it.effect("sleep - waits the full duration each time a sleep effect runs", () =>
@@ -192,9 +193,9 @@ describe("TestClock", () => {
       for (let i = 0; i < 2; i++) {
         const fiber = yield* Effect.forkChild(sleep)
         yield* TestClock.adjust("999 millis")
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.isUndefined(fiber.pollUnsafe())
         yield* TestClock.adjust("1 millis")
-        assert.deepStrictEqual(fiber.pollUnsafe(), Exit.void)
+        Assert.equals(fiber.pollUnsafe(), Exit.void)
       }
     }))
 
@@ -204,16 +205,16 @@ describe("TestClock", () => {
       yield* Effect.sync(() => {
         elapsed = true
       }).pipe(Effect.delay("10 hours"), Effect.forkChild)
-      assert.isFalse(elapsed)
+      Assert.isFalse(elapsed)
       yield* TestClock.setTime(Duration.toMillis(Duration.hours(11)))
-      assert.isTrue(elapsed)
+      Assert.isTrue(elapsed)
     }))
 
   it.effect("setTime - floors nanoseconds for fractional millisecond instants", () =>
     Effect.gen(function*() {
       const testClock = yield* TestClock.make()
       yield* testClock.setTime(199023438.0000004)
-      assert.strictEqual(testClock.currentTimeNanosUnsafe(), 199023438000000n)
+      Assert.strictEquals(testClock.currentTimeNanosUnsafe(), 199023438000000n)
     }))
 
   it.effect("setTime - preserves wall-clock nanoseconds for large timestamps", () =>
@@ -221,7 +222,7 @@ describe("TestClock", () => {
       const testClock = yield* TestClock.make()
       const timestamp = 1_000_000_000_001
       yield* testClock.setTime(timestamp)
-      assert.strictEqual(testClock.currentTimeNanosUnsafe(), BigInt(timestamp) * 1_000_000n)
+      Assert.strictEquals(testClock.currentTimeNanosUnsafe(), BigInt(timestamp) * 1_000_000n)
     }))
 
   it.effect("adjust - advances the clock when detached, copied or inherited", () =>
@@ -232,16 +233,16 @@ describe("TestClock", () => {
       yield* adjust("1 second")
       yield* { ...clock }.adjust("1 second")
       yield* inherited.adjust("1 second")
-      assert.strictEqual(clock.currentTimeMillisUnsafe(), 3000)
+      Assert.strictEquals(clock.currentTimeMillisUnsafe(), 3000)
     }))
 
   it.effect("adjust - advances wall and monotonic time", () =>
     Effect.gen(function*() {
       const testClock = yield* TestClock.make()
       yield* testClock.adjust("1 second")
-      assert.strictEqual(testClock.currentTimeMillisUnsafe(), 1_000)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), 1_000_000_000n)
-      assert.strictEqual(yield* testClock.monotonicTimeNanos, 1_000_000_000n)
+      Assert.strictEquals(testClock.currentTimeMillisUnsafe(), 1_000)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), 1_000_000_000n)
+      Assert.strictEquals(yield* testClock.monotonicTimeNanos, 1_000_000_000n)
     }))
 
   it.effect("adjust - preserves precision for nanosecond durations beyond Number.MAX_SAFE_INTEGER", () =>
@@ -249,8 +250,8 @@ describe("TestClock", () => {
       const testClock = yield* TestClock.make()
       const nanos = 999_999_999_999_999_000n
       yield* testClock.adjust(Duration.nanos(nanos))
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), nanos)
-      assert.strictEqual(testClock.currentTimeNanosUnsafe(), nanos)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), nanos)
+      Assert.strictEquals(testClock.currentTimeNanosUnsafe(), nanos)
     }))
 
   it.effect("adjust - keeps nanosecond access total after infinite durations", () =>
@@ -258,7 +259,7 @@ describe("TestClock", () => {
       for (const duration of [Duration.infinity, Duration.negativeInfinity]) {
         const testClock = yield* TestClock.make()
         yield* testClock.adjust(duration)
-        assert.strictEqual(typeof (yield* testClock.currentTimeNanos), "bigint")
+        Assert.strictEquals(typeof (yield* testClock.currentTimeNanos), "bigint")
       }
     }))
 
@@ -266,12 +267,12 @@ describe("TestClock", () => {
     Effect.gen(function*() {
       const testClock = yield* TestClock.make()
       yield* testClock.setTime(2_000)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
       yield* testClock.setTime(500)
-      assert.strictEqual(testClock.currentTimeMillisUnsafe(), 500)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
+      Assert.strictEquals(testClock.currentTimeMillisUnsafe(), 500)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
       yield* testClock.setTime(1_000)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), 2_500_000_000n)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), 2_500_000_000n)
     }))
 
   it.effect("setTime - preserves nanosecond precision for far-future timestamps", () =>
@@ -281,7 +282,7 @@ describe("TestClock", () => {
       yield* testClock.setTime(farFuture)
       const before = testClock.monotonicTimeNanosUnsafe()
       yield* testClock.setTime(farFuture + 1)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe() - before, 1_000_000n)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe() - before, 1_000_000n)
     }))
 
   it.effect("adjust - advances monotonic time to intermediate sleep deadlines", () =>
@@ -293,8 +294,8 @@ describe("TestClock", () => {
         observed = yield* testClock.monotonicTimeNanos
       }).pipe(Effect.forkChild)
       yield* testClock.adjust("2 seconds")
-      assert.strictEqual(observed, 1_000_000_000n)
-      assert.strictEqual(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
+      Assert.strictEquals(observed, 1_000_000_000n)
+      Assert.strictEquals(testClock.monotonicTimeNanosUnsafe(), 2_000_000_000n)
     }))
 
   it.effect("adjust - runs sleeps registered after a yield", () =>
@@ -310,7 +311,7 @@ describe("TestClock", () => {
       )
       yield* TestClock.adjust("5 seconds")
       yield* Fiber.interrupt(fiber)
-      assert.strictEqual(ticks, 5)
+      Assert.strictEquals(ticks, 5)
     }))
 
   it.effect("setTime - runs sleeps registered after a fork and join", () =>
@@ -326,7 +327,7 @@ describe("TestClock", () => {
       )
       yield* TestClock.setTime(5_000)
       yield* Fiber.interrupt(fiber)
-      assert.strictEqual(ticks, 5)
+      Assert.strictEquals(ticks, 5)
     }))
 
   it.effect("adjust - completes when a nested clock wakes a busy fiber", () =>
@@ -343,19 +344,19 @@ describe("TestClock", () => {
         Effect.forkChild
       )
       yield* TestClock.adjust("5 seconds")
-      assert.isTrue(later)
+      Assert.isTrue(later)
     }).pipe(Effect.provide(TestClock.layer({ warningDelay: "10 millis" }))))
 
   it.effect("serializes a context containing a TestClock", () =>
     Effect.gen(function*() {
       const context = yield* Effect.context<never>()
-      assert.doesNotThrow(() => JSON.stringify(context))
+      Assert.doesNotThrow(() => JSON.stringify(context))
       const clock = yield* TestClock.testClockWith(Effect.succeed)
       const copy = { ...clock }
       const copied = yield* Effect.context<never>().pipe(Effect.provideService(Clock.Clock, copy))
-      assert.doesNotThrow(() => JSON.stringify(copied))
+      Assert.doesNotThrow(() => JSON.stringify(copied))
       yield* copy.adjust("1 second")
-      assert.strictEqual(JSON.parse(JSON.stringify(copy)).currentTimeMillis, 1000)
+      Assert.strictEquals(JSON.parse(JSON.stringify(copy)).currentTimeMillis, 1000)
     }))
 
   it.effect("adjust - waits for woken fibers when the advancing fiber yields on its operation budget", () =>
@@ -369,7 +370,7 @@ describe("TestClock", () => {
         Effect.forkChild
       )
       yield* TestClock.adjust("1 second")
-      assert.isTrue(done)
+      Assert.isTrue(done)
     }).pipe(
       Effect.provide(TestClock.layer({ warningDelay: Duration.infinity })),
       Effect.provideService(Scheduler.MaxOpsBeforeYield, 4)

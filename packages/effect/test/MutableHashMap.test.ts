@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertFalse, assertNone, assertSome, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Effect, Equal, Hash, MutableHashMap as HM, Option, pipe } from "effect"
+import { Assert } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
 class Key implements Equal.Equal {
@@ -51,11 +51,11 @@ describe("MutableHashMap", () => {
           references.push(new WeakRef(lookupKey))
         }
         const latest = references.pop()!.deref()!
-        strictEqual(Array.from(HM.keys(map))[0], latest)
+        Assert.strictEquals(Array.from(HM.keys(map))[0], latest)
         yield* collectGarbage
-        assert.isUndefined(control.deref())
-        for (const reference of references) assert.isUndefined(reference.deref())
-        assertSome(HM.get(map, key(0, 0)), "value")
+        Assert.isUndefined(control.deref())
+        for (const reference of references) Assert.isUndefined(reference.deref())
+        Assert.some(HM.get(map, key(0, 0)), "value")
       })
   )
 
@@ -65,13 +65,13 @@ describe("MutableHashMap", () => {
     const equalMap = HM.make([key(0, 0), "value"])
     const outer = HM.make([equalMap, true])
 
-    assertSome(HM.get(outer, map), true)
-    assertSome(HM.get(map, key(0, 0)), "value")
+    Assert.some(HM.get(outer, map), true)
+    Assert.some(HM.get(map, key(0, 0)), "value")
   })
 
   it("isMutableHashMap", () => {
-    assertTrue(HM.isMutableHashMap(HM.make([0, "a"], [1, "b"])))
-    assertFalse(HM.isMutableHashMap(new Map([[0, "a"]])))
+    Assert.isTrue(HM.isMutableHashMap(HM.make([0, "a"], [1, "b"])))
+    Assert.isFalse(HM.isMutableHashMap(new Map([[0, "a"]])))
   })
 
   it("toString", () => {
@@ -80,7 +80,7 @@ describe("MutableHashMap", () => {
       [1, "b"]
     )
 
-    strictEqual(
+    Assert.strictEquals(
       String(map),
       `MutableHashMap([[0,"a"],[1,"b"]])`
     )
@@ -92,7 +92,7 @@ describe("MutableHashMap", () => {
       [1, "b"]
     )
 
-    deepStrictEqual(map.toJSON(), { _id: "MutableHashMap", values: [[0, "a"], [1, "b"]] })
+    Assert.equals(map.toJSON(), { _id: "MutableHashMap", values: [[0, "a"], [1, "b"]] })
   })
 
   it("inspect", () => {
@@ -107,7 +107,7 @@ describe("MutableHashMap", () => {
       [1, "b"]
     )
 
-    deepStrictEqual(inspect(map), inspect({ _id: "MutableHashMap", values: [[0, "a"], [1, "b"]] }))
+    Assert.equals(inspect(map), inspect({ _id: "MutableHashMap", values: [[0, "a"], [1, "b"]] }))
   })
 
   it("make", () => {
@@ -116,9 +116,9 @@ describe("MutableHashMap", () => {
       [key(1, 1), value(1, 1)]
     )
 
-    strictEqual(HM.size(map), 2)
-    assertTrue(pipe(map, HM.has(key(0, 0))))
-    assertTrue(pipe(map, HM.has(key(1, 1))))
+    Assert.strictEquals(HM.size(map), 2)
+    Assert.isTrue(pipe(map, HM.has(key(0, 0))))
+    Assert.isTrue(pipe(map, HM.has(key(1, 1))))
   })
 
   it("fromIterable", () => {
@@ -127,9 +127,9 @@ describe("MutableHashMap", () => {
       [key(1, 1), value(1, 1)]
     ])
 
-    strictEqual(HM.size(map), 2)
-    assertTrue(pipe(map, HM.has(key(0, 0))))
-    assertTrue(pipe(map, HM.has(key(1, 1))))
+    Assert.strictEquals(HM.size(map), 2)
+    Assert.isTrue(pipe(map, HM.has(key(0, 0))))
+    Assert.isTrue(pipe(map, HM.has(key(1, 1))))
   })
 
   it("iterate", () => {
@@ -151,7 +151,7 @@ describe("MutableHashMap", () => {
       [b, 0]
     )
 
-    strictEqual(Array.from(map).length, 2)
+    Assert.strictEquals(Array.from(map).length, 2)
   })
 
   it("get returns the latest value for an equal key", () => {
@@ -166,7 +166,7 @@ describe("MutableHashMap", () => {
       HM.get(key(0, 0))
     )
 
-    assertSome(result, value(1, 1))
+    Assert.some(result, value(1, 1))
   })
 
   it("has", () => {
@@ -181,19 +181,19 @@ describe("MutableHashMap", () => {
     pipe(
       map,
       HM.has(key(0, 0)),
-      assertTrue
+      Assert.isTrue
     )
 
     pipe(
       map,
       HM.has(key(1, 1)),
-      assertTrue
+      Assert.isTrue
     )
 
     pipe(
       map,
       HM.has(key(4, 4)),
-      assertFalse
+      Assert.isFalse
     )
   })
 
@@ -204,7 +204,7 @@ describe("MutableHashMap", () => {
       HM.set(key(1, 1), value(1, 1))
     )
 
-    deepStrictEqual(Array.from(HM.keys(map)), [
+    Assert.equals(Array.from(HM.keys(map)), [
       key(0, 0),
       key(1, 1)
     ])
@@ -225,8 +225,8 @@ describe("MutableHashMap", () => {
       )
     )
 
-    strictEqual(HM.size(map), 2)
-    assertSome(pipe(map, HM.get(key(0, 0))), value(0, 1))
+    Assert.strictEquals(HM.size(map), 2)
+    Assert.some(pipe(map, HM.get(key(0, 0))), value(0, 1))
 
     pipe(
       map,
@@ -239,8 +239,8 @@ describe("MutableHashMap", () => {
       )
     )
 
-    strictEqual(HM.size(map), 3)
-    assertSome(pipe(map, HM.get(key(2, 2))), value(2, 2))
+    Assert.strictEquals(HM.size(map), 3)
+    Assert.some(pipe(map, HM.get(key(2, 2))), value(2, 2))
 
     pipe(
       map,
@@ -250,7 +250,7 @@ describe("MutableHashMap", () => {
       )
     )
 
-    strictEqual(HM.size(map), 2)
+    Assert.strictEquals(HM.size(map), 2)
   })
 
   it("remove deletes an equal key in place", () => {
@@ -260,12 +260,12 @@ describe("MutableHashMap", () => {
       HM.set(key(1, 1), value(1, 1))
     )
 
-    strictEqual(HM.size(map), 2)
+    Assert.strictEquals(HM.size(map), 2)
 
     pipe(
       map,
       HM.has(key(1, 1)),
-      assertTrue
+      Assert.isTrue
     )
 
     pipe(
@@ -273,12 +273,12 @@ describe("MutableHashMap", () => {
       HM.remove(key(1, 1))
     )
 
-    strictEqual(HM.size(map), 1)
+    Assert.strictEquals(HM.size(map), 1)
 
     pipe(
       map,
       HM.has(key(1, 1)),
-      assertFalse
+      Assert.isFalse
     )
   })
 
@@ -292,7 +292,7 @@ describe("MutableHashMap", () => {
       HM.set(key(0, 0), value(4, 4))
     )
 
-    deepStrictEqual(Array.from(map), [
+    Assert.equals(Array.from(map), [
       [key(0, 0), value(4, 4)],
       [key(1, 1), value(3, 3)]
     ])
@@ -308,7 +308,7 @@ describe("MutableHashMap", () => {
       HM.set(key(0, 0), value(4, 4))
     )
 
-    strictEqual(HM.size(map), 2)
+    Assert.strictEquals(HM.size(map), 2)
   })
 
   it("modify updates existing keys and ignores missing keys", () => {
@@ -323,14 +323,14 @@ describe("MutableHashMap", () => {
       HM.modify(key(0, 0), (v) => value(v.c + 1, v.d + 1))
     )
 
-    assertSome(pipe(map, HM.get(key(0, 0))), value(1, 1))
+    Assert.some(pipe(map, HM.get(key(0, 0))), value(1, 1))
 
     pipe(
       map,
       HM.modify(key(1, 1), (v) => value(v.c + 1, v.d + 1))
     )
 
-    assertNone(pipe(
+    Assert.isNone(pipe(
       map,
       HM.remove(key(0, 0)),
       HM.get(key(0, 0))
@@ -338,6 +338,6 @@ describe("MutableHashMap", () => {
   })
 
   it("pipe()", () => {
-    deepStrictEqual(HM.empty<string, string>().pipe(HM.set("key", "value")), HM.make(["key", "value"]))
+    Assert.equals(HM.empty<string, string>().pipe(HM.set("key", "value")), HM.make(["key", "value"]))
   })
 })

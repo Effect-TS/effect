@@ -1,7 +1,7 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Array, Cron, Deferred, Duration, Effect, Fiber, Pull, Random, Result, Schedule } from "effect"
 import { constant, constUndefined } from "effect/Function"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 describe("Schedule", () => {
   describe("constructors", () => {
@@ -13,7 +13,7 @@ describe("Schedule", () => {
           () => Effect.succeed(true)
         )
 
-        assert.isFalse(completed)
+        Assert.isFalse(completed)
       }))
   })
 
@@ -27,7 +27,7 @@ describe("Schedule", () => {
         ])
         const inputs = Array.makeBy(3, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        assert.deepStrictEqual(outputs, [
+        Assert.equals(outputs, [
           Duration.seconds(10),
           Duration.seconds(10),
           Duration.seconds(20)
@@ -42,7 +42,7 @@ describe("Schedule", () => {
         ])
         const inputs = Array.makeBy(3, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        assert.deepStrictEqual(outputs, [
+        Assert.equals(outputs, [
           Duration.seconds(5),
           Duration.zero
         ])
@@ -57,7 +57,7 @@ describe("Schedule", () => {
         ])
         const inputs = Array.makeBy(3, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        assert.deepStrictEqual(outputs, [
+        Assert.equals(outputs, [
           Duration.seconds(5),
           Duration.seconds(5),
           Duration.seconds(5)
@@ -72,7 +72,7 @@ describe("Schedule", () => {
         ])
         const inputs = Array.makeBy(3, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        assert.deepStrictEqual(outputs, [
+        Assert.equals(outputs, [
           Duration.seconds(1),
           Duration.seconds(5),
           Duration.seconds(5)
@@ -90,7 +90,7 @@ describe("Schedule", () => {
           const schedule = Schedule.min(side === "left" ? [fast, slow] : [slow, fast])
           const step = yield* Schedule.toStep(schedule)
 
-          assert.deepStrictEqual(
+          Assert.equals(
             [yield* step(0, "run"), yield* step(10, "stop fast"), yield* step(110, "run")],
             [
               [fastDelay, fastDelay],
@@ -103,10 +103,10 @@ describe("Schedule", () => {
             step(210, "run").pipe(Effect.as(undefined)),
             Effect.succeed
           )
-          assert.deepStrictEqual(done, Duration.zero)
+          Assert.equals(done, Duration.zero)
 
           const freshStep = yield* Schedule.toStep(schedule)
-          assert.deepStrictEqual(yield* freshStep(0, "run"), [fastDelay, fastDelay])
+          Assert.equals(yield* freshStep(0, "run"), [fastDelay, fastDelay])
         })
     )
   })
@@ -127,7 +127,7 @@ describe("Schedule", () => {
         const second = yield* step(0, "b")
         const third = yield* step(0, "c")
 
-        assert.deepStrictEqual([first, second, third], [
+        Assert.equals([first, second, third], [
           ["left:a", Duration.zero],
           ["left:b", Duration.zero],
           ["right:c", Duration.zero]
@@ -148,9 +148,9 @@ describe("Schedule", () => {
         const first = yield* step(1_000, "a")
         const second = yield* step(1_250, "b")
 
-        expect(first).toEqual([0, Duration.millis(250)])
-        expect(second).toEqual([1, Duration.millis(250)])
-        expect(observed).toEqual([
+        Assert.equals(first, [0, Duration.millis(250)])
+        Assert.equals(second, [1, Duration.millis(250)])
+        Assert.equals(observed, [
           {
             input: "a",
             output: 0,
@@ -189,9 +189,9 @@ describe("Schedule", () => {
         const first = yield* step(1_000, "a")
         const second = yield* step(1_250, "b")
 
-        assert.deepStrictEqual(first, [0, Duration.millis(250)])
-        assert.deepStrictEqual(second, [1, Duration.millis(500)])
-        assert.deepStrictEqual(observed, [
+        Assert.equals(first, [0, Duration.millis(250)])
+        Assert.equals(second, [1, Duration.millis(500)])
+        Assert.equals(observed, [
           {
             input: "a",
             output: 0,
@@ -230,9 +230,9 @@ describe("Schedule", () => {
         const first = yield* step(1_000, "a")
         const second = yield* step(1_250, "b")
 
-        assert.deepStrictEqual(first, [0, Duration.millis(250)])
-        assert.deepStrictEqual(second, [1, Duration.millis(500)])
-        assert.deepStrictEqual(observed, [
+        Assert.equals(first, [0, Duration.millis(250)])
+        Assert.equals(second, [1, Duration.millis(500)])
+        Assert.equals(observed, [
           {
             input: "a",
             output: 0,
@@ -265,7 +265,7 @@ describe("Schedule", () => {
         const schedule = Schedule.concatResult(left, right)
         const inputs = Array.makeBy(6, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        expect(outputs).toEqual([
+        Assert.equals(outputs, [
           Duration.millis(500),
           Duration.millis(500),
           Duration.millis(500),
@@ -284,7 +284,7 @@ describe("Schedule", () => {
         const schedule = Schedule.concatResult(left, right)
         const inputs = Array.makeBy(5, constUndefined)
         const outputs = yield* runDelays(schedule, inputs)
-        expect(outputs).toEqual([
+        Assert.equals(outputs, [
           Duration.millis(500),
           Duration.millis(500),
           Duration.seconds(1),
@@ -302,7 +302,7 @@ describe("Schedule", () => {
         const second = yield* step(0, "left-2")
         const third = yield* step(0, "right-1")
 
-        assert.deepStrictEqual([first, second, third], [
+        Assert.equals([first, second, third], [
           [Result.fail("left-1"), Duration.zero],
           [Result.fail("left-2"), Duration.zero],
           [Result.succeed("right-1"), Duration.zero]
@@ -315,7 +315,7 @@ describe("Schedule", () => {
       Effect.gen(function*() {
         const step = yield* Schedule.toStep(Schedule.cron("* * * * * *"))
         const [, delay] = yield* step(1999.9999999999998, undefined)
-        expect(Duration.toMillis(delay)).toBe(1000)
+        Assert.strictEquals(Duration.toMillis(delay), 1000)
       }))
 
     it.effect("should recur on interval matching cron expression", () =>
@@ -331,7 +331,7 @@ describe("Schedule", () => {
             return [timestamp, format(timestamp)]
           }))
         )
-        expect(outputs).toEqual([
+        Assert.equals(outputs, [
           "Mon Jan 01 2024 00:02:00",
           "Mon Jan 01 2024 00:04:00",
           "Mon Jan 01 2024 00:06:00",
@@ -352,7 +352,7 @@ describe("Schedule", () => {
             return [timestamp, format(timestamp)]
           }))
         )
-        expect(outputs).toEqual([
+        Assert.equals(outputs, [
           "Mon Jan 01 2024 00:00:03",
           "Mon Jan 01 2024 00:00:06",
           "Mon Jan 01 2024 00:00:09",
@@ -379,7 +379,7 @@ describe("Schedule", () => {
             return [timestamp, format(timestamp)]
           }))
         )
-        expect(outputs).toEqual([
+        Assert.equals(outputs, [
           "Wed Jan 03 2024 04:30:00",
           "Fri Jan 05 2024 04:30:00",
           "Wed Jan 10 2024 04:30:00",
@@ -406,34 +406,36 @@ describe("Schedule", () => {
           }
         )
 
-        expect(yield* recurrences(Schedule.cron("*/5 * * * *", "Europe/Berlin"), "2026-10-25T00:55:00Z")).toEqual([
+        Assert.equals(yield* recurrences(Schedule.cron("*/5 * * * *", "Europe/Berlin"), "2026-10-25T00:55:00Z"), [
           "2026-10-25T02:00:00.000Z",
           "2026-10-25T02:05:00.000Z",
           "2026-10-25T02:10:00.000Z",
           "2026-10-25T02:15:00.000Z"
         ])
-        expect(
+        Assert.equals(
           yield* recurrences(
             Schedule.cron("*/5 * * * *", "Europe/Berlin", { onDstOverlap: "both" }),
             "2026-10-25T00:55:00Z"
-          )
-        ).toEqual([
-          "2026-10-25T01:00:00.000Z",
-          "2026-10-25T01:05:00.000Z",
-          "2026-10-25T01:10:00.000Z",
-          "2026-10-25T01:15:00.000Z"
-        ])
-        expect(
+          ),
+          [
+            "2026-10-25T01:00:00.000Z",
+            "2026-10-25T01:05:00.000Z",
+            "2026-10-25T01:10:00.000Z",
+            "2026-10-25T01:15:00.000Z"
+          ]
+        )
+        Assert.equals(
           yield* recurrences(
             Schedule.cron(Cron.parseUnsafe("*/5 * * * *", "Europe/Berlin", { onDstOverlap: "both" })),
             "2026-10-25T01:07:00Z"
-          )
-        ).toEqual([
-          "2026-10-25T01:10:00.000Z",
-          "2026-10-25T01:15:00.000Z",
-          "2026-10-25T01:20:00.000Z",
-          "2026-10-25T01:25:00.000Z"
-        ])
+          ),
+          [
+            "2026-10-25T01:10:00.000Z",
+            "2026-10-25T01:15:00.000Z",
+            "2026-10-25T01:20:00.000Z",
+            "2026-10-25T01:25:00.000Z"
+          ]
+        )
       }))
 
     it.effect("does not fail when the test clock is adjusted to infinity", () =>
@@ -456,7 +458,7 @@ describe("Schedule", () => {
         const schedule = Schedule.duration(Duration.seconds(1))
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs)
-        expect(output).toEqual([Duration.seconds(1), Duration.zero])
+        Assert.equals(output, [Duration.seconds(1), Duration.zero])
       }))
   })
 
@@ -471,8 +473,8 @@ describe("Schedule", () => {
           onDone: (value) => Effect.succeed(value)
         })
 
-        assert.deepStrictEqual(first, [undefined, Duration.zero])
-        assert.isUndefined(second)
+        Assert.equals(first, [undefined, Duration.zero])
+        Assert.isUndefined(second)
       }))
 
     it.effect("repeats an effect exactly once after its initial execution", () =>
@@ -482,7 +484,7 @@ describe("Schedule", () => {
           executions++
         }).pipe(Effect.repeat(Schedule.once))
 
-        assert.strictEqual(executions, 2)
+        Assert.strictEquals(executions, 2)
       }))
   })
 
@@ -500,7 +502,7 @@ describe("Schedule", () => {
           onDone: (value) => Effect.succeed(value)
         })
 
-        assert.deepStrictEqual([first, second, third], [
+        Assert.equals([first, second, third], [
           ["a", Duration.zero],
           ["b", Duration.zero],
           "c"
@@ -520,7 +522,7 @@ describe("Schedule", () => {
           onDone: (value) => Effect.succeed(value)
         })
 
-        assert.deepStrictEqual([first, second, third], [
+        Assert.equals([first, second, third], [
           ["a", Duration.zero],
           ["b", Duration.zero],
           "c"
@@ -539,7 +541,7 @@ describe("Schedule", () => {
           onDone: (value) => Effect.succeed(value)
         })
 
-        assert.deepStrictEqual([first, second], [["a", Duration.zero], "b"])
+        Assert.equals([first, second], [["a", Duration.zero], "b"])
       }))
 
     it.effect("leaves the schedule unchanged when no options are specified", () =>
@@ -550,7 +552,7 @@ describe("Schedule", () => {
         const first = yield* step(0, "a")
         const second = yield* step(0, "b")
 
-        assert.deepStrictEqual([first, second], [
+        Assert.equals([first, second], [
           ["a", Duration.zero],
           ["b", Duration.zero]
         ])
@@ -563,10 +565,10 @@ describe("Schedule", () => {
         const schedule = Schedule.jittered(Schedule.spaced(Duration.seconds(1)))
         const inputs = Array.makeBy(20, constUndefined)
         const output = yield* runDelays(schedule, inputs).pipe(Random.withSeed("jittered-bounds"))
-        expect(output.every((delay) => {
+        Assert.isTrue(output.every((delay) => {
           const millis = Duration.toMillis(delay)
           return millis >= 800 && millis <= 1200
-        })).toBe(true)
+        }))
       }))
 
     it.effect("does not change completion output", () =>
@@ -574,10 +576,10 @@ describe("Schedule", () => {
         const schedule = Schedule.jittered(Schedule.duration(Duration.seconds(1)))
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs).pipe(Random.withSeed("jittered-completion"))
-        expect(output.length).toEqual(2)
-        expect(Duration.toMillis(output[0])).toBeGreaterThanOrEqual(800)
-        expect(Duration.toMillis(output[0])).toBeLessThanOrEqual(1200)
-        expect(output[1]).toEqual(Duration.zero)
+        Assert.equals(output.length, 2)
+        Assert.greaterThanOrEqualTo(Duration.toMillis(output[0]), 800)
+        Assert.lessThanOrEqualTo(Duration.toMillis(output[0]), 1200)
+        Assert.equals(output[1], Duration.zero)
       }))
   })
 
@@ -587,7 +589,7 @@ describe("Schedule", () => {
         const schedule = Schedule.spaced(Duration.seconds(1))
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs)
-        expect(output).toEqual(Array.makeBy(5, constant(Duration.seconds(1))))
+        Assert.equals(output, Array.makeBy(5, constant(Duration.seconds(1))))
       }))
   })
 
@@ -597,7 +599,7 @@ describe("Schedule", () => {
         const schedule = Schedule.fibonacci("100 millis")
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs)
-        expect(output).toEqual([100, 100, 200, 300, 500].map(Duration.millis))
+        Assert.equals(output, [100, 100, 200, 300, 500].map(Duration.millis))
       }))
   })
 
@@ -607,7 +609,7 @@ describe("Schedule", () => {
         const schedule = Schedule.fixed(Duration.seconds(1))
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs)
-        expect(output).toEqual(Array.makeBy(5, constant(Duration.seconds(1))))
+        Assert.equals(output, Array.makeBy(5, constant(Duration.seconds(1))))
       }))
 
     it.effect("delays until the nearest window boundary when action is slow", () =>
@@ -627,7 +629,7 @@ describe("Schedule", () => {
           Effect.forkChild
         )
         yield* TestClock.setTime(Number.POSITIVE_INFINITY)
-        expect(delays).toEqual([
+        Assert.equals(delays, [
           Duration.millis(1000),
           Duration.millis(500),
           Duration.millis(500),
@@ -654,7 +656,7 @@ describe("Schedule", () => {
           Effect.forkChild
         )
         yield* TestClock.setTime(Number.POSITIVE_INFINITY)
-        expect(delays).toEqual([
+        Assert.equals(delays, [
           Duration.millis(1000),
           Duration.zero,
           Duration.zero,
@@ -669,7 +671,7 @@ describe("Schedule", () => {
         const step = yield* Schedule.toStep(Schedule.fixed("1 second"))
         yield* step(1000, undefined)
         const [, delay] = yield* step(1999.9999999999998, undefined)
-        expect(delay).toEqual(Duration.seconds(1))
+        Assert.equals(delay, Duration.seconds(1))
       }))
   })
 
@@ -679,7 +681,7 @@ describe("Schedule", () => {
         const schedule = Schedule.windowed(Duration.seconds(1))
         const inputs = Array.makeBy(5, constUndefined)
         const output = yield* runDelays(schedule, inputs)
-        expect(output).toEqual(Array.makeBy(5, constant(Duration.seconds(1))))
+        Assert.equals(output, Array.makeBy(5, constant(Duration.seconds(1))))
       }))
 
     it.effect("waits a full window when the delay to the boundary rounds to zero", () =>
@@ -687,7 +689,7 @@ describe("Schedule", () => {
         const step = yield* Schedule.toStep(Schedule.windowed("1 second"))
         yield* step(1000, undefined)
         const [, delay] = yield* step(1999.9999999999998, undefined)
-        expect(delay).toEqual(Duration.seconds(1))
+        Assert.equals(delay, Duration.seconds(1))
       }))
 
     it.effect("delays until the nearest window boundary", () =>
@@ -707,7 +709,7 @@ describe("Schedule", () => {
           Effect.forkChild
         )
         yield* TestClock.setTime(Number.POSITIVE_INFINITY)
-        expect(delays).toEqual([
+        Assert.equals(delays, [
           Duration.millis(1000),
           Duration.millis(500),
           Duration.millis(500),

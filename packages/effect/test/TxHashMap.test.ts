@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Fiber, Hash, HashMap, Option, Result, TxHashMap, TxRef } from "effect"
+import { Assert } from "effect/testing"
 
 describe("TxHashMap", () => {
   describe("constructors", () => {
@@ -20,7 +21,7 @@ describe("TxHashMap", () => {
         )
         yield* TxRef.set(gate, true)
         const txMap = yield* Fiber.join(fiber)
-        assert.deepStrictEqual((yield* TxHashMap.toEntries(txMap)).sort(), [["a", 1], ["b", 2]])
+        Assert.equals((yield* TxHashMap.toEntries(txMap)).sort(), [["a", 1], ["b", 2]])
       }))
 
     it.effect("empty", () =>
@@ -29,8 +30,8 @@ describe("TxHashMap", () => {
         const isEmpty = yield* TxHashMap.isEmpty(txMap)
         const size = yield* TxHashMap.size(txMap)
 
-        assert.strictEqual(isEmpty, true)
-        assert.strictEqual(size, 0)
+        Assert.strictEquals(isEmpty, true)
+        Assert.strictEquals(size, 0)
       })))
 
     it.effect("make", () =>
@@ -41,10 +42,10 @@ describe("TxHashMap", () => {
         const b = yield* TxHashMap.get(txMap, "b")
         const c = yield* TxHashMap.get(txMap, "c")
 
-        assert.strictEqual(size, 3)
-        assert.deepStrictEqual(a, Option.some(1))
-        assert.deepStrictEqual(b, Option.some(2))
-        assert.deepStrictEqual(c, Option.some(3))
+        Assert.strictEquals(size, 3)
+        Assert.equals(a, Option.some(1))
+        Assert.equals(b, Option.some(2))
+        Assert.equals(c, Option.some(3))
       })))
 
     it.effect("fromIterable creates independent maps on each execution", () =>
@@ -56,9 +57,9 @@ describe("TxHashMap", () => {
         yield* Effect.tx(TxHashMap.clear(first))
         const second = yield* Effect.tx(make)
 
-        assert.strictEqual(yield* Effect.tx(TxHashMap.size(second)), 1)
-        assert.deepStrictEqual(yield* Effect.tx(TxHashMap.get(second, "a")), Option.some(1))
-        assert.strictEqual(yield* Effect.tx(TxHashMap.size(first)), 0)
+        Assert.strictEquals(yield* Effect.tx(TxHashMap.size(second)), 1)
+        Assert.equals(yield* Effect.tx(TxHashMap.get(second, "a")), Option.some(1))
+        Assert.strictEquals(yield* Effect.tx(TxHashMap.size(first)), 0)
       }))
 
     it.effect("fromIterable", () =>
@@ -70,10 +71,10 @@ describe("TxHashMap", () => {
         const b = yield* TxHashMap.get(txMap, "b")
         const c = yield* TxHashMap.get(txMap, "c")
 
-        assert.strictEqual(size, 3)
-        assert.deepStrictEqual(a, Option.some(1))
-        assert.deepStrictEqual(b, Option.some(2))
-        assert.deepStrictEqual(c, Option.some(3))
+        Assert.strictEquals(size, 3)
+        Assert.equals(a, Option.some(1))
+        Assert.equals(b, Option.some(2))
+        Assert.equals(c, Option.some(3))
       })))
   })
 
@@ -84,8 +85,8 @@ describe("TxHashMap", () => {
         const a = yield* TxHashMap.get(txMap, "a")
         const b = yield* TxHashMap.get(txMap, "b")
 
-        assert.deepStrictEqual(a, Option.some(1))
-        assert.deepStrictEqual(b, Option.some(2))
+        Assert.equals(a, Option.some(1))
+        Assert.equals(b, Option.some(2))
       })))
 
     it.effect("get - non-existing key", () =>
@@ -93,7 +94,7 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["a", 1], ["b", 2])
         const c = yield* TxHashMap.get(txMap, "c")
 
-        assert.deepStrictEqual(c, Option.none())
+        Assert.equals(c, Option.none())
       })))
 
     it.effect("has - existing key", () =>
@@ -102,8 +103,8 @@ describe("TxHashMap", () => {
         const hasA = yield* TxHashMap.has(txMap, "a")
         const hasB = yield* TxHashMap.has(txMap, "b")
 
-        assert.strictEqual(hasA, true)
-        assert.strictEqual(hasB, true)
+        Assert.strictEquals(hasA, true)
+        Assert.strictEquals(hasB, true)
       })))
 
     it.effect("has - non-existing key", () =>
@@ -111,7 +112,7 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["a", 1], ["b", 2])
         const hasC = yield* TxHashMap.has(txMap, "c")
 
-        assert.strictEqual(hasC, false)
+        Assert.strictEquals(hasC, false)
       })))
 
     it.effect("set - new key", () =>
@@ -122,8 +123,8 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const c = yield* TxHashMap.get(txMap, "c")
 
-        assert.strictEqual(size, 3)
-        assert.deepStrictEqual(c, Option.some(3))
+        Assert.strictEquals(size, 3)
+        Assert.equals(c, Option.some(3))
       })))
 
     it.effect("set - existing key", () =>
@@ -134,8 +135,8 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const a = yield* TxHashMap.get(txMap, "a")
 
-        assert.strictEqual(size, 2) // size unchanged
-        assert.deepStrictEqual(a, Option.some(10))
+        Assert.strictEquals(size, 2) // size unchanged
+        Assert.equals(a, Option.some(10))
       })))
 
     it.effect("remove - existing key", () =>
@@ -146,9 +147,9 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const hasB = yield* TxHashMap.has(txMap, "b")
 
-        assert.strictEqual(removed, true)
-        assert.strictEqual(size, 2)
-        assert.strictEqual(hasB, false)
+        Assert.strictEquals(removed, true)
+        Assert.strictEquals(size, 2)
+        Assert.strictEquals(hasB, false)
       })))
 
     it.effect("remove - non-existing key", () =>
@@ -158,8 +159,8 @@ describe("TxHashMap", () => {
 
         const size = yield* TxHashMap.size(txMap)
 
-        assert.strictEqual(removed, false)
-        assert.strictEqual(size, 2)
+        Assert.strictEquals(removed, false)
+        Assert.strictEquals(size, 2)
       })))
 
     it.effect("clear", () =>
@@ -170,8 +171,8 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const isEmpty = yield* TxHashMap.isEmpty(txMap)
 
-        assert.strictEqual(size, 0)
-        assert.strictEqual(isEmpty, true)
+        Assert.strictEquals(size, 0)
+        Assert.strictEquals(isEmpty, true)
       })))
   })
 
@@ -182,9 +183,9 @@ describe("TxHashMap", () => {
         const small = yield* TxHashMap.make(["a", 1])
         const large = yield* TxHashMap.make(["a", 1], ["b", 2], ["c", 3], ["d", 4])
 
-        assert.strictEqual(yield* TxHashMap.size(empty), 0)
-        assert.strictEqual(yield* TxHashMap.size(small), 1)
-        assert.strictEqual(yield* TxHashMap.size(large), 4)
+        Assert.strictEquals(yield* TxHashMap.size(empty), 0)
+        Assert.strictEquals(yield* TxHashMap.size(small), 1)
+        Assert.strictEquals(yield* TxHashMap.size(large), 4)
       })))
 
     it.effect("isEmpty", () =>
@@ -192,8 +193,8 @@ describe("TxHashMap", () => {
         const empty = yield* TxHashMap.empty<string, number>()
         const nonEmpty = yield* TxHashMap.make(["a", 1])
 
-        assert.strictEqual(yield* TxHashMap.isEmpty(empty), true)
-        assert.strictEqual(yield* TxHashMap.isEmpty(nonEmpty), false)
+        Assert.strictEquals(yield* TxHashMap.isEmpty(empty), true)
+        Assert.strictEquals(yield* TxHashMap.isEmpty(nonEmpty), false)
       })))
 
     it.effect("isNonEmpty", () =>
@@ -201,8 +202,8 @@ describe("TxHashMap", () => {
         const empty = yield* TxHashMap.empty<string, number>()
         const nonEmpty = yield* TxHashMap.make(["a", 1])
 
-        assert.strictEqual(yield* TxHashMap.isNonEmpty(empty), false)
-        assert.strictEqual(yield* TxHashMap.isNonEmpty(nonEmpty), true)
+        Assert.strictEquals(yield* TxHashMap.isNonEmpty(empty), false)
+        Assert.strictEquals(yield* TxHashMap.isNonEmpty(nonEmpty), true)
       })))
   })
 
@@ -213,8 +214,8 @@ describe("TxHashMap", () => {
         const oldValue = yield* TxHashMap.modify(txMap, "counter", (n) => n * 2)
         const newValue = yield* TxHashMap.get(txMap, "counter")
 
-        assert.deepStrictEqual(oldValue, Option.some(5))
-        assert.deepStrictEqual(newValue, Option.some(10))
+        Assert.equals(oldValue, Option.some(5))
+        Assert.equals(newValue, Option.some(10))
       })))
 
     it.effect("modify - non-existing key", () =>
@@ -223,8 +224,8 @@ describe("TxHashMap", () => {
         const oldValue = yield* TxHashMap.modify(txMap, "counter", (n) => n * 2)
         const size = yield* TxHashMap.size(txMap)
 
-        assert.deepStrictEqual(oldValue, Option.none())
-        assert.strictEqual(size, 0)
+        Assert.equals(oldValue, Option.none())
+        Assert.strictEquals(size, 0)
       })))
 
     it.effect("modifyAt - insert new value", () =>
@@ -235,8 +236,8 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const b = yield* TxHashMap.get(txMap, "b")
 
-        assert.strictEqual(size, 2)
-        assert.deepStrictEqual(b, Option.some(2))
+        Assert.strictEquals(size, 2)
+        Assert.equals(b, Option.some(2))
       })))
 
     it.effect("modifyAt - remove existing value", () =>
@@ -247,8 +248,8 @@ describe("TxHashMap", () => {
         const size = yield* TxHashMap.size(txMap)
         const hasA = yield* TxHashMap.has(txMap, "a")
 
-        assert.strictEqual(size, 1)
-        assert.strictEqual(hasA, false)
+        Assert.strictEquals(size, 1)
+        Assert.strictEquals(hasA, false)
       })))
 
     it.effect("keys", () =>
@@ -256,7 +257,7 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["a", 1], ["b", 2], ["c", 3])
         const keys = yield* TxHashMap.keys(txMap)
 
-        assert.deepStrictEqual(keys.sort(), ["a", "b", "c"])
+        Assert.equals(keys.sort(), ["a", "b", "c"])
       })))
 
     it.effect("values", () =>
@@ -264,7 +265,7 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["a", 1], ["b", 2], ["c", 3])
         const values = yield* TxHashMap.values(txMap)
 
-        assert.deepStrictEqual(values.sort(), [1, 2, 3])
+        Assert.equals(values.sort(), [1, 2, 3])
       })))
 
     it.effect("entries", () =>
@@ -272,7 +273,7 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["a", 1], ["b", 2])
         const entries = yield* TxHashMap.entries(txMap)
 
-        assert.deepStrictEqual(entries.sort(), [["a", 1], ["b", 2]])
+        Assert.equals(entries.sort(), [["a", 1], ["b", 2]])
       })))
 
     it.effect("snapshot", () =>
@@ -284,13 +285,13 @@ describe("TxHashMap", () => {
         yield* TxHashMap.set(txMap, "c", 3)
 
         // Snapshot should be unchanged
-        assert.strictEqual(HashMap.size(snapshot), 2)
-        assert.deepStrictEqual(HashMap.get(snapshot, "a"), Option.some(1))
-        assert.deepStrictEqual(HashMap.get(snapshot, "b"), Option.some(2))
-        assert.deepStrictEqual(HashMap.get(snapshot, "c"), Option.none())
+        Assert.strictEquals(HashMap.size(snapshot), 2)
+        Assert.some(HashMap.get(snapshot, "a"), 1)
+        Assert.some(HashMap.get(snapshot, "b"), 2)
+        Assert.isNone(HashMap.get(snapshot, "c"))
 
         // Original should be modified
-        assert.strictEqual(yield* TxHashMap.size(txMap), 3)
+        Assert.strictEquals(yield* TxHashMap.size(txMap), 3)
       })))
   })
 
@@ -307,10 +308,10 @@ describe("TxHashMap", () => {
         const b = yield* TxHashMap.get(txMap, "b")
         const c = yield* TxHashMap.get(txMap, "c")
 
-        assert.strictEqual(size, 3)
-        assert.deepStrictEqual(a, Option.some(1))
-        assert.deepStrictEqual(b, Option.some(20)) // overwritten
-        assert.deepStrictEqual(c, Option.some(3))
+        Assert.strictEquals(size, 3)
+        Assert.equals(a, Option.some(1))
+        Assert.equals(b, Option.some(20)) // overwritten
+        Assert.equals(c, Option.some(3))
       })))
 
     it.effect("removeMany preserves a one-shot iterable across transaction retries", () =>
@@ -333,7 +334,7 @@ describe("TxHashMap", () => {
         )
         yield* TxRef.set(gate, true)
         yield* Fiber.join(fiber)
-        assert.deepStrictEqual(yield* TxHashMap.toEntries(txMap), [["c", 3]])
+        Assert.equals(yield* TxHashMap.toEntries(txMap), [["c", 3]])
       }))
 
     it.effect("removeMany", () =>
@@ -347,11 +348,11 @@ describe("TxHashMap", () => {
         const hasC = yield* TxHashMap.has(txMap, "c")
         const hasD = yield* TxHashMap.has(txMap, "d")
 
-        assert.strictEqual(size, 2)
-        assert.strictEqual(hasA, true)
-        assert.strictEqual(hasB, false)
-        assert.strictEqual(hasC, true)
-        assert.strictEqual(hasD, false)
+        Assert.strictEquals(size, 2)
+        Assert.strictEquals(hasA, true)
+        Assert.strictEquals(hasB, false)
+        Assert.strictEquals(hasC, true)
+        Assert.strictEquals(hasD, false)
       })))
 
     it.effect("setMany preserves a one-shot iterable across transaction retries", () =>
@@ -374,7 +375,7 @@ describe("TxHashMap", () => {
         )
         yield* TxRef.set(gate, true)
         yield* Fiber.join(fiber)
-        assert.deepStrictEqual((yield* TxHashMap.toEntries(txMap)).sort(), [["a", 1], ["b", 2], ["c", 3]])
+        Assert.equals((yield* TxHashMap.toEntries(txMap)).sort(), [["a", 1], ["b", 2], ["c", 3]])
       }))
 
     it.effect("setMany", () =>
@@ -390,11 +391,11 @@ describe("TxHashMap", () => {
         const c = yield* TxHashMap.get(txMap, "c")
         const d = yield* TxHashMap.get(txMap, "d")
 
-        assert.strictEqual(size, 4)
-        assert.deepStrictEqual(a, Option.some(10)) // overwritten
-        assert.deepStrictEqual(b, Option.some(2)) // preserved
-        assert.deepStrictEqual(c, Option.some(3)) // new
-        assert.deepStrictEqual(d, Option.some(4)) // new
+        Assert.strictEquals(size, 4)
+        Assert.equals(a, Option.some(10)) // overwritten
+        Assert.equals(b, Option.some(2)) // preserved
+        Assert.equals(c, Option.some(3)) // new
+        Assert.equals(d, Option.some(4)) // new
       })))
   })
 
@@ -408,7 +409,7 @@ describe("TxHashMap", () => {
         yield* TxHashMap.modify(txMap, "counter", (n) => n + 1)
 
         const result = yield* TxHashMap.get(txMap, "counter")
-        assert.deepStrictEqual(result, Option.some(2))
+        Assert.equals(result, Option.some(2))
       })))
 
     it.effect("multi-step operations commit together", () =>
@@ -428,10 +429,10 @@ describe("TxHashMap", () => {
         const c = yield* TxHashMap.get(txMap, "c")
         const size = yield* TxHashMap.size(txMap)
 
-        assert.deepStrictEqual(a, Option.some(10))
-        assert.strictEqual(hasB, false)
-        assert.deepStrictEqual(c, Option.some(3))
-        assert.strictEqual(size, 2)
+        Assert.equals(a, Option.some(10))
+        Assert.strictEquals(hasB, false)
+        Assert.equals(c, Option.some(3))
+        Assert.strictEquals(size, 2)
       })))
   })
 
@@ -447,8 +448,8 @@ describe("TxHashMap", () => {
         const result = yield* TxHashMap.get(txMap, "a")
         const size = yield* TxHashMap.size(txMap)
 
-        assert.deepStrictEqual(result, Option.some(1))
-        assert.strictEqual(size, 2)
+        Assert.equals(result, Option.some(1))
+        Assert.strictEquals(size, 2)
       })))
   })
 
@@ -458,16 +459,16 @@ describe("TxHashMap", () => {
         const txMap = yield* TxHashMap.make(["key", "value"])
 
         // Positive cases
-        assert.strictEqual(TxHashMap.isTxHashMap(txMap), true)
+        Assert.isTrue(TxHashMap.isTxHashMap(txMap))
 
         // Negative cases
-        assert.strictEqual(TxHashMap.isTxHashMap({}), false)
-        assert.strictEqual(TxHashMap.isTxHashMap(null), false)
-        assert.strictEqual(TxHashMap.isTxHashMap(undefined), false)
-        assert.strictEqual(TxHashMap.isTxHashMap("string"), false)
-        assert.strictEqual(TxHashMap.isTxHashMap(42), false)
-        assert.strictEqual(TxHashMap.isTxHashMap([]), false)
-        assert.strictEqual(TxHashMap.isTxHashMap(new Map()), false)
+        Assert.isFalse(TxHashMap.isTxHashMap({}))
+        Assert.isFalse(TxHashMap.isTxHashMap(null))
+        Assert.isFalse(TxHashMap.isTxHashMap(undefined))
+        Assert.isFalse(TxHashMap.isTxHashMap("string"))
+        Assert.isFalse(TxHashMap.isTxHashMap(42))
+        Assert.isFalse(TxHashMap.isTxHashMap([]))
+        Assert.isFalse(TxHashMap.isTxHashMap(new Map()))
       })))
 
     it.effect("getHash should lookup values using custom hash", () =>
@@ -482,19 +483,19 @@ describe("TxHashMap", () => {
 
         // Test data-first
         const user1 = yield* TxHashMap.getHash(txMap, userId, hash)
-        assert.deepStrictEqual(user1, Option.some({ name: "Alice", role: "admin" }))
+        Assert.equals(user1, Option.some({ name: "Alice", role: "admin" }))
 
         // Test data-last
         const user2 = yield* txMap.pipe(TxHashMap.getHash(userId, hash))
-        assert.deepStrictEqual(user2, Option.some({ name: "Alice", role: "admin" }))
+        Assert.equals(user2, Option.some({ name: "Alice", role: "admin" }))
 
         // Test non-existent key
         const notFound = yield* TxHashMap.getHash(txMap, "user999", Hash.string("user999"))
-        assert.deepStrictEqual(notFound, Option.none())
+        Assert.equals(notFound, Option.none())
 
         // Test with wrong hash (may not find the value due to hash mismatch)
         const wrongHash = yield* TxHashMap.getHash(txMap, userId, Hash.string("different"))
-        assert.deepStrictEqual(wrongHash, Option.none())
+        Assert.equals(wrongHash, Option.none())
       })))
 
     it.effect("hasHash should check existence using custom hash", () =>
@@ -509,20 +510,20 @@ describe("TxHashMap", () => {
 
         // Test data-first
         const hasAdmin1 = yield* TxHashMap.hasHash(txMap, role, hash)
-        assert.strictEqual(hasAdmin1, true)
+        Assert.strictEquals(hasAdmin1, true)
 
         // Test data-last
         const hasAdmin2 = yield* txMap.pipe(TxHashMap.hasHash(role, hash))
-        assert.strictEqual(hasAdmin2, true)
+        Assert.strictEquals(hasAdmin2, true)
 
         // Test non-existent key
         const hasGuest = yield* TxHashMap.hasHash(txMap, "guest", Hash.string("guest"))
-        assert.strictEqual(hasGuest, false)
+        Assert.strictEquals(hasGuest, false)
 
         // Test with empty map
         const emptyMap = yield* TxHashMap.empty<string, { read: boolean }>()
         const hasInEmpty = yield* TxHashMap.hasHash(emptyMap, "admin", hash)
-        assert.strictEqual(hasInEmpty, false)
+        Assert.strictEquals(hasInEmpty, false)
       })))
 
     it.effect("getHash and hasHash should work together", () =>
@@ -537,21 +538,21 @@ describe("TxHashMap", () => {
 
         // Check existence first
         const exists = yield* TxHashMap.hasHash(txMap, sessionId, hash)
-        assert.strictEqual(exists, true)
+        Assert.strictEquals(exists, true)
 
         // Then get the value
         const session = yield* TxHashMap.getHash(txMap, sessionId, hash)
-        assert.deepStrictEqual(session, Option.some({ userId: "user1", active: true }))
+        Assert.equals(session, Option.some({ userId: "user1", active: true }))
 
         // Test non-existent session
         const invalidSessionId = "session_xyz"
         const invalidHash = Hash.string(invalidSessionId)
 
         const invalidExists = yield* TxHashMap.hasHash(txMap, invalidSessionId, invalidHash)
-        assert.strictEqual(invalidExists, false)
+        Assert.strictEquals(invalidExists, false)
 
         const invalidSession = yield* TxHashMap.getHash(txMap, invalidSessionId, invalidHash)
-        assert.deepStrictEqual(invalidSession, Option.none())
+        Assert.equals(invalidSession, Option.none())
       })))
 
     it.effect("hash functions should work correctly", () =>
@@ -564,14 +565,14 @@ describe("TxHashMap", () => {
 
         // Check with hash functions
         const exists = yield* TxHashMap.hasHash(txMap, "key2", hash)
-        assert.strictEqual(exists, true)
+        Assert.strictEquals(exists, true)
 
         const value = yield* TxHashMap.getHash(txMap, "key2", hash)
-        assert.deepStrictEqual(value, Option.some("value2"))
+        Assert.equals(value, Option.some("value2"))
 
         // Verify changes persisted after transaction
         const finalExists = yield* TxHashMap.hasHash(txMap, "key2", hash)
-        assert.strictEqual(finalExists, true)
+        Assert.strictEquals(finalExists, true)
       })))
   })
 
@@ -591,15 +592,15 @@ describe("TxHashMap", () => {
         const bob = yield* TxHashMap.get(nameMap, "user2")
         const charlie = yield* TxHashMap.get(nameMap, "user3")
 
-        assert.deepStrictEqual(alice, Option.some("Alice"))
-        assert.deepStrictEqual(bob, Option.some("Bob"))
-        assert.deepStrictEqual(charlie, Option.some("Charlie"))
+        Assert.equals(alice, Option.some("Alice"))
+        Assert.equals(bob, Option.some("Bob"))
+        Assert.equals(charlie, Option.some("Charlie"))
 
         // Test data-last: increment ages
         const ageMap = yield* txMap.pipe(TxHashMap.map((user, key) => ({ ...user, age: user.age + 1, key })))
 
         const updatedAlice = yield* TxHashMap.get(ageMap, "user1")
-        assert.deepStrictEqual(updatedAlice, Option.some({ name: "Alice", age: 26, key: "user1" }))
+        Assert.equals(updatedAlice, Option.some({ name: "Alice", age: 26, key: "user1" }))
       })))
 
     it.effect("filter should keep only matching entries", () =>
@@ -619,15 +620,15 @@ describe("TxHashMap", () => {
         const hasBanana = yield* TxHashMap.has(fruitMap, "banana")
         const hasCarrot = yield* TxHashMap.has(fruitMap, "carrot")
 
-        assert.strictEqual(size, 2)
-        assert.strictEqual(hasApple, true)
-        assert.strictEqual(hasBanana, true)
-        assert.strictEqual(hasCarrot, false)
+        Assert.strictEquals(size, 2)
+        Assert.strictEquals(hasApple, true)
+        Assert.strictEquals(hasBanana, true)
+        Assert.strictEquals(hasCarrot, false)
 
         // Test data-last: filter expensive items
         const expensiveMap = yield* txMap.pipe(TxHashMap.filter((item) => item.price > 1.50))
         const expensiveSize = yield* TxHashMap.size(expensiveMap)
-        assert.strictEqual(expensiveSize, 1) // only banana
+        Assert.strictEquals(expensiveSize, 1) // only banana
       })))
 
     it.effect("reduce should fold over all entries", () =>
@@ -640,7 +641,7 @@ describe("TxHashMap", () => {
 
         // Test data-first: sum all values
         const sum = yield* TxHashMap.reduce(txMap, 0, (acc, value) => acc + value)
-        assert.strictEqual(sum, 60)
+        Assert.strictEquals(sum, 60)
 
         // Test data-last: count entries with key info
         const info = yield* txMap.pipe(
@@ -650,13 +651,13 @@ describe("TxHashMap", () => {
           }))
         )
 
-        assert.strictEqual(info.count, 3)
-        assert.deepStrictEqual(info.keys.sort(), ["item1", "item2", "item3"])
+        Assert.strictEquals(info.count, 3)
+        Assert.equals(info.keys.sort(), ["item1", "item2", "item3"])
 
         // Test with empty map
         const emptyMap = yield* TxHashMap.empty<string, number>()
         const emptySum = yield* TxHashMap.reduce(emptyMap, 0, (acc, value) => acc + value)
-        assert.strictEqual(emptySum, 0)
+        Assert.strictEquals(emptySum, 0)
       })))
 
     it.effect("filterMap should filter and transform in one operation", () =>
@@ -681,11 +682,11 @@ describe("TxHashMap", () => {
         const val3 = yield* TxHashMap.get(numberMap, "valid3")
         const invalid = yield* TxHashMap.get(numberMap, "invalid")
 
-        assert.strictEqual(size, 3)
-        assert.deepStrictEqual(val1, Option.some(10))
-        assert.deepStrictEqual(val2, Option.some(20))
-        assert.deepStrictEqual(val3, Option.some(30))
-        assert.deepStrictEqual(invalid, Option.none())
+        Assert.strictEquals(size, 3)
+        Assert.equals(val1, Option.some(10))
+        Assert.equals(val2, Option.some(20))
+        Assert.equals(val3, Option.some(30))
+        Assert.equals(invalid, Option.none())
 
         // Test data-last: extract emails from user objects
         const userMap = yield* TxHashMap.make(
@@ -705,10 +706,10 @@ describe("TxHashMap", () => {
         const user2Email = yield* TxHashMap.get(emailMap, "user2")
         const user3Email = yield* TxHashMap.get(emailMap, "user3")
 
-        assert.strictEqual(emailSize, 2)
-        assert.deepStrictEqual(user1Email, Option.some("user1:alice@example.com"))
-        assert.deepStrictEqual(user2Email, Option.none())
-        assert.deepStrictEqual(user3Email, Option.some("user3:charlie@example.com"))
+        Assert.strictEquals(emailSize, 2)
+        Assert.equals(user1Email, Option.some("user1:alice@example.com"))
+        Assert.equals(user2Email, Option.none())
+        Assert.equals(user3Email, Option.some("user3:charlie@example.com"))
       })))
 
     it.effect("hasBy should check if any entry matches predicate", () =>
@@ -721,19 +722,19 @@ describe("TxHashMap", () => {
 
         // Test data-first: check for admin users
         const hasAdmin = yield* TxHashMap.hasBy(txMap, (user) => user.role === "admin")
-        assert.strictEqual(hasAdmin, true)
+        Assert.strictEquals(hasAdmin, true)
 
         const hasGuest = yield* TxHashMap.hasBy(txMap, (user) => user.role === "guest")
-        assert.strictEqual(hasGuest, false)
+        Assert.strictEquals(hasGuest, false)
 
         // Test data-last: check for inactive users
         const hasInactive = yield* txMap.pipe(TxHashMap.hasBy((user) => !user.active))
-        assert.strictEqual(hasInactive, true)
+        Assert.strictEquals(hasInactive, true)
 
         // Test with empty map
         const emptyMap = yield* TxHashMap.empty<string, { role: string }>()
         const hasAny = yield* TxHashMap.hasBy(emptyMap, () => true)
-        assert.strictEqual(hasAny, false)
+        Assert.strictEquals(hasAny, false)
       })))
 
     it.effect("findFirst should return first matching entry", () =>
@@ -746,7 +747,7 @@ describe("TxHashMap", () => {
 
         // Test data-first: find user1's first session
         const user1Session = yield* TxHashMap.findFirst(txMap, (session) => session.userId === "user1")
-        assert.deepStrictEqual(
+        Assert.equals(
           user1Session,
           Option.some<[string, { userId: string; loginTime: string }]>([
             "session3",
@@ -758,12 +759,12 @@ describe("TxHashMap", () => {
         const otherSession = yield* txMap.pipe(
           TxHashMap.findFirst((session) => session.userId !== "user1" && session.userId !== "user2")
         )
-        assert.deepStrictEqual(otherSession, Option.none())
+        Assert.equals(otherSession, Option.none())
 
         // Test with empty map
         const emptyMap = yield* TxHashMap.empty<string, { userId: string }>()
         const notFound = yield* TxHashMap.findFirst(emptyMap, () => true)
-        assert.deepStrictEqual(notFound, Option.none())
+        Assert.equals(notFound, Option.none())
       })))
 
     it.effect("some should check if any entry matches predicate", () =>
@@ -776,22 +777,22 @@ describe("TxHashMap", () => {
 
         // Test data-first: check if any order is completed
         const hasCompleted = yield* TxHashMap.some(txMap, (order) => order.status === "completed")
-        assert.strictEqual(hasCompleted, true)
+        Assert.strictEquals(hasCompleted, true)
 
         const hasCancelled = yield* TxHashMap.some(txMap, (order) => order.status === "cancelled")
-        assert.strictEqual(hasCancelled, false)
+        Assert.strictEquals(hasCancelled, false)
 
         // Test data-last: check if any order exceeds amount
         const hasLargeOrder = yield* txMap.pipe(TxHashMap.some((order) => order.amount > 200))
-        assert.strictEqual(hasLargeOrder, true)
+        Assert.strictEquals(hasLargeOrder, true)
 
         const hasVeryLargeOrder = yield* txMap.pipe(TxHashMap.some((order) => order.amount > 1000))
-        assert.strictEqual(hasVeryLargeOrder, false)
+        Assert.strictEquals(hasVeryLargeOrder, false)
 
         // Test with empty map
         const emptyMap = yield* TxHashMap.empty<string, { status: string }>()
         const emptyResult = yield* TxHashMap.some(emptyMap, () => true)
-        assert.strictEqual(emptyResult, false)
+        Assert.strictEquals(emptyResult, false)
       })))
 
     it.effect("every should check if all entries match predicate", () =>
@@ -804,26 +805,26 @@ describe("TxHashMap", () => {
 
         // Test data-first: check if all tasks are completed
         const allCompleted = yield* TxHashMap.every(txMap, (task) => task.completed)
-        assert.strictEqual(allCompleted, true)
+        Assert.strictEquals(allCompleted, true)
 
         const allHighPriority = yield* TxHashMap.every(txMap, (task) => task.priority === "high")
-        assert.strictEqual(allHighPriority, false)
+        Assert.strictEquals(allHighPriority, false)
 
         // Add an incomplete task
         yield* TxHashMap.set(txMap, "task4", { completed: false, priority: "high" })
 
         // Test data-last: now not all tasks are completed
         const stillAllCompleted = yield* txMap.pipe(TxHashMap.every((task) => task.completed))
-        assert.strictEqual(stillAllCompleted, false)
+        Assert.strictEquals(stillAllCompleted, false)
 
         // Test that all tasks have a priority
         const allHavePriority = yield* txMap.pipe(TxHashMap.every((task) => Boolean(task.priority)))
-        assert.strictEqual(allHavePriority, true)
+        Assert.strictEquals(allHavePriority, true)
 
         // Test with empty map (vacuous truth)
         const emptyMap = yield* TxHashMap.empty<string, { completed: boolean }>()
         const emptyResult = yield* TxHashMap.every(emptyMap, () => false)
-        assert.strictEqual(emptyResult, true) // empty set satisfies all predicates
+        Assert.strictEquals(emptyResult, true) // empty set satisfies all predicates
       })))
 
     it.effect("functional operations should work correctly", () =>
@@ -853,13 +854,13 @@ describe("TxHashMap", () => {
 
         // Verify operations worked correctly
         const expensiveSize = yield* TxHashMap.size(expensiveItems)
-        assert.strictEqual(expensiveSize, 2) // item2 and item3
+        Assert.strictEquals(expensiveSize, 2) // item2 and item3
 
-        assert.strictEqual(totalSavings, 5) // (20 + 30) * 0.1 = 5
+        Assert.strictEquals(totalSavings, 5) // (20 + 30) * 0.1 = 5
 
         // Check that all expensive items have discount
         const allDiscounted = yield* TxHashMap.every(expensiveItems, (item) => item.discount > 0)
-        assert.strictEqual(allDiscounted, true)
+        Assert.strictEquals(allDiscounted, true)
       })))
   })
 
@@ -881,8 +882,8 @@ describe("TxHashMap", () => {
             processed.push({ user: userId, name: userData.name, status: userData.status })
           }))
 
-        assert.strictEqual(processed.length, 3)
-        assert.strictEqual(processed.filter((p) => p.status === "active").length, 2)
+        Assert.strictEquals(processed.length, 3)
+        Assert.strictEquals(processed.filter((p) => p.status === "active").length, 2)
 
         // Test data-last: process only active users
         const activeUsers: Array<string> = []
@@ -894,8 +895,8 @@ describe("TxHashMap", () => {
           )
         )
 
-        assert.strictEqual(activeUsers.length, 2)
-        assert.deepStrictEqual(activeUsers.sort(), ["user1", "user3"])
+        Assert.strictEquals(activeUsers.length, 2)
+        Assert.equals(activeUsers.sort(), ["user1", "user3"])
       })))
 
     it.effect("flatMap should transform and flatten TxHashMaps", () =>
@@ -921,16 +922,16 @@ describe("TxHashMap", () => {
         )
 
         const size = yield* TxHashMap.size(employees)
-        assert.strictEqual(size, 3)
+        Assert.strictEquals(size, 3)
 
         const alice = yield* TxHashMap.get(employees, "alice")
-        assert.deepStrictEqual(alice, Option.some({ department: "eng", role: "lead" }))
+        Assert.equals(alice, Option.some({ department: "eng", role: "lead" }))
 
         const bob = yield* TxHashMap.get(employees, "bob")
-        assert.deepStrictEqual(bob, Option.some({ department: "eng", role: "member" }))
+        Assert.equals(bob, Option.some({ department: "eng", role: "member" }))
 
         const charlie = yield* TxHashMap.get(employees, "charlie")
-        assert.deepStrictEqual(charlie, Option.some({ department: "sales", role: "lead" }))
+        Assert.equals(charlie, Option.some({ department: "sales", role: "lead" }))
       })))
 
     it.effect("compact should remove None values and unwrap Some values", () =>
@@ -947,22 +948,22 @@ describe("TxHashMap", () => {
         const compacted = yield* TxHashMap.compact(optionalData)
 
         const size = yield* TxHashMap.size(compacted)
-        assert.strictEqual(size, 3)
+        Assert.strictEquals(size, 3)
 
         const valid1 = yield* TxHashMap.get(compacted, "valid1")
-        assert.deepStrictEqual(valid1, Option.some({ value: 10 }))
+        Assert.equals(valid1, Option.some({ value: 10 }))
 
         const valid2 = yield* TxHashMap.get(compacted, "valid2")
-        assert.deepStrictEqual(valid2, Option.some({ value: 20 }))
+        Assert.equals(valid2, Option.some({ value: 20 }))
 
         const valid3 = yield* TxHashMap.get(compacted, "valid3")
-        assert.deepStrictEqual(valid3, Option.some({ value: 30 }))
+        Assert.equals(valid3, Option.some({ value: 30 }))
 
         const invalid1 = yield* TxHashMap.get(compacted, "invalid1")
-        assert.deepStrictEqual(invalid1, Option.none())
+        Assert.equals(invalid1, Option.none())
 
         const invalid2 = yield* TxHashMap.get(compacted, "invalid2")
-        assert.deepStrictEqual(invalid2, Option.none())
+        Assert.equals(invalid2, Option.none())
       })))
 
     it.effect("toEntries should return all entries as array", () =>
@@ -974,16 +975,16 @@ describe("TxHashMap", () => {
         )
 
         const entriesArray = yield* TxHashMap.toEntries(txMap)
-        assert.strictEqual(entriesArray.length, 3)
+        Assert.strictEquals(entriesArray.length, 3)
 
         // Sort for consistent comparison
         const sortedEntries = entriesArray.sort(([a], [b]) => a.localeCompare(b))
-        assert.deepStrictEqual(sortedEntries, [["a", 1], ["b", 2], ["c", 3]])
+        Assert.equals(sortedEntries, [["a", 1], ["b", 2], ["c", 3]])
 
         // Verify it's the same as regular entries
         const regularEntries = yield* TxHashMap.entries(txMap)
         const sortedRegular = regularEntries.sort(([a], [b]) => a.localeCompare(b))
-        assert.deepStrictEqual(sortedEntries, sortedRegular)
+        Assert.equals(sortedEntries, sortedRegular)
       })))
 
     it.effect("toValues should return all values as array", () =>
@@ -995,16 +996,16 @@ describe("TxHashMap", () => {
         )
 
         const valuesArray = yield* TxHashMap.toValues(txMap)
-        assert.strictEqual(valuesArray.length, 3)
+        Assert.strictEquals(valuesArray.length, 3)
 
         // Sort for consistent comparison
         const sortedValues = valuesArray.sort((a, b) => a.price - b.price)
-        assert.deepStrictEqual(sortedValues, [{ price: 100 }, { price: 200 }, { price: 300 }])
+        Assert.equals(sortedValues, [{ price: 100 }, { price: 200 }, { price: 300 }])
 
         // Verify it's the same as regular values
         const regularValues = yield* TxHashMap.values(txMap)
         const sortedRegular = regularValues.sort((a, b) => a.price - b.price)
-        assert.deepStrictEqual(sortedValues, sortedRegular)
+        Assert.equals(sortedValues, sortedRegular)
       })))
 
     it.effect("specialized operations should work correctly", () =>
@@ -1022,7 +1023,7 @@ describe("TxHashMap", () => {
         // Compact the map
         const compacted = yield* TxHashMap.compact(txMap)
         const compactedSize = yield* TxHashMap.size(compacted)
-        assert.strictEqual(compactedSize, 3) // a, c, d
+        Assert.strictEquals(compactedSize, 3) // a, c, d
 
         // Use forEach for side effects
         const sum = { value: 0 }
@@ -1030,14 +1031,14 @@ describe("TxHashMap", () => {
           Effect.sync(() => {
             sum.value += value
           }))
-        assert.strictEqual(sum.value, 8) // 1 + 3 + 4
+        Assert.strictEquals(sum.value, 8) // 1 + 3 + 4
 
         // Test toValues and toEntries
         const values = yield* TxHashMap.toValues(compacted)
         const entries = yield* TxHashMap.toEntries(compacted)
 
-        assert.strictEqual(values.length, 3)
-        assert.strictEqual(entries.length, 3)
+        Assert.strictEquals(values.length, 3)
+        Assert.strictEquals(entries.length, 3)
       })))
   })
 })

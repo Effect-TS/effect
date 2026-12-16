@@ -1,11 +1,12 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Latch, Semaphore } from "effect"
 import * as Scheduler from "effect/Scheduler"
+import { Assert } from "effect/testing"
 
 describe("Latch", () => {
   it("isLatch accepts a Latch and rejects a Semaphore", () => {
-    assert.isTrue(Latch.isLatch(Latch.makeUnsafe()))
-    assert.isFalse(Latch.isLatch(Semaphore.makeUnsafe(1)))
+    Assert.isTrue(Latch.isLatch(Latch.makeUnsafe()))
+    Assert.isFalse(Latch.isLatch(Semaphore.makeUnsafe(1)))
   })
 
   it.effect("release wakes current waiters and keeps the latch closed", () =>
@@ -16,25 +17,25 @@ describe("Latch", () => {
         { startImmediately: true }
       )
 
-      assert.isUndefined(waiter.pollUnsafe())
+      Assert.isUndefined(waiter.pollUnsafe())
 
       yield* latch.release
       yield* Effect.yieldNow
       yield* Effect.yieldNow
 
-      assert.isDefined(waiter.pollUnsafe())
+      Assert.defined(waiter.pollUnsafe())
     }))
 
   it.effect("isOpen reflects the state of the latch", () =>
     Effect.gen(function*() {
       const latch = yield* Latch.make(false)
 
-      assert.isFalse(latch.isOpen())
+      Assert.isFalse(latch.isOpen())
 
       yield* latch.open
       yield* Effect.yieldNow
 
-      assert.isTrue(latch.isOpen())
+      Assert.isTrue(latch.isOpen())
     }))
 
   it.effect("open then close does not resume waiters registered after close", () =>
@@ -55,8 +56,8 @@ describe("Latch", () => {
       yield* Effect.yieldNow
       yield* Effect.yieldNow
 
-      assert.isDefined(before.pollUnsafe())
-      assert.isUndefined(after.pollUnsafe())
+      Assert.defined(before.pollUnsafe())
+      Assert.isUndefined(after.pollUnsafe())
     }))
 
   it.effect("release while a flush is pending covers the new waiters", () =>
@@ -82,19 +83,19 @@ describe("Latch", () => {
         { startImmediately: true }
       )
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      assert.lengthOf(tasks, 1)
+      Assert.strictEquals(tasks.length, 1)
 
       const second = yield* Effect.forkChild(
         Latch.await(latch),
         { startImmediately: true }
       )
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      assert.lengthOf(tasks, 1)
+      Assert.strictEquals(tasks.length, 1)
 
       tasks.shift()!()
       yield* Fiber.join(first)
       yield* Fiber.join(second)
-      assert.isFalse(latch.isOpen())
+      Assert.isFalse(latch.isOpen())
     }))
 
   it.effect("release does not resume waiters registered after the release", () =>
@@ -114,8 +115,8 @@ describe("Latch", () => {
       yield* Effect.yieldNow
       yield* Effect.yieldNow
 
-      assert.isDefined(covered.pollUnsafe())
-      assert.isUndefined(late.pollUnsafe())
+      Assert.defined(covered.pollUnsafe())
+      Assert.isUndefined(late.pollUnsafe())
     }))
 
   it.effect("openUnsafe does not resume waiters registered after a reentrant close", () =>
@@ -149,10 +150,10 @@ describe("Latch", () => {
 
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
       latch.openUnsafe()
-      assert.isUndefined(second!.pollUnsafe())
-      assert.lengthOf(tasks, 1)
+      Assert.isUndefined(second!.pollUnsafe())
+      Assert.strictEquals(tasks.length, 1)
       tasks.shift()!()
-      assert.isUndefined(second!.pollUnsafe())
+      Assert.isUndefined(second!.pollUnsafe())
     }))
 
   it.effect("interrupting a waiter removes it from a pending flush", () =>
@@ -183,15 +184,15 @@ describe("Latch", () => {
       )
 
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      assert.lengthOf(tasks, 1)
+      Assert.strictEquals(tasks.length, 1)
 
       yield* Fiber.interrupt(waiter)
       const exit = yield* Fiber.await(waiter)
-      assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.isTrue(Exit.hasInterrupts(exit))
 
       tasks.shift()!()
-      assert.deepStrictEqual(resumed, [])
-      assert.isFalse(latch.isOpen())
+      Assert.equals(resumed, [])
+      Assert.isFalse(latch.isOpen())
     }))
 
   it.effect("await is interruptible and cleans up interrupted waiters", () =>
@@ -220,14 +221,14 @@ describe("Latch", () => {
         { startImmediately: true }
       )
 
-      assert.isUndefined(interrupted.pollUnsafe())
+      Assert.isUndefined(interrupted.pollUnsafe())
 
       yield* Fiber.interrupt(interrupted)
       const exit = yield* Fiber.await(interrupted)
-      assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.isTrue(Exit.hasInterrupts(exit))
 
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      assert.lengthOf(tasks, 0)
+      Assert.strictEquals(tasks.length, 0)
 
       const live = yield* Effect.forkChild(
         Effect.gen(function*() {
@@ -237,16 +238,16 @@ describe("Latch", () => {
         { startImmediately: true }
       )
 
-      assert.isUndefined(live.pollUnsafe())
+      Assert.isUndefined(live.pollUnsafe())
 
       yield* latch.release.pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
-      assert.lengthOf(tasks, 1)
-      assert.isUndefined(live.pollUnsafe())
+      Assert.strictEquals(tasks.length, 1)
+      Assert.isUndefined(live.pollUnsafe())
 
       tasks.shift()!()
       yield* Fiber.join(live)
 
-      assert.deepStrictEqual(resumed, ["live"])
-      assert.isFalse(latch.isOpen())
+      Assert.equals(resumed, ["live"])
+      Assert.isFalse(latch.isOpen())
     }))
 })

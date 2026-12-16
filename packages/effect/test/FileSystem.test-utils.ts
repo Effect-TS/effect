@@ -1,10 +1,11 @@
-import { assert, expect, it } from "@effect/vitest"
+import { expect, it } from "@effect/vitest"
 import { Array, ByteSize, Cause, IgnoreFile, Option, PathFilter, Result } from "effect"
 import * as Effect from "effect/Effect"
 import * as Fs from "effect/FileSystem"
 import * as Glob from "effect/Glob"
 import type * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 
 export interface TestLayerOptions {
   /** Whether writable access to a directory is supported. Deno's open-based access check rejects directories. Defaults to `true`. */
@@ -31,7 +32,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       const fs = yield* Fs.FileSystem
       const data = yield* fs.readFile(`${__dirname}/fixtures/text.txt`)
       const text = new TextDecoder().decode(data)
-      expect(text.trim()).toEqual("lorem ipsum dolar sit amet")
+      Assert.equals(text.trim(), "lorem ipsum dolar sit amet")
     })))
 
   it("makeTempDirectory", () =>
@@ -41,10 +42,10 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* Effect.scoped(Effect.gen(function*() {
         dir = yield* fs.makeTempDirectory()
         const stat = yield* fs.stat(dir)
-        expect(stat.type).toEqual("Directory")
+        Assert.equals(stat.type, "Directory")
       }))
       const stat = yield* fs.stat(dir)
-      expect(stat.type).toEqual("Directory")
+      Assert.equals(stat.type, "Directory")
     })))
 
   it("makeTempDirectoryScoped", () =>
@@ -55,11 +56,11 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         Effect.gen(function*() {
           dir = yield* fs.makeTempDirectoryScoped()
           const stat = yield* fs.stat(dir)
-          expect(stat.type).toEqual("Directory")
+          Assert.equals(stat.type, "Directory")
         })
       )
       const error = yield* Effect.flip(fs.stat(dir))
-      assert(error.reason._tag === "NotFound")
+      Assert.ok(error.reason._tag === "NotFound")
     })))
 
   it("makeTempDirectoryScoped tolerates an already removed directory", () =>
@@ -70,7 +71,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.remove(dir, { recursive: true })
         return "body succeeded"
       }))
-      expect(result).toEqual("body succeeded")
+      Assert.equals(result, "body succeeded")
     })))
 
   it("lstat does not follow symbolic links", () =>
@@ -80,8 +81,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       const link = `${directory}/link`
       yield* fs.writeFileString(`${directory}/target`, "")
       yield* fs.symlink(`${directory}/target`, link)
-      expect((yield* fs.stat(link)).type).toEqual("File")
-      expect((yield* fs.lstat(link)).type).toEqual("SymbolicLink")
+      Assert.equals((yield* fs.stat(link)).type, "File")
+      Assert.equals((yield* fs.lstat(link)).type, "SymbolicLink")
     }))))
 
   it.skipIf(options.accessOnDirectory === false)(
@@ -106,16 +107,16 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* Effect.scoped(Effect.gen(function*() {
           file = yield* fs.makeTempFileScoped({ directory: root })
           const separator = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))
-          assert(separator > 0, "Expected temp file path to contain a directory separator")
+          Assert.ok(separator > 0, "Expected temp file path to contain a directory separator")
           dir = file.slice(0, separator)
           const stat = yield* fs.stat(dir)
-          expect(stat.type).toEqual("Directory")
+          Assert.equals(stat.type, "Directory")
         }))
         const fileError = yield* Effect.flip(fs.stat(file))
-        assert(fileError.reason._tag === "NotFound")
+        Assert.ok(fileError.reason._tag === "NotFound")
         if (options.tempFileScopedRemovesDirectory !== false) {
           const directoryError = yield* Effect.flip(fs.stat(dir))
-          assert(directoryError.reason._tag === "NotFound")
+          Assert.ok(directoryError.reason._tag === "NotFound")
         }
       }))
     })))
@@ -130,7 +131,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.remove(file.slice(0, separator), { recursive: true })
         return "body succeeded"
       }))
-      expect(result).toEqual("body succeeded")
+      Assert.equals(result, "body succeeded")
     })))
 
   it("truncate", () =>
@@ -142,16 +143,16 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* fs.writeFile(file, new TextEncoder().encode(text))
 
       const before = yield* Effect.map(fs.readFile(file), (_) => new TextDecoder().decode(_))
-      expect(before).toEqual(text)
+      Assert.equals(before, text)
 
       yield* fs.truncate(file, 5)
       const truncated = yield* Effect.map(fs.readFile(file), (_) => new TextDecoder().decode(_))
-      expect(truncated).toEqual("hello")
+      Assert.equals(truncated, "hello")
 
       yield* fs.truncate(file)
 
       const after = yield* Effect.map(fs.readFile(file), (_) => new TextDecoder().decode(_))
-      expect(after).toEqual("")
+      Assert.equals(after, "")
     })))
 
   it("writeFile with r+ overwrites without truncating", () =>
@@ -162,7 +163,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* fs.writeFileString(path, "abcdef")
       yield* fs.writeFileString(path, "xy", { flag: "r+" })
 
-      assert.strictEqual(yield* fs.readFileString(path), "xycdef")
+      Assert.strictEquals(yield* fs.readFileString(path), "xycdef")
     })))
 
   it("writeFile with empty data honors the flag", () =>
@@ -172,11 +173,11 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
       yield* fs.writeFileString(path, "abc")
       yield* fs.writeFileString(path, "")
-      assert.strictEqual(yield* fs.readFileString(path), "")
+      Assert.strictEquals(yield* fs.readFileString(path), "")
 
       yield* fs.writeFileString(path, "abc")
       yield* fs.writeFileString(path, "", { flag: "r+" })
-      assert.strictEqual(yield* fs.readFileString(path), "abc")
+      Assert.strictEquals(yield* fs.readFileString(path), "abc")
     })))
 
   it("writeFile with r rejects writes", () =>
@@ -186,10 +187,10 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
       const error = yield* fs.writeFileString(path, "data", { flag: "r" }).pipe(Effect.flip)
 
-      assert(error.reason._tag !== "BadArgument")
-      assert.strictEqual(error.reason.method, "writeFile")
-      assert.strictEqual(error.reason.pathOrDescriptor, path)
-      assert.strictEqual(yield* fs.readFileString(path), "")
+      Assert.ok(error.reason._tag !== "BadArgument")
+      Assert.strictEquals(error.reason.method, "writeFile")
+      Assert.strictEquals(error.reason.pathOrDescriptor, path)
+      Assert.strictEquals(yield* fs.readFileString(path), "")
     })))
 
   it("writeFile with a appends", () =>
@@ -200,7 +201,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* fs.writeFileString(path, "abc")
       yield* fs.writeFileString(path, "def", { flag: "a" })
 
-      assert.strictEqual(yield* fs.readFileString(path), "abcdef")
+      Assert.strictEquals(yield* fs.readFileString(path), "abcdef")
     })))
 
   it("writeFile with wx exclusively creates", () =>
@@ -212,7 +213,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* fs.writeFileString(path, "first", { flag: "wx" })
       yield* fs.writeFileString(path, "second", { flag: "wx" }).pipe(Effect.flip)
 
-      assert.strictEqual(yield* fs.readFileString(path), "first")
+      Assert.strictEquals(yield* fs.readFileString(path), "first")
     })))
 
   it("copy with overwrite false preserves an existing destination", () =>
@@ -227,12 +228,12 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       const result = yield* Effect.result(fs.copy(source, destination, { overwrite: false }))
 
       if (Result.isFailure(result)) {
-        assert(result.failure.reason._tag === "AlreadyExists")
-        assert.strictEqual(result.failure.reason.method, "copy")
-        assert.strictEqual(result.failure.reason.pathOrDescriptor, source)
+        Assert.ok(result.failure.reason._tag === "AlreadyExists")
+        Assert.strictEquals(result.failure.reason.method, "copy")
+        Assert.strictEquals(result.failure.reason.pathOrDescriptor, source)
       }
-      assert.strictEqual(yield* fs.readFileString(source), "source")
-      assert.strictEqual(yield* fs.readFileString(destination), "destination")
+      Assert.strictEquals(yield* fs.readFileString(source), "source")
+      Assert.strictEquals(yield* fs.readFileString(destination), "destination")
     })))
 
   it("should track the cursor position when reading", () =>
@@ -247,28 +248,28 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("lorem")
+        Assert.strictEquals(text, "lorem")
 
         yield* file.seek(BigInt(7), "current")
         text = yield* file.readAlloc(5).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("dolar")
+        Assert.strictEquals(text, "dolar")
 
         yield* file.seek(BigInt(1), "current")
         text = yield* file.readAlloc(8).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("sit amet")
+        Assert.strictEquals(text, "sit amet")
 
         yield* file.seek(BigInt(0), "start")
         text = yield* file.readAlloc(11).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("lorem ipsum")
+        Assert.strictEquals(text, "lorem ipsum")
 
         text = yield* fs.stream(`${__dirname}/fixtures/text.txt`, {
           offset: ByteSize.bytes(6),
@@ -278,7 +279,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Stream.runCollect,
           Effect.map(Array.join(""))
         )
-        expect(text).toBe("ipsum")
+        Assert.strictEquals(text, "ipsum")
       }).pipe(
         Effect.scoped
       )
@@ -301,12 +302,12 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Stream.runDrain
         ))
 
-        assert.deepStrictEqual(chunks, [])
-        assert.strictEqual(exit._tag, "Failure")
+        Assert.equals(chunks, [])
+        Assert.strictEquals(exit._tag, "Failure")
         if (exit._tag === "Failure") {
-          assert.isTrue(Cause.hasDies(exit.cause))
-          assert.isFalse(Cause.hasFails(exit.cause))
-          assert.instanceOf(Cause.squash(exit.cause), RangeError)
+          Assert.isTrue(Cause.hasDies(exit.cause))
+          Assert.isFalse(Cause.hasFails(exit.cause))
+          Assert.instanceOf(Cause.squash(exit.cause), RangeError)
         }
       }))
   )
@@ -319,8 +320,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         const file = yield* fs.open(`${__dirname}/fixtures/text.txt`)
         const buffer = new Uint8Array(5)
 
-        assert.strictEqual(yield* file.read(buffer), 5)
-        assert.strictEqual(new TextDecoder().decode(buffer), "lorem")
+        Assert.strictEquals(yield* file.read(buffer), 5)
+        Assert.strictEquals(new TextDecoder().decode(buffer), "lorem")
       }).pipe(Effect.scoped)
     })))
 
@@ -335,14 +336,14 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(first).toBe("lorem")
+        Assert.strictEquals(first, "lorem")
 
         yield* file.seek(BigInt(-3), "current")
         const second = yield* file.readAlloc(3).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(second).toBe("rem")
+        Assert.strictEquals(second, "rem")
       }).pipe(
         Effect.scoped
       )
@@ -362,8 +363,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* Effect.gen(function*() {
           const file = yield* fs.open(`${__dirname}/fixtures/text.txt`)
           const buffer = new Uint8Array(5)
-          assert.strictEqual(yield* file.read(buffer), 5)
-          assert.strictEqual(new TextDecoder().decode(buffer), "lorem")
+          Assert.strictEquals(yield* file.read(buffer), 5)
+          Assert.strictEquals(new TextDecoder().decode(buffer), "lorem")
 
           const result = yield* Effect.result(file.seek(offset, from))
           expect(result).toMatchObject({
@@ -373,14 +374,14 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
               reason: { _tag: "BadArgument", module: "FileSystem", method: "seek" }
             }
           })
-          assert.strictEqual(yield* file.seek(BigInt(0), "current"), BigInt(5))
-          assert.strictEqual(yield* file.read(buffer), 5)
-          assert.strictEqual(new TextDecoder().decode(buffer), " ipsu")
-          assert.strictEqual(yield* file.seek(BigInt(0), "current"), BigInt(10))
+          Assert.strictEquals(yield* file.seek(BigInt(0), "current"), BigInt(5))
+          Assert.strictEquals(yield* file.read(buffer), 5)
+          Assert.strictEquals(new TextDecoder().decode(buffer), " ipsu")
+          Assert.strictEquals(yield* file.seek(BigInt(0), "current"), BigInt(10))
 
-          assert.strictEqual(yield* file.seek(BigInt(-10), "current"), BigInt(0))
-          assert.strictEqual(yield* file.read(buffer), 5)
-          assert.strictEqual(new TextDecoder().decode(buffer), "lorem")
+          Assert.strictEquals(yield* file.seek(BigInt(-10), "current"), BigInt(0))
+          Assert.strictEquals(yield* file.read(buffer), 5)
+          Assert.strictEquals(new TextDecoder().decode(buffer), "lorem")
         }).pipe(Effect.scoped)
       }))
   )
@@ -394,22 +395,22 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* Effect.gen(function*() {
           const file = yield* fs.open(`${__dirname}/fixtures/text.txt`)
           const first = yield* file.readAlloc(6).pipe(Effect.flatMap(Effect.fromOption))
-          assert.strictEqual(new TextDecoder().decode(first), "lorem ")
+          Assert.strictEquals(new TextDecoder().decode(first), "lorem ")
 
           const exit = yield* Effect.exit(file.readAlloc(size))
           const position = yield* file.seek(BigInt(0), "current")
           const next = yield* file.readAlloc(5).pipe(Effect.flatMap(Effect.fromOption))
 
-          assert.strictEqual(position, BigInt(6))
-          assert.strictEqual(new TextDecoder().decode(next), "ipsum")
-          assert(exit._tag === "Failure")
-          assert.isFalse(Cause.hasDies(exit.cause))
+          Assert.strictEquals(position, BigInt(6))
+          Assert.strictEquals(new TextDecoder().decode(next), "ipsum")
+          Assert.ok(exit._tag === "Failure")
+          Assert.isFalse(Cause.hasDies(exit.cause))
           const error = Cause.findErrorOption(exit.cause)
-          assert(Option.isSome(error))
-          assert.strictEqual(error.value._tag, "PlatformError")
-          assert.strictEqual(error.value.reason._tag, "BadArgument")
-          assert.strictEqual(error.value.reason.module, "FileSystem")
-          assert.strictEqual(error.value.reason.method, "readAlloc")
+          Assert.ok(Option.isSome(error))
+          Assert.strictEquals(error.value._tag, "PlatformError")
+          Assert.strictEquals(error.value.reason._tag, "BadArgument")
+          Assert.strictEquals(error.value.reason.module, "FileSystem")
+          Assert.strictEquals(error.value.reason.method, "readAlloc")
         }).pipe(Effect.scoped)
       }))
   )
@@ -421,13 +422,13 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
       yield* Effect.gen(function*() {
         const file = yield* fs.open(`${__dirname}/fixtures/text.txt`)
         const first = yield* file.readAlloc(6).pipe(Effect.flatMap(Effect.fromOption))
-        assert.strictEqual(new TextDecoder().decode(first), "lorem ")
+        Assert.strictEquals(new TextDecoder().decode(first), "lorem ")
 
-        assert.deepStrictEqual(yield* file.readAlloc(0), Option.none())
-        assert.strictEqual(yield* file.seek(BigInt(0), "current"), BigInt(6))
+        Assert.equals(yield* file.readAlloc(0), Option.none())
+        Assert.strictEquals(yield* file.seek(BigInt(0), "current"), BigInt(6))
 
         const next = yield* file.readAlloc(5).pipe(Effect.flatMap(Effect.fromOption))
-        assert.strictEqual(new TextDecoder().decode(next), "ipsum")
+        Assert.strictEquals(new TextDecoder().decode(next), "ipsum")
       }).pipe(Effect.scoped)
     })))
 
@@ -442,13 +443,13 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(first).toBe("lorem")
+        Assert.strictEquals(first, "lorem")
 
         const second = yield* file.readAlloc(6).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(second).toBe(" ipsum")
+        Assert.strictEquals(second, " ipsum")
       }).pipe(
         Effect.scoped
       )
@@ -463,21 +464,21 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         const path = yield* fs.makeTempFileScoped()
         const file = yield* fs.open(path, { flag: "w+" })
 
-        assert.strictEqual(yield* file.write(new TextEncoder().encode("lorem ipsum")), 11)
+        Assert.strictEquals(yield* file.write(new TextEncoder().encode("lorem ipsum")), 11)
         yield* file.write(new TextEncoder().encode(" "))
         yield* file.write(new TextEncoder().encode("dolor sit amet"))
         text = yield* fs.readFileString(path)
-        expect(text).toBe("lorem ipsum dolor sit amet")
+        Assert.strictEquals(text, "lorem ipsum dolor sit amet")
 
         yield* file.seek(BigInt(-4), "current")
         yield* file.write(new TextEncoder().encode("hello world"))
         text = yield* fs.readFileString(path)
-        expect(text).toBe("lorem ipsum dolor sit hello world")
+        Assert.strictEquals(text, "lorem ipsum dolor sit hello world")
 
         yield* file.seek(BigInt(6), "start")
         yield* file.write(new TextEncoder().encode("blabl"))
         text = yield* fs.readFileString(path)
-        expect(text).toBe("lorem blabl dolor sit hello world")
+        Assert.strictEquals(text, "lorem blabl dolor sit hello world")
       }).pipe(
         Effect.scoped
       )
@@ -495,9 +496,9 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           yield* file.seek(BigInt(-7), "current")
           yield* file[method](new TextEncoder().encode("__XYZ12_").subarray(2, 7))
 
-          assert.strictEqual(yield* fs.readFileString(path), "abcXYZ12ij")
-          assert.strictEqual(yield* file.seek(BigInt(0), "current"), BigInt(8))
-          assert.strictEqual((yield* file.stat).size, BigInt(10))
+          Assert.strictEquals(yield* fs.readFileString(path), "abcXYZ12ij")
+          Assert.strictEquals(yield* file.seek(BigInt(0), "current"), BigInt(8))
+          Assert.strictEquals((yield* file.stat).size, BigInt(10))
         }).pipe(Effect.scoped)
       )
   )
@@ -516,23 +517,23 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
         yield* file.write(new TextEncoder().encode("bar"))
         text = yield* fs.readFileString(path)
-        expect(text).toBe("foobar")
+        Assert.strictEquals(text, "foobar")
 
         text = yield* file.readAlloc(3).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("foo")
+        Assert.strictEquals(text, "foo")
 
         yield* file.write(new TextEncoder().encode("baz"))
         text = yield* fs.readFileString(path)
-        expect(text).toBe("foobarbaz")
+        Assert.strictEquals(text, "foobarbaz")
 
         text = yield* file.readAlloc(6).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("barbaz")
+        Assert.strictEquals(text, "barbaz")
       }).pipe(
         Effect.scoped
       )
@@ -553,14 +554,14 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(first).toBe("f")
+        Assert.strictEquals(first, "f")
 
         yield* file.write(new TextEncoder().encode("bar"))
         const second = yield* file.readAlloc(2).pipe(
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(second).toBe("oo")
+        Assert.strictEquals(second, "oo")
       }).pipe(
         Effect.scoped
       )
@@ -579,7 +580,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* file.truncate(11)
 
         const cursor = yield* file.seek(BigInt(0), "current")
-        assert.strictEqual(cursor, BigInt(6))
+        Assert.strictEquals(cursor, BigInt(6))
       }).pipe(
         Effect.scoped
       )
@@ -597,7 +598,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* file.truncate(11)
 
         const cursor = yield* file.seek(BigInt(0), "current")
-        assert.strictEqual(cursor, BigInt(11))
+        Assert.strictEquals(cursor, BigInt(11))
       }).pipe(
         Effect.scoped
       )
@@ -619,7 +620,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           Effect.flatMap(Effect.fromOption),
           Effect.map((_) => new TextDecoder().decode(_))
         )
-        expect(text).toBe("xyz")
+        Assert.strictEquals(text, "xyz")
       }).pipe(
         Effect.scoped
       )
@@ -658,11 +659,11 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           file.read(buffer, { position: BigInt(12) }),
           file.readAlloc(4, { position: BigInt(18) }).pipe(Effect.flatMap(Effect.fromOption))
         ], { concurrency: "unbounded" })
-        assert.strictEqual(count, 5)
-        assert.strictEqual(new TextDecoder().decode(buffer), "dolar")
-        assert.strictEqual(new TextDecoder().decode(allocated), "sit ")
+        Assert.strictEquals(count, 5)
+        Assert.strictEquals(new TextDecoder().decode(buffer), "dolar")
+        Assert.strictEquals(new TextDecoder().decode(allocated), "sit ")
         const next = yield* file.readAlloc(5).pipe(Effect.flatMap(Effect.fromOption))
-        assert.strictEqual(new TextDecoder().decode(next), "ipsum")
+        Assert.strictEquals(new TextDecoder().decode(next), "ipsum")
       }).pipe(Effect.scoped)
     ))
 
@@ -724,13 +725,13 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         expect(yield* Effect.flip(fs.remove(directory))).toMatchObject({
           reason: { _tag: "DirectoryNotEmpty", method: "remove", pathOrDescriptor: directory }
         })
-        assert.strictEqual(yield* fs.readFileString(`${directory}/file`), "content")
+        Assert.strictEquals(yield* fs.readFileString(`${directory}/file`), "content")
         yield* fs.remove(`${directory}/`, { recursive: true })
-        assert.isFalse(yield* fs.exists(directory))
+        Assert.isFalse(yield* fs.exists(directory))
 
         yield* fs.makeDirectory(directory)
         yield* fs.remove(directory)
-        assert.isFalse(yield* fs.exists(directory))
+        Assert.isFalse(yield* fs.exists(directory))
 
         expect(yield* Effect.flip(fs.remove(directory))).toMatchObject({
           reason: { _tag: "NotFound", method: "remove", pathOrDescriptor: directory }
@@ -738,7 +739,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.remove(directory, { force: true })
 
         yield* Effect.flip(fs.remove(`${file}/`))
-        assert.strictEqual(yield* fs.readFileString(file), "content")
+        Assert.strictEquals(yield* fs.readFileString(file), "content")
       }).pipe(Effect.scoped)
     ))
 
@@ -758,16 +759,16 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.copy(`${source}/nested/file.txt`, destination, { overwrite: true })
         yield* fs.remove(source, { recursive: true })
 
-        assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/file.txt`), "source")
-        assert.strictEqual(yield* fs.readLink(`${root}/copy/nested/link`), "file.txt")
-        assert.strictEqual(yield* fs.readFileString(`${root}/copy/nested/link`), "source")
-        assert.strictEqual(yield* fs.readFileString(destination), "source")
+        Assert.strictEquals(yield* fs.readFileString(`${root}/copy/nested/file.txt`), "source")
+        Assert.strictEquals(yield* fs.readLink(`${root}/copy/nested/link`), "file.txt")
+        Assert.strictEquals(yield* fs.readFileString(`${root}/copy/nested/link`), "source")
+        Assert.strictEquals(yield* fs.readFileString(destination), "source")
 
         const missing = `${root}/missing`
         expect(yield* Effect.flip(fs.copy(missing, destination, { overwrite: true }))).toMatchObject({
           reason: { _tag: "NotFound", method: "copy", pathOrDescriptor: missing }
         })
-        assert.strictEqual(yield* fs.readFileString(destination), "source")
+        Assert.strictEquals(yield* fs.readFileString(destination), "source")
       }).pipe(Effect.scoped)
     ))
 
@@ -783,15 +784,15 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.rename(`${root}/source/`, `${root}/moved/`)
         yield* fs.rename(`${root}/moved/file.txt`, `${root}/existing.txt`)
 
-        assert.isFalse(yield* fs.exists(`${root}/source`))
-        assert.isFalse(yield* fs.exists(`${root}/moved/file.txt`))
-        assert.strictEqual(yield* fs.readFileString(`${root}/existing.txt`), "content")
+        Assert.isFalse(yield* fs.exists(`${root}/source`))
+        Assert.isFalse(yield* fs.exists(`${root}/moved/file.txt`))
+        Assert.strictEquals(yield* fs.readFileString(`${root}/existing.txt`), "content")
 
         const missing = `${root}/missing`
         expect(yield* Effect.flip(fs.rename(missing, `${root}/existing.txt`))).toMatchObject({
           reason: { _tag: "NotFound", method: "rename", pathOrDescriptor: missing }
         })
-        assert.strictEqual(yield* fs.readFileString(`${root}/existing.txt`), "content")
+        Assert.strictEquals(yield* fs.readFileString(`${root}/existing.txt`), "content")
       }).pipe(Effect.scoped)
     ))
 
@@ -832,15 +833,15 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
           const path = initial === undefined ? missing : existing
           const file = yield* fs.open(path, { flag })
-          assert.strictEqual(yield* fs.readFileString(path), initial ?? "")
+          Assert.strictEquals(yield* fs.readFileString(path), initial ?? "")
 
           const write = yield* Effect.result(file.writeAll(new TextEncoder().encode("x")))
-          assert.strictEqual(Result.isSuccess(write), writable)
-          assert.strictEqual(yield* fs.readFileString(path), expected)
+          Assert.strictEquals(Result.isSuccess(write), writable)
+          Assert.strictEquals(yield* fs.readFileString(path), expected)
 
           yield* file.seek(BigInt(0), "start")
           const read = yield* Effect.result(file.readAlloc(1))
-          assert.strictEqual(Result.isSuccess(read), readable)
+          Assert.strictEquals(Result.isSuccess(read), readable)
         }).pipe(Effect.scoped)
       )
   )
@@ -893,7 +894,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         expect(yield* Effect.flip(fs.stat(child))).toMatchObject({
           reason: { _tag: "BadResource", method: "stat", pathOrDescriptor: child }
         })
-        assert.strictEqual(yield* fs.readFileString(file), "content")
+        Assert.strictEquals(yield* fs.readFileString(file), "content")
       }).pipe(Effect.scoped)
     ))
 
@@ -905,16 +906,16 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(path, "abc")
 
         yield* fs.truncate(path, 4)
-        assert.deepStrictEqual(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0]))
+        Assert.equals(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0]))
 
         const file = yield* fs.open(path, { flag: "r+" })
         yield* file.truncate(5)
-        assert.deepStrictEqual(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0, 0]))
+        Assert.equals(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0, 0]))
 
         yield* file.seek(BigInt(6), "start")
         yield* file.writeAll(new Uint8Array([42]))
 
-        assert.deepStrictEqual(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0, 0, 0, 42]))
+        Assert.equals(yield* fs.readFile(path), new Uint8Array([97, 98, 99, 0, 0, 0, 42]))
       }).pipe(Effect.scoped)
     ))
 
@@ -933,12 +934,12 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
           return yield* Effect.fail("boom")
         }).pipe(Effect.scoped, Effect.flip)
 
-        assert.strictEqual(error, "boom")
-        assert.isTrue(posix(directory).startsWith(`${posix(root)}/directory-`))
-        assert.isTrue(posix(file).startsWith(`${posix(root)}/file-`))
-        assert.isTrue(file.endsWith(".txt"))
-        assert.isFalse(yield* fs.exists(directory))
-        assert.isFalse(yield* fs.exists(file))
+        Assert.strictEquals(error, "boom")
+        Assert.isTrue(posix(directory).startsWith(`${posix(root)}/directory-`))
+        Assert.isTrue(posix(file).startsWith(`${posix(root)}/file-`))
+        Assert.isTrue(file.endsWith(".txt"))
+        Assert.isFalse(yield* fs.exists(directory))
+        Assert.isFalse(yield* fs.exists(file))
       }).pipe(Effect.scoped)
     ))
 
@@ -953,8 +954,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(empty, "")
         yield* fs.writeFileString(populated, "content")
 
-        assert.deepStrictEqual(yield* Stream.runCollect(fs.stream(empty)), [])
-        assert.deepStrictEqual(yield* Stream.runCollect(fs.stream(populated, { offset: ByteSize.bytes(20) })), [])
+        Assert.equals(yield* Stream.runCollect(fs.stream(empty)), [])
+        Assert.equals(yield* Stream.runCollect(fs.stream(populated, { offset: ByteSize.bytes(20) })), [])
         expect(yield* Effect.flip(Stream.runDrain(fs.stream(missing)))).toMatchObject({
           reason: { _tag: "NotFound", method: "open", pathOrDescriptor: missing }
         })
@@ -969,10 +970,10 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(path, "old content")
 
         yield* Stream.run(Stream.make(new TextEncoder().encode("new")), fs.sink(path))
-        assert.strictEqual(yield* fs.readFileString(path), "new")
+        Assert.strictEquals(yield* fs.readFileString(path), "new")
 
         yield* Stream.run(Stream.make(new TextEncoder().encode(" appended")), fs.sink(path, { flag: "a" }))
-        assert.strictEqual(yield* fs.readFileString(path), "new appended")
+        Assert.strictEquals(yield* fs.readFileString(path), "new appended")
       }).pipe(Effect.scoped)
     ))
 
@@ -990,15 +991,15 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
         yield* fs.link(target, hard)
         yield* fs.writeFileString(hard, "linked")
-        assert.strictEqual(yield* fs.readFileString(target), "linked")
+        Assert.strictEquals(yield* fs.readFileString(target), "linked")
 
         yield* fs.symlink("target", relative)
         yield* fs.symlink(target, absolute)
-        assert.strictEqual(yield* fs.readLink(relative), "target")
-        assert.strictEqual(yield* fs.readLink(absolute), target)
-        assert.strictEqual(yield* fs.realPath(relative), yield* fs.realPath(target))
-        assert.strictEqual(yield* fs.realPath(absolute), yield* fs.realPath(target))
-        assert.strictEqual(yield* fs.readFileString(relative), "linked")
+        Assert.strictEquals(yield* fs.readLink(relative), "target")
+        Assert.strictEquals(yield* fs.readLink(absolute), target)
+        Assert.strictEquals(yield* fs.realPath(relative), yield* fs.realPath(target))
+        Assert.strictEquals(yield* fs.realPath(absolute), yield* fs.realPath(target))
+        Assert.strictEquals(yield* fs.readFileString(relative), "linked")
 
         yield* fs.symlink("loop-b", loop)
         yield* fs.symlink("loop-a", `${root}/loop-b`)
@@ -1021,11 +1022,11 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
         yield* fs.utimes(source, atime, mtime)
         const info = yield* fs.stat(source)
-        assert.deepStrictEqual(info.atime, Option.some(atime))
-        assert.deepStrictEqual(info.mtime, Option.some(mtime))
+        Assert.equals(info.atime, Option.some(atime))
+        Assert.equals(info.mtime, Option.some(mtime))
 
         yield* fs.copy(source, destination, { preserveTimestamps: true })
-        assert.deepStrictEqual((yield* fs.stat(destination)).mtime, Option.some(mtime))
+        Assert.equals((yield* fs.stat(destination)).mtime, Option.some(mtime))
       }).pipe(Effect.scoped)
     ))
 
@@ -1041,8 +1042,8 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
 
         const matches = yield* fs.glob(["**/*.ts", "!**/*.test.ts"], { root })
 
-        assert.strictEqual(matches.length, 1)
-        assert.isTrue(posix(matches[0]).endsWith("src/index.ts"))
+        Assert.strictEquals(matches.length, 1)
+        Assert.isTrue(posix(matches[0]).endsWith("src/index.ts"))
       }).pipe(Effect.scoped)
     ))
 
@@ -1055,7 +1056,7 @@ export const testLayer = <E>(layer: Layer.Layer<Fs.FileSystem, E>, options: Test
         yield* fs.writeFileString(`${dir}/file`, "")
         yield* fs.symlink(`${dir}/directory`, `${dir}/link`)
         const entries = yield* fs.readDirectoryEntries(dir)
-        expect([...entries].sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+        Assert.equals([...entries].sort((a, b) => a.name.localeCompare(b.name)), [
           { name: "directory", type: "Directory" },
           { name: "file", type: "File" },
           { name: "link", type: "SymbolicLink" }
@@ -1182,7 +1183,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           const combined = parsed && excluded ? PathFilter.concat(parsed, excluded) : parsed ?? excluded
           const selection = dot === undefined ? pattern : PathFilter.select(pattern, { dot })
           const input = combined ? PathFilter.restrict(selection, combined) : selection
-          expect(yield* fs.glob(input, { root })).toEqual(expected)
+          Assert.equals(yield* fs.glob(input, { root }), expected)
         }).pipe(Effect.scoped)
       )
   )
@@ -1193,7 +1194,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
         const fs = yield* Fs.FileSystem
         const root = yield* globFixture
         // rules match dot names unless told otherwise; strings do not
-        expect(yield* fs.glob(PathFilter.select([PathFilter.include("**/*.ts")]), { root })).toEqual([
+        Assert.equals(yield* fs.glob(PathFilter.select([PathFilter.include("**/*.ts")]), { root }), [
           ".hidden/secret.ts",
           "a/x.ts",
           "b/y.ts",
@@ -1201,7 +1202,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           "src/index.ts",
           "src/sub/deep.ts"
         ])
-        expect(yield* fs.glob(PathFilter.empty, { root })).toEqual([
+        Assert.equals(yield* fs.glob(PathFilter.empty, { root }), [
           ".env",
           ".hidden",
           ".hidden/secret.ts",
@@ -1228,10 +1229,12 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
         const fs = yield* Fs.FileSystem
         const root = yield* globFixture
         // the selection does not bypass the `node_modules` barrier
-        expect(yield* fs.glob(PathFilter.restrict("**/*.ts", IgnoreFile.gitignore("node_modules\n")), { root }))
-          .toEqual(["a/x.ts", "b/y.ts", "src/index.ts", "src/sub/deep.ts"])
+        Assert.equals(
+          yield* fs.glob(PathFilter.restrict("**/*.ts", IgnoreFile.gitignore("node_modules\n")), { root }),
+          ["a/x.ts", "b/y.ts", "src/index.ts", "src/sub/deep.ts"]
+        )
         // a probed literal still has its ancestors evaluated
-        expect(yield* fs.glob(PathFilter.restrict("src/*.ts", [PathFilter.exclude("src")]), { root })).toEqual([])
+        Assert.equals(yield* fs.glob(PathFilter.restrict("src/*.ts", [PathFilter.exclude("src")]), { root }), [])
       }).pipe(Effect.scoped)
     ))
 
@@ -1247,14 +1250,14 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           })(),
           { root }
         )
-        expect(yield* walk).toEqual(["src/index.ts"])
-        expect(yield* walk).toEqual(["src/index.ts"])
+        Assert.equals(yield* walk, ["src/index.ts"])
+        Assert.equals(yield* walk, ["src/index.ts"])
         // a later call sees a changed iterable
         const patterns = new Set(["src/index.ts"])
-        expect(yield* fs.glob(patterns, { root })).toEqual(["src/index.ts"])
+        Assert.equals(yield* fs.glob(patterns, { root }), ["src/index.ts"])
         patterns.delete("src/index.ts")
         patterns.add("a/x.ts")
-        expect(yield* fs.glob(patterns, { root })).toEqual(["a/x.ts"])
+        Assert.equals(yield* fs.glob(patterns, { root }), ["a/x.ts"])
       }).pipe(Effect.scoped)
     ))
 
@@ -1271,17 +1274,17 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           `${root}/src/sub/deep.js`,
           `${root}/src/sub/deep.ts`
         ]
-        expect(yield* fs.glob(pattern)).toEqual(expected)
-        expect(yield* fs.glob(pattern, { root: `${root}/a` })).toEqual(expected)
+        Assert.equals(yield* fs.glob(pattern), expected)
+        Assert.equals(yield* fs.glob(pattern, { root: `${root}/a` }), expected)
         // the part after the literal prefix keeps its positive, relative meaning
         yield* fs.makeDirectory(`${root}/!src`)
         yield* fs.writeFileString(`${root}/!src/wanted.ts`, "")
-        expect(yield* fs.glob(`${Glob.escape(root)}/!src/*.ts`)).toEqual([`${root}/!src/wanted.ts`])
+        Assert.equals(yield* fs.glob(`${Glob.escape(root)}/!src/*.ts`), [`${root}/!src/wanted.ts`])
         // Windows cannot create a directory named `C:`
         if (globalThis.process?.platform !== "win32") {
           yield* fs.makeDirectory(`${root}/C:`)
           yield* fs.writeFileString(`${root}/C:/file.ts`, "")
-          expect(yield* fs.glob(`${Glob.escape(root)}/C:/*`)).toEqual([`${root}/C:/file.ts`])
+          Assert.equals(yield* fs.glob(`${Glob.escape(root)}/C:/*`), [`${root}/C:/file.ts`])
         }
       }).pipe(Effect.scoped)
     ))
@@ -1291,8 +1294,8 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
         const root = posix(yield* globFixture)
-        expect(yield* fs.glob("**/*.ts", { root: `${root}/src` })).toEqual(["index.ts", "sub/deep.ts"])
-        expect(yield* fs.glob("**", { root: `${root}/src` })).toEqual([
+        Assert.equals(yield* fs.glob("**/*.ts", { root: `${root}/src` }), ["index.ts", "sub/deep.ts"])
+        Assert.equals(yield* fs.glob("**", { root: `${root}/src` }), [
           "index.ts",
           "sub",
           "sub/deep.js",
@@ -1306,7 +1309,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
         const root = yield* globFixture
-        expect(yield* fs.glob("*.ts", { root: `${root}/src/../a` })).toEqual(["x.ts"])
+        Assert.equals(yield* fs.glob("*.ts", { root: `${root}/src/../a` }), ["x.ts"])
       }).pipe(Effect.scoped)
     ))
 
@@ -1315,7 +1318,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
       Effect.gen(function*() {
         const fs = yield* Fs.FileSystem
         const root = yield* fs.makeTempDirectoryScoped()
-        expect(yield* fs.glob("**", { root: `${root}/missing` })).toEqual([])
+        Assert.equals(yield* fs.glob("**", { root: `${root}/missing` }), [])
       }).pipe(Effect.scoped)
     ))
 
@@ -1325,8 +1328,8 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
         const fs = yield* Fs.FileSystem
         const root = yield* fs.makeTempDirectoryScoped()
         yield* fs.symlink(`${root}/missing`, `${root}/dangling`)
-        assert.deepStrictEqual(yield* fs.glob("dangling", { root }), ["dangling"])
-        assert.deepStrictEqual(yield* fs.glob("dang*", { root }), ["dangling"])
+        Assert.equals(yield* fs.glob("dangling", { root }), ["dangling"])
+        Assert.equals(yield* fs.glob("dang*", { root }), ["dangling"])
       }).pipe(Effect.scoped)
     ))
 
@@ -1341,24 +1344,24 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
         yield* fs.symlink(`${root}/target`, `${root}/link`)
         // a link back to the root would loop if `**` followed it
         yield* fs.symlink(root, `${root}/target/loop`)
-        expect(yield* fs.glob("**", { root })).toEqual([
+        Assert.equals(yield* fs.glob("**", { root }), [
           "link",
           "target",
           "target/file.ts",
           "target/loop",
           "target/other.ts"
         ])
-        expect(yield* fs.glob("link/*.ts", { root })).toEqual(["link/file.ts", "link/other.ts"])
+        Assert.equals(yield* fs.glob("link/*.ts", { root }), ["link/file.ts", "link/other.ts"])
         // each rule follows the link only through its own explicit segments
-        expect(yield* fs.glob(["link/file.ts", "**/*.ts"], { root })).toEqual([
+        Assert.equals(yield* fs.glob(["link/file.ts", "**/*.ts"], { root }), [
           "link/file.ts",
           "target/file.ts",
           "target/other.ts"
         ])
         // the link itself is not a directory
-        expect(yield* fs.glob("link/", { root })).toEqual([])
+        Assert.equals(yield* fs.glob("link/", { root }), [])
         // a restriction can supply `link` as a probed name, but `**` still does not follow it
-        expect(yield* fs.glob(PathFilter.restrict(["link/file.ts", "**/*.ts"], "link/*"), { root })).toEqual([
+        Assert.equals(yield* fs.glob(PathFilter.restrict(["link/file.ts", "**/*.ts"], "link/*"), { root }), [
           "link/file.ts"
         ])
       }).pipe(Effect.scoped)
@@ -1373,16 +1376,16 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
         yield* fs.writeFileString(`${root}/target/file.ts`, "")
         yield* fs.symlink(`${root}/target`, `${root}/link`)
         const filter = IgnoreFile.gitignore("link/\ntarget/\n")
-        expect(yield* fs.glob(PathFilter.restrict("**", filter), { root })).toEqual(["link"])
+        Assert.equals(yield* fs.glob(PathFilter.restrict("**", filter), { root }), ["link"])
         const pattern = PathFilter.make([PathFilter.exclude("link/")])
-        expect(yield* fs.glob(PathFilter.restrict("**", pattern), { root })).toEqual([
+        Assert.equals(yield* fs.glob(PathFilter.restrict("**", pattern), { root }), [
           "link",
           "target",
           "target/file.ts"
         ])
         // literal segments are probed with `stat`, which follows the link
-        expect(yield* fs.glob(PathFilter.restrict("link", filter), { root })).toEqual(["link"])
-        expect(yield* fs.glob(PathFilter.restrict("link/file.ts", filter), { root })).toEqual(["link/file.ts"])
+        Assert.equals(yield* fs.glob(PathFilter.restrict("link", filter), { root }), ["link"])
+        Assert.equals(yield* fs.glob(PathFilter.restrict("link/file.ts", filter), { root }), ["link/file.ts"])
       }).pipe(Effect.scoped)
     ))
 
@@ -1406,9 +1409,9 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           ]
         ) {
           const exit = yield* Effect.exit(fs.glob(pattern, { root }))
-          assert.strictEqual(exit._tag, "Failure", pattern)
+          Assert.strictEquals(exit._tag, "Failure", pattern)
           if (exit._tag === "Failure") {
-            assert.isTrue(Cause.hasDies(exit.cause), pattern)
+            Assert.isTrue(Cause.hasDies(exit.cause), pattern)
           }
         }
       }).pipe(Effect.scoped)
@@ -1433,7 +1436,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
                 : undefined
             })
           ])
-          expect(yield* fs.glob(PathFilter.restrict("**/*.ts", filter), { root })).toEqual([
+          Assert.equals(yield* fs.glob(PathFilter.restrict("**/*.ts", filter), { root }), [
             "node_modules/pkg/index.ts"
           ])
         }
@@ -1441,7 +1444,7 @@ export const testGlob = <E>(layer: Layer.Layer<Fs.FileSystem, E>) => {
           PathFilter.exclude("*", { subtree: "inherit" }),
           PathFilter.include("index.ts", { scope: "node_modules/pkg" })
         ])
-        expect(yield* fs.glob(PathFilter.restrict("**/*.ts", scoped), { root })).toEqual(["node_modules/pkg/index.ts"])
+        Assert.equals(yield* fs.glob(PathFilter.restrict("**/*.ts", scoped), { root }), ["node_modules/pkg/index.ts"])
       }).pipe(Effect.scoped)
     ))
 }

@@ -6,15 +6,14 @@ import {
   Option,
   Redactable,
   Redacted,
-  Result,
   Schema,
   SchemaGetter,
   SchemaIssue,
   SchemaParser
 } from "effect"
 import { format, formatJson } from "effect/Formatter"
+import { Assert } from "effect/testing"
 import { runInNewContext } from "node:vm"
-import { assertFalse, assertTrue, deepStrictEqual, strictEqual } from "./utils/assert.ts"
 
 class SensitiveData implements Redactable.Redactable {
   constructor(private secret: string) {}
@@ -41,36 +40,36 @@ const data = new SensitiveData("my-secret-key")
 describe("Formatter", () => {
   describe("format", () => {
     it("null", () => {
-      strictEqual(format(null), `null`)
+      Assert.strictEquals(format(null), `null`)
     })
 
     it("undefined", () => {
-      strictEqual(format(undefined), `undefined`)
+      Assert.strictEquals(format(undefined), `undefined`)
     })
 
     it("string", () => {
-      strictEqual(format("a"), `"a"`)
+      Assert.strictEquals(format("a"), `"a"`)
     })
 
     it("number", () => {
-      strictEqual(format(123), `123`)
-      strictEqual(format([-0, 0]), `[-0,0]`)
+      Assert.strictEquals(format(123), `123`)
+      Assert.strictEquals(format([-0, 0]), `[-0,0]`)
     })
 
     it("boolean", () => {
-      strictEqual(format(true), `true`)
+      Assert.strictEquals(format(true), `true`)
     })
 
     it("symbol", () => {
-      strictEqual(format(Symbol("a")), `Symbol(a)`)
+      Assert.strictEquals(format(Symbol("a")), `Symbol(a)`)
     })
 
     it("bigint", () => {
-      strictEqual(format(BigInt(123)), `123n`)
+      Assert.strictEquals(format(BigInt(123)), `123n`)
     })
 
     it("custom toString method", () => {
-      strictEqual(format({ toString: () => "custom" }), `custom`)
+      Assert.strictEquals(format({ toString: () => "custom" }), `custom`)
     })
 
     it("handles throwing property getters", () => {
@@ -81,14 +80,14 @@ describe("Formatter", () => {
         }
       })
 
-      strictEqual(format(value), `{"safe":1,"unsafe":"[property access threw]"}`)
+      Assert.strictEquals(format(value), `{"safe":1,"unsafe":"[property access threw]"}`)
     })
 
     it("handles hostile Proxies", () => {
       const { proxy, revoke } = Proxy.revocable({}, {})
       revoke()
 
-      strictEqual(format(proxy), `[inspection threw]`)
+      Assert.strictEquals(format(proxy), `[inspection threw]`)
     })
 
     it("does not expose a value when redaction throws", () => {
@@ -99,62 +98,62 @@ describe("Formatter", () => {
         }
       }
 
-      strictEqual(format(value), `[inspection threw]`)
+      Assert.strictEquals(format(value), `[inspection threw]`)
     })
 
     it("array", () => {
-      strictEqual(format([1, 2, 3n]), `[1,2,3n]`)
+      Assert.strictEquals(format([1, 2, 3n]), `[1,2,3n]`)
     })
 
     it("circular array", () => {
       const arr: any = [1]
       arr.push(arr)
-      strictEqual(format(arr), `[1,[Circular]]`)
+      Assert.strictEquals(format(arr), `[1,[Circular]]`)
     })
 
     it("circular Map contents", () => {
       const obj: any = { a: 1 }
       const map = new Map([["obj", obj]])
       obj.map = map
-      strictEqual(format(map), `Map([["obj",{"a":1,"map":[Circular]}]])`)
+      Assert.strictEquals(format(map), `Map([["obj",{"a":1,"map":[Circular]}]])`)
     })
 
     it("circular Set contents", () => {
       const obj: any = { a: 1 }
       const set = new Set([obj])
       obj.set = set
-      strictEqual(format(set), `Set([{"a":1,"set":[Circular]}])`)
+      Assert.strictEquals(format(set), `Set([{"a":1,"set":[Circular]}])`)
     })
 
     it("object", () => {
-      strictEqual(format({ a: 1 }), `{"a":1}`)
-      strictEqual(format({ a: 1, b: 2 }), `{"a":1,"b":2}`)
-      strictEqual(format({ [Symbol.for("a")]: 1 }), `{Symbol(a):1}`)
-      strictEqual(format({ a: 1, b: [1, 2, 3n] }), `{"a":1,"b":[1,2,3n]}`)
+      Assert.strictEquals(format({ a: 1 }), `{"a":1}`)
+      Assert.strictEquals(format({ a: 1, b: 2 }), `{"a":1,"b":2}`)
+      Assert.strictEquals(format({ [Symbol.for("a")]: 1 }), `{Symbol(a):1}`)
+      Assert.strictEquals(format({ a: 1, b: [1, 2, 3n] }), `{"a":1,"b":[1,2,3n]}`)
     })
 
     it("circular object", () => {
       const obj: any = { a: 1 }
       obj.b = obj
-      strictEqual(format(obj), `{"a":1,"b":[Circular]}`)
+      Assert.strictEquals(format(obj), `{"a":1,"b":[Circular]}`)
     })
 
     it("preserves repeated non-circular references", () => {
       const shared = { value: 1 }
-      strictEqual(format({ first: shared, second: shared }), `{"first":{"value":1},"second":{"value":1}}`)
+      Assert.strictEquals(format({ first: shared, second: shared }), `{"first":{"value":1},"second":{"value":1}}`)
     })
 
     it("object with null prototype", () => {
-      strictEqual(format(Object.create(null)), `{}`)
-      strictEqual(format(Object.create(null, { a: { value: 1 } })), `{"a":1}`)
+      Assert.strictEquals(format(Object.create(null)), `{}`)
+      Assert.strictEquals(format(Object.create(null, { a: { value: 1 } })), `{"a":1}`)
     })
 
     it("function", () => {
-      strictEqual(
+      Assert.strictEquals(
         format(() => {}),
         `() => {}`
       )
-      strictEqual(
+      Assert.strictEquals(
         format(() => {
           return 1
         }),
@@ -163,55 +162,55 @@ describe("Formatter", () => {
     })
 
     it("Error", () => {
-      strictEqual(format(new Error("a")), `Error: a`)
-      strictEqual(format(new Error("a", { cause: "b" })), `Error: a (cause: "b")`)
-      strictEqual(format(new Error("a", { cause: 0 })), `Error: a (cause: 0)`)
-      strictEqual(format(new Error("a", { cause: false })), `Error: a (cause: false)`)
-      strictEqual(format(new Error("a", { cause: "" })), `Error: a (cause: "")`)
-      strictEqual(format(new Error("a", { cause: null })), `Error: a (cause: null)`)
-      strictEqual(format(new Error("a", { cause: 0n })), `Error: a (cause: 0n)`)
-      strictEqual(format(new Error("a", { cause: Number.NaN })), `Error: a (cause: NaN)`)
-      strictEqual(format(new Error("a", { cause: undefined })), `Error: a`)
+      Assert.strictEquals(format(new Error("a")), `Error: a`)
+      Assert.strictEquals(format(new Error("a", { cause: "b" })), `Error: a (cause: "b")`)
+      Assert.strictEquals(format(new Error("a", { cause: 0 })), `Error: a (cause: 0)`)
+      Assert.strictEquals(format(new Error("a", { cause: false })), `Error: a (cause: false)`)
+      Assert.strictEquals(format(new Error("a", { cause: "" })), `Error: a (cause: "")`)
+      Assert.strictEquals(format(new Error("a", { cause: null })), `Error: a (cause: null)`)
+      Assert.strictEquals(format(new Error("a", { cause: 0n })), `Error: a (cause: 0n)`)
+      Assert.strictEquals(format(new Error("a", { cause: Number.NaN })), `Error: a (cause: NaN)`)
+      Assert.strictEquals(format(new Error("a", { cause: undefined })), `Error: a`)
     })
 
     it("Date", () => {
-      strictEqual(format(new Date(0)), `1970-01-01T00:00:00.000Z`)
-      strictEqual(format(new Date("invalid")), `Invalid Date`)
+      Assert.strictEquals(format(new Date(0)), `1970-01-01T00:00:00.000Z`)
+      Assert.strictEquals(format(new Date("invalid")), `Invalid Date`)
     })
 
     it("RegExp", () => {
-      strictEqual(format(/a/), `/a/`)
+      Assert.strictEquals(format(/a/), `/a/`)
     })
 
     it("Set", () => {
-      strictEqual(format(new Set([1, 2, 3])), `Set([1,2,3])`)
+      Assert.strictEquals(format(new Set([1, 2, 3])), `Set([1,2,3])`)
     })
 
     it("Map", () => {
-      strictEqual(format(new Map([["a", 1], ["b", 2]])), `Map([["a",1],["b",2]])`)
+      Assert.strictEquals(format(new Map([["a", 1], ["b", 2]])), `Map([["a",1],["b",2]])`)
     })
 
     it("FormData", () => {
       const formData = new FormData()
       formData.append("a", "1")
-      strictEqual(format(formData), `FormData([["a","1"]])`)
+      Assert.strictEquals(format(formData), `FormData([["a","1"]])`)
     })
 
     it("Uint8Array", () => {
       const uint8Array = new Uint8Array([1, 2, 3])
-      strictEqual(format(uint8Array), `Uint8Array([1,2,3])`)
+      Assert.strictEquals(format(uint8Array), `Uint8Array([1,2,3])`)
     })
 
     it("Redacted", () => {
-      strictEqual(format(Redacted.make("a")), `<redacted>`)
+      Assert.strictEquals(format(Redacted.make("a")), `<redacted>`)
     })
 
     it("Option", () => {
-      strictEqual(
+      Assert.strictEquals(
         format(Option.some(1)),
         `some(1)`
       )
-      strictEqual(
+      Assert.strictEquals(
         format(Option.none()),
         `none()`
       )
@@ -221,32 +220,32 @@ describe("Formatter", () => {
       class A extends Schema.Class<A>("A")({
         a: Schema.String
       }) {}
-      strictEqual(format(new A({ a: "a" })), `A({"a":"a"})`)
+      Assert.strictEquals(format(new A({ a: "a" })), `A({"a":"a"})`)
     })
 
     it("Schema.Error", () => {
       class E extends Schema.Error<E>("E")({
         a: Schema.String
       }) {}
-      strictEqual(format(new E({ a: "a" })), `E`)
+      Assert.strictEquals(format(new E({ a: "a" })), `E`)
     })
 
     it("Context.Service", () => {
       const MyService = Context.Service<{ readonly value: number }>("MyService")
-      strictEqual(format(MyService).includes(`"key": "MyService"`), true)
+      Assert.isTrue(format(MyService).includes(`"key": "MyService"`))
     })
 
     describe("whitespace", () => {
       it("object", () => {
-        strictEqual(format({ a: 1 }, { space: 2 }), `{"a":1}`)
-        strictEqual(
+        Assert.strictEquals(format({ a: 1 }, { space: 2 }), `{"a":1}`)
+        Assert.strictEquals(
           format({ a: 1, b: 2 }, { space: 2 }),
           `{
   "a": 1,
   "b": 2
 }`
         )
-        strictEqual(
+        Assert.strictEquals(
           format({ a: 1, b: [1, 2, 3n] }, { space: 2 }),
           `{
   "a": 1,
@@ -257,13 +256,13 @@ describe("Formatter", () => {
   ]
 }`
         )
-        strictEqual(format({ [Symbol.for("a")]: 1 }, { space: 2 }), `{Symbol(a):1}`)
+        Assert.strictEquals(format({ [Symbol.for("a")]: 1 }, { space: 2 }), `{Symbol(a):1}`)
       })
 
       it("circular object", () => {
         const obj: any = { a: 1 }
         obj.b = obj
-        strictEqual(
+        Assert.strictEquals(
           format(obj, { space: 2 }),
           `{
   "a": 1,
@@ -273,8 +272,8 @@ describe("Formatter", () => {
       })
 
       it("object with null prototype", () => {
-        strictEqual(format(Object.create(null), { space: 2 }), `{}`)
-        strictEqual(
+        Assert.strictEquals(format(Object.create(null), { space: 2 }), `{}`)
+        Assert.strictEquals(
           format(Object.create(null, { a: { value: 1 } }), { space: 2 }),
           `{"a":1}`
         )
@@ -282,8 +281,8 @@ describe("Formatter", () => {
     })
 
     it("should redact sensitive data", () => {
-      strictEqual(format(data), `{"secret":"[REDACTED]"}`)
-      strictEqual(format({ a: data }), `{"a":{"secret":"[REDACTED]"}}`)
+      Assert.strictEquals(format(data), `{"secret":"[REDACTED]"}`)
+      Assert.strictEquals(format({ a: data }), `{"a":{"secret":"[REDACTED]"}}`)
     })
 
     it("redacts before specialized representations", () => {
@@ -294,8 +293,8 @@ describe("Formatter", () => {
         [Redactable.symbolRedactable]: () => "[REDACTED]"
       })
 
-      strictEqual(format(array), `["[REDACTED]"]`)
-      strictEqual(format(date), `"[REDACTED]"`)
+      Assert.strictEquals(format(array), `["[REDACTED]"]`)
+      Assert.strictEquals(format(date), `"[REDACTED]"`)
     })
 
     it("preserves formatting options for redacted representations", () => {
@@ -311,8 +310,8 @@ describe("Formatter", () => {
         })
       }
 
-      assertTrue(format(value, { space: 2, ignoreToString: true }).startsWith(`{\n  "a": 1,\n  "b": 2,`))
-      strictEqual(toStringCalls, 0)
+      Assert.isTrue(format(value, { space: 2, ignoreToString: true }).startsWith(`{\n  "a": 1,\n  "b": 2,`))
+      Assert.strictEquals(toStringCalls, 0)
     })
 
     it("tracks circular references through redacted representations", () => {
@@ -320,24 +319,24 @@ describe("Formatter", () => {
         [Redactable.symbolRedactable]: () => ({ value })
       }
 
-      strictEqual(format(value), `{"value":[Circular]}`)
+      Assert.strictEquals(format(value), `{"value":[Circular]}`)
     })
   })
 
   describe("formatJson", () => {
     it("returns valid JSON for undefined input", () => {
-      strictEqual(formatJson(undefined), `null`)
+      Assert.strictEquals(formatJson(undefined), `null`)
     })
 
     it("should omit circular references", () => {
       const obj: any = { a: 1 }
       obj.self = obj
-      strictEqual(formatJson(obj), `{"a":1}`)
+      Assert.strictEquals(formatJson(obj), `{"a":1}`)
     })
 
     it("preserves repeated non-circular references", () => {
       const shared = { a: 1 }
-      strictEqual(formatJson({ left: shared, right: shared }), `{"left":{"a":1},"right":{"a":1}}`)
+      Assert.strictEquals(formatJson({ left: shared, right: shared }), `{"left":{"a":1},"right":{"a":1}}`)
     })
 
     it.each([
@@ -348,23 +347,23 @@ describe("Formatter", () => {
       ["cross-realm Boolean", runInNewContext("new Boolean(false)"), `false`],
       ["cross-realm String", runInNewContext("new String(\"abc\")"), `"abc"`]
     ])("should serialize boxed %s values", (_, value, expected) => {
-      strictEqual(formatJson(value), expected)
-      strictEqual(formatJson({ value }), `{"value":${expected}}`)
+      Assert.strictEquals(formatJson(value), expected)
+      Assert.strictEquals(formatJson({ value }), `{"value":${expected}}`)
       // JSON.stringify unboxes wrappers and ignores their own properties
       Object.defineProperty(value, "extra", { get: () => 1, enumerable: true })
-      strictEqual(formatJson(value), expected)
-      strictEqual(formatJson({ value }), `{"value":${expected}}`)
+      Assert.strictEquals(formatJson(value), expected)
+      Assert.strictEquals(formatJson({ value }), `{"value":${expected}}`)
     })
 
     it("should stringify BigInt values", () => {
-      strictEqual(formatJson(123n), `"123n"`)
-      strictEqual(formatJson({ value: 123n }), `{"value":"123n"}`)
-      strictEqual(formatJson([1n, 2n]), `["1n","2n"]`)
+      Assert.strictEquals(formatJson(123n), `"123n"`)
+      Assert.strictEquals(formatJson({ value: 123n }), `{"value":"123n"}`)
+      Assert.strictEquals(formatJson([1n, 2n]), `["1n","2n"]`)
     })
 
     it("should serialize Error objects with name, message, and enumerable fields", () => {
-      strictEqual(formatJson(new Error("boom")), `{"name":"Error","message":"boom"}`)
-      strictEqual(formatJson({ error: new Error("boom") }), `{"error":{"name":"Error","message":"boom"}}`)
+      Assert.strictEquals(formatJson(new Error("boom")), `{"name":"Error","message":"boom"}`)
+      Assert.strictEquals(formatJson({ error: new Error("boom") }), `{"error":{"name":"Error","message":"boom"}}`)
 
       const nodeErr = Object.assign(new Error("ENOENT: no such file or directory"), {
         errno: -2,
@@ -372,14 +371,14 @@ describe("Formatter", () => {
         syscall: "open",
         path: "/tmp/foo"
       })
-      strictEqual(
+      Assert.strictEquals(
         formatJson(nodeErr),
         `{"errno":-2,"code":"ENOENT","syscall":"open","path":"/tmp/foo","name":"Error","message":"ENOENT: no such file or directory"}`
       )
 
       const circularErr = new Error("boom")
       ;(circularErr as any).self = circularErr
-      strictEqual(formatJson(circularErr), `{"name":"Error","message":"boom"}`)
+      Assert.strictEquals(formatJson(circularErr), `{"name":"Error","message":"boom"}`)
     })
 
     it("should keep structured serialization for Errors that define toJSON", () => {
@@ -388,7 +387,7 @@ describe("Formatter", () => {
           return { _tag: "Tagged", message: "boom" }
         }
       }
-      strictEqual(formatJson(new Tagged("boom")), `{"_tag":"Tagged","message":"boom"}`)
+      Assert.strictEquals(formatJson(new Tagged("boom")), `{"_tag":"Tagged","message":"boom"}`)
     })
 
     it("should redact sensitive data", () => {
@@ -396,14 +395,14 @@ describe("Formatter", () => {
         [Redactable.symbolRedactable]: () => "[REDACTED]"
       })
 
-      strictEqual(formatJson(data), `{"secret":"[REDACTED]"}`)
-      strictEqual(formatJson({ a: data }), `{"a":{"secret":"[REDACTED]"}}`)
-      strictEqual(formatJson([data]), `[{"secret":"[REDACTED]"}]`)
-      strictEqual(formatJson(date), `"[REDACTED]"`)
+      Assert.strictEquals(formatJson(data), `{"secret":"[REDACTED]"}`)
+      Assert.strictEquals(formatJson({ a: data }), `{"a":{"secret":"[REDACTED]"}}`)
+      Assert.strictEquals(formatJson([data]), `[{"secret":"[REDACTED]"}]`)
+      Assert.strictEquals(formatJson(date), `"[REDACTED]"`)
     })
 
     it("should redact sensitive data returned from a getter", () => {
-      strictEqual(
+      Assert.strictEquals(
         formatJson({
           get a() {
             return data
@@ -424,13 +423,13 @@ describe("Formatter", () => {
         }
       }
 
-      strictEqual(formatJson(holder), `{"a":{"secret":"[REDACTED]"}}`)
-      strictEqual(reads, 1)
-      assertTrue(receiverIsHolder)
+      Assert.strictEquals(formatJson(holder), `{"a":{"secret":"[REDACTED]"}}`)
+      Assert.strictEquals(reads, 1)
+      Assert.isTrue(receiverIsHolder)
     })
 
     it("should redact sensitive data returned from a frozen accessor", () => {
-      strictEqual(
+      Assert.strictEquals(
         formatJson(Object.freeze({
           get a() {
             return data
@@ -444,19 +443,19 @@ describe("Formatter", () => {
       const array: Array<unknown> = []
       // JSON.stringify reads array indices regardless of enumerability
       Object.defineProperty(array, "0", { get: () => data })
-      strictEqual(formatJson(array), `[{"secret":"[REDACTED]"}]`)
+      Assert.strictEquals(formatJson(array), `[{"secret":"[REDACTED]"}]`)
     })
 
     it("should ignore an own keys property on arrays with getters", () => {
       const array: Array<unknown> = []
       Object.defineProperty(array, "0", { get: () => 1 })
       Object.defineProperty(array, "keys", { value: null })
-      strictEqual(formatJson(array), `[1]`)
+      Assert.strictEquals(formatJson(array), `[1]`)
     })
 
     it("should read getters after earlier siblings are serialized", () => {
       let state = 0
-      strictEqual(
+      Assert.strictEquals(
         formatJson({
           first: {
             toJSON() {
@@ -480,18 +479,18 @@ describe("Formatter", () => {
         },
         secret: "my-secret-key" as unknown
       }
-      strictEqual(formatJson(value), `{"first":1,"secret":{"secret":"[REDACTED]"}}`)
+      Assert.strictEquals(formatJson(value), `{"first":1,"secret":{"secret":"[REDACTED]"}}`)
     })
 
     it("should redact a stored Redactable that a Proxy unwraps on read", () => {
       const value = new Proxy({ secret: data }, {
         get: (target, key) => key === "secret" ? "my-secret-key" : Reflect.get(target, key)
       })
-      strictEqual(formatJson(value), `{"secret":{"secret":"[REDACTED]"}}`)
+      Assert.strictEquals(formatJson(value), `{"secret":{"secret":"[REDACTED]"}}`)
     })
 
     it("should keep a __proto__ getter as an own key", () => {
-      strictEqual(
+      Assert.strictEquals(
         formatJson({
           get __proto__() {
             return { keep: true }
@@ -506,7 +505,7 @@ describe("Formatter", () => {
       // Simulate an engine without Proxy (e.g. Chrome < 49)
       delete (globalThis as { Proxy?: ProxyConstructor }).Proxy
       try {
-        strictEqual(
+        Assert.strictEquals(
           formatJson({
             nested: {
               get a() {
@@ -516,7 +515,7 @@ describe("Formatter", () => {
           }),
           `{"nested":{"a":1}}`
         )
-        strictEqual(
+        Assert.strictEquals(
           formatJson({
             get a() {
               return data
@@ -532,7 +531,7 @@ describe("Formatter", () => {
 
   describe("Inspectable.toJson", () => {
     it("redacts before toJSON", () => {
-      deepStrictEqual(
+      Assert.equals(
         Inspectable.toJson(data),
         { secret: "[REDACTED]" }
       )
@@ -542,14 +541,14 @@ describe("Formatter", () => {
       const value: any = { count: 1n }
       value.self = value
 
-      strictEqual(Inspectable.toJson(value), value)
+      Assert.strictEquals(Inspectable.toJson(value), value)
     })
   })
 
   describe("Inspectable.toStringUnknown", () => {
     it("should stringify BigInt values", () => {
-      strictEqual(Inspectable.toStringUnknown(123n), `123n`)
-      strictEqual(
+      Assert.strictEquals(Inspectable.toStringUnknown(123n), `123n`)
+      Assert.strictEquals(
         Inspectable.toStringUnknown({ value: 123n }),
         `{
   "value": "123n"
@@ -579,60 +578,60 @@ describe("Formatter", () => {
       ]
 
       for (const issue of issues) {
-        assertTrue(SchemaIssue.hasInput(issue))
-        strictEqual(issue.input, input)
-        assertTrue(Object.keys(issue).includes("input"))
+        Assert.isTrue(SchemaIssue.hasInput(issue))
+        Assert.strictEquals(issue.input, input)
+        Assert.isTrue(Object.keys(issue).includes("input"))
       }
 
-      assertFalse(SchemaIssue.hasInput(new SchemaIssue.InvalidType(Schema.String.ast)))
-      assertFalse(SchemaIssue.hasInput(new SchemaIssue.Pointer([], invalidValue)))
-      assertFalse(SchemaIssue.hasInput(new SchemaIssue.MissingKey(undefined)))
+      Assert.isFalse(SchemaIssue.hasInput(new SchemaIssue.InvalidType(Schema.String.ast)))
+      Assert.isFalse(SchemaIssue.hasInput(new SchemaIssue.Pointer([], invalidValue)))
+      Assert.isFalse(SchemaIssue.hasInput(new SchemaIssue.MissingKey(undefined)))
     })
 
     it("reports input only when enabled", () => {
       const input = { secret: "value" }
       const disabled = SchemaParser.decodeUnknownResult(Schema.String)(input)
 
-      assertTrue(Result.isFailure(disabled))
-      assertTrue(disabled.failure._tag === "InvalidType")
-      assertFalse(SchemaIssue.hasInput(disabled.failure))
-      strictEqual(formatIssue(disabled.failure), "Expected string")
+      Assert.isFailure(disabled)
+      Assert.isTrue(disabled.failure._tag === "InvalidType")
+      Assert.isFalse(SchemaIssue.hasInput(disabled.failure))
+      Assert.strictEquals(formatIssue(disabled.failure), "Expected string")
 
       const enabled = SchemaParser.decodeUnknownResult(Schema.String)(input, { reportInput: true })
-      assertTrue(Result.isFailure(enabled))
-      assertTrue(enabled.failure._tag === "InvalidType")
-      assertTrue(SchemaIssue.hasInput(enabled.failure))
-      strictEqual(enabled.failure.input, input)
-      assertTrue(Object.keys(enabled.failure).includes("input"))
-      assertTrue(JSON.stringify(enabled.failure).includes("secret"))
-      deepStrictEqual(Object.getOwnPropertyDescriptor(enabled.failure, "input"), {
+      Assert.isFailure(enabled)
+      Assert.isTrue(enabled.failure._tag === "InvalidType")
+      Assert.isTrue(SchemaIssue.hasInput(enabled.failure))
+      Assert.strictEquals(enabled.failure.input, input)
+      Assert.isTrue(Object.keys(enabled.failure).includes("input"))
+      Assert.isTrue(JSON.stringify(enabled.failure).includes("secret"))
+      Assert.equals(Object.getOwnPropertyDescriptor(enabled.failure, "input"), {
         value: input,
         enumerable: true,
         writable: true,
         configurable: true
       })
-      strictEqual(formatIssue(enabled.failure), `Expected string, got {"secret":"value"}`)
+      Assert.strictEquals(formatIssue(enabled.failure), `Expected string, got {"secret":"value"}`)
     })
 
     it("distinguishes undefined input from missing input", () => {
       const undefinedResult = SchemaParser.decodeUnknownResult(Schema.String)(undefined, { reportInput: true })
-      assertTrue(Result.isFailure(undefinedResult))
-      assertTrue(SchemaIssue.hasInput(undefinedResult.failure))
-      strictEqual(undefinedResult.failure.input, undefined)
-      strictEqual(formatIssue(undefinedResult.failure), "Expected string, got undefined")
+      Assert.isFailure(undefinedResult)
+      Assert.isTrue(SchemaIssue.hasInput(undefinedResult.failure))
+      Assert.strictEquals(undefinedResult.failure.input, undefined)
+      Assert.strictEquals(formatIssue(undefinedResult.failure), "Expected string, got undefined")
 
       const missingResult = SchemaParser.decodeUnknownResult(Schema.Struct({ value: Schema.String }))(
         {},
         { reportInput: true }
       )
-      assertTrue(Result.isFailure(missingResult))
-      assertTrue(missingResult.failure._tag === "Composite")
+      Assert.isFailure(missingResult)
+      Assert.isTrue(missingResult.failure._tag === "Composite")
       const pointer = missingResult.failure.issues[0]
-      assertTrue(pointer._tag === "Pointer")
-      assertFalse(SchemaIssue.hasInput(pointer))
-      assertTrue(pointer.issue._tag === "MissingKey")
-      assertFalse(SchemaIssue.hasInput(pointer.issue))
-      strictEqual(formatIssue(pointer.issue), "Missing key")
+      Assert.isTrue(pointer._tag === "Pointer")
+      Assert.isFalse(SchemaIssue.hasInput(pointer))
+      Assert.isTrue(pointer.issue._tag === "MissingKey")
+      Assert.isFalse(SchemaIssue.hasInput(pointer.issue))
+      Assert.strictEquals(formatIssue(pointer.issue), "Missing key")
     })
 
     it("reports local inputs for structs", () => {
@@ -643,21 +642,21 @@ describe("Formatter", () => {
         reportInput: true
       })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Composite")
-      strictEqual(result.failure.input, input)
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Composite")
+      Assert.strictEquals(result.failure.input, input)
 
       const extraPointer = result.failure.issues[0]
-      assertTrue(extraPointer._tag === "Pointer")
-      assertFalse(SchemaIssue.hasInput(extraPointer))
-      assertTrue(extraPointer.issue._tag === "UnexpectedKey")
-      strictEqual(extraPointer.issue.input, "secret")
+      Assert.isTrue(extraPointer._tag === "Pointer")
+      Assert.isFalse(SchemaIssue.hasInput(extraPointer))
+      Assert.isTrue(extraPointer.issue._tag === "UnexpectedKey")
+      Assert.strictEquals(extraPointer.issue.input, "secret")
 
       const valuePointer = result.failure.issues[1]
-      assertTrue(valuePointer._tag === "Pointer")
-      assertFalse(SchemaIssue.hasInput(valuePointer))
-      assertTrue(valuePointer.issue._tag === "InvalidType")
-      strictEqual(valuePointer.issue.input, "not a number")
+      Assert.isTrue(valuePointer._tag === "Pointer")
+      Assert.isFalse(SchemaIssue.hasInput(valuePointer))
+      Assert.isTrue(valuePointer.issue._tag === "InvalidType")
+      Assert.strictEquals(valuePointer.issue.input, "not a number")
     })
 
     it("reports filter input on parser-created issues", () => {
@@ -665,14 +664,14 @@ describe("Formatter", () => {
         reportInput: true
       })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Composite")
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Composite")
       const filter = result.failure.issues[0]
-      assertTrue(filter._tag === "Filter")
-      strictEqual(filter.input, "")
-      assertTrue(filter.issue._tag === "InvalidValue")
-      strictEqual(filter.issue.input, "")
-      strictEqual(formatIssue(filter), `Expected a value with a length of at least 1, got ""`)
+      Assert.isTrue(filter._tag === "Filter")
+      Assert.strictEquals(filter.input, "")
+      Assert.isTrue(filter.issue._tag === "InvalidValue")
+      Assert.strictEquals(filter.issue.input, "")
+      Assert.strictEquals(formatIssue(filter), `Expected a value with a length of at least 1, got ""`)
     })
 
     it("allows user-provided transformations to report their input", () => {
@@ -686,11 +685,11 @@ describe("Formatter", () => {
       )
       const result = SchemaParser.decodeUnknownResult(schema)("secret", { reportInput: true })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Encoding")
-      assertTrue(result.failure.issue._tag === "InvalidValue")
-      strictEqual(result.failure.issue.input, "secret")
-      strictEqual(formatIssue(result.failure), `Invalid data "secret"`)
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Encoding")
+      Assert.isTrue(result.failure.issue._tag === "InvalidValue")
+      Assert.strictEquals(result.failure.issue.input, "secret")
+      Assert.strictEquals(formatIssue(result.failure), `Invalid data "secret"`)
     })
 
     it("reports input from effectful checks", () => {
@@ -702,11 +701,11 @@ describe("Formatter", () => {
       )
       const result = SchemaParser.decodeUnknownResult(schema)("secret", { reportInput: true })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Encoding")
-      assertTrue(result.failure.issue._tag === "InvalidValue")
-      strictEqual(result.failure.issue.input, "secret")
-      strictEqual(formatIssue(result.failure), `Invalid data "secret"`)
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Encoding")
+      Assert.isTrue(result.failure.issue._tag === "InvalidValue")
+      Assert.strictEquals(result.failure.issue.input, "secret")
+      Assert.strictEquals(formatIssue(result.failure), `Invalid data "secret"`)
     })
 
     it("does not infer input through a user-provided pointer", () => {
@@ -715,14 +714,14 @@ describe("Formatter", () => {
       const schema = Schema.String.check(Schema.makeFilter(() => pointer))
       const result = SchemaParser.decodeUnknownResult(schema)("secret", { reportInput: true })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Composite")
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Composite")
       const filter = result.failure.issues[0]
-      assertTrue(filter._tag === "Filter")
-      strictEqual(filter.input, "secret")
-      strictEqual(filter.issue, pointer)
-      assertFalse(SchemaIssue.hasInput(pointer))
-      assertFalse(SchemaIssue.hasInput(inner))
+      Assert.isTrue(filter._tag === "Filter")
+      Assert.strictEquals(filter.input, "secret")
+      Assert.strictEquals(filter.issue, pointer)
+      Assert.isFalse(SchemaIssue.hasInput(pointer))
+      Assert.isFalse(SchemaIssue.hasInput(inner))
     })
 
     it("reports input for union wrappers", () => {
@@ -730,58 +729,58 @@ describe("Formatter", () => {
         "c",
         { reportInput: true }
       )
-      assertTrue(Result.isFailure(anyOf))
-      assertTrue(anyOf.failure._tag === "AnyOf")
-      strictEqual(anyOf.failure.input, "c")
-      strictEqual(formatIssue(anyOf.failure), `Expected "a" | "b", got "c"`)
+      Assert.isFailure(anyOf)
+      Assert.isTrue(anyOf.failure._tag === "AnyOf")
+      Assert.strictEquals(anyOf.failure.input, "c")
+      Assert.strictEquals(formatIssue(anyOf.failure), `Expected "a" | "b", got "c"`)
 
       const oneOf = SchemaParser.decodeUnknownResult(
         Schema.Union([Schema.Literal("a"), Schema.Literal("a")], { mode: "oneOf" })
       )("a", { reportInput: true })
-      assertTrue(Result.isFailure(oneOf))
-      assertTrue(oneOf.failure._tag === "OneOf")
-      strictEqual(oneOf.failure.input, "a")
-      strictEqual(formatIssue(oneOf.failure), `Expected exactly one member to match the input "a"`)
+      Assert.isFailure(oneOf)
+      Assert.isTrue(oneOf.failure._tag === "OneOf")
+      Assert.strictEquals(oneOf.failure.input, "a")
+      Assert.strictEquals(formatIssue(oneOf.failure), `Expected exactly one member to match the input "a"`)
     })
 
     it("runtime reportInput overrides preset options and reaches nested schemas", () => {
       const enabledResult = SchemaParser.decodeUnknownResult(Schema.String, { reportInput: false })(1, {
         reportInput: true
       })
-      assertTrue(Result.isFailure(enabledResult))
-      strictEqual(enabledResult.failure.input, 1)
+      Assert.isFailure(enabledResult)
+      Assert.strictEquals(enabledResult.failure.input, 1)
 
       const disabledResult = SchemaParser.decodeUnknownResult(Schema.String, { reportInput: true })(1, {
         reportInput: false
       })
-      assertTrue(Result.isFailure(disabledResult))
-      assertFalse(SchemaIssue.hasInput(disabledResult.failure))
+      Assert.isFailure(disabledResult)
+      Assert.isFalse(SchemaIssue.hasInput(disabledResult.failure))
 
       const nested = Schema.Struct({ value: Schema.String })
       const nestedInput = { value: 1 }
       const nestedResult = SchemaParser.decodeUnknownResult(nested)(nestedInput, { reportInput: true })
-      assertTrue(Result.isFailure(nestedResult))
-      assertTrue(nestedResult.failure._tag === "Composite")
-      strictEqual(nestedResult.failure.input, nestedInput)
+      Assert.isFailure(nestedResult)
+      Assert.isTrue(nestedResult.failure._tag === "Composite")
+      Assert.strictEquals(nestedResult.failure.input, nestedInput)
       const pointer = nestedResult.failure.issues[0]
-      assertTrue(pointer._tag === "Pointer")
-      assertTrue(SchemaIssue.hasInput(pointer.issue))
-      strictEqual(pointer.issue.input, 1)
+      Assert.isTrue(pointer._tag === "Pointer")
+      Assert.isTrue(SchemaIssue.hasInput(pointer.issue))
+      Assert.strictEquals(pointer.issue.input, 1)
     })
 
     it.effect("distinguishes present undefined from absent input in forbidden", () =>
       Effect.gen(function*() {
         const getter = SchemaGetter.forbidden<never, undefined>(() => "not allowed")
-        assertTrue(getter._tag === "TransformOptionalEffect")
+        Assert.isTrue(getter._tag === "TransformOptionalEffect")
         const present = yield* getter.transform(Option.some(undefined), { reportInput: true }).pipe(Effect.flip)
-        assertTrue(present._tag === "Forbidden")
-        assertTrue(SchemaIssue.hasInput(present))
-        strictEqual(present.input, undefined)
-        strictEqual(formatIssue(present), "not allowed")
+        Assert.isTrue(present._tag === "Forbidden")
+        Assert.isTrue(SchemaIssue.hasInput(present))
+        Assert.strictEquals(present.input, undefined)
+        Assert.strictEquals(formatIssue(present), "not allowed")
 
         const absent = yield* getter.transform(Option.none(), { reportInput: true }).pipe(Effect.flip)
-        assertTrue(absent._tag === "Forbidden")
-        assertFalse(SchemaIssue.hasInput(absent))
+        Assert.isTrue(absent._tag === "Forbidden")
+        Assert.isFalse(SchemaIssue.hasInput(absent))
       }))
 
     it("formats reported inputs with the historical templates", () => {
@@ -789,37 +788,40 @@ describe("Formatter", () => {
       const invalidValue = new SchemaIssue.InvalidValue()
       const union = Schema.Union([Schema.String, Schema.Number]).ast
 
-      strictEqual(formatIssue(new SchemaIssue.InvalidType(Schema.String.ast, 1, options)), "Expected string, got 1")
-      strictEqual(formatIssue(new SchemaIssue.InvalidValue(undefined, 1, options)), "Invalid data 1")
-      strictEqual(
+      Assert.strictEquals(
+        formatIssue(new SchemaIssue.InvalidType(Schema.String.ast, 1, options)),
+        "Expected string, got 1"
+      )
+      Assert.strictEquals(formatIssue(new SchemaIssue.InvalidValue(undefined, 1, options)), "Invalid data 1")
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.UnexpectedKey(Schema.String.ast, 1, options)),
         "Unexpected key with value 1"
       )
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.OneOf(union, [Schema.String.ast], 1, options)),
         "Expected exactly one member to match the input 1"
       )
-      strictEqual(formatIssue(new SchemaIssue.Forbidden(undefined, 1, options)), "Forbidden operation")
-      strictEqual(
+      Assert.strictEquals(formatIssue(new SchemaIssue.Forbidden(undefined, 1, options)), "Forbidden operation")
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.Filter(Schema.isMinLength(1), invalidValue, 1, options)),
         "Expected a value with a length of at least 1, got 1"
       )
-      strictEqual(formatIssue(new SchemaIssue.AnyOf(union, [], 1, options)), "Expected string | number, got 1")
+      Assert.strictEquals(formatIssue(new SchemaIssue.AnyOf(union, [], 1, options)), "Expected string | number, got 1")
     })
 
     it("does not inherit input from wrappers", () => {
       const options = { reportInput: true } as const
       const inner = new SchemaIssue.InvalidValue()
 
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.Encoding(Schema.String.ast, inner, "secret", options)),
         "Expected a valid value"
       )
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.Composite(Schema.String.ast, [inner], "secret", options)),
         "Expected a valid value"
       )
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(
           new SchemaIssue.Filter(
             Schema.isMinLength(1),
@@ -831,12 +833,15 @@ describe("Formatter", () => {
     })
 
     it("uses expected annotations only for InvalidValue", () => {
-      strictEqual(formatIssue(new SchemaIssue.InvalidValue({ expected: "a valid value" })), "Expected a valid value")
-      strictEqual(
+      Assert.strictEquals(
+        formatIssue(new SchemaIssue.InvalidValue({ expected: "a valid value" })),
+        "Expected a valid value"
+      )
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.InvalidValue({ expected: "a valid value" }, "secret", { reportInput: true })),
         `Expected a valid value, got "secret"`
       )
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(
           new SchemaIssue.InvalidValue(
             { expected: "ignored", message: "custom message" },
@@ -846,7 +851,7 @@ describe("Formatter", () => {
         ),
         "custom message"
       )
-      strictEqual(
+      Assert.strictEquals(
         formatIssue(new SchemaIssue.Forbidden({ expected: "a permitted operation" }, "secret", { reportInput: true })),
         "Forbidden operation"
       )
@@ -854,8 +859,8 @@ describe("Formatter", () => {
         Schema.isMinLength(1),
         new SchemaIssue.InvalidValue({ expected: "a custom value" }, "secret", { reportInput: true })
       )
-      strictEqual(formatIssue(filter), `Expected a custom value, got "secret"`)
-      deepStrictEqual(
+      Assert.strictEquals(formatIssue(filter), `Expected a custom value, got "secret"`)
+      Assert.equals(
         SchemaIssue.makeFormatterStandardSchemaV1({ checkHook: () => undefined })(filter).issues,
         [{ message: `Expected a custom value, got "secret"`, path: [] }]
       )
@@ -863,25 +868,25 @@ describe("Formatter", () => {
 
     it("uses expected annotations in built-ins", () => {
       const disabled = SchemaParser.decodeUnknownResult(Schema.URLFromString)("invalid")
-      assertTrue(Result.isFailure(disabled))
-      strictEqual(formatIssue(disabled.failure), "Expected a valid URL string")
+      Assert.isFailure(disabled)
+      Assert.strictEquals(formatIssue(disabled.failure), "Expected a valid URL string")
 
       const enabled = SchemaParser.decodeUnknownResult(Schema.URLFromString)("invalid", { reportInput: true })
-      assertTrue(Result.isFailure(enabled))
-      strictEqual(formatIssue(enabled.failure), `Expected a valid URL string, got "invalid"`)
+      Assert.isFailure(enabled)
+      Assert.strictEquals(formatIssue(enabled.failure), `Expected a valid URL string, got "invalid"`)
     })
 
     it("keeps Redacted input redacted", () => {
       const input = Redacted.make("secret", { label: "password" })
       const result = SchemaParser.decodeUnknownResult(Schema.Redacted(Schema.Number))(input, { reportInput: true })
 
-      assertTrue(Result.isFailure(result))
-      assertTrue(result.failure._tag === "Composite")
+      Assert.isFailure(result)
+      Assert.isTrue(result.failure._tag === "Composite")
       const pointer = result.failure.issues[0]
-      assertTrue(pointer._tag === "Pointer")
-      assertTrue(pointer.issue._tag === "InvalidValue")
-      strictEqual(pointer.issue.input, input)
-      strictEqual(formatIssue(result.failure), "Invalid data <redacted:password>\n  at [\"value\"]")
+      Assert.isTrue(pointer._tag === "Pointer")
+      Assert.isTrue(pointer.issue._tag === "InvalidValue")
+      Assert.strictEquals(pointer.issue.input, input)
+      Assert.strictEquals(formatIssue(result.failure), "Invalid data <redacted:password>\n  at [\"value\"]")
     })
 
     it("preserves custom messages and hooks", () => {
@@ -891,14 +896,14 @@ describe("Formatter", () => {
         "secret",
         options
       )
-      strictEqual(formatIssue(invalidType), "custom message")
+      Assert.strictEquals(formatIssue(invalidType), "custom message")
 
       const leafFormatter = SchemaIssue.makeFormatterStandardSchemaV1({ leafHook: () => "redacted leaf" })
-      deepStrictEqual(leafFormatter(invalidType).issues, [{ message: "redacted leaf", path: [] }])
+      Assert.equals(leafFormatter(invalidType).issues, [{ message: "redacted leaf", path: [] }])
 
       const filter = new SchemaIssue.Filter(Schema.isMinLength(1), new SchemaIssue.InvalidValue(), "secret", options)
       const checkFormatter = SchemaIssue.makeFormatterStandardSchemaV1({ checkHook: () => "redacted check" })
-      deepStrictEqual(checkFormatter(filter).issues, [{ message: "redacted check", path: [] }])
+      Assert.equals(checkFormatter(filter).issues, [{ message: "redacted check", path: [] }])
     })
 
     it("reports input in Standard Schema messages without adding an input field", () => {
@@ -909,7 +914,7 @@ describe("Formatter", () => {
       if (result instanceof Promise) {
         throw new Error("Expected synchronous validation")
       }
-      deepStrictEqual(result, {
+      Assert.equals(result, {
         issues: [{ message: "Expected string, got 1", path: [] }]
       })
     })

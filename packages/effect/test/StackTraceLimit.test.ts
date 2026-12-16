@@ -1,7 +1,7 @@
 import { describe, it, vi } from "@effect/vitest"
 import * as StackTraceLimit from "effect/internal/stackTraceLimit"
+import { Assert } from "effect/testing"
 import { execFileSync } from "node:child_process"
-import { assertFalse, assertTrue, strictEqual } from "./utils/assert.ts"
 
 const getLimit = (): number | undefined => (Error as { stackTraceLimit?: number | undefined }).stackTraceLimit
 
@@ -36,22 +36,22 @@ describe("stackTraceLimit", () => {
     )
 
     it("isStackTraceLimitWritable returns true", () => {
-      assertTrue(StackTraceLimit.isStackTraceLimitWritable())
+      Assert.isTrue(StackTraceLimit.isStackTraceLimitWritable())
     })
 
     it("getStackTraceLimit reflects the current value", () => {
       const prev = getLimit()
       StackTraceLimit.setStackTraceLimit(5)
-      strictEqual(StackTraceLimit.getStackTraceLimit(), 5)
+      Assert.strictEquals(StackTraceLimit.getStackTraceLimit(), 5)
       StackTraceLimit.setStackTraceLimit(prev)
     })
 
     it("setStackTraceLimit updates and restores the limit", () => {
       const prev = StackTraceLimit.getStackTraceLimit()
       StackTraceLimit.setStackTraceLimit(7)
-      strictEqual(getLimit(), 7)
+      Assert.strictEquals(getLimit(), 7)
       StackTraceLimit.setStackTraceLimit(prev)
-      strictEqual(getLimit(), prev)
+      Assert.strictEquals(getLimit(), prev)
     })
   })
 
@@ -70,14 +70,14 @@ describe("stackTraceLimit", () => {
         vi.resetModules()
         const frozen = await import("effect/internal/stackTraceLimit")
 
-        assertFalse(frozen.isStackTraceLimitWritable())
+        Assert.isFalse(frozen.isStackTraceLimitWritable())
 
         // reading still works
-        strictEqual(frozen.getStackTraceLimit(), 10)
+        Assert.strictEquals(frozen.getStackTraceLimit(), 10)
 
         // setStackTraceLimit is a silent no-op rather than throwing
         frozen.setStackTraceLimit(0)
-        strictEqual(getLimit(), 10)
+        Assert.strictEquals(getLimit(), 10)
       } finally {
         if (original !== undefined) {
           Object.defineProperty(Error, "stackTraceLimit", original)

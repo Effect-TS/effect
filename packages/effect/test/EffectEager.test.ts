@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, Fiber } from "effect"
-import { TestClock } from "effect/testing"
+import { describe, it } from "@effect/vitest"
+import { Effect, Fiber } from "effect"
+import { Assert, TestClock } from "effect/testing"
 
 describe("Effect Eager Operations", () => {
   describe("fnUntracedEager", () => {
@@ -16,9 +16,9 @@ describe("Effect Eager Operations", () => {
 
         const effect = fn()
 
-        assert.strictEqual(execCount, 1)
-        assert.strictEqual((effect as any)._tag, "Success")
-        assert.strictEqual((effect as any).value, 1)
+        Assert.strictEquals(execCount, 1)
+        Assert.strictEquals((effect as any)._tag, "Success")
+        Assert.strictEquals((effect as any).value, 1)
       })
 
       it("computes failures immediately", () => {
@@ -30,7 +30,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const effect = fn()
-        assert.strictEqual((effect as any)._tag, "Failure")
+        Assert.strictEquals((effect as any)._tag, "Failure")
       })
 
       it("stops at first async effect", () => {
@@ -51,9 +51,9 @@ describe("Effect Eager Operations", () => {
 
         const effect = fn()
 
-        assert.strictEqual(syncSteps, 2)
-        assert.strictEqual(asyncReached, false)
-        assert.notStrictEqual((effect as any)._tag, "Success")
+        Assert.strictEquals(syncSteps, 2)
+        Assert.strictEquals(asyncReached, false)
+        Assert.notStrictEquals((effect as any)._tag, "Success")
       })
 
       it("handles exceptions", () => {
@@ -63,7 +63,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const effect = fn()
-        assert.strictEqual((effect as any)._tag, "Failure")
+        Assert.strictEquals((effect as any)._tag, "Failure")
       })
     })
 
@@ -76,7 +76,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const result = yield* fn()
-        assert.strictEqual(result, "done")
+        Assert.strictEquals(result, "done")
       }))
 
     it.effect("handles mixed sync/async effects", () =>
@@ -88,7 +88,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const result = yield* fn()
-        assert.strictEqual(result, 3)
+        Assert.strictEquals(result, 3)
       }))
 
     it.effect("handles failures", () =>
@@ -100,7 +100,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const exit = yield* Effect.exit(fn())
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
       }))
 
     it.effect("works with arguments and this context", () =>
@@ -114,7 +114,7 @@ describe("Effect Eager Operations", () => {
         }
 
         const result = yield* obj.fn(5)
-        assert.strictEqual(result, 15)
+        Assert.strictEquals(result, 15)
       }))
 
     it.effect("works with pipeable operators", () =>
@@ -128,7 +128,7 @@ describe("Effect Eager Operations", () => {
         )
 
         const result = yield* fn()
-        assert.strictEqual(result, 20)
+        Assert.strictEquals(result, 20)
       }))
 
     it.effect("forwards arguments to pipeable operators", () =>
@@ -141,7 +141,7 @@ describe("Effect Eager Operations", () => {
         )
 
         const result = yield* fn("hello")
-        assert.strictEqual(result, "hello:5")
+        Assert.strictEquals(result, "hello:5")
       }))
 
     it("proxies body length", () => {
@@ -149,7 +149,7 @@ describe("Effect Eager Operations", () => {
         return c ? a.length + b : b
       })
 
-      assert.strictEqual(fn.length, 3)
+      Assert.strictEquals(fn.length, 3)
     })
 
     it.effect("re-execution creates fresh iterators", () =>
@@ -165,11 +165,11 @@ describe("Effect Eager Operations", () => {
         const effect = fn()
 
         const result1 = yield* effect
-        assert.strictEqual(result1, 1)
+        Assert.strictEquals(result1, 1)
 
         const result2 = yield* effect
-        assert.strictEqual(result2, 2)
-        assert.strictEqual(execCount, 2)
+        Assert.strictEquals(result2, 2)
+        Assert.strictEquals(execCount, 2)
       }))
 
     it.effect("handles long sync chains efficiently", () =>
@@ -184,7 +184,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const result = yield* fn()
-        assert.strictEqual(result, 4950) // sum of 0 to 99
+        Assert.strictEquals(result, 4950) // sum of 0 to 99
       }))
   })
 
@@ -192,7 +192,7 @@ describe("Effect Eager Operations", () => {
     it.effect("successful effect", () =>
       Effect.gen(function*() {
         const result = yield* Effect.mapEager(Effect.succeed(5), (n) => n * 2)
-        assert.strictEqual(result, 10)
+        Assert.strictEquals(result, 10)
       }))
 
     it.effect("failed effect preserves failure", () =>
@@ -201,13 +201,13 @@ describe("Effect Eager Operations", () => {
         const mapped = Effect.mapEager(effect, (n) => n * 2)
         const exit = yield* Effect.exit(mapped)
 
-        assert.strictEqual(exit._tag, "Failure", "Expected effect to fail")
-        assert.ok(exit._tag === "Failure", "Type guard for exit failure")
+        Assert.strictEquals(exit._tag, "Failure", "Expected effect to fail")
+        Assert.ok(exit._tag === "Failure", "Type guard for exit failure")
 
         const failure = exit.cause.reasons.find((failure: any) => failure._tag === "Fail")
-        assert.ok(failure, "Expected to find a Fail cause")
-        assert.strictEqual(failure._tag, "Fail", "Expected failure to be a Fail type")
-        assert.strictEqual((failure as any).error, "error", "Expected error to be preserved")
+        Assert.ok(failure, "Expected to find a Fail cause")
+        Assert.strictEquals(failure._tag, "Fail", "Expected failure to be a Fail type")
+        Assert.strictEquals((failure as any).error, "error", "Expected error to be preserved")
       }))
 
     it.effect("complex effect falls back to regular map", () =>
@@ -216,7 +216,7 @@ describe("Effect Eager Operations", () => {
         const fiber = yield* Effect.forkChild(effect)
         yield* TestClock.adjust(1)
         const result = yield* Fiber.join(fiber)
-        assert.strictEqual(result, 15)
+        Assert.strictEquals(result, 15)
       }))
   })
 
@@ -229,10 +229,10 @@ describe("Effect Eager Operations", () => {
           executions++
           return Effect.succeed(n * 2)
         })
-        assert.strictEqual(yield* flatMapped, 10)
-        assert.strictEqual(yield* flatMapped, 10)
-        assert.strictEqual(yield* flatMapped, 10)
-        assert.strictEqual(executions, 1)
+        Assert.strictEquals(yield* flatMapped, 10)
+        Assert.strictEquals(yield* flatMapped, 10)
+        Assert.strictEquals(yield* flatMapped, 10)
+        Assert.strictEquals(executions, 1)
       }))
 
     it.effect("preserves failure for failed effects", () =>
@@ -242,13 +242,13 @@ describe("Effect Eager Operations", () => {
         const flatMapped = Effect.flatMapEager(effect, (n) => Effect.succeed(n * 2))
         const exit = yield* Effect.exit(flatMapped)
 
-        assert.strictEqual(exit._tag, "Failure", "Expected effect to fail")
-        assert.ok(exit._tag === "Failure", "Type guard for exit failure")
+        Assert.strictEquals(exit._tag, "Failure", "Expected effect to fail")
+        Assert.ok(exit._tag === "Failure", "Type guard for exit failure")
 
         const failure = exit.cause.reasons.find((failure: any) => failure._tag === "Fail")
-        assert.ok(failure, "Expected to find a Fail cause")
-        assert.strictEqual(failure._tag, "Fail", "Expected failure to be a Fail type")
-        assert.strictEqual((failure as any).error, error, "Expected error to be preserved")
+        Assert.ok(failure, "Expected to find a Fail cause")
+        Assert.strictEquals(failure._tag, "Fail", "Expected failure to be a Fail type")
+        Assert.strictEquals((failure as any).error, error, "Expected error to be preserved")
       }))
 
     it.effect("fallback to regular flatMap for complex effects", () =>
@@ -260,7 +260,7 @@ describe("Effect Eager Operations", () => {
         yield* TestClock.adjust("1 millis")
         const result = yield* Fiber.join(fiber)
 
-        assert.strictEqual(result, 20)
+        Assert.strictEquals(result, 20)
       }))
   })
 
@@ -270,7 +270,7 @@ describe("Effect Eager Operations", () => {
         const effect = Effect.succeed(5)
         const mapped = Effect.mapErrorEager(effect, (err) => `mapped: ${err}`)
         const result = yield* mapped
-        assert.strictEqual(result, 5)
+        Assert.strictEquals(result, 5)
       }))
 
     it.effect("applies transformation eagerly for failure effects", () =>
@@ -279,13 +279,13 @@ describe("Effect Eager Operations", () => {
         const mapped = Effect.mapErrorEager(effect, (err) => `mapped: ${err}`)
         const exit = yield* Effect.exit(mapped)
 
-        assert.strictEqual(exit._tag, "Failure", "Expected effect to fail")
-        assert.ok(exit._tag === "Failure", "Type guard for exit failure")
+        Assert.strictEquals(exit._tag, "Failure", "Expected effect to fail")
+        Assert.ok(exit._tag === "Failure", "Type guard for exit failure")
 
         const failure = exit.cause.reasons.find((failure: any) => failure._tag === "Fail")
-        assert.ok(failure, "Expected to find a Fail cause")
-        assert.strictEqual(failure._tag, "Fail", "Expected failure to be a Fail type")
-        assert.strictEqual((failure as any).error, "mapped: original error", "Expected error to be transformed")
+        Assert.ok(failure, "Expected to find a Fail cause")
+        Assert.strictEquals(failure._tag, "Fail", "Expected failure to be a Fail type")
+        Assert.strictEquals((failure as any).error, "mapped: original error", "Expected error to be transformed")
       }))
 
     it.effect("fallback to regular mapError for complex effects", () =>
@@ -297,13 +297,13 @@ describe("Effect Eager Operations", () => {
         yield* TestClock.adjust("1 millis")
         const exit = yield* Fiber.await(fiber)
 
-        assert.strictEqual(exit._tag, "Failure", "Expected effect to fail")
-        assert.ok(exit._tag === "Failure", "Type guard for exit failure")
+        Assert.strictEquals(exit._tag, "Failure", "Expected effect to fail")
+        Assert.ok(exit._tag === "Failure", "Type guard for exit failure")
 
         const failure = exit.cause.reasons.find((failure: any) => failure._tag === "Fail")
-        assert.ok(failure, "Expected to find a Fail cause")
-        assert.strictEqual(failure._tag, "Fail", "Expected failure to be a Fail type")
-        assert.strictEqual((failure as any).error, "mapped: error", "Expected error to be transformed")
+        Assert.ok(failure, "Expected to find a Fail cause")
+        Assert.strictEquals(failure._tag, "Fail", "Expected failure to be a Fail type")
+        Assert.strictEquals((failure as any).error, "mapped: error", "Expected error to be transformed")
       }))
   })
 
@@ -316,7 +316,7 @@ describe("Effect Eager Operations", () => {
           onSuccess: (n) => n * 2
         })
         const result = yield* mapped
-        assert.strictEqual(result, 10)
+        Assert.strictEquals(result, 10)
       }))
 
     it.effect("applies onFailure eagerly for failure effects", () =>
@@ -328,13 +328,13 @@ describe("Effect Eager Operations", () => {
         })
         const exit = yield* Effect.exit(mapped)
 
-        assert.strictEqual(exit._tag, "Failure", "Expected effect to fail")
-        assert.ok(exit._tag === "Failure", "Type guard for exit failure")
+        Assert.strictEquals(exit._tag, "Failure", "Expected effect to fail")
+        Assert.ok(exit._tag === "Failure", "Type guard for exit failure")
 
         const failure = exit.cause.reasons.find((failure: any) => failure._tag === "Fail")
-        assert.ok(failure, "Expected to find a Fail cause")
-        assert.strictEqual(failure._tag, "Fail", "Expected failure to be a Fail type")
-        assert.strictEqual((failure as any).error, "Failed: original error", "Expected error to be transformed")
+        Assert.ok(failure, "Expected to find a Fail cause")
+        Assert.strictEquals(failure._tag, "Fail", "Expected failure to be a Fail type")
+        Assert.strictEquals((failure as any).error, "Failed: original error", "Expected error to be transformed")
       }))
 
     it.effect("fallback to regular mapBoth for complex effects", () =>
@@ -349,7 +349,7 @@ describe("Effect Eager Operations", () => {
         yield* TestClock.adjust("1 millis")
         const result = yield* Fiber.join(fiber)
 
-        assert.strictEqual(result, 20)
+        Assert.strictEquals(result, 20)
       }))
   })
 
@@ -359,7 +359,7 @@ describe("Effect Eager Operations", () => {
         const effect = Effect.succeed(42)
         const caught = Effect.catchEager(effect, (err) => Effect.succeed(`recovered: ${err}`))
         const result = yield* caught
-        assert.strictEqual(result, 42)
+        Assert.strictEquals(result, 42)
       }))
 
     it.effect("applies catch function eagerly for failure effects", () =>
@@ -367,7 +367,7 @@ describe("Effect Eager Operations", () => {
         const effect = Effect.fail("original error")
         const caught = Effect.catchEager(effect, (err) => Effect.succeed(`recovered: ${err}`))
         const result = yield* caught
-        assert.strictEqual(result, "recovered: original error")
+        Assert.strictEquals(result, "recovered: original error")
       }))
 
     it.effect("fallback to regular catch for complex effects", () =>
@@ -379,7 +379,7 @@ describe("Effect Eager Operations", () => {
         yield* TestClock.adjust("1 millis")
         const result = yield* Fiber.join(fiber)
 
-        assert.strictEqual(result, "recovered: error")
+        Assert.strictEquals(result, "recovered: error")
       }))
   })
 
@@ -392,7 +392,7 @@ describe("Effect Eager Operations", () => {
           onSuccess: (n) => `Success: ${n}`
         })
         const result = yield* matched
-        assert.strictEqual(result, "Success: 42")
+        Assert.strictEquals(result, "Success: 42")
       }))
 
     it.effect("applies onFailure eagerly for failure effects", () =>
@@ -403,7 +403,7 @@ describe("Effect Eager Operations", () => {
           onSuccess: (n) => `Success: ${n}`
         })
         const result = yield* matched
-        assert.strictEqual(result, "Failed: original error")
+        Assert.strictEquals(result, "Failed: original error")
       }))
 
     it.effect("fallback to regular match for complex effects", () =>
@@ -418,7 +418,7 @@ describe("Effect Eager Operations", () => {
         yield* TestClock.adjust("1 millis")
         const result = yield* Fiber.join(fiber)
 
-        assert.strictEqual(result, "Success: 10")
+        Assert.strictEquals(result, "Success: 10")
       }))
 
     it.effect("eagerly handles complex failure scenarios", () =>
@@ -429,7 +429,7 @@ describe("Effect Eager Operations", () => {
           onSuccess: (n) => `Success: ${n}`
         })
         const result = yield* matched
-        assert.strictEqual(result, "Recovered from: test error")
+        Assert.strictEquals(result, "Recovered from: test error")
       }))
 
     it.effect("supports curried usage", () =>
@@ -440,10 +440,10 @@ describe("Effect Eager Operations", () => {
         })
 
         const successResult = yield* matcher(Effect.succeed(100))
-        assert.strictEqual(successResult, "Success: 100")
+        Assert.strictEquals(successResult, "Success: 100")
 
         const failureResult = yield* matcher(Effect.fail("error"))
-        assert.strictEqual(failureResult, "Failed: error")
+        Assert.strictEquals(failureResult, "Failed: error")
       }))
 
     it.effect("never fails - always produces a result", () =>
@@ -456,7 +456,7 @@ describe("Effect Eager Operations", () => {
 
         // Should not throw, should produce a result
         const result = yield* matched
-        assert.strictEqual(result, "Handled: test error")
+        Assert.strictEquals(result, "Handled: test error")
 
         // Test with success case
         const successEffect = Effect.succeed(42)
@@ -466,7 +466,7 @@ describe("Effect Eager Operations", () => {
         })
 
         const successResult = yield* successMatched
-        assert.strictEqual(successResult, "Value: 42")
+        Assert.strictEquals(successResult, "Value: 42")
       }))
 
     it.effect("performance: applies transformations immediately for resolved effects", () =>
@@ -497,14 +497,14 @@ describe("Effect Eager Operations", () => {
         const result3 = yield* failureMatched
         const result4 = yield* failureMatched
 
-        assert.strictEqual(result1, 20)
-        assert.strictEqual(result2, 20)
-        assert.strictEqual(result3, "ERROR")
-        assert.strictEqual(result4, "ERROR")
+        Assert.strictEquals(result1, 20)
+        Assert.strictEquals(result2, 20)
+        Assert.strictEquals(result3, "ERROR")
+        Assert.strictEquals(result4, "ERROR")
 
         // Handlers should be called only once per effect execution due to eager evaluation
-        assert.strictEqual(onSuccessCount, 1)
-        assert.strictEqual(onFailureCount, 1)
+        Assert.strictEquals(onSuccessCount, 1)
+        Assert.strictEquals(onFailureCount, 1)
       }))
   })
 
@@ -528,10 +528,10 @@ describe("Effect Eager Operations", () => {
       const result = Effect.matchCauseEager(successEffect, matcher)
 
       // Should be resolved immediately
-      assert.strictEqual((result as any)._tag, "Success")
-      assert.strictEqual((result as any).value, 84)
-      assert.strictEqual(onSuccessCount, 1)
-      assert.strictEqual(onFailureCount, 0)
+      Assert.strictEquals((result as any)._tag, "Success")
+      Assert.strictEquals((result as any).value, 84)
+      Assert.strictEquals(onSuccessCount, 1)
+      Assert.strictEquals(onFailureCount, 0)
     })
 
     it("eagerly matches failure effects", () => {
@@ -553,10 +553,10 @@ describe("Effect Eager Operations", () => {
       const result = Effect.matchCauseEager(failureEffect, matcher)
 
       // Should be resolved immediately
-      assert.strictEqual((result as any)._tag, "Success")
-      assert.strictEqual((result as any).value, "HANDLED")
-      assert.strictEqual(onSuccessCount, 0)
-      assert.strictEqual(onFailureCount, 1)
+      Assert.strictEquals((result as any)._tag, "Success")
+      Assert.strictEquals((result as any).value, "HANDLED")
+      Assert.strictEquals(onSuccessCount, 0)
+      Assert.strictEquals(onFailureCount, 1)
     })
 
     it.effect("falls back to regular matchCause for complex effects", () =>
@@ -579,12 +579,12 @@ describe("Effect Eager Operations", () => {
         const result = Effect.matchCauseEager(delayedEffect, matcher)
 
         // Should not be resolved immediately - should be a complex effect
-        assert.notStrictEqual((result as any)._tag, "Success")
-        assert.notStrictEqual((result as any)._tag, "Failure")
+        Assert.notStrictEquals((result as any)._tag, "Success")
+        Assert.notStrictEquals((result as any)._tag, "Failure")
 
         // Verify handlers haven't been called yet
-        assert.strictEqual(onSuccessCount, 0)
-        assert.strictEqual(onFailureCount, 0)
+        Assert.strictEquals(onSuccessCount, 0)
+        Assert.strictEquals(onFailureCount, 0)
 
         // Fork the effect and advance time
         const fiber = yield* Effect.forkChild(result)
@@ -592,9 +592,9 @@ describe("Effect Eager Operations", () => {
         const finalResult = yield* Fiber.join(fiber)
 
         // Now handlers should have been called
-        assert.strictEqual(finalResult, 20)
-        assert.strictEqual(onSuccessCount, 1)
-        assert.strictEqual(onFailureCount, 0)
+        Assert.strictEquals(finalResult, 20)
+        Assert.strictEquals(onSuccessCount, 1)
+        Assert.strictEquals(onFailureCount, 0)
       }))
 
     it.effect("falls back to regular matchCause for delayed failure effects", () =>
@@ -617,12 +617,12 @@ describe("Effect Eager Operations", () => {
         const result = Effect.matchCauseEager(delayedFailure, matcher)
 
         // Should not be resolved immediately
-        assert.notStrictEqual((result as any)._tag, "Success")
-        assert.notStrictEqual((result as any)._tag, "Failure")
+        Assert.notStrictEquals((result as any)._tag, "Success")
+        Assert.notStrictEquals((result as any)._tag, "Failure")
 
         // Verify handlers haven't been called yet
-        assert.strictEqual(onSuccessCount, 0)
-        assert.strictEqual(onFailureCount, 0)
+        Assert.strictEquals(onSuccessCount, 0)
+        Assert.strictEquals(onFailureCount, 0)
 
         // Fork the effect and advance time
         const fiber = yield* Effect.forkChild(result)
@@ -630,9 +630,9 @@ describe("Effect Eager Operations", () => {
         const finalResult = yield* Fiber.join(fiber)
 
         // Now handlers should have been called
-        assert.strictEqual(finalResult, "HANDLED_DELAYED")
-        assert.strictEqual(onSuccessCount, 0)
-        assert.strictEqual(onFailureCount, 1)
+        Assert.strictEquals(finalResult, "HANDLED_DELAYED")
+        Assert.strictEquals(onSuccessCount, 0)
+        Assert.strictEquals(onFailureCount, 1)
       }))
 
     it("handles cause information correctly", () => {
@@ -650,9 +650,9 @@ describe("Effect Eager Operations", () => {
       const result = Effect.matchCauseEager(failureEffect, matcher)
 
       // Should be resolved immediately
-      assert.strictEqual((result as any)._tag, "Success")
-      assert.strictEqual((result as any).value, "handled")
-      assert.isNotNull(capturedCause)
+      Assert.strictEquals((result as any)._tag, "Success")
+      Assert.strictEquals((result as any).value, "handled")
+      Assert.notNull(capturedCause)
     })
 
     it.effect("preserves effect execution behavior for non-eager paths", () =>
@@ -675,8 +675,8 @@ describe("Effect Eager Operations", () => {
         const result = Effect.matchCauseEager(complexEffect, matcher)
 
         // Should not be resolved immediately
-        assert.notStrictEqual((result as any)._tag, "Success")
-        assert.strictEqual(executionCount, 0)
+        Assert.notStrictEquals((result as any)._tag, "Success")
+        Assert.strictEquals(executionCount, 0)
 
         // Fork the effect and advance time
         const fiber = yield* Effect.forkChild(result)
@@ -684,8 +684,8 @@ describe("Effect Eager Operations", () => {
         const finalResult = yield* Fiber.join(fiber)
 
         // Should have executed the effect chain properly
-        assert.strictEqual(finalResult, 184) // (42 * 2) + 100
-        assert.strictEqual(executionCount, 1)
+        Assert.strictEquals(finalResult, 184) // (42 * 2) + 100
+        Assert.strictEquals(executionCount, 1)
       }))
   })
 })

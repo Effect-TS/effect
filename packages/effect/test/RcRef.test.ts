@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Logger, References } from "effect"
 import * as Clock from "effect/Clock"
 import * as Deferred from "effect/Deferred"
@@ -10,7 +10,7 @@ import * as RcRef from "effect/RcRef"
 import * as Ref from "effect/Ref"
 import * as Scheduler from "effect/Scheduler"
 import * as Scope from "effect/Scope"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 describe("RcRef", () => {
   it.effect("deallocation", () =>
@@ -33,35 +33,35 @@ describe("RcRef", () => {
         Scope.provide(refScope)
       )
 
-      assert.strictEqual(acquired, 0)
-      assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), "foo")
-      assert.strictEqual(acquired, 1)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(acquired, 0)
+      Assert.strictEquals(yield* Effect.scoped(RcRef.get(ref)), "foo")
+      Assert.strictEquals(acquired, 1)
+      Assert.strictEquals(released, 1)
 
       const scopeA = yield* Scope.make()
       const scopeB = yield* Scope.make()
       yield* RcRef.get(ref).pipe(Scope.provide(scopeA))
       yield* RcRef.get(ref).pipe(Scope.provide(scopeB))
-      assert.strictEqual(acquired, 2)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(released, 1)
       yield* Scope.close(scopeB, Exit.void)
-      assert.strictEqual(acquired, 2)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(released, 1)
       yield* Scope.close(scopeA, Exit.void)
-      assert.strictEqual(acquired, 2)
-      assert.strictEqual(released, 2)
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(released, 2)
 
       const scopeC = yield* Scope.make()
       yield* RcRef.get(ref).pipe(Scope.provide(scopeC))
-      assert.strictEqual(acquired, 3)
-      assert.strictEqual(released, 2)
+      Assert.strictEquals(acquired, 3)
+      Assert.strictEquals(released, 2)
 
       yield* Scope.close(refScope, Exit.void)
-      assert.strictEqual(acquired, 3)
-      assert.strictEqual(released, 3)
+      Assert.strictEquals(acquired, 3)
+      Assert.strictEquals(released, 3)
 
       const exit = yield* RcRef.get(ref).pipe(Effect.scoped, Effect.exit)
-      assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.isTrue(Exit.hasInterrupts(exit))
     }))
 
   it.effect("releasing an invalidated borrower preserves the replacement resource", () =>
@@ -89,7 +89,7 @@ describe("RcRef", () => {
       yield* Scope.close(scopeB, Exit.void)
       yield* Scope.close(scopeC, Exit.void)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         { first, replacement, next, releasedAtOwnerClose, released },
         { first: 1, replacement: 2, next: 2, releasedAtOwnerClose: [1, 2], released: [1, 2] }
       )
@@ -109,8 +109,8 @@ describe("RcRef", () => {
       yield* Scope.close(borrower, Exit.void)
       const exit = yield* RcRef.get(ref).pipe(Effect.scoped, Effect.exit)
 
-      assert.isTrue(Exit.hasInterrupts(exit))
-      assert.strictEqual(acquired, 1)
+      Assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.strictEquals(acquired, 1)
     }))
 
   it.effect("acquisition completing after owner shutdown cannot reopen the reference", () =>
@@ -150,12 +150,12 @@ describe("RcRef", () => {
       const releasedBeforeBorrowerClose = [...released]
       yield* Scope.close(borrower, Exit.void)
 
-      assert.isTrue(Exit.hasInterrupts(before))
-      assert.isTrue(Exit.hasInterrupts(pendingExit))
-      assert.isTrue(Exit.hasInterrupts(queuedExit))
-      assert.isTrue(Exit.hasInterrupts(after))
-      assert.deepStrictEqual(releasedBeforeBorrowerClose, [1])
-      assert.deepStrictEqual(released, [1])
+      Assert.isTrue(Exit.hasInterrupts(before))
+      Assert.isTrue(Exit.hasInterrupts(pendingExit))
+      Assert.isTrue(Exit.hasInterrupts(queuedExit))
+      Assert.isTrue(Exit.hasInterrupts(after))
+      Assert.equals(releasedBeforeBorrowerClose, [1])
+      Assert.equals(released, [1])
     }))
 
   it.effect("releases resources acquired before acquisition failure", () =>
@@ -175,11 +175,11 @@ describe("RcRef", () => {
       const borrowerCloseExit = yield* Scope.close(borrowerScope, Exit.void).pipe(Effect.exit)
       const refCloseExit = yield* Scope.close(refScope, Exit.void).pipe(Effect.exit)
 
-      assert.deepStrictEqual(getExit, Exit.fail("boom"))
-      assert.deepStrictEqual(borrowerCloseExit, Exit.void)
-      assert.deepStrictEqual(refCloseExit, Exit.void)
-      assert.strictEqual(yield* Ref.get(acquired), 1)
-      assert.strictEqual(yield* Ref.get(released), 1)
+      Assert.equals(getExit, Exit.fail("boom"))
+      Assert.equals(borrowerCloseExit, Exit.void)
+      Assert.equals(refCloseExit, Exit.void)
+      Assert.strictEquals(yield* Ref.get(acquired), 1)
+      Assert.strictEquals(yield* Ref.get(released), 1)
     }))
 
   it.effect("shares one generation between concurrent first borrowers", () =>
@@ -224,7 +224,7 @@ describe("RcRef", () => {
       const closeBExit = yield* Scope.close(scopeB, Exit.void).pipe(Effect.exit)
       const refCloseExit = yield* Scope.close(refScope, Exit.void).pipe(Effect.exit)
 
-      assert.deepStrictEqual(
+      Assert.equals(
         {
           exitA,
           exitB,
@@ -266,27 +266,27 @@ describe("RcRef", () => {
         idleTimeToLive: "10 millis"
       })
 
-      assert.strictEqual(acquired, 0)
-      assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), "foo")
-      assert.strictEqual(acquired, 1)
-      assert.strictEqual(released, 0)
+      Assert.strictEquals(acquired, 0)
+      Assert.strictEquals(yield* Effect.scoped(RcRef.get(ref)), "foo")
+      Assert.strictEquals(acquired, 1)
+      Assert.strictEquals(released, 0)
 
       yield* TestClock.adjust("5 millis")
-      assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), "foo")
-      assert.strictEqual(acquired, 1)
-      assert.strictEqual(released, 0)
+      Assert.strictEquals(yield* Effect.scoped(RcRef.get(ref)), "foo")
+      Assert.strictEquals(acquired, 1)
+      Assert.strictEquals(released, 0)
 
       yield* TestClock.adjust("9 millis")
-      assert.strictEqual(released, 0)
+      Assert.strictEquals(released, 0)
       yield* TestClock.adjust("1 millis")
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(released, 1)
 
-      assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), "foo")
-      assert.strictEqual(acquired, 2)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(yield* Effect.scoped(RcRef.get(ref)), "foo")
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(released, 1)
 
       yield* TestClock.adjust("10 millis")
-      assert.strictEqual(released, 2)
+      Assert.strictEquals(released, 2)
     }))
 
   it.effect("idleTimeToLive 0 releases resources after a zero-duration sleep", () =>
@@ -312,8 +312,8 @@ describe("RcRef", () => {
       }))
 
       yield* Effect.scoped(RcRef.get(ref))
-      assert.deepStrictEqual(sleeps, [0])
-      assert.strictEqual(released, 1)
+      Assert.equals(sleeps, [0])
+      Assert.strictEquals(released, 1)
     }))
 
   it.effect("an interrupted first get does not pin the resource", () =>
@@ -329,7 +329,7 @@ describe("RcRef", () => {
       )
       yield* Fiber.interrupt(fiber)
       yield* Effect.scoped(RcRef.get(ref))
-      assert.strictEqual(acquired, released)
+      Assert.strictEquals(acquired, released)
     }))
 
   it.effect("an interrupted get of an acquired resource does not pin it", () =>
@@ -347,7 +347,7 @@ describe("RcRef", () => {
       )
       yield* Fiber.interrupt(fiber)
       yield* Fiber.interrupt(holder)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(released, 1)
     }))
 
   it.effect("invalidating a resource while a get revives it releases the resource", () =>
@@ -361,7 +361,7 @@ describe("RcRef", () => {
       const getter = yield* Effect.forkChild(Effect.scoped(RcRef.get(ref)), { startImmediately: true })
       yield* RcRef.invalidate(ref)
       yield* Fiber.join(getter)
-      assert.strictEqual(released, 1)
+      Assert.strictEquals(released, 1)
     }))
 
   it.effect("closing the ref while an idle resource is being released runs every finalizer", () =>
@@ -381,7 +381,7 @@ describe("RcRef", () => {
       const close = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
       yield* Deferred.succeed(gate, void 0)
       yield* Fiber.join(close)
-      assert.strictEqual(released, 2)
+      Assert.strictEquals(released, 2)
     }))
 
   describe("interruption", () => {
@@ -407,7 +407,7 @@ describe("RcRef", () => {
         yield* Deferred.await(started)
         const second = yield* Effect.forkChild(Effect.scoped(RcRef.get(ref)), { startImmediately: true })
         yield* Fiber.interrupt(first)
-        assert.isFalse(yield* Deferred.isDone(finalizing))
+        Assert.isFalse(yield* Deferred.isDone(finalizing))
 
         // A get made while the abandoned acquisition finalizes starts a fresh one.
         const interruptSecond = yield* Effect.forkChild(Fiber.interrupt(second), { startImmediately: true })
@@ -415,7 +415,7 @@ describe("RcRef", () => {
         const fresh = yield* Effect.forkChild(Effect.scoped(RcRef.get(ref)), { startImmediately: true })
         yield* Deferred.succeed(finishFinalizer, void 0)
         yield* Fiber.join(interruptSecond)
-        assert.deepStrictEqual(yield* Fiber.await(fresh), Exit.succeed(2))
+        Assert.equals(yield* Fiber.await(fresh), Exit.succeed(2))
       }))
 
     it.effect.each([false, true])(
@@ -453,8 +453,8 @@ describe("RcRef", () => {
             yield* Fiber.await(holder)
             yield* Scope.close(holderScope, Exit.void)
 
-            assert.deepStrictEqual([acquired, released], [1, 1], `${ops} ops`)
-            assert.strictEqual(yield* Effect.scoped(RcRef.get(ref)), 2, `${ops} ops`)
+            Assert.equals([acquired, released], [1, 1], `${ops} ops`)
+            Assert.strictEquals(yield* Effect.scoped(RcRef.get(ref)), 2, `${ops} ops`)
           }
         })
     )
@@ -480,8 +480,8 @@ describe("RcRef", () => {
         yield* Deferred.await(started)
         yield* Scope.close(refScope, Exit.void)
 
-        assert.strictEqual(released, 1)
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
+        Assert.strictEquals(released, 1)
+        Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getter)))
       }))
   })
 
@@ -501,8 +501,8 @@ describe("RcRef", () => {
       })
       yield* Effect.scoped(RcRef.get(ref))
       yield* TestClock.adjust("1 second")
-      assert.strictEqual(released, 1)
-      assert.deepStrictEqual(
+      Assert.strictEquals(released, 1)
+      Assert.equals(
         logged.map((event) => ({
           level: event.logLevel,
           defects: event.cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect)

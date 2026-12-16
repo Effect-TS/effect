@@ -1,6 +1,5 @@
 /* oxlint-disable no-restricted-syntax */
-import { assert, describe, it } from "@effect/vitest"
-import { assertExitFailure, assertSuccess, assertTrue, deepStrictEqual, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import {
   Array,
   ByteSize,
@@ -33,9 +32,8 @@ import {
 } from "effect"
 import { isReadonlyArrayNonEmpty, type NonEmptyArray } from "effect/Array"
 import { constTrue, constVoid, pipe } from "effect/Function"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import * as fc from "fast-check"
-import { assertCauseFail, assertFailure } from "./utils/assert.ts"
 import { chunkCoordination } from "./utils/chunkCoordination.ts"
 
 describe("Stream", () => {
@@ -53,7 +51,7 @@ describe("Stream", () => {
           Stream.take(array.length),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, array)
+        Assert.equals(result, array)
       }))
 
     it.effect("with cleanup", () =>
@@ -74,7 +72,7 @@ describe("Stream", () => {
         )
         yield* latch.await
         yield* Fiber.interrupt(fiber)
-        assert.isTrue(cleanup)
+        Assert.isTrue(cleanup)
       }))
 
     it.effect("signals the end of the stream", () =>
@@ -83,7 +81,7 @@ describe("Stream", () => {
           Queue.endUnsafe(mb)
           return Effect.void
         }).pipe(Stream.runCollect)
-        assert.isTrue(result.length === 0)
+        Assert.isTrue(result.length === 0)
       }))
 
     it.effect("handles errors", () =>
@@ -96,7 +94,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
 
     it.effect("handles defects", () =>
@@ -108,7 +106,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.die(error))
+        Assert.equals(result, Exit.die(error))
       }))
 
     it.effect("backpressure", () =>
@@ -129,12 +127,12 @@ describe("Stream", () => {
             Effect.tap(() => Effect.sync(() => done = true))
           ), { bufferSize: 2 }).pipe(Stream.toPull)
         yield* Effect.yieldNow
-        assert.strictEqual(count, 7)
-        assert.strictEqual(offered, 2)
-        assert.isFalse(done)
+        Assert.strictEquals(count, 7)
+        Assert.strictEquals(offered, 2)
+        Assert.isFalse(done)
         yield* pull
-        assert.strictEqual(offered, 4)
-        assert.isFalse(done)
+        Assert.strictEquals(offered, 4)
+        Assert.isFalse(done)
       }))
 
     it.effect("register effect has run when the stream starts pulling", () =>
@@ -149,10 +147,10 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.forkChild({ startImmediately: true })
         )
-        assert.isUndefined(fiber.pollUnsafe())
-        assert.isDefined(emit, "register effect has not run")
+        Assert.isUndefined(fiber.pollUnsafe())
+        Assert.defined(emit, "register effect has not run")
         emit!(1)
-        assert.deepStrictEqual(yield* Fiber.join(fiber), [1])
+        Assert.equals(yield* Fiber.join(fiber), [1])
       }))
   })
 
@@ -177,7 +175,7 @@ describe("Stream", () => {
           new Uint8Array([3, 4])
         ).pipe(Stream.mkArrayBuffer)
 
-        assert.deepStrictEqual([...new Uint8Array(buffer)], [1, 2, 3, 4])
+        Assert.equals([...new Uint8Array(buffer)], [1, 2, 3, 4])
       }))
 
     it.effect("runForEachWhile continues across chunk boundaries", () =>
@@ -191,7 +189,7 @@ describe("Stream", () => {
             })
           )
         )
-        assert.deepStrictEqual(seen, [1, 2, 3, 4])
+        Assert.equals(seen, [1, 2, 3, 4])
       }))
 
     it.effect("runForEachWhile stops when predicate returns false", () =>
@@ -205,7 +203,7 @@ describe("Stream", () => {
             })
           )
         )
-        assert.deepStrictEqual(seen, [1, 2, 3])
+        Assert.equals(seen, [1, 2, 3])
       }))
 
     it.effect("runDrain closes its scope before completing on early termination", () =>
@@ -218,7 +216,7 @@ describe("Stream", () => {
           Stream.take(1),
           Stream.runDrain
         )
-        assert.deepStrictEqual(log, ["released"])
+        Assert.equals(log, ["released"])
       }))
 
     it.effect("toPull runs ensuring before Done and leaves callback finalizers until scope close", () =>
@@ -240,11 +238,11 @@ describe("Stream", () => {
           Stream.toPull,
           Scope.provide(scope)
         )
-        assert.deepStrictEqual(yield* pull, [1])
-        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
-        assert.deepStrictEqual(log, ["ensuring"])
+        Assert.equals(yield* pull, [1])
+        Assert.equals(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+        Assert.equals(log, ["ensuring"])
         yield* Scope.close(scope, Exit.void)
-        assert.deepStrictEqual(log, ["ensuring", "callback-released"])
+        Assert.equals(log, ["ensuring", "callback-released"])
       }))
 
     it.effect("toPull finalizes a stream stopped by take no later than scope close", () =>
@@ -259,10 +257,10 @@ describe("Stream", () => {
           Stream.toPull,
           Scope.provide(scope)
         )
-        assert.deepStrictEqual(yield* pull, [0])
-        assert.deepStrictEqual(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
+        Assert.equals(yield* pull, [0])
+        Assert.equals(yield* Effect.exit(pull), Exit.fail(Cause.Done()))
         yield* Scope.close(scope, Exit.void)
-        assert.deepStrictEqual(log, ["released"])
+        Assert.equals(log, ["released"])
       }))
 
     it.effect("toQueue finalizes the stream before the surrounding scope closes", () =>
@@ -277,9 +275,9 @@ describe("Stream", () => {
               })
           )
         ).pipe(Stream.toQueue({ capacity: "unbounded" }))
-        assert.strictEqual(yield* Queue.take(queue), 1)
-        assert.deepStrictEqual(yield* Effect.exit(Queue.take(queue)), Exit.fail(Cause.Done()))
-        assert.deepStrictEqual(log, ["released"])
+        Assert.strictEquals(yield* Queue.take(queue), 1)
+        Assert.equals(yield* Effect.exit(Queue.take(queue)), Exit.fail(Cause.Done()))
+        Assert.equals(log, ["released"])
       }))
 
     it.effect.each([0, 1])(
@@ -302,8 +300,8 @@ describe("Stream", () => {
           const result = yield* Effect.promise(() => reader.read())
           yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 
-          assert.deepStrictEqual(result, { done: false, value: 1 })
-          assert.deepStrictEqual(
+          Assert.equals(result, { done: false, value: 1 })
+          Assert.equals(
             [beforeRead, pulled],
             highWaterMark === 0 ? [[], [1]] : [[1], [1, 2]]
           )
@@ -316,7 +314,7 @@ describe("Stream", () => {
 
         const results = yield* Effect.promise(() => Promise.all([iterator.next(), iterator.next()]))
 
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           { done: false, value: 1 },
           { done: false, value: 2 }
         ])
@@ -346,9 +344,9 @@ describe("Stream", () => {
         const result = yield* Effect.promise(() => iterator.return!(undefined))
         const pendingResult = yield* Effect.promise(() => pending)
 
-        assert.deepStrictEqual(result, { done: true, value: undefined })
-        assert.deepStrictEqual(pendingResult, { done: true, value: undefined })
-        assert.isTrue(interrupted)
+        Assert.equals(result, { done: true, value: undefined })
+        Assert.equals(pendingResult, { done: true, value: undefined })
+        Assert.isTrue(interrupted)
       }))
 
     it.effect("toAsyncIterable - return does not reject an unawaited in-flight next", () =>
@@ -370,8 +368,8 @@ describe("Stream", () => {
         const result = yield* Effect.promise(() => iterator.return!(undefined))
         yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
 
-        assert.deepStrictEqual(result, { done: true, value: undefined })
-        assert.isTrue(interrupted)
+        Assert.equals(result, { done: true, value: undefined })
+        Assert.isTrue(interrupted)
       }))
 
     it.effect("toAsyncIterable - early for await exit interrupts the producer", () =>
@@ -398,7 +396,7 @@ describe("Stream", () => {
           }
         })
 
-        assert.isTrue(interrupted)
+        Assert.isTrue(interrupted)
       }))
 
     it.effect("toAsyncIterable - return is idempotent without an in-flight pull", () =>
@@ -409,9 +407,9 @@ describe("Stream", () => {
         const second = yield* Effect.promise(() => iterator.return!(undefined))
         const next = yield* Effect.promise(() => iterator.next())
 
-        assert.deepStrictEqual(first, { done: true, value: undefined })
-        assert.deepStrictEqual(second, { done: true, value: undefined })
-        assert.deepStrictEqual(next, { done: true, value: undefined })
+        Assert.equals(first, { done: true, value: undefined })
+        Assert.equals(second, { done: true, value: undefined })
+        Assert.equals(next, { done: true, value: undefined })
       }))
 
     it.effect("toAsyncIterable - natural completion closes the scope with a successful exit", () =>
@@ -432,8 +430,8 @@ describe("Stream", () => {
           return values
         })
 
-        assert.deepStrictEqual(values, [1, 2])
-        assert.deepStrictEqual(finalizerExits, [Exit.void])
+        Assert.equals(values, [1, 2])
+        Assert.equals(finalizerExits, [Exit.void])
       }))
 
     it.effect("toAsyncIterable - stream failure is forwarded to the scope", () =>
@@ -461,9 +459,9 @@ describe("Stream", () => {
           return yield* Effect.promise(() => iterable[Symbol.asyncIterator]().next().catch((error) => error))
         }).pipe(Effect.withLogger(testLogger))
 
-        assert.strictEqual(thrown, streamError)
-        assert.deepStrictEqual(finalizerExits, [Exit.fail(streamError)])
-        assert.strictEqual(capturedLogs.length, 1)
+        Assert.strictEquals(thrown, streamError)
+        Assert.equals(finalizerExits, [Exit.fail(streamError)])
+        Assert.strictEquals(capturedLogs.length, 1)
       }))
 
     it.effect("toAsyncIterable - throw forwards a failure exit and preserves its error", () =>
@@ -492,9 +490,9 @@ describe("Stream", () => {
           return yield* Effect.promise(() => iterator.throw!(thrownError).catch((error) => error))
         }).pipe(Effect.withLogger(testLogger))
 
-        assert.strictEqual(thrown, thrownError)
-        assert.deepStrictEqual(finalizerExits, [Exit.die(thrownError)])
-        assert.strictEqual(capturedLogs.length, 1)
+        Assert.strictEquals(thrown, thrownError)
+        Assert.equals(finalizerExits, [Exit.die(thrownError)])
+        Assert.strictEquals(capturedLogs.length, 1)
       }))
 
     it.effect("toAsyncIterable - throw interrupts an in-flight pull", () =>
@@ -522,9 +520,9 @@ describe("Stream", () => {
         const thrown = yield* Effect.promise(() => iterator.throw!(error).catch((error) => error))
         const pendingResult = yield* Effect.promise(() => pending)
 
-        assert.strictEqual(thrown, error)
-        assert.deepStrictEqual(pendingResult, { done: true, value: undefined })
-        assert.isTrue(interrupted)
+        Assert.strictEquals(thrown, error)
+        Assert.equals(pendingResult, { done: true, value: undefined })
+        Assert.isTrue(interrupted)
       }))
   })
 
@@ -536,7 +534,7 @@ describe("Stream", () => {
     it.effect("range - min less than max", () =>
       Effect.gen(function*() {
         const result = yield* Stream.range(1, 3).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     it.effect("range - zero chunk size does not change the emitted range", () =>
@@ -546,7 +544,7 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     it.effect("range - normalizes the chunk size without changing emitted values", () =>
@@ -556,7 +554,7 @@ describe("Stream", () => {
             Stream.chunks,
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           [[1], [2], [3], [4], [5]],
           [[1], [2], [3], [4], [5]],
           [[1, 2], [3, 4], [5]]
@@ -572,7 +570,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, ["Hello, World!"])
+        Assert.equals(result, ["Hello, World!"])
       }))
 
     it.effect("serviceOption - some", () =>
@@ -584,25 +582,25 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [Option.some("Hello, World!")])
+        Assert.equals(result, [Option.some("Hello, World!")])
       }))
 
     it.effect("serviceOption - none", () =>
       Effect.gen(function*() {
         const result = yield* Stream.serviceOption(Greeter).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, [Option.none()])
+        Assert.equals(result, [Option.none()])
       }))
 
     it.effect("range - min greater than max", () =>
       Effect.gen(function*() {
         const result = yield* Stream.range(4, 3).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("range - min equal to max", () =>
       Effect.gen(function*() {
         const result = yield* Stream.range(3, 3).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, [3])
+        Assert.equals(result, [3])
       }))
 
     it.effect("fromIteratorSucceed - normalizes the chunk size", () =>
@@ -612,7 +610,7 @@ describe("Stream", () => {
             Stream.chunks,
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1], [2], [3]]
@@ -625,7 +623,7 @@ describe("Stream", () => {
           Stream.chunks,
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [[1, 2, 3, 4]])
+        Assert.equals(result, [[1, 2, 3, 4]])
       }))
 
     it.effect("fromIterable - supports chunkSize option", () =>
@@ -634,7 +632,7 @@ describe("Stream", () => {
           Stream.chunks,
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [[1, 2], [3, 4], [5]])
+        Assert.equals(result, [[1, 2], [3, 4], [5]])
       }))
 
     it.effect("fromIterable - normalizes the chunk size", () =>
@@ -644,7 +642,7 @@ describe("Stream", () => {
             Stream.chunks,
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1, 2], [3]]
@@ -664,8 +662,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, ["resource"])
-        assert.strictEqual(yield* Ref.get(releases), 1)
+        Assert.equals(result, ["resource"])
+        Assert.strictEquals(yield* Ref.get(releases), 1)
       }))
 
     it.effect("scoped - provides scope to sequential mapEffect pull effects", () =>
@@ -682,8 +680,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, [2, 4])
-        assert.strictEqual(yield* Ref.get(releases), 2)
+        Assert.equals(result, [2, 4])
+        Assert.strictEquals(yield* Ref.get(releases), 2)
       }))
 
     it.effect("fromReadableStream - errored streams fail with the mapped error, not a finalizer defect", () =>
@@ -698,8 +696,8 @@ describe("Stream", () => {
           onError: () => "mapped"
         }).pipe(Stream.runDrain, Effect.exit)
 
-        assertExitFailure(exit, Cause.fail("mapped"))
-        assert.isFalse(readable.locked)
+        Assert.exitFailure(exit, Cause.fail("mapped"))
+        Assert.isFalse(readable.locked)
       }))
   })
 
@@ -711,7 +709,7 @@ describe("Stream", () => {
           Stream.decodeText(),
           Stream.mkString
         )
-        assert.strictEqual(result, "🌍")
+        Assert.strictEquals(result, "🌍")
       }))
 
     it.effect("decodeText handles mixed ASCII and multi-byte characters across chunks", () =>
@@ -722,7 +720,7 @@ describe("Stream", () => {
           Stream.decodeText(),
           Stream.mkString
         )
-        assert.strictEqual(result, "Hello 🌍!")
+        Assert.strictEquals(result, "Hello 🌍!")
       }))
 
     describe("splitLines", () => {
@@ -735,25 +733,25 @@ describe("Stream", () => {
       it.effect("handles an empty stream", () =>
         Effect.gen(function*() {
           const result = yield* splitLines([])
-          assert.deepStrictEqual(result, [])
+          Assert.equals(result, [])
         }))
 
       it.effect("handles empty chunks and repeated line feeds", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["", "a\n\n", "", "b\n", ""])
-          assert.deepStrictEqual(result, ["a", "", "b"])
+          Assert.equals(result, ["a", "", "b"])
         }))
 
       it.effect("handles line feeds across chunks", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["a\nb", "\nc\n", "d"])
-          assert.deepStrictEqual(result, ["a", "b", "c", "d"])
+          Assert.equals(result, ["a", "b", "c", "d"])
         }))
 
       it.effect("handles carriage return / line feed pairs across chunks", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["a\r", "\nb\r", "\nc"])
-          assert.deepStrictEqual(result, ["a", "b", "c"])
+          Assert.equals(result, ["a", "b", "c"])
         }))
 
       it.effect("emits a carriage-return-terminated line before pulling upstream again", () =>
@@ -765,13 +763,13 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.result
           )
-          assert.deepStrictEqual(result, Result.succeed(["a"]))
+          Assert.equals(result, Result.succeed(["a"]))
         }))
 
       it.effect("emits the final line when the stream does not end with a newline", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["a\nb\nc\n", "d\ne"])
-          assert.deepStrictEqual(result, ["a", "b", "c", "d", "e"])
+          Assert.equals(result, ["a", "b", "c", "d", "e"])
         }))
 
       it.effect("does not pull upstream again after flushing the final line", () =>
@@ -799,20 +797,20 @@ describe("Stream", () => {
             Stream.runCollect
           )
 
-          assert.deepStrictEqual(result, ["a"])
-          assert.strictEqual(pulls, 2)
+          Assert.equals(result, ["a"])
+          Assert.strictEquals(pulls, 2)
         }))
 
       it.effect("handles standalone carriage returns within a chunk", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["a\rb\rc"])
-          assert.deepStrictEqual(result, ["a", "b", "c"])
+          Assert.equals(result, ["a", "b", "c"])
         }))
 
       it.effect("handles standalone carriage returns across chunk boundaries", () =>
         Effect.gen(function*() {
           const result = yield* splitLines(["a\r", "b\r", "c"])
-          assert.deepStrictEqual(result, ["a", "b", "c"])
+          Assert.equals(result, ["a", "b", "c"])
         }))
 
       it.effect.prop(
@@ -825,7 +823,7 @@ describe("Stream", () => {
         Effect.fnUntraced(function*({ chunks }) {
           const result = yield* splitLines(chunks)
           const expected = globalThis.Array.from(Str.linesIterator(chunks.join("")))
-          assert.deepStrictEqual(result, expected)
+          Assert.equals(result, expected)
         })
       )
     })
@@ -838,7 +836,7 @@ describe("Stream", () => {
           Stream.filterMap((n) => n % 2 === 0 ? Result.succeed(n + 10) : Result.failVoid),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [12, 14])
+        Assert.equals(result, [12, 14])
       }))
 
     it.effect("filterMapEffect", () =>
@@ -847,7 +845,7 @@ describe("Stream", () => {
           Stream.filterMapEffect((n) => Effect.succeed(n % 2 === 0 ? Result.succeed(n + 1) : Result.failVoid)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [3, 5])
+        Assert.equals(result, [3, 5])
       }))
 
     it.effect("filterEffect - passes stream indices across chunks on each execution", () =>
@@ -863,8 +861,8 @@ describe("Stream", () => {
         for (let run = 0; run < 2; run++) {
           indices.length = 0
           const result = yield* Stream.runCollect(stream)
-          assert.deepStrictEqual(indices, [0, 1, 2, 3, 4])
-          assert.deepStrictEqual(result, ["a", "b"])
+          Assert.equals(indices, [0, 1, 2, 3, 4])
+          Assert.equals(result, ["a", "b"])
         }
       }))
   })
@@ -882,8 +880,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, chunks)
-        assert.isFalse(evaluated)
+        Assert.equals(result, chunks)
+        Assert.isFalse(evaluated)
       }))
 
     it.effect("limitBytes - does not evaluate the fallback at the limit", () =>
@@ -898,8 +896,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, chunks)
-        assert.isFalse(evaluated)
+        Assert.equals(result, chunks)
+        Assert.isFalse(evaluated)
       }))
 
     it.effect("limitBytes - drops the crossing chunk and switches to the fallback", () =>
@@ -913,7 +911,7 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, [first, fallback])
+        Assert.equals(result, [first, fallback])
       }))
 
     it.effect("take - pulls the first `n` values from a stream", () =>
@@ -922,7 +920,7 @@ describe("Stream", () => {
           Stream.take(3),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     it.effect("take - rounds positive fractional counts down", () =>
@@ -932,7 +930,7 @@ describe("Stream", () => {
             Stream.take(n),
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [[], [1], [1, 2]])
+        Assert.equals(results, [[], [1], [1, 2]])
       }))
 
     it.effect("take - short-circuits stream evaluation", () =>
@@ -942,7 +940,7 @@ describe("Stream", () => {
           Stream.take(1),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("take - taking 0 short-circuits stream evaluation", () =>
@@ -951,7 +949,7 @@ describe("Stream", () => {
           Stream.take(0),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("take - treating NaN as a non-positive count", () =>
@@ -960,7 +958,7 @@ describe("Stream", () => {
           Stream.take(Number.NaN),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("take - NaN short-circuits stream evaluation", () =>
@@ -969,7 +967,7 @@ describe("Stream", () => {
           Stream.take(Number.NaN),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("takeUntil - takes elements until a predicate is satisfied", () =>
@@ -978,7 +976,7 @@ describe("Stream", () => {
           Stream.takeUntil((n) => n % 3 === 0),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     it.effect("takeWhile - takes elements while a predicate is satisfied", () =>
@@ -987,7 +985,7 @@ describe("Stream", () => {
           Stream.takeWhile((n) => n % 3 !== 0),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2])
+        Assert.equals(result, [1, 2])
       }))
 
     it.effect("takeWhileFilter - takes elements while a filter succeeds", () =>
@@ -996,7 +994,7 @@ describe("Stream", () => {
           Stream.takeWhileFilter((n) => n < 3 ? Result.succeed(n + 10) : Result.failVoid),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [11, 12])
+        Assert.equals(result, [11, 12])
       }))
 
     it.effect("takeUntilEffect - takes elements until an effectful predicate is satisfied", () =>
@@ -1005,7 +1003,7 @@ describe("Stream", () => {
           Stream.takeUntilEffect((n) => Effect.succeed(n % 3 === 0)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     it.effect("takeWhileEffect - takes elements while an effectful predicate is satisfied", () =>
@@ -1014,7 +1012,7 @@ describe("Stream", () => {
           Stream.takeWhileEffect((n) => Effect.succeed(n % 3 !== 0)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2])
+        Assert.equals(result, [1, 2])
       }))
 
     it.effect("takeRight", () =>
@@ -1025,7 +1023,7 @@ describe("Stream", () => {
           result1: pipe(stream, Stream.takeRight(take), Stream.runCollect),
           result2: pipe(Stream.runCollect(stream), Effect.map(Array.takeRight(take)))
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("takeRight - normalizes the element count", () =>
@@ -1035,7 +1033,7 @@ describe("Stream", () => {
             Stream.takeRight(n),
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [[], [], [], [3], [2, 3]])
+        Assert.equals(results, [[], [], [], [3], [2, 3]])
       }))
 
     it.effect("takeRight - zero normalized counts do not evaluate the upstream", () =>
@@ -1044,7 +1042,7 @@ describe("Stream", () => {
           Stream.takeRight(Number.NaN),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
   })
 
@@ -1067,7 +1065,7 @@ describe("Stream", () => {
                 )
               ] as const
             )).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, [0, 1, 2, 3, 4, 5])
+        Assert.equals(result, [0, 1, 2, 3, 4, 5])
       }))
   })
 
@@ -1083,7 +1081,7 @@ describe("Stream", () => {
           Sink.orElse(sink, (error) => Sink.succeed({ fallback: error }))
         ]
         const exits = yield* Effect.forEach(sinks, (sink) => Effect.exit(Stream.run(stream, sink)))
-        deepStrictEqual(exits, sinks.map(() => Exit.fail("StreamError")))
+        Assert.equals(exits, sinks.map(() => Exit.fail("StreamError")))
       }))
 
     it.effect("run - sink onExit observes interruption on upstream failure", () =>
@@ -1098,8 +1096,8 @@ describe("Stream", () => {
           Stream.run(sink),
           Effect.exit
         )
-        assertExitFailure(exit, Cause.fail("StreamError"))
-        deepStrictEqual(events, ["ensuring", Exit.interrupt()])
+        Assert.exitFailure(exit, Cause.fail("StreamError"))
+        Assert.equals(events, ["ensuring", Exit.interrupt()])
       }))
 
     it.effect("pipeThrough - upstream failures bypass sink error handlers", () =>
@@ -1111,7 +1109,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(exit, Cause.fail("StreamError"))
+        Assert.exitFailure(exit, Cause.fail("StreamError"))
       }))
 
     it.effect("catch", () =>
@@ -1125,8 +1123,8 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(results, [1, 2, 3, 4, 5, 6])
-        assert.strictEqual(error, "boom")
+        Assert.equals(results, [1, 2, 3, 4, 5, 6])
+        Assert.strictEquals(error, "boom")
       }))
 
     it.effect("tapCause preserves failures", () =>
@@ -1136,7 +1134,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(exit, Cause.fail("boom"))
+        Assert.exitFailure(exit, Cause.fail("boom"))
       }))
 
     it.effect("tapCause preserves defects", () =>
@@ -1147,7 +1145,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(exit, Cause.die(defect))
+        Assert.exitFailure(exit, Cause.die(defect))
       }))
 
     it.effect("catchDefect", () =>
@@ -1162,8 +1160,8 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(recovered, [defect])
-        assertExitFailure(failed, Cause.fail("failure"))
+        Assert.equals(recovered, [defect])
+        Assert.exitFailure(failed, Cause.fail("failure"))
       }))
 
     it.effect("catchIf with refinement", () =>
@@ -1181,7 +1179,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.fail({ _tag: "ErrorB" as const }))
+        Assert.equals(result, Exit.fail({ _tag: "ErrorB" as const }))
       }))
 
     it.effect("catchIf with refinement orElse", () =>
@@ -1200,7 +1198,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, ["fallback"])
+        Assert.equals(result, ["fallback"])
       }))
 
     it.effect("catchIf with predicate", () =>
@@ -1213,7 +1211,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, ["caught: boom"])
+        Assert.equals(result, ["caught: boom"])
       }))
 
     it.effect("catchIf predicate no match", () =>
@@ -1227,7 +1225,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.fail(42))
+        Assert.equals(result, Exit.fail(42))
       }))
 
     it.effect("catchIf with filter input", () =>
@@ -1244,8 +1242,8 @@ describe("Stream", () => {
           (length) => Stream.succeed(`caught: ${length}`),
           (failure) => Stream.succeed(failure)
         ).pipe(Stream.runCollect)
-        assert.deepStrictEqual(matched, ["caught: 4"])
-        assert.deepStrictEqual(unmatched, ["fallback: 42"])
+        Assert.equals(matched, ["caught: 4"])
+        Assert.equals(unmatched, ["fallback: 42"])
       }))
 
     it.effect("catchCauseFilter", () =>
@@ -1257,7 +1255,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        assert.deepStrictEqual(recovered, ["recovered: boom"])
+        Assert.equals(recovered, ["recovered: boom"])
       }))
 
     it.effect("catchTag orElse", () =>
@@ -1274,7 +1272,7 @@ describe("Stream", () => {
           () => Stream.succeed("http"),
           () => Stream.succeed("fallback")
         ).pipe(Stream.runCollect)
-        assert.deepStrictEqual(result, ["fallback"])
+        Assert.equals(result, ["fallback"])
       }))
 
     describe("ignore", () => {
@@ -1314,37 +1312,37 @@ describe("Stream", () => {
       it.effect("does not log when log is omitted", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnore()
-          assert.strictEqual(logs.length, 0)
+          Assert.strictEquals(logs.length, 0)
         }))
 
       it.effect("does not log when log is false", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnore({ log: false })
-          assert.strictEqual(logs.length, 0)
+          Assert.strictEquals(logs.length, 0)
         }))
 
       it.effect("logs with the current level when log is true", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnore({ log: true }, "Warn")
-          assert.strictEqual(logs.length, 1)
-          assert.strictEqual(logs[0].logLevel, "Warn")
-          assertCauseFail(logs[0].cause, "boom")
+          Assert.strictEquals(logs.length, 1)
+          Assert.strictEquals(logs[0].logLevel, "Warn")
+          Assert.causeFail(logs[0].cause, "boom")
         }))
 
       it.effect("logs with the provided level when log is a LogLevel", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnore({ log: "Error" }, "Warn")
-          assert.strictEqual(logs.length, 1)
-          assert.strictEqual(logs[0].logLevel, "Error")
-          assertCauseFail(logs[0].cause, "boom")
+          Assert.strictEquals(logs.length, 1)
+          Assert.strictEquals(logs[0].logLevel, "Error")
+          Assert.causeFail(logs[0].cause, "boom")
         }))
 
       it.effect("logs with the unhandled level when log is Unhandled", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnore({ log: "Unhandled" }, "Info", "Warn")
-          assert.strictEqual(logs.length, 1)
-          assert.strictEqual(logs[0].logLevel, "Warn")
-          assertCauseFail(logs[0].cause, "boom")
+          Assert.strictEquals(logs.length, 1)
+          Assert.strictEquals(logs[0].logLevel, "Warn")
+          Assert.causeFail(logs[0].cause, "boom")
         }))
     })
 
@@ -1373,7 +1371,7 @@ describe("Stream", () => {
             Stream.catchReason("AiError", "RateLimitError", (r) => Stream.succeed(`retry: ${r.retryAfter}`)),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, ["retry: 60"])
+          Assert.equals(result, ["retry: 60"])
         }))
 
       it.effect("catches matching reason - handler fails", () =>
@@ -1385,7 +1383,7 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.exit
           )
-          assertExitFailure(exit, Cause.fail(error))
+          Assert.exitFailure(exit, Cause.fail(error))
         }))
 
       it.effect("ignores non-matching reason", () =>
@@ -1397,7 +1395,7 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.exit
           )
-          assertExitFailure(exit, Cause.fail(error))
+          Assert.exitFailure(exit, Cause.fail(error))
         }))
 
       it.effect("handles non-matching reason with orElse", () =>
@@ -1413,7 +1411,7 @@ describe("Stream", () => {
             ),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, ["quota: 100"])
+          Assert.equals(result, ["quota: 100"])
         }))
 
       it.effect("ignores non-matching parent tag", () =>
@@ -1424,7 +1422,7 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.exit
           )
-          assertExitFailure(exit, Cause.fail(error))
+          Assert.exitFailure(exit, Cause.fail(error))
         }))
 
       it.effect("orElse ignores non-matching parent tag", () =>
@@ -1440,7 +1438,7 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.exit
           )
-          assertExitFailure(exit, Cause.fail(error))
+          Assert.exitFailure(exit, Cause.fail(error))
         }))
     })
 
@@ -1467,7 +1465,7 @@ describe("Stream", () => {
             }),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, ["retry: 60"])
+          Assert.equals(result, ["retry: 60"])
         }))
 
       it.effect("ignores non-matching reason", () =>
@@ -1481,7 +1479,7 @@ describe("Stream", () => {
             Stream.runCollect,
             Effect.exit
           )
-          assertExitFailure(exit, Cause.fail(error))
+          Assert.exitFailure(exit, Cause.fail(error))
         }))
 
       it.effect("handles non-matching reason with orElse", () =>
@@ -1498,7 +1496,7 @@ describe("Stream", () => {
             ),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, ["fallback: RateLimitError"])
+          Assert.equals(result, ["fallback: RateLimitError"])
         }))
     })
 
@@ -1537,29 +1535,29 @@ describe("Stream", () => {
       it.effect("does not log when log is omitted", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnoreCause()
-          assert.strictEqual(logs.length, 0)
+          Assert.strictEquals(logs.length, 0)
         }))
 
       it.effect("does not log when log is false", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnoreCause({ log: false })
-          assert.strictEqual(logs.length, 0)
+          Assert.strictEquals(logs.length, 0)
         }))
 
       it.effect("logs with the current level when log is true", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnoreCause({ log: true }, "Warn")
-          assert.strictEqual(logs.length, 1)
-          assert.strictEqual(logs[0].logLevel, "Warn")
-          assertCauseFail(logs[0].cause, "boom")
+          Assert.strictEquals(logs.length, 1)
+          Assert.strictEquals(logs[0].logLevel, "Warn")
+          Assert.causeFail(logs[0].cause, "boom")
         }))
 
       it.effect("logs with the provided level when log is a LogLevel", () =>
         Effect.gen(function*() {
           const logs = yield* runIgnoreCause({ log: "Error" }, "Warn")
-          assert.strictEqual(logs.length, 1)
-          assert.strictEqual(logs[0].logLevel, "Error")
-          assertCauseFail(logs[0].cause, "boom")
+          Assert.strictEquals(logs.length, 1)
+          Assert.strictEquals(logs[0].logLevel, "Error")
+          Assert.causeFail(logs[0].cause, "boom")
         }))
     })
 
@@ -1601,14 +1599,14 @@ describe("Stream", () => {
               Stream.runCollect,
               Effect.exit
             )
-            assert.deepStrictEqual(reasonsOf(failAndDie), [["Die", error], ["Die", defect]], name)
+            Assert.equals(reasonsOf(failAndDie), [["Die", error], ["Die", defect]], name)
 
             const failInterruptAndDie = yield* recover(failWith(
               Cause.makeFailReason(error),
               Cause.makeInterruptReason(1),
               Cause.makeDieReason(defect)
             )).pipe(Stream.runCollect, Effect.exit)
-            assert.deepStrictEqual(
+            Assert.equals(
               reasonsOf(failInterruptAndDie),
               [["Die", error], ["Interrupt", 1], ["Die", defect]],
               name
@@ -1623,7 +1621,7 @@ describe("Stream", () => {
               Stream.runCollect,
               Effect.exit
             )
-            assert.isTrue(Exit.isSuccess(exit), name)
+            Assert.isExitSuccess(exit, name)
           }
         }))
 
@@ -1637,7 +1635,7 @@ describe("Stream", () => {
           }
           for (const [name, mapped] of Object.entries(mappings)) {
             const exit = yield* Effect.exit(Stream.runCollect(mapped))
-            assert.deepStrictEqual(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]], name)
+            Assert.equals(reasonsOf(exit), [["Fail", "mapped"], ["Interrupt", 1], ["Die", defect]], name)
           }
         }))
     })
@@ -1650,7 +1648,7 @@ describe("Stream", () => {
           Stream.scan(() => 0, (acc, curr: number) => acc + curr),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [0])
+        Assert.equals(result, [0])
       }))
 
     it.effect("scan", () =>
@@ -1662,7 +1660,7 @@ describe("Stream", () => {
             Effect.map((chunk) => Array.scan(chunk, 0, (acc, curr) => acc + curr))
           )
         })
-        assert.deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("scanEffect", () =>
@@ -1672,7 +1670,7 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.deepStrictEqual(result, Array.scan([1, 2, 3, 4, 5], 0, (acc, curr) => acc + curr))
+        Assert.equals(result, Array.scan([1, 2, 3, 4, 5], 0, (acc, curr) => acc + curr))
       }))
 
     it.effect("mapAccum preserves large callback results in order", () =>
@@ -1682,7 +1680,7 @@ describe("Stream", () => {
           Stream.mapAccum(() => 0, (state) => [state, values]),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, values)
+        Assert.equals(result, values)
       }))
 
     it.effect("mapAccumArrayEffect data-first", () =>
@@ -1693,7 +1691,7 @@ describe("Stream", () => {
           (sum, values) => Effect.succeed([sum + values.length, values] as const)
         ).pipe(Stream.runCollect)
 
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
   })
 
@@ -1711,7 +1709,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        assert.deepStrictEqual(grouped, [
+        Assert.equals(grouped, [
           ["odd", [1, 3, 5]],
           ["even", [2, 4]]
         ])
@@ -1725,7 +1723,7 @@ describe("Stream", () => {
           Stream.flatMap(([key, group]) => key === 0 ? group : Stream.take(group, 1), { concurrency: "unbounded" }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result.sort((a, b) => a - b), [1, 2, 4, 6, 8])
+        Assert.equals(result.sort((a, b) => a - b), [1, 2, 4, 6, 8])
       }))
 
     it.effect("groupBy - a group that stops early does not block the others", () =>
@@ -1736,7 +1734,7 @@ describe("Stream", () => {
           Stream.flatMap(([key, group]) => key === 0 ? group : Stream.take(group, 1), { concurrency: "unbounded" }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result.sort((a, b) => a - b), [1, 2, 4, 6, 8])
+        Assert.equals(result.sort((a, b) => a - b), [1, 2, 4, 6, 8])
       }))
 
     for (const name of ["groupBy", "groupByKey"] as const) {
@@ -1754,7 +1752,7 @@ describe("Stream", () => {
             Stream.flatMap(([, stream]) => stream),
             Stream.runCollect
           )
-          assert.deepStrictEqual(values, [1, 2, 3])
+          Assert.equals(values, [1, 2, 3])
         }))
 
       it.effect(name + " keeps a backpressured group past its idle TTL", () =>
@@ -1764,7 +1762,7 @@ describe("Stream", () => {
             Stream.mapEffect(([, stream]) => Effect.andThen(TestClock.adjust("2 seconds"), Stream.runCollect(stream))),
             Stream.runCollect
           )
-          assert.deepStrictEqual(groups, [[1, 2, 3]])
+          Assert.equals(groups, [[1, 2, 3]])
         }))
     }
 
@@ -1775,7 +1773,7 @@ describe("Stream", () => {
           Stream.mapEffect(([key, group]) => Effect.map(Stream.runCollect(group), (values) => [key, values] as const)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [["odd", [1, 3, 5]], ["even", [2, 4]]])
+        Assert.equals(result, [["odd", [1, 3, 5]], ["even", [2, 4]]])
       }))
 
     it.effect("groupByKey - groups end when the upstream fails", () =>
@@ -1787,7 +1785,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(exit, Cause.fail("boom"))
+        Assert.exitFailure(exit, Cause.fail("boom"))
       }))
   })
 
@@ -1822,8 +1820,8 @@ describe("Stream", () => {
         for (const nest of ["left", "right", "suspend"] as const) {
           const small = yield* countOps(1_000, nest)
           const large = yield* countOps(2_000, nest)
-          assertTrue(small > 1_000, `${nest}: operations were counted`)
-          assertTrue(large / small < 2.5, `${nest}: doubling the chain multiplied the work by ${large / small}`)
+          Assert.isTrue(small > 1_000, `${nest}: operations were counted`)
+          Assert.isTrue(large / small < 2.5, `${nest}: doubling the chain multiplied the work by ${large / small}`)
         }
       }))
 
@@ -1854,11 +1852,11 @@ describe("Stream", () => {
         )
         yield* evaluated.await
         yield* Fiber.interrupt(fiber)
-        assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+        Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
         const values = yield* Stream.fromPull(Effect.succeed(pull)).pipe(Stream.runCollect)
-        strictEqual(evaluations, 1)
+        Assert.strictEquals(evaluations, 1)
         // Interruption may consume the chunk, but retrying must not duplicate it.
-        assertTrue(values.length <= 1)
+        Assert.isTrue(values.length <= 1)
       }))
 
     it.effect("preserves concat/suspend defects when retrying the same pull", () =>
@@ -1876,9 +1874,9 @@ describe("Stream", () => {
         ))
         const first = yield* Effect.exit(pull)
         const second = yield* Effect.exit(pull)
-        strictEqual(evaluations, 1)
-        deepStrictEqual(first, Exit.die("boom"))
-        deepStrictEqual(second, Exit.die("boom"))
+        Assert.strictEquals(evaluations, 1)
+        Assert.equals(first, Exit.die("boom"))
+        Assert.equals(second, Exit.die("boom"))
       }))
 
     it.effect("checks for yielding between suspended parts", () =>
@@ -1888,7 +1886,7 @@ describe("Stream", () => {
         yield* Stream.runDrain(Stream.concat(Stream.empty, nested(1_000))).pipe(
           Effect.provideService(Scheduler.Scheduler, scheduler)
         )
-        assertTrue(scheduler.ops >= 1_000, `only ${scheduler.ops} yield checks for 1000 suspended parts`)
+        Assert.isTrue(scheduler.ops >= 1_000, `only ${scheduler.ops} yield checks for 1000 suspended parts`)
       }))
 
     it.effect("runs nested chains in order, closing each part before the next starts", () =>
@@ -1911,11 +1909,11 @@ describe("Stream", () => {
         )
         const expectedLog = ["a", "b", "c", "d", "e"].flatMap((name) => [`start ${name}`, `end ${name}`])
         expectedLog.splice(2, 0, "evaluate b")
-        deepStrictEqual(log, [])
+        Assert.equals(log, [])
         for (const run of ["first run", "second run"]) {
           log.length = 0
-          deepStrictEqual(yield* Stream.runCollect(stream), ["a", "b", "c", "d", "e"], run)
-          deepStrictEqual(log, expectedLog, run)
+          Assert.equals(yield* Stream.runCollect(stream), ["a", "b", "c", "d", "e"], run)
+          Assert.equals(log, expectedLog, run)
         }
       }))
 
@@ -1923,7 +1921,7 @@ describe("Stream", () => {
       Effect.gen(function*() {
         const chain = Stream.concat(Stream.make("a"), Stream.make("b"))
         const copy: Stream.Stream<string> = { ...chain, channel: Stream.make("copy").channel }
-        deepStrictEqual(yield* Stream.runCollect(Stream.concat(copy, Stream.make("z"))), ["copy", "z"])
+        Assert.equals(yield* Stream.runCollect(Stream.concat(copy, Stream.make("z"))), ["copy", "z"])
       }))
   })
 
@@ -1938,7 +1936,7 @@ describe("Stream", () => {
           Stream.flatten,
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3, 4])
+        Assert.equals(result, [1, 2, 3, 4])
       }))
 
     it.effect("flattenEffect supports dropping parens in pipe", () =>
@@ -1952,7 +1950,7 @@ describe("Stream", () => {
           Stream.flattenEffect,
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3])
+        Assert.equals(result, [1, 2, 3])
       }))
 
     describe("flattenIterable", () => {
@@ -1968,9 +1966,9 @@ describe("Stream", () => {
             Stream.runForEachArray((chunk) => Effect.sync(() => chunks.push(chunk))),
             Effect.exit
           )
-          assert.strictEqual(chunks[0], first)
-          assert.deepStrictEqual(chunks, [first, values.slice(0, 4096), [4097]])
-          assert.deepStrictEqual(exit, Exit.fail("boom"))
+          Assert.strictEquals(chunks[0], first)
+          Assert.equals(chunks, [first, values.slice(0, 4096), [4097]])
+          Assert.equals(exit, Exit.fail("boom"))
         }))
 
       it.effect("stops pulling an infinite iterable early", () =>
@@ -1991,9 +1989,9 @@ describe("Stream", () => {
             Stream.take(3),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, [0, 1, 2])
-          assert.isAtMost(pulled, Stream.DefaultChunkSize)
-          assert.strictEqual(returned, 1)
+          Assert.equals(result, [0, 1, 2])
+          Assert.lessThanOrEqualTo(pulled, Stream.DefaultChunkSize)
+          Assert.strictEquals(returned, 1)
         }))
 
       it.effect("does not open the next iterator until requested", () =>
@@ -2008,7 +2006,7 @@ describe("Stream", () => {
             Stream.take(1),
             Stream.runCollect
           )
-          assert.deepStrictEqual(result, [1])
+          Assert.equals(result, [1])
         }))
     })
   })
@@ -2045,8 +2043,8 @@ describe("Stream", () => {
     yield* Deferred.await(failing)
 
     const result = yield* Fiber.await(fiber)
-    assert.deepStrictEqual(result, Exit.fail("boom"))
-    assert.strictEqual(yield* Ref.get(finalized), 1)
+    Assert.equals(result, Exit.fail("boom"))
+    Assert.strictEquals(yield* Ref.get(finalized), 1)
   })
 
   describe("flatMap", () => {
@@ -2066,8 +2064,8 @@ describe("Stream", () => {
           Stream.tap((n) => Effect.sync(() => log.push(`emit ${n}`))),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [1, 2, 3])
-        assert.deepStrictEqual(log, [
+        Assert.equals(result, [1, 2, 3])
+        Assert.equals(log, [
           "acquire 1",
           "emit 1",
           "release 1",
@@ -2102,8 +2100,8 @@ describe("Stream", () => {
           Stream.tap((n) => Effect.sync(() => log.push(`emit ${n}`))),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [0, 1])
-        assert.deepStrictEqual(log, ["emit 0", "acquire", "emit 1", "release"])
+        Assert.equals(result, [0, 1])
+        Assert.equals(log, ["emit 0", "acquire", "emit 1", "release"])
       }))
 
     it.effect("interrupts all inner streams when the outer fails at the concurrency limit", () =>
@@ -2126,8 +2124,8 @@ describe("Stream", () => {
           Effect.exit
         )
 
-        assert.deepStrictEqual(result, Exit.fail("boom"))
-        assert.strictEqual(yield* Ref.get(finalized), 2)
+        Assert.equals(result, Exit.fail("boom"))
+        Assert.strictEquals(yield* Ref.get(finalized), 2)
       }))
 
     it.effect("releases a permit after a successful saturated pull", () =>
@@ -2143,7 +2141,7 @@ describe("Stream", () => {
           { concurrency: 2 }
         ).pipe(Stream.runCollect)
 
-        assert.deepStrictEqual([...result].sort(), [1, 2, 3])
+        Assert.equals([...result].sort(), [1, 2, 3])
       }))
 
     it.effect("preserves an outer element when a permit arrives during a pull", () =>
@@ -2180,7 +2178,7 @@ describe("Stream", () => {
         yield* Deferred.succeed(gate, void 0)
 
         const result = yield* Fiber.join(fiber)
-        assert.deepStrictEqual([...result].sort(), [1, 2, 3])
+        Assert.equals([...result].sort(), [1, 2, 3])
       }))
 
     it.effect(
@@ -2199,7 +2197,7 @@ describe("Stream", () => {
             Effect.forkChild
           )
           yield* TestClock.adjust("10 millis")
-          assert.deepStrictEqual((yield* Fiber.join(fiber)).sort(), [1, 2, 3, 4, 5])
+          Assert.equals((yield* Fiber.join(fiber)).sort(), [1, 2, 3, 4, 5])
         }))
     }
 
@@ -2218,7 +2216,7 @@ describe("Stream", () => {
             Effect.forkChild
           )
           yield* TestClock.adjust("1 second")
-          assertExitFailure(yield* Fiber.join(fiber), Cause.die(boom))
+          Assert.exitFailure(yield* Fiber.join(fiber), Cause.die(boom))
         }))
     }
   })
@@ -2250,9 +2248,9 @@ describe("Stream", () => {
           Effect.forkChild
         )
         yield* lastStarted.await
-        assert.deepStrictEqual(finalized, [1, 2])
+        Assert.equals(finalized, [1, 2])
         yield* Fiber.interrupt(fiber)
-        assert.deepStrictEqual(finalized, [1, 2, 3])
+        Assert.equals(finalized, [1, 2, 3])
       }))
 
     it.effect("ignores finalizer failures of inner streams replaced before they start", () =>
@@ -2261,7 +2259,7 @@ describe("Stream", () => {
           Stream.switchMap((n) => n === 1 ? Stream.never.pipe(Stream.ensuring(Effect.die("boom"))) : Stream.make(n)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [2])
+        Assert.equals(result, [2])
       }))
   })
 
@@ -2280,7 +2278,7 @@ describe("Stream", () => {
         Stream.runCollect
       )
       const expected = chunks.flat()
-      assert.deepStrictEqual(actual, grouped(expected, size))
+      Assert.equals(actual, grouped(expected, size))
     })
   )
 
@@ -2296,8 +2294,8 @@ describe("Stream", () => {
         Stream.chunks,
         Stream.runCollect
       )
-      assert.deepStrictEqual(actual.map((chunk) => chunk.length), lengths)
-      assert.deepStrictEqual(actual.flat(), values)
+      Assert.equals(actual.map((chunk) => chunk.length), lengths)
+      Assert.equals(actual.flat(), values)
     }))
 
   it.effect("rechunk preserves large input split across source chunks", () =>
@@ -2308,8 +2306,8 @@ describe("Stream", () => {
         Stream.chunks,
         Stream.runCollect
       )
-      assert.deepStrictEqual(actual.map((chunk) => chunk.length), [200001])
-      assert.deepStrictEqual(actual.flat(), values)
+      Assert.equals(actual.map((chunk) => chunk.length), [200001])
+      Assert.equals(actual.flat(), values)
     }))
 
   it.effect("rechunk and grouped normalize their chunk size", () =>
@@ -2332,8 +2330,8 @@ describe("Stream", () => {
         [[1], [2], [3]],
         [[1, 2], [3]]
       ]
-      assert.deepStrictEqual(rechunked, expected)
-      assert.deepStrictEqual(groupedResults, expected)
+      Assert.equals(rechunked, expected)
+      Assert.equals(groupedResults, expected)
     }))
 
   it.effect("rechunk emits buffered elements before failing", () =>
@@ -2344,7 +2342,7 @@ describe("Stream", () => {
         Stream.catch((error) => Stream.make(error)),
         Stream.runCollect
       )
-      assert.deepStrictEqual(result, [1, 2, 3, "Ouch"])
+      Assert.equals(result, [1, 2, 3, "Ouch"])
     }))
 
   describe("transduce", () => {
@@ -2354,7 +2352,7 @@ describe("Stream", () => {
           Stream.transduce(Sink.reduceWhile(() => 100, (n) => n % 2 === 0, (acc, n) => acc + n)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [101, 105, 104])
+        Assert.equals(result, [101, 105, 104])
       }))
 
     it.effect("with a sink that always signals more", () =>
@@ -2363,7 +2361,7 @@ describe("Stream", () => {
           Stream.transduce(Sink.reduceWhile(() => 0, constTrue, (acc, n) => acc + n)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [6])
+        Assert.equals(result, [6])
       }))
 
     it.effect("propagates scope error", () =>
@@ -2373,7 +2371,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.result
         )
-        assertFailure(result, "Woops")
+        Assert.failure(result, "Woops")
       }))
   })
 
@@ -2389,7 +2387,7 @@ describe("Stream", () => {
           Stream.buffer({ capacity: 2 }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, chunks.flat())
+        Assert.equals(result, chunks.flat())
       }))
 
     it.effect("stream with a failure", () =>
@@ -2400,7 +2398,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.fail("boom"))
+        Assert.exitFailure(result, Cause.fail("boom"))
       }))
 
     it.effect("fast producer progresses independently", () =>
@@ -2418,8 +2416,8 @@ describe("Stream", () => {
         )
         const result1 = yield* stream.pipe(Stream.take(2), Stream.runCollect)
         yield* Deferred.await(latch)
-        assert.deepStrictEqual(result1, [1, 2])
-        assert.deepStrictEqual(arr, [1, 2, 3, 4])
+        Assert.equals(result1, [1, 2])
+        Assert.equals(arr, [1, 2, 3, 4])
       }))
   })
 
@@ -2435,7 +2433,7 @@ describe("Stream", () => {
           Stream.bufferArray({ capacity: 2 }),
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, chunks.flat())
+        Assert.equals(result, chunks.flat())
       }))
 
     it.effect("stream with a failure", () =>
@@ -2447,7 +2445,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.fail(error))
+        Assert.exitFailure(result, Cause.fail(error))
       }))
 
     it.effect("fast producer progresses independently", () =>
@@ -2465,8 +2463,8 @@ describe("Stream", () => {
         )
         const result1 = yield* stream.pipe(Stream.take(2), Stream.runCollect)
         yield* Deferred.await(latch)
-        assert.deepStrictEqual(result1, [1, 2])
-        assert.deepStrictEqual(arr, [1, 2, 3, 4])
+        Assert.equals(result1, [1, 2])
+        Assert.equals(arr, [1, 2, 3, 4])
       }))
   })
 
@@ -2481,7 +2479,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
 
     it.effect("fast producer progress independently", () =>
@@ -2551,9 +2549,9 @@ describe("Stream", () => {
         const expected1 = Array.of(0)
         const expected2 = [1, 2, 3, 4, 5, 6, 7, 8]
         const expected3 = [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 24]
-        assert.deepStrictEqual(result1, expected1)
-        assert.deepStrictEqual(result2, expected2)
-        assert.deepStrictEqual(result3, expected3)
+        Assert.equals(result1, expected1)
+        Assert.equals(result2, expected2)
+        Assert.equals(result3, expected3)
       }))
   })
 
@@ -2569,7 +2567,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assert.deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
 
     it.effect("fast producer progress independently", () =>
@@ -2638,9 +2636,9 @@ describe("Stream", () => {
         const expected1 = [0] as const
         const expected2 = [1, 2, 3, 4, 5, 6, 7, 8]
         const expected3 = [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 24]
-        deepStrictEqual(result1, expected1)
-        deepStrictEqual(result2, expected2)
-        deepStrictEqual(result3, expected3)
+        Assert.equals(result1, expected1)
+        Assert.equals(result2, expected2)
+        Assert.equals(result3, expected3)
       }))
   })
 
@@ -2655,7 +2653,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.fail(error))
+        Assert.exitFailure(result, Cause.fail(error))
       }))
 
     it.effect("fast producer progress independently", () =>
@@ -2730,9 +2728,9 @@ describe("Stream", () => {
         const expected1 = [0]
         const expected2 = [9, 10, 11, 12, 13, 14, 15, 16]
         const expected3 = [9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25]
-        assert.deepStrictEqual(Array.fromIterable(result1), expected1)
-        assert.deepStrictEqual(Array.fromIterable(result2), expected2)
-        assert.deepStrictEqual(Array.fromIterable(result3), expected3)
+        Assert.equals(Array.fromIterable(result1), expected1)
+        Assert.equals(Array.fromIterable(result2), expected2)
+        Assert.equals(Array.fromIterable(result3), expected3)
       }))
   })
 
@@ -2748,7 +2746,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
 
     it.effect("fast producer progress independently", () =>
@@ -2819,9 +2817,9 @@ describe("Stream", () => {
         const expected1 = [0] as const
         const expected2 = [9, 10, 11, 12, 13, 14, 15, 16]
         const expected3 = [9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, -1]
-        deepStrictEqual(result1, expected1)
-        deepStrictEqual(result2, expected2)
-        deepStrictEqual(result3, expected3)
+        Assert.equals(result1, expected1)
+        Assert.equals(result2, expected2)
+        Assert.equals(result3, expected3)
       }))
 
     it.effect("propagates defects", () =>
@@ -2832,7 +2830,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.die("boom"))
+        Assert.equals(result, Exit.die("boom"))
       }))
   })
 
@@ -2845,7 +2843,7 @@ describe("Stream", () => {
           Stream.buffer({ capacity: "unbounded" }),
           Stream.runCollect
         )
-        deepStrictEqual(result, chunk)
+        Assert.equals(result, chunk)
       }))
 
     it.effect("buffers a stream with a failure", () =>
@@ -2858,7 +2856,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
 
     it.effect("fast producer progress independently", () =>
@@ -2879,8 +2877,8 @@ describe("Stream", () => {
         const result1 = yield* pipe(stream, Stream.take(2), Stream.runCollect)
         yield* Deferred.await(latch)
         const result2 = yield* Ref.get(ref)
-        deepStrictEqual(result1, [1, 2])
-        deepStrictEqual(result2, Array.range(1, 999))
+        Assert.equals(result1, [1, 2])
+        Assert.equals(result2, Array.range(1, 999))
       }))
   })
 
@@ -2900,7 +2898,7 @@ describe("Stream", () => {
         yield* TestClock.adjust("1 seconds")
 
         const first = yield* Fiber.join(firstFiber)
-        deepStrictEqual(first, [0])
+        Assert.equals(first, [0])
 
         const secondFiber = yield* sharedStream.pipe(
           Stream.take(1),
@@ -2911,7 +2909,7 @@ describe("Stream", () => {
         yield* TestClock.adjust("1 seconds")
 
         const second = yield* Fiber.join(secondFiber)
-        deepStrictEqual(second, [0])
+        Assert.equals(second, [0])
       }))
 
     it.effect("sequenced with idleTimeToLive", () =>
@@ -2932,7 +2930,7 @@ describe("Stream", () => {
         yield* TestClock.adjust("1 seconds")
 
         const first = yield* Fiber.join(firstFiber)
-        deepStrictEqual(first, [0])
+        Assert.equals(first, [0])
 
         const secondFiber = yield* sharedStream.pipe(
           Stream.take(1),
@@ -2943,7 +2941,7 @@ describe("Stream", () => {
         yield* TestClock.adjust("1 seconds")
 
         const second = yield* Fiber.join(secondFiber)
-        deepStrictEqual(second, [1])
+        Assert.equals(second, [1])
       }))
 
     it.effect("ends a consumer that starts after the shared upstream has ended", () =>
@@ -2954,7 +2952,7 @@ describe("Stream", () => {
         })
         yield* Stream.runDrain(sharedStream)
 
-        deepStrictEqual(yield* Stream.runCollect(sharedStream), [])
+        Assert.equals(yield* Stream.runCollect(sharedStream), [])
       }))
 
     it.effect("parallel", () =>
@@ -2978,8 +2976,8 @@ describe("Stream", () => {
 
         const [result1, result2] = yield* Fiber.joinAll([fiber1, fiber2])
 
-        deepStrictEqual(result1, [0])
-        deepStrictEqual(result2, [0, 1])
+        Assert.equals(result1, [0])
+        Assert.equals(result2, [0, 1])
       }))
   })
 
@@ -2994,7 +2992,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        deepStrictEqual(result, [0, 1, 2, 3])
+        Assert.equals(result, [0, 1, 2, 3])
       }))
 
     it.effect("async", () =>
@@ -3010,7 +3008,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust("5 second")
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [0, 1, 2, 3, 4])
+        Assert.equals(result, [0, 1, 2, 3, 4])
       }))
 
     it.effect("combined async + sync", () =>
@@ -3022,7 +3020,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        deepStrictEqual(result, [0, 1, 2, 3])
+        Assert.equals(result, [0, 1, 2, 3])
       }))
 
     it.effect("combined sync + async", () =>
@@ -3034,7 +3032,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        deepStrictEqual(result, [0, 1, 2, 3])
+        Assert.equals(result, [0, 1, 2, 3])
       }))
   })
 
@@ -3046,8 +3044,8 @@ describe("Stream", () => {
         Stream.onStart(Effect.sync(() => counter++)),
         Stream.runCollect
       )
-      strictEqual(counter, 1)
-      deepStrictEqual(result, [1, 1])
+      Assert.strictEquals(counter, 1)
+      Assert.equals(result, [1, 1])
     }))
 
   it.effect("onEnd", () =>
@@ -3058,8 +3056,8 @@ describe("Stream", () => {
         Stream.onEnd(Effect.sync(() => counter++)),
         Stream.runCollect
       )
-      strictEqual(counter, 1)
-      deepStrictEqual(result, [1, 2, 3])
+      Assert.strictEquals(counter, 1)
+      Assert.equals(result, [1, 2, 3])
     }))
 
   describe("groupAdjacentBy", () => {
@@ -3071,7 +3069,7 @@ describe("Stream", () => {
           Stream.catch((error) => Stream.make(error)),
           Stream.runCollect
         )
-        deepStrictEqual(result, [[1, [1, 1]], [2, [2, 2]], "Ouch"])
+        Assert.equals(result, [[1, [1, 1]], [2, [2, 2]], "Ouch"])
       }))
 
     it.effect("one big chunk", () =>
@@ -3086,7 +3084,7 @@ describe("Stream", () => {
           Stream.groupAdjacentBy((x) => x.code),
           Stream.runCollect
         )
-        deepStrictEqual(
+        Assert.equals(
           result.map(([, chunk]) => chunk),
           [
             [
@@ -3113,7 +3111,7 @@ describe("Stream", () => {
           Stream.groupAdjacentBy((x) => x.code),
           Stream.runCollect
         )
-        deepStrictEqual(
+        Assert.equals(
           result.map(([, chunk]) => chunk),
           [
             [
@@ -3138,7 +3136,7 @@ describe("Stream", () => {
           Stream.groupAdjacentBy((x) => x.code),
           Stream.runCollect
         )
-        deepStrictEqual(
+        Assert.equals(
           result.map(([, chunk]) => chunk),
           [
             [
@@ -3164,7 +3162,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(exit, Cause.fail("StreamError"))
+        Assert.exitFailure(exit, Cause.fail("StreamError"))
       }))
 
     it.effect("does not step the schedule while upstream is idle", () =>
@@ -3179,7 +3177,7 @@ describe("Stream", () => {
           Effect.forkChild({ startImmediately: true })
         )
         yield* TestClock.adjust("1 second")
-        assert.strictEqual(steps, 0)
+        Assert.strictEquals(steps, 0)
         yield* Fiber.interrupt(fiber)
       }))
 
@@ -3195,8 +3193,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        assert.strictEqual(pulls, 0)
-        assert.deepStrictEqual(result, [[1, 2], [3, 4], [5]])
+        Assert.strictEquals(pulls, 0)
+        Assert.equals(result, [[1, 2], [3, 4], [5]])
       }))
 
     it.effect("groupedWithin starts each window at its first element", () =>
@@ -3219,7 +3217,7 @@ describe("Stream", () => {
         yield* Queue.offer(queue, 3)
         yield* TestClock.adjust("100 millis")
 
-        deepStrictEqual(batches, [[1130, [1, 2]], [2180, [3]]])
+        Assert.equals(batches, [[1130, [1, 2]], [2180, [3]]])
       }))
 
     it.effect("groupedWithin does not emit empty arrays when upstream is idle", () =>
@@ -3231,7 +3229,7 @@ describe("Stream", () => {
           Effect.forkChild({ startImmediately: true })
         )
         yield* TestClock.adjust("1 second")
-        assert.isUndefined(fiber.pollUnsafe())
+        Assert.isUndefined(fiber.pollUnsafe())
       }))
 
     it.effect("groupedWithin normalizes the chunk size", () =>
@@ -3241,7 +3239,7 @@ describe("Stream", () => {
             Stream.groupedWithin(n, "1 hour"),
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1], [2], [3]],
@@ -3255,7 +3253,7 @@ describe("Stream", () => {
           Stream.groupedWithin(3, "1 second"),
           Stream.runCollect
         )
-        deepStrictEqual(result, [[1, 2, 3], [4, 5]])
+        Assert.equals(result, [[1, 2, 3], [4, 5]])
       }))
 
     it.effect("groupedWithin flushes partial batch when the schedule elapses while upstream is idle", () =>
@@ -3269,7 +3267,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust("1 second")
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [[1, 2, 3], [4, 5]])
+        Assert.equals(result, [[1, 2, 3], [4, 5]])
       }))
 
     it.effect("simple example", () =>
@@ -3292,7 +3290,7 @@ describe("Stream", () => {
           ),
           Stream.runCollect
         )
-        deepStrictEqual(result, [[2, 1, 1, 1, 1], [2]])
+        Assert.equals(result, [[2, 1, 1, 1, 1], [2]])
       }))
 
     it.effect("fails fast", () =>
@@ -3316,7 +3314,7 @@ describe("Stream", () => {
         )
         const result = yield* Queue.takeAll(queue)
         yield* Queue.shutdown(queue)
-        deepStrictEqual(result, [1, 2, 3, 4, 5])
+        Assert.equals(result, [1, 2, 3, 4, 5])
       }))
 
     it.effect("error propagation #1", () =>
@@ -3331,7 +3329,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.die(error))
+        Assert.equals(result, Exit.die(error))
       }))
 
     it.effect("error propagation #2", () =>
@@ -3346,7 +3344,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.die(error))
+        Assert.equals(result, Exit.die(error))
       }))
 
     it.effect("interruption propagation #1", () =>
@@ -3373,7 +3371,7 @@ describe("Stream", () => {
         yield* Deferred.await(latch)
         yield* Fiber.interrupt(fiber)
         const result = yield* Ref.get(ref)
-        assertTrue(result)
+        Assert.isTrue(result)
       }))
 
     it.effect("interruption propagation #2", () =>
@@ -3391,7 +3389,7 @@ describe("Stream", () => {
         )
         yield* Fiber.interrupt(fiber)
         const result = yield* Ref.get(ref)
-        assertTrue(result)
+        Assert.isTrue(result)
       }))
 
     // it.effect("leftover handling", () =>
@@ -3451,7 +3449,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.millis(3500))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(
+        Assert.equals(
           result,
           [[3, 4], [6, 7]]
         )
@@ -3477,7 +3475,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(1))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [[5, 6]])
+        Assert.equals(result, [[5, 6]])
       }))
 
     it.effect("should work properly with parallelization", () =>
@@ -3500,7 +3498,7 @@ describe("Stream", () => {
         ], { concurrency: 3, discard: true })
         yield* TestClock.adjust(Duration.seconds(1))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [[3]])
+        Assert.equals(result, [[3]])
       }))
 
     it.effect("should handle empty chunks properly", () =>
@@ -3514,7 +3512,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(3))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [3])
+        Assert.equals(result, [3])
       }))
 
     it.effect("should fail immediately", () =>
@@ -3525,7 +3523,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.fail(Option.none()))
+        Assert.exitFailure(result, Cause.fail(Option.none()))
       }))
 
     it.effect("should work with empty streams", () =>
@@ -3535,7 +3533,7 @@ describe("Stream", () => {
           Stream.debounce(Duration.seconds(5)),
           Stream.runCollect
         )
-        assertTrue(result.length === 0)
+        Assert.isTrue(result.length === 0)
       }))
 
     it.effect("should pick last element from every chunk", () =>
@@ -3548,7 +3546,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(1))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [3])
+        Assert.equals(result, [3])
       }))
 
     it.effect("should interrupt fibers properly", () =>
@@ -3577,7 +3575,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.millis(100))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [3])
+        Assert.equals(result, [3])
       }))
 
     it.effect("should interrupt children fiber on stream interruption", () =>
@@ -3596,7 +3594,7 @@ describe("Stream", () => {
         yield* TestClock.adjust(Duration.minutes(1))
         yield* Fiber.interrupt(fiber)
         const result = yield* Ref.get(ref)
-        assertTrue(result)
+        Assert.isTrue(result)
       }))
   })
 
@@ -3613,7 +3611,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1, 2, 3, 4])
+        Assert.equals(result, [1, 2, 3, 4])
       }))
 
     it.effect("throttleEnforce - no bandwidth", () =>
@@ -3628,7 +3626,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        assertTrue(result.length === 0)
+        Assert.isTrue(result.length === 0)
       }))
 
     it.effect("throttleEnforce - refill bucket tokens", () =>
@@ -3647,7 +3645,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(1))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [0, 2, 4, 6, 8])
+        Assert.equals(result, [0, 2, 4, 6, 8])
       }))
 
     it.effect("throttleEnforce - ignores wall clock rollback", () =>
@@ -3664,7 +3662,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("throttleShape", () =>
@@ -3696,7 +3694,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(8))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [[1], [2], [3]])
+        Assert.equals(result, [[1], [2], [3]])
       }))
 
     it.effect("throttleShape - infinite bandwidth", () =>
@@ -3722,7 +3720,7 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(result, [[1], [2]])
+        Assert.equals(result, [[1], [2]])
       }))
 
     it.effect("throttleShape - with burst", () =>
@@ -3755,7 +3753,7 @@ describe("Stream", () => {
           Effect.forkScoped
         )
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [[1], [2], [3]])
+        Assert.equals(result, [[1], [2], [3]])
       }))
 
     it.effect("throttleShape - free elements", () =>
@@ -3770,7 +3768,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1, 2, 3, 4])
+        Assert.equals(result, [1, 2, 3, 4])
       }))
 
     it.effect("throttleShape - keeps the rate when sleeps end early", () =>
@@ -3797,7 +3795,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(3))
         const timestamps = yield* Fiber.join(fiber)
-        deepStrictEqual(timestamps, [0, 999, 1999], "Early wake-ups must not accumulate rate drift")
+        Assert.equals(timestamps, [0, 999, 1999], "Early wake-ups must not accumulate rate drift")
       }))
 
     it.effect("throttleShape - is not affected by wall clock changes", () =>
@@ -3829,7 +3827,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(6))
         const timestamps = yield* Fiber.join(fiber)
-        deepStrictEqual(timestamps, [0, 1000], "Wall clock changes must not affect the refill rate")
+        Assert.equals(timestamps, [0, 1000], "Wall clock changes must not affect the refill rate")
       }))
   })
 
@@ -3841,7 +3839,7 @@ describe("Stream", () => {
         const result = yield* Stream.zipWith(stream1, stream2, (n, s) => `${n}-${s}`).pipe(
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, ["1-a", "2-b", "3-c"])
+        Assert.equals(result, ["1-a", "2-b", "3-c"])
       }))
 
     it.effect("zipWith - stops when shortest stream ends", () =>
@@ -3851,7 +3849,7 @@ describe("Stream", () => {
         const result = yield* Stream.zipWith(stream1, stream2, (n, s) => `${n}-${s}`).pipe(
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, ["1-a", "2-b", "3-c"])
+        Assert.equals(result, ["1-a", "2-b", "3-c"])
       }))
 
     it.effect("zipWith - does not pull too much when one stream ends", () =>
@@ -3863,7 +3861,7 @@ describe("Stream", () => {
         const result = yield* Stream.zipWith(left, right, (n, s) => [n, s] as const).pipe(
           Stream.runCollect
         )
-        assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+        Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
       }))
 
     it.effect("zipWith - prioritizes failures", () =>
@@ -3876,7 +3874,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.fail("Ouch"))
+        Assert.exitFailure(result, Cause.fail("Ouch"))
       }))
 
     it.effect("zipWith - handles exceptions", () =>
@@ -3892,7 +3890,7 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.exit
         )
-        assertExitFailure(result, Cause.die(error))
+        Assert.exitFailure(result, Cause.die(error))
       }))
 
     it.effect("zipWith - handles empty streams", () =>
@@ -3909,8 +3907,8 @@ describe("Stream", () => {
           (a, b) => [a, b]
         ).pipe(Stream.runCollect)
 
-        assert.strictEqual(result1.length, 0)
-        assert.strictEqual(result2.length, 0)
+        Assert.strictEquals(result1.length, 0)
+        Assert.strictEquals(result2.length, 0)
       }))
 
     it.effect.prop(
@@ -3933,7 +3931,7 @@ describe("Stream", () => {
           expected.push(left[i] + right[i])
         }
 
-        assert.deepStrictEqual(result, expected)
+        Assert.equals(result, expected)
       })
     )
 
@@ -3954,9 +3952,9 @@ describe("Stream", () => {
         const leftLarge = yield* Stream.zipWith(large, singles, (a, b) => a + b).pipe(Stream.runCount)
         const rightLarge = yield* Stream.zipWith(singles, large, (a, b) => a + b).pipe(Stream.runCount)
 
-        assert.strictEqual(leftLarge, size)
-        assert.strictEqual(rightLarge, size)
-        assert.isAtMost(copied, 2 * size)
+        Assert.strictEquals(leftLarge, size)
+        Assert.strictEquals(rightLarge, size)
+        Assert.lessThanOrEqualTo(copied, 2 * size)
       }))
 
     describe("zipWithArray", () => {
@@ -3970,7 +3968,7 @@ describe("Stream", () => {
             return [output, left.slice(minLength), right.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("left stream shorter than right", () =>
@@ -3983,7 +3981,7 @@ describe("Stream", () => {
             return [output, left.slice(minLength), right.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("right stream shorter than left", () =>
@@ -3996,7 +3994,7 @@ describe("Stream", () => {
             return [output, left.slice(minLength), right.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("multiple arrays from each stream", () =>
@@ -4009,7 +4007,7 @@ describe("Stream", () => {
             return [output, left.slice(minLength), right.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"], [4, "d"], [5, "e"], [6, "f"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"], [4, "d"], [5, "e"], [6, "f"]])
         }))
 
       it.effect("handles leftover elements correctly", () =>
@@ -4032,8 +4030,8 @@ describe("Stream", () => {
             return [output, leftSlice, rightSlice]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"], [4, "d"], [5, "e"]])
-          assert.isTrue(leftLeftovers > 0 || rightLeftovers > 0)
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"], [4, "d"], [5, "e"]])
+          Assert.isTrue(leftLeftovers > 0 || rightLeftovers > 0)
         }))
 
       it.effect("error propagation from left stream", () =>
@@ -4048,7 +4046,7 @@ describe("Stream", () => {
             }
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       // Keep the left stream alive: once either side ends, later errors from the other side are not observed.
@@ -4064,7 +4062,7 @@ describe("Stream", () => {
             }
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("handles empty streams", () =>
@@ -4085,8 +4083,8 @@ describe("Stream", () => {
             }
           ).pipe(Stream.runCollect)
 
-          assert.strictEqual(result1.length, 0)
-          assert.strictEqual(result2.length, 0)
+          Assert.strictEquals(result1.length, 0)
+          Assert.strictEquals(result2.length, 0)
         }))
 
       it.effect("processes arrays of different sizes within streams", () =>
@@ -4099,7 +4097,7 @@ describe("Stream", () => {
             return [output, left.slice(minLength), right.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, 10], [2, 20], [3, 30], [4, 40], [5, 50]])
+          Assert.equals(result, [[1, 10], [2, 20], [3, 30], [4, 40], [5, 50]])
         }))
 
       it.effect("custom array-level logic - take pairs", () =>
@@ -4120,7 +4118,7 @@ describe("Stream", () => {
             return [output, leftLeftover, rightLeftover]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, 2, 10, 20], [3, 4, 30, 40]])
+          Assert.equals(result, [[1, 2, 10, 20], [3, 4, 30, 40]])
         }))
 
       it.effect("does not pull too much when one stream ends", () =>
@@ -4135,7 +4133,7 @@ describe("Stream", () => {
             return [output, leftArr.slice(minLength), rightArr.slice(minLength)]
           }).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("keeps leftovers from both streams", () =>
@@ -4146,7 +4144,7 @@ describe("Stream", () => {
             (left, right) => [[[left[0], right[0]] as const], left.slice(1), right.slice(1)]
           ).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("pulls only the exhausted side after keeping both leftovers", () =>
@@ -4180,8 +4178,8 @@ describe("Stream", () => {
               return [[[left[0], right[0]] as const], left.slice(1), right.slice(1)]
             }).pipe(Stream.runCollect)
 
-            assert.deepStrictEqual(result, [[1, 10], [2, 20], [3, 30], [4, 40]])
-            assert.deepStrictEqual(pulls, [
+            Assert.equals(result, [[1, 10], [2, 20], [3, 30], [4, 40]])
+            Assert.equals(pulls, [
               [1, 1],
               [1, 1],
               leftShorter ? [2, 1] : [1, 2],
@@ -4198,7 +4196,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("terminates when left stream ends first", () =>
@@ -4207,7 +4205,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c", "d")
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"]])
+          Assert.equals(result, [[1, "a"], [2, "b"]])
         }))
 
       it.effect("terminates when right stream ends first", () =>
@@ -4216,7 +4214,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b")
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"]])
+          Assert.equals(result, [[1, "a"], [2, "b"]])
         }))
 
       it.effect("handles empty left stream", () =>
@@ -4225,7 +4223,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("handles empty right stream", () =>
@@ -4234,7 +4232,7 @@ describe("Stream", () => {
           const stream2 = Stream.empty
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4243,7 +4241,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4252,7 +4250,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b").pipe(Stream.concat(Stream.fail("ouch")))
           const result = yield* Stream.zip(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4261,7 +4259,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* stream1.pipe(Stream.zip(stream2), Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("carries leftovers across uneven chunks on both sides", () =>
@@ -4270,7 +4268,7 @@ describe("Stream", () => {
           const letters = Stream.fromArrays(["a"], ["b", "c", "d", "e"], ["f", "g", "h"])
           const result = yield* Stream.zip(numbers, letters).pipe(Stream.chunks, Stream.runCollect)
 
-          assert.deepStrictEqual(result, [
+          Assert.equals(result, [
             [[1, "a"]],
             [[2, "b"], [3, "c"]],
             [[4, "d"]],
@@ -4287,7 +4285,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [1, 2, 3])
+          Assert.equals(result, [1, 2, 3])
         }))
 
       it.effect("terminates when left stream ends first", () =>
@@ -4296,7 +4294,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c", "d")
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [1, 2])
+          Assert.equals(result, [1, 2])
         }))
 
       it.effect("terminates when right stream ends first", () =>
@@ -4305,7 +4303,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b")
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [1, 2])
+          Assert.equals(result, [1, 2])
         }))
 
       it.effect("handles empty left stream", () =>
@@ -4314,7 +4312,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("handles empty right stream", () =>
@@ -4323,7 +4321,7 @@ describe("Stream", () => {
           const stream2 = Stream.empty
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4332,7 +4330,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4341,7 +4339,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b").pipe(Stream.concat(Stream.fail("ouch")))
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4350,7 +4348,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* stream1.pipe(Stream.zipLeft(stream2), Stream.runCollect)
 
-          assert.deepStrictEqual(result, [1, 2, 3])
+          Assert.equals(result, [1, 2, 3])
         }))
 
       it.effect("consumes right stream elements", () =>
@@ -4366,8 +4364,8 @@ describe("Stream", () => {
           )
           const result = yield* Stream.zipLeft(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [1, 2, 3])
-          assert.strictEqual(rightPulled, 3)
+          Assert.equals(result, [1, 2, 3])
+          Assert.strictEquals(rightPulled, 3)
         }))
     })
 
@@ -4378,7 +4376,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, ["a", "b", "c"])
+          Assert.equals(result, ["a", "b", "c"])
         }))
 
       it.effect("terminates when left stream ends first", () =>
@@ -4387,7 +4385,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c", "d")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, ["a", "b"])
+          Assert.equals(result, ["a", "b"])
         }))
 
       it.effect("terminates when right stream ends first", () =>
@@ -4396,7 +4394,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, ["a", "b"])
+          Assert.equals(result, ["a", "b"])
         }))
 
       it.effect("handles empty left stream", () =>
@@ -4405,7 +4403,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("handles empty right stream", () =>
@@ -4414,7 +4412,7 @@ describe("Stream", () => {
           const stream2 = Stream.empty
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4423,7 +4421,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4432,7 +4430,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b").pipe(Stream.concat(Stream.fail("ouch")))
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4441,7 +4439,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* stream1.pipe(Stream.zipRight(stream2), Stream.runCollect)
 
-          assert.deepStrictEqual(result, ["a", "b", "c"])
+          Assert.equals(result, ["a", "b", "c"])
         }))
 
       it.effect("consumes left stream elements", () =>
@@ -4457,8 +4455,8 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipRight(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, ["a", "b", "c"])
-          assert.strictEqual(leftPulled, 3)
+          Assert.equals(result, ["a", "b", "c"])
+          Assert.strictEquals(leftPulled, 3)
         }))
     })
 
@@ -4469,7 +4467,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y", "z")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a", "x"], [2, "b", "y"], [3, "c", "z"]])
+          Assert.equals(result, [[1, "a", "x"], [2, "b", "y"], [3, "c", "z"]])
         }))
 
       it.effect("works with single element tuples", () =>
@@ -4478,7 +4476,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a"], [2, "b"], [3, "c"]])
+          Assert.equals(result, [[1, "a"], [2, "b"], [3, "c"]])
         }))
 
       it.effect("works with larger tuples", () =>
@@ -4487,7 +4485,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, 2, 3, "a"], [4, 5, 6, "b"]])
+          Assert.equals(result, [[1, 2, 3, "a"], [4, 5, 6, "b"]])
         }))
 
       it.effect("terminates when left stream ends first", () =>
@@ -4496,7 +4494,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y", "z", "w")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a", "x"], [2, "b", "y"]])
+          Assert.equals(result, [[1, "a", "x"], [2, "b", "y"]])
         }))
 
       it.effect("terminates when right stream ends first", () =>
@@ -4505,7 +4503,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a", "x"], [2, "b", "y"]])
+          Assert.equals(result, [[1, "a", "x"], [2, "b", "y"]])
         }))
 
       it.effect("handles empty left stream", () =>
@@ -4514,7 +4512,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("a", "b", "c")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("handles empty right stream", () =>
@@ -4523,7 +4521,7 @@ describe("Stream", () => {
           const stream2 = Stream.empty
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4532,7 +4530,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y", "z")
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4541,7 +4539,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y").pipe(Stream.concat(Stream.fail("ouch")))
           const result = yield* Stream.zipFlatten(stream1, stream2).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4550,7 +4548,7 @@ describe("Stream", () => {
           const stream2 = Stream.make("x", "y", "z")
           const result = yield* stream1.pipe(Stream.zipFlatten(stream2), Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[1, "a", "x"], [2, "b", "y"], [3, "c", "z"]])
+          Assert.equals(result, [[1, "a", "x"], [2, "b", "y"], [3, "c", "z"]])
         }))
     })
 
@@ -4560,7 +4558,7 @@ describe("Stream", () => {
           const stream = Stream.make("a", "b", "c", "d")
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [["a", 0], ["b", 1], ["c", 2], ["d", 3]])
+          Assert.equals(result, [["a", 0], ["b", 1], ["c", 2], ["d", 3]])
         }))
 
       it.effect("handles empty stream", () =>
@@ -4568,7 +4566,7 @@ describe("Stream", () => {
           const stream = Stream.empty
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 0)
+          Assert.strictEquals(result.length, 0)
         }))
 
       it.effect("handles single element stream", () =>
@@ -4576,7 +4574,7 @@ describe("Stream", () => {
           const stream = Stream.make("a")
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [["a", 0]])
+          Assert.equals(result, [["a", 0]])
         }))
 
       it.effect("preserves order", () =>
@@ -4584,7 +4582,7 @@ describe("Stream", () => {
           const stream = Stream.make(5, 4, 3, 2, 1)
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[5, 0], [4, 1], [3, 2], [2, 3], [1, 4]])
+          Assert.equals(result, [[5, 0], [4, 1], [3, 2], [2, 3], [1, 4]])
         }))
 
       it.effect("works with numbers", () =>
@@ -4592,7 +4590,7 @@ describe("Stream", () => {
           const stream = Stream.make(10, 20, 30)
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.deepStrictEqual(result, [[10, 0], [20, 1], [30, 2]])
+          Assert.equals(result, [[10, 0], [20, 1], [30, 2]])
         }))
 
       it.effect("propagates errors", () =>
@@ -4600,7 +4598,7 @@ describe("Stream", () => {
           const stream = Stream.make(1, 2, 3).pipe(Stream.concat(Stream.fail("boom")))
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4608,7 +4606,7 @@ describe("Stream", () => {
           const stream = Stream.make("x", "y", "z")
           const result = yield* stream.pipe(Stream.zipWithIndex, Stream.runCollect)
 
-          assert.deepStrictEqual(result, [["x", 0], ["y", 1], ["z", 2]])
+          Assert.equals(result, [["x", 0], ["y", 1], ["z", 2]])
         }))
 
       it.effect("index increments correctly for large streams", () =>
@@ -4616,9 +4614,9 @@ describe("Stream", () => {
           const stream = Stream.range(0, 99)
           const result = yield* Stream.zipWithIndex(stream).pipe(Stream.runCollect)
 
-          assert.strictEqual(result.length, 100)
-          assert.deepStrictEqual(result[0], [0, 0])
-          assert.deepStrictEqual(result[99], [99, 99])
+          Assert.strictEquals(result.length, 100)
+          Assert.equals(result[0], [0, 0])
+          Assert.equals(result[99], [99, 99])
         }))
     })
 
@@ -4630,7 +4628,7 @@ describe("Stream", () => {
               emptySide === "left" ? Stream.empty : Stream.succeed(1),
               emptySide === "right" ? Stream.empty : Stream.succeed(1)
             ).pipe(Stream.runCollect)
-            assert.deepStrictEqual(result, [])
+            Assert.equals(result, [])
           }))
       }
 
@@ -4642,8 +4640,8 @@ describe("Stream", () => {
           ).pipe(Stream.runCollect)
 
           // Both streams emit, latest values are paired
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => Array.isArray(item) && item.length === 2))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => Array.isArray(item) && item.length === 2))
         }))
 
       it.effect("waits for both streams to emit before producing output", () =>
@@ -4666,7 +4664,7 @@ describe("Stream", () => {
 
           const result = yield* Fiber.join(fiber)
 
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4676,7 +4674,7 @@ describe("Stream", () => {
             Stream.make("a", "b", "c")
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4686,7 +4684,7 @@ describe("Stream", () => {
             Stream.make("a", "b").pipe(Stream.concat(Stream.fail("ouch")))
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("terminates when left stream ends", () =>
@@ -4697,7 +4695,7 @@ describe("Stream", () => {
           ).pipe(Stream.runCollect)
 
           // Should terminate when left stream (1, 2) ends
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("terminates when right stream ends", () =>
@@ -4708,7 +4706,7 @@ describe("Stream", () => {
           ).pipe(Stream.runCollect)
 
           // Should terminate when right stream ("a", "b") ends
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4718,7 +4716,7 @@ describe("Stream", () => {
             Stream.runCollect
           )
 
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("basic synchronous example", () =>
@@ -4729,8 +4727,8 @@ describe("Stream", () => {
           ).pipe(Stream.runCollect)
 
           // Both streams emit synchronously, latest values are paired
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => Array.isArray(item) && item.length === 2))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => Array.isArray(item) && item.length === 2))
         }))
     })
 
@@ -4743,8 +4741,8 @@ describe("Stream", () => {
             (n, m) => n * m
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => typeof item === "number"))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => typeof item === "number"))
         }))
 
       it.effect("combines with custom function", () =>
@@ -4755,8 +4753,8 @@ describe("Stream", () => {
             (n, s) => `${n}-${s}`
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => typeof item === "string" && item.includes("-")))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => typeof item === "string" && item.includes("-")))
         }))
 
       it.effect("propagates errors from left stream", () =>
@@ -4767,7 +4765,7 @@ describe("Stream", () => {
             (n, s) => `${n}-${s}`
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("boom"))
+          Assert.exitFailure(result, Cause.fail("boom"))
         }))
 
       it.effect("propagates errors from right stream", () =>
@@ -4778,7 +4776,7 @@ describe("Stream", () => {
             (n, s) => `${n}-${s}`
           ).pipe(Stream.runCollect, Effect.exit)
 
-          assertExitFailure(result, Cause.fail("ouch"))
+          Assert.exitFailure(result, Cause.fail("ouch"))
         }))
 
       it.effect("terminates when left stream ends", () =>
@@ -4789,7 +4787,7 @@ describe("Stream", () => {
             (n, m) => n + m
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("terminates when right stream ends", () =>
@@ -4800,7 +4798,7 @@ describe("Stream", () => {
             (n, m) => n + m
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("works with pipe syntax", () =>
@@ -4813,7 +4811,7 @@ describe("Stream", () => {
             Stream.runCollect
           )
 
-          assert.isTrue(result.length > 0)
+          Assert.isTrue(result.length > 0)
         }))
 
       it.effect("basic synchronous example", () =>
@@ -4824,8 +4822,8 @@ describe("Stream", () => {
             (a, b) => a + b
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => typeof item === "number"))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => typeof item === "number"))
         }))
 
       it.effect("string concatenation example", () =>
@@ -4836,8 +4834,8 @@ describe("Stream", () => {
             (first, last) => `${first} ${last}`
           ).pipe(Stream.runCollect)
 
-          assert.isTrue(result.length > 0)
-          assert.isTrue(result.every((item) => typeof item === "string" && item.includes(" ")))
+          Assert.isTrue(result.length > 0)
+          Assert.isTrue(result.every((item) => typeof item === "string" && item.includes(" ")))
         }))
     })
   })
@@ -4853,8 +4851,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
         const sum = yield* (Ref.get(ref))
-        strictEqual(sum, 20)
-        deepStrictEqual(result, [1, 1, 2, 3, 5, 8])
+        Assert.strictEquals(sum, 20)
+        Assert.equals(result, [1, 1, 2, 3, 5, 8])
       }))
 
     it.effect("sink that is done before stream", () =>
@@ -4872,8 +4870,8 @@ describe("Stream", () => {
           Stream.runCollect
         )
         const sum = yield* (Ref.get(ref))
-        strictEqual(sum, 4)
-        deepStrictEqual(result, [1, 1, 2, 3, 5, 8])
+        Assert.strictEquals(sum, 4)
+        Assert.equals(result, [1, 1, 2, 3, 5, 8])
       }))
 
     it.live("sink finishing during an upstream pull still lets the stream complete", () =>
@@ -4889,7 +4887,7 @@ describe("Stream", () => {
         }))
         const sink = Sink.fromEffect(Effect.andThen(Deferred.await(started), Deferred.succeed(finished, undefined)))
         const result = yield* source.pipe(Stream.tapSink(sink), Stream.runCollect, Effect.timeoutOption("1 second"))
-        deepStrictEqual(result, Option.some([1]))
+        Assert.equals(result, Option.some([1]))
       }))
 
     it.effect("sink that fails before stream", () =>
@@ -4901,14 +4899,14 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.flip
         )
-        strictEqual(result, "error")
+        Assert.strictEquals(result, "error")
       }))
 
     it.effect("sink that fails after end-of-stream", () =>
       Effect.gen(function*() {
         const sink = Sink.collect<number>().pipe(Sink.mapEffect(() => Effect.fail("sink-end-failure")))
         const exit = yield* Stream.make(1).pipe(Stream.tapSink(sink), Stream.runCollect, Effect.exit)
-        deepStrictEqual(exit, Exit.fail("sink-end-failure"))
+        Assert.equals(exit, Exit.fail("sink-end-failure"))
       }))
 
     it.effect("does not read ahead", () =>
@@ -4924,7 +4922,7 @@ describe("Stream", () => {
           Stream.runDrain
         )
         const result = yield* Ref.get(ref)
-        strictEqual(result, 6)
+        Assert.strictEquals(result, 6)
       }))
   })
 
@@ -4937,7 +4935,7 @@ describe("Stream", () => {
           result1: pipe(stream, Stream.drop(n), Stream.runCollect),
           result2: pipe(stream, Stream.runCollect, Effect.map(Array.drop(n)))
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("drop - normalizes the count independently of upstream chunking", () =>
@@ -4952,7 +4950,7 @@ describe("Stream", () => {
               Stream.drop(n),
               Stream.runCollect
             )))
-        assert.deepStrictEqual(results, [
+        Assert.equals(results, [
           [[1, 2, 3], [1, 2, 3], [2, 3], [3]],
           [[1, 2, 3], [1, 2, 3], [2, 3], [3]]
         ])
@@ -4967,7 +4965,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.result
         )
-        assertFailure(result, "Ouch")
+        Assert.failure(result, "Ouch")
       }))
 
     it.effect("dropRight - simple example", () =>
@@ -4978,7 +4976,7 @@ describe("Stream", () => {
           result1: pipe(stream, Stream.dropRight(n), Stream.runCollect),
           result2: pipe(stream, Stream.runCollect, Effect.map(Array.dropRight(n)))
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("dropRight - normalizes the element count", () =>
@@ -4988,7 +4986,7 @@ describe("Stream", () => {
             Stream.dropRight(n),
             Stream.runCollect
           ))
-        assert.deepStrictEqual(results, [[1, 2, 3], [1, 2, 3], [1, 2], [1]])
+        Assert.equals(results, [[1, 2, 3], [1, 2, 3], [1, 2], [1]])
       }))
 
     it.effect("dropRight - does not swallow errors", () =>
@@ -5000,7 +4998,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.result
         )
-        assertFailure(result, "Ouch")
+        Assert.failure(result, "Ouch")
       }))
 
     it.effect("dropUntil", () =>
@@ -5014,7 +5012,7 @@ describe("Stream", () => {
             Effect.map((chunk) => pipe(chunk, Array.dropWhile((n) => !f(n)), Array.drop(1)))
           )
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("dropWhile", () =>
@@ -5025,7 +5023,7 @@ describe("Stream", () => {
           result1: pipe(stream, Stream.dropWhile(f), Stream.runCollect),
           result2: pipe(stream, Stream.runCollect, Effect.map(Array.dropWhile(f)))
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("dropWhileFilter", () =>
@@ -5034,7 +5032,7 @@ describe("Stream", () => {
           Stream.dropWhileFilter((n) => n < 3 ? Result.succeed(n) : Result.failVoid),
           Stream.runCollect
         )
-        deepStrictEqual(result, [3, 4, 5])
+        Assert.equals(result, [3, 4, 5])
       }))
 
     it.effect("dropWhile - short circuits", () =>
@@ -5047,7 +5045,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.result
         )
-        assertSuccess(result, void 0)
+        Assert.success(result, void 0)
       }))
   })
 
@@ -5060,7 +5058,7 @@ describe("Stream", () => {
           Stream.haltWhen(Deferred.await(halt)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(values, [1, 2])
+        Assert.equals(values, [1, 2])
       }))
 
     it.effect("halts a synchronous upstream before the next chunk", () =>
@@ -5071,7 +5069,7 @@ describe("Stream", () => {
           Stream.haltWhen(Deferred.await(halt)),
           Stream.runCollect
         )
-        assert.deepStrictEqual(values, [1, 2])
+        Assert.equals(values, [1, 2])
       }))
 
     it.effect("halts after the current element", () =>
@@ -5090,7 +5088,7 @@ describe("Stream", () => {
         yield* Deferred.succeed(halt, void 0)
         yield* Deferred.succeed(latch, void 0)
         const result = yield* Ref.get(ref)
-        assert.strictEqual(result, false)
+        Assert.strictEquals(result, false)
       }))
 
     it.effect("propagates errors", () =>
@@ -5104,7 +5102,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.flip
         )
-        assert.strictEqual(result, "fail")
+        Assert.strictEquals(result, "fail")
       }))
   })
 
@@ -5117,7 +5115,7 @@ describe("Stream", () => {
           Stream.intersperse("."),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["1", ".", "2", ".", "3", ".", "4"])
+        Assert.equals(result, ["1", ".", "2", ".", "3", ".", "4"])
       }))
 
     it.effect("intersperseAffixes - several values", () =>
@@ -5128,7 +5126,7 @@ describe("Stream", () => {
           Stream.intersperseAffixes({ start: "[", middle: ".", end: "]" }),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["[", "1", ".", "2", ".", "3", ".", "4", "]"])
+        Assert.equals(result, ["[", "1", ".", "2", ".", "3", ".", "4", "]"])
       }))
 
     it.effect("intersperse - single value", () =>
@@ -5139,7 +5137,7 @@ describe("Stream", () => {
           Stream.intersperse("."),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["1"])
+        Assert.equals(result, ["1"])
       }))
 
     it.effect("intersperseAffixes - single value", () =>
@@ -5150,7 +5148,7 @@ describe("Stream", () => {
           Stream.intersperseAffixes({ start: "[", middle: ".", end: "]" }),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["[", "1", "]"])
+        Assert.equals(result, ["[", "1", "]"])
       }))
 
     it.effect("intersperse - several from repeat effect (ZIO #3729)", () =>
@@ -5162,7 +5160,7 @@ describe("Stream", () => {
           Stream.intersperse("."),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["42", ".", "42", ".", "42", ".", "42"])
+        Assert.equals(result, ["42", ".", "42", ".", "42", ".", "42"])
       }))
 
     it.effect("intersperse - several from repeat effect chunk single element (ZIO #3729)", () =>
@@ -5174,7 +5172,7 @@ describe("Stream", () => {
           Stream.take(4),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["42", ".", "42", "."])
+        Assert.equals(result, ["42", ".", "42", "."])
       }))
   })
 
@@ -5188,7 +5186,7 @@ describe("Stream", () => {
           Stream.interleave(stream2),
           Stream.runCollect
         )
-        deepStrictEqual(result, [2, 5, 3, 6, 7])
+        Assert.equals(result, [2, 5, 3, 6, 7])
       }))
 
     it.effect("interleaveWith", () =>
@@ -5242,7 +5240,7 @@ describe("Stream", () => {
         const numbers1 = yield* (Stream.runCollect(stream1))
         const numbers2 = yield* (Stream.runCollect(stream2))
         const interleavedChunks = interleave(bools, numbers1, numbers2)
-        deepStrictEqual(interleavedStream, interleavedChunks)
+        Assert.equals(interleavedStream, interleavedChunks)
       }))
   })
 
@@ -5252,7 +5250,7 @@ describe("Stream", () => {
         const result = yield* Stream.runCollect(
           Stream.merge(Stream.make(1), Stream.never, { haltStrategy: "left" })
         )
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("data-last with options", () =>
@@ -5262,7 +5260,7 @@ describe("Stream", () => {
           Stream.merge(Stream.never, { haltStrategy: "left" }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("starts both sides immediately", () =>
@@ -5270,7 +5268,7 @@ describe("Stream", () => {
         const started = new Set<string>()
         const side = (name: string) => Stream.fromEffect(Effect.sync(() => started.add(name)))
         yield* Effect.asVoid(Stream.toPull(Stream.merge(side("left"), side("right"))))
-        deepStrictEqual(started, new Set(["left", "right"]))
+        Assert.equals(started, new Set(["left", "right"]))
       }))
   })
 
@@ -5289,7 +5287,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(0)
         // Sixteen elements are buffered; the next offer is blocked.
-        assert.strictEqual(pulled, 17)
+        Assert.strictEquals(pulled, 17)
       }).pipe(Effect.scoped))
 
     it.effect("values", () =>
@@ -5305,8 +5303,8 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(result1, [0, 2, 4])
-        deepStrictEqual(result2, [1, 3, 5])
+        Assert.equals(result1, [0, 2, 4])
+        Assert.equals(result2, [1, 3, 5])
       }))
 
     it.effect("one side stopping early does not block the other", () =>
@@ -5318,7 +5316,7 @@ describe("Stream", () => {
           Stream.runCollect(evens),
           Stream.runCollect(Stream.take(odds, 1))
         ], { concurrency: 2 })
-        deepStrictEqual(result, [[2, 4, 6, 8], [1]])
+        Assert.equals(result, [[2, 4, 6, 8], [1]])
       }).pipe(Effect.scoped))
 
     it.effect("errors", () =>
@@ -5335,8 +5333,8 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        assert.strictEqual(result1, "boom")
-        assert.strictEqual(result2, "boom")
+        Assert.strictEquals(result1, "boom")
+        Assert.strictEquals(result2, "boom")
       }))
 
     it.effect("backpressure", () =>
@@ -5374,9 +5372,9 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(result1, [2, 0])
-        deepStrictEqual(result2, [1, 3, 5])
-        deepStrictEqual(result3, [4, 2, 0])
+        Assert.equals(result1, [2, 0])
+        Assert.equals(result2, [1, 3, 5])
+        Assert.equals(result3, [4, 2, 0])
       }))
   })
 
@@ -5394,7 +5392,7 @@ describe("Stream", () => {
           Effect.all(Array.makeBy(100, () => stream)),
           Effect.as(0)
         )
-        strictEqual(result, 0)
+        Assert.strictEquals(result, 0)
       }))
 
     it.effect("partitionEffect - values", () =>
@@ -5410,8 +5408,8 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(result1, [10, 12, 14])
-        deepStrictEqual(result2, ["odd:1", "odd:3", "odd:5"])
+        Assert.equals(result1, [10, 12, 14])
+        Assert.equals(result2, ["odd:1", "odd:3", "odd:5"])
       }))
 
     it.effect("partitionEffect - one side stopping early does not block the other", () =>
@@ -5425,7 +5423,7 @@ describe("Stream", () => {
           Stream.runCollect(evens),
           Stream.runCollect(Stream.take(odds, 1))
         ], { concurrency: 2 })
-        deepStrictEqual(result, [[2, 4, 6, 8], [1]])
+        Assert.equals(result, [[2, 4, 6, 8], [1]])
       }).pipe(Effect.scoped))
 
     it.effect("partitionQueue - values", () =>
@@ -5441,8 +5439,8 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(result1, [1, 3, 5])
-        deepStrictEqual(result2, ["odd:1", "odd:3", "odd:5"])
+        Assert.equals(result1, [1, 3, 5])
+        Assert.equals(result2, ["odd:1", "odd:3", "odd:5"])
       }))
   })
 
@@ -5461,15 +5459,15 @@ describe("Stream", () => {
           ),
           Effect.scoped
         )
-        deepStrictEqual(peeled, [1, 2, 3])
-        deepStrictEqual(rest, [4, 5, 6])
+        Assert.equals(peeled, [1, 2, 3])
+        Assert.equals(rest, [4, 5, 6])
       }))
 
     it.effect("keeps the sink's leftovers in the remaining stream", () =>
       Effect.gen(function*() {
         const [peeled, rest] = yield* Stream.peel(Stream.make(1, 2, 3, 4), Sink.take<number>(2))
-        deepStrictEqual(peeled, [1, 2])
-        deepStrictEqual(yield* Stream.runCollect(rest), [3, 4])
+        Assert.equals(peeled, [1, 2])
+        Assert.equals(yield* Stream.runCollect(rest), [3, 4])
       }).pipe(Effect.scoped))
 
     it.effect("peel - propagates errors", () =>
@@ -5486,7 +5484,7 @@ describe("Stream", () => {
           Effect.exit,
           Effect.scoped
         )
-        deepStrictEqual(result, Exit.fail("fail"))
+        Assert.equals(result, Exit.fail("fail"))
       }))
 
     it.effect("peel - upstream failures bypass sink error handlers", () =>
@@ -5498,7 +5496,7 @@ describe("Stream", () => {
           Effect.exit,
           Effect.scoped
         )
-        assertExitFailure(exit, Cause.fail("StreamError"))
+        Assert.exitFailure(exit, Cause.fail("StreamError"))
       }))
   })
 
@@ -5510,7 +5508,7 @@ describe("Stream", () => {
           Stream.repeat(Schedule.recurs(4)),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1, 1, 1, 1, 1])
+        Assert.equals(result, [1, 1, 1, 1, 1])
       }))
 
     // it.effect("tick", () =>
@@ -5539,7 +5537,7 @@ describe("Stream", () => {
         yield* TestClock.adjust(Duration.millis(50))
         yield* Fiber.join(fiber)
         const result = yield* Ref.get(ref)
-        deepStrictEqual(result, [1, 1])
+        Assert.equals(result, [1, 1])
       }))
 
     // it.effect("repeat - Schedule.CurrentIterationMetadata", () =>
@@ -5611,7 +5609,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.fail("boom"))
+        Assert.equals(result, Exit.fail("boom"))
       }))
 
     it.effect("repeatElements - simple", () =>
@@ -5621,7 +5619,7 @@ describe("Stream", () => {
           Stream.repeatElements(Schedule.recurs(1)),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["A", "A", "B", "B", "C", "C"])
+        Assert.equals(result, ["A", "A", "B", "B", "C", "C"])
       }))
 
     it.effect("repeatElements - short circuits in a schedule", () =>
@@ -5632,7 +5630,7 @@ describe("Stream", () => {
           Stream.take(4),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["A", "A", "B", "B"])
+        Assert.equals(result, ["A", "A", "B", "B"])
       }))
 
     it.effect("repeatElements - short circuits after schedule", () =>
@@ -5643,7 +5641,7 @@ describe("Stream", () => {
           Stream.take(3),
           Stream.runCollect
         )
-        deepStrictEqual(result, ["A", "A", "B"])
+        Assert.equals(result, ["A", "A", "B"])
       }))
   })
 
@@ -5661,7 +5659,7 @@ describe("Stream", () => {
           Stream.take(2),
           Stream.runCollect
         )
-        deepStrictEqual(Array.fromIterable(result), [0, 1])
+        Assert.equals(Array.fromIterable(result), [0, 1])
       }))
 
     it.effect("retry - cleans up resources before restarting the stream", () =>
@@ -5683,7 +5681,7 @@ describe("Stream", () => {
           Stream.take(2),
           Stream.runCollect
         )
-        deepStrictEqual(result, [0, 1])
+        Assert.equals(result, [0, 1])
       }))
 
     it.effect("retry - retries a failing stream according to a schedule", () =>
@@ -5709,7 +5707,7 @@ describe("Stream", () => {
         yield* TestClock.adjust(Duration.seconds(2))
         yield* Fiber.interrupt(fiber)
         const result = yield* pipe(Ref.get(ref), Effect.map(Array.map((n) => new Date(n).getSeconds())))
-        deepStrictEqual(Array.fromIterable(result), [3, 1, 0])
+        Assert.equals(Array.fromIterable(result), [3, 1, 0])
       }))
 
     it.effect("retry - reset the schedule after a successful pull", () =>
@@ -5746,7 +5744,7 @@ describe("Stream", () => {
         yield* TestClock.adjust(Duration.seconds(1))
         yield* Fiber.join(fiber)
         const result = yield* Ref.get(times)
-        deepStrictEqual(result, [4, 3, 3, 1, 0])
+        Assert.equals(result, [4, 3, 3, 1, 0])
       }))
 
     it.effect("retry - Schedule.CurrentMetadata", () =>
@@ -5765,7 +5763,7 @@ describe("Stream", () => {
         yield* TestClock.adjust(Duration.seconds(7))
         yield* Fiber.interrupt(fiber)
         const result = yield* Ref.get(metadata)
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           {
             elapsed: 0,
             elapsedSincePrevious: 0,
@@ -5828,7 +5826,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.millis(800))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [1, 100],
           [2, 200],
           [3, 300],
@@ -5856,13 +5854,13 @@ describe("Stream", () => {
             Stream.runCollect
           ))
 
-        assert.deepStrictEqual(windows, [
+        Assert.equals(windows, [
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1], [2], [3]],
           [[1, 2], [2, 3]]
         ])
-        assert.deepStrictEqual(steps, [
+        Assert.equals(steps, [
           [[1, 2], [2, 3]],
           [[1, 2], [2, 3]],
           [[1, 2], [2, 3]],
@@ -5923,11 +5921,11 @@ describe("Stream", () => {
           Stream.runCollect
         )
         const expected = [[1, 2], [2, 3], [3, 4], [4, 5]]
-        deepStrictEqual(result1, expected as any)
-        deepStrictEqual(result2, expected as any)
-        deepStrictEqual(result3, expected as any)
-        deepStrictEqual(result4, expected as any)
-        deepStrictEqual(result5, expected as any)
+        Assert.equals(result1, expected as any)
+        Assert.equals(result2, expected as any)
+        Assert.equals(result3, expected as any)
+        Assert.equals(result4, expected as any)
+        Assert.equals(result5, expected as any)
       }))
 
     it.effect("sliding - returns all elements if chunkSize is greater than the size of the stream", () =>
@@ -5937,7 +5935,7 @@ describe("Stream", () => {
           Stream.sliding(6),
           Stream.runCollect
         )
-        deepStrictEqual(result, [[1, 2, 3, 4, 5]])
+        Assert.equals(result, [[1, 2, 3, 4, 5]])
       }))
 
     it.effect("sliding - is mostly equivalent to ZStream#grouped when stepSize and chunkSize are equal", () =>
@@ -5947,7 +5945,7 @@ describe("Stream", () => {
           result1: pipe(stream, Stream.slidingSize(3, 3), Stream.runCollect),
           result2: pipe(stream, Stream.grouped(3), Stream.runCollect)
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       }))
 
     it.effect("slidingSize is independent of upstream chunk boundaries", () =>
@@ -5959,7 +5957,7 @@ describe("Stream", () => {
           Stream.fromArrays([1], [2], [3], [4])
         ].map((stream) => stream.pipe(Stream.slidingSize(2, 3), Stream.runCollect)))
 
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [[1, 2], [4, 5]],
           [[1, 2], [4, 5]],
           [[1, 2], [4, 5]],
@@ -5974,7 +5972,7 @@ describe("Stream", () => {
           Stream.runCollect
         )
 
-        deepStrictEqual(result, [[1, 2, 3], [3, 4, 5], [5, 6]])
+        Assert.equals(result, [[1, 2, 3], [3, 4, 5], [5, 6]])
       }))
 
     it.effect("sliding - fails if upstream produces an error", () =>
@@ -5987,13 +5985,13 @@ describe("Stream", () => {
           Stream.runCollect,
           Effect.flip
         )
-        assert.strictEqual(result, "Ouch")
+        Assert.strictEquals(result, "Ouch")
       }))
 
     it.effect("sliding - should return an empty chunk when the stream is empty", () =>
       Effect.gen(function*() {
         const result = yield* pipe(Stream.empty, Stream.sliding(2), Stream.runCollect)
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("sliding - emits elements properly when a failure occurs", () =>
@@ -6016,8 +6014,8 @@ describe("Stream", () => {
           Effect.flip
         )
         const result = yield* (Ref.get(ref))
-        assert.strictEqual(either, "Ouch")
-        deepStrictEqual(result, [[1, 2, 3], [4, 5, 6], [7, 8]])
+        Assert.strictEquals(either, "Ouch")
+        Assert.equals(result, [[1, 2, 3], [4, 5, 6], [7, 8]])
       }))
   })
 
@@ -6043,11 +6041,11 @@ describe("Stream", () => {
             Stream.runCollect
           )
         }))
-        deepStrictEqual(
+        Assert.equals(
           result1,
           [[1, 2, 3], [5, 6, 7], [9]]
         )
-        deepStrictEqual(
+        Assert.equals(
           result2,
           [[1, 2], [4, 5], [7, 8], [10]]
         )
@@ -6063,8 +6061,8 @@ describe("Stream", () => {
             Effect.map((chunk) => pipe(Array.of(chunk), Array.filter(Array.isArrayNonEmpty)))
           )
         }))
-        deepStrictEqual(result1, [Array.range(1, 10)])
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, [Array.range(1, 10)])
+        Assert.equals(result1, result2)
       }))
 
     it.effect("split - should output empty chunk when stream is empty", () =>
@@ -6074,7 +6072,7 @@ describe("Stream", () => {
           Stream.split((n: number) => n % 11 === 0),
           Stream.runCollect
         )
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
   })
 
@@ -6089,7 +6087,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("timeoutOrElse - should switch streams", () =>
@@ -6103,7 +6101,7 @@ describe("Stream", () => {
           }),
           Stream.runCollect
         )
-        deepStrictEqual(result, [4])
+        Assert.equals(result, [4])
       }))
 
     it.live.each(["timeout", "timeoutOrElse"] as const)(
@@ -6121,7 +6119,7 @@ describe("Stream", () => {
             }),
             Stream.runCollect
           )
-          deepStrictEqual(result, kind === "timeout" ? ["a"] : ["a", "fallback"])
+          Assert.equals(result, kind === "timeout" ? ["a"] : ["a", "fallback"])
         })
     )
 
@@ -6141,7 +6139,7 @@ describe("Stream", () => {
         )
         yield* TestClock.adjust(Duration.seconds(1))
         const result = yield* Fiber.join(fiber)
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("timeout - succeed", () =>
@@ -6151,7 +6149,7 @@ describe("Stream", () => {
           Stream.timeout(Duration.infinity),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
 
     it.effect("timeout - should end the stream", () =>
@@ -6162,7 +6160,7 @@ describe("Stream", () => {
           Stream.timeout(Duration.zero),
           Stream.runCollect
         )
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
   })
 
@@ -6174,7 +6172,7 @@ describe("Stream", () => {
           Stream.when(Effect.succeed(false)),
           Stream.runCollect
         )
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("when - dies if the condition throws an exception", () =>
@@ -6188,7 +6186,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.die(error))
+        Assert.equals(result, Exit.die(error))
       }))
 
     it.effect("when - returns the stream if the condition is satisfied", () =>
@@ -6198,7 +6196,7 @@ describe("Stream", () => {
           Stream.when(Effect.succeed(true)),
           Stream.runCollect
         )
-        deepStrictEqual(result, [1, 2, 3, 4, 5])
+        Assert.equals(result, [1, 2, 3, 4, 5])
       }))
 
     it.effect("when - fails if the effectful condition fails", () =>
@@ -6210,7 +6208,7 @@ describe("Stream", () => {
           Stream.runDrain,
           Effect.exit
         )
-        deepStrictEqual(result, Exit.fail(error))
+        Assert.equals(result, Exit.fail(error))
       }))
   })
 
@@ -6222,7 +6220,7 @@ describe("Stream", () => {
           Stream.zipWithNext,
           Stream.runCollect
         )
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [1, Option.some(2)],
           [2, Option.some(3)],
           [3, Option.none()]
@@ -6236,7 +6234,7 @@ describe("Stream", () => {
           Stream.zipWithNext,
           Stream.runCollect
         )
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [1, Option.some(2)],
           [2, Option.some(3)],
           [3, Option.none()]
@@ -6250,7 +6248,7 @@ describe("Stream", () => {
           Stream.zipWithNext,
           Stream.runCollect
         )
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it.effect("zipWithPrevious - should zip with previous element for a single chunk", () =>
@@ -6260,7 +6258,7 @@ describe("Stream", () => {
           Stream.zipWithPrevious,
           Stream.runCollect
         )
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [Option.none(), 1],
           [Option.some(1), 2],
           [Option.some(2), 3]
@@ -6274,7 +6272,7 @@ describe("Stream", () => {
           Stream.zipWithPrevious,
           Stream.runCollect
         )
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [Option.none(), 1],
           [Option.some(1), 2],
           [Option.some(2), 3]
@@ -6288,7 +6286,7 @@ describe("Stream", () => {
           Stream.zipWithPrevious,
           Stream.runCollect
         )
-        deepStrictEqual(result, [])
+        Assert.equals(result, [])
       }))
 
     it("zipWithPrevious - should output same values as first element plus zipping with init", () =>
@@ -6307,7 +6305,7 @@ describe("Stream", () => {
             Stream.runCollect
           )
         }))
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       })))
 
     it.effect("zipWithPreviousAndNext", () =>
@@ -6317,7 +6315,7 @@ describe("Stream", () => {
           Stream.zipWithPreviousAndNext,
           Stream.runCollect
         )
-        deepStrictEqual(result, [
+        Assert.equals(result, [
           [Option.none(), 1, Option.some(2)],
           [Option.some(1), 2, Option.some(3)],
           [Option.some(2), 3, Option.none()]
@@ -6353,7 +6351,7 @@ describe("Stream", () => {
           }),
           Effect.runPromise
         )
-        deepStrictEqual(result1, result2)
+        Assert.equals(result1, result2)
       })))
   })
 
@@ -6363,7 +6361,7 @@ describe("Stream", () => {
         const stream = yield* Stream.broadcast(Stream.fromArrays([1], [2], [3]), { capacity: 8, replay: 2 })
         yield* Stream.runDrain(stream)
 
-        deepStrictEqual(yield* Stream.runCollect(stream), [2, 3])
+        Assert.equals(yield* Stream.runCollect(stream), [2, 3])
       }))
 
     it.effect("fails a subscriber that subscribes after the upstream has failed", () =>
@@ -6371,7 +6369,7 @@ describe("Stream", () => {
         const stream = yield* Stream.broadcast(Stream.fail("boom"), { capacity: 8 })
         yield* Effect.exit(Stream.runDrain(stream))
 
-        deepStrictEqual(yield* Effect.exit(Stream.runCollect(stream)), Exit.fail("boom"))
+        Assert.equals(yield* Effect.exit(Stream.runCollect(stream)), Exit.fail("boom"))
       }))
   })
 
@@ -6383,7 +6381,7 @@ describe("Stream", () => {
             Stream.broadcastN({ n, capacity: 1 }),
             Effect.map((streams) => streams.length)
           ))
-        assert.deepStrictEqual(results, [0, 0, 0, 1, 2])
+        Assert.equals(results, [0, 0, 0, 1, 2])
       }))
 
     it.effect("fans out to a fixed number of streams", () =>
@@ -6397,7 +6395,7 @@ describe("Stream", () => {
           Stream.runCollect(right)
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(result, [[1, 2, 3], [1, 2, 3]])
+        Assert.equals(result, [[1, 2, 3], [1, 2, 3]])
       }))
 
     it.effect("ends a subscriber whose end a full dropping buffer would have dropped", () =>
@@ -6406,7 +6404,7 @@ describe("Stream", () => {
         // Let the upstream fill the single slot and end before the subscriber pulls.
         yield* Effect.yieldNow
 
-        deepStrictEqual(yield* Stream.runCollect(stream), [1, 2, 3])
+        Assert.equals(yield* Stream.runCollect(stream), [1, 2, 3])
       }))
 
     it.effect("delivers every element to a subscriber that keeps up while another lags beyond capacity", () =>
@@ -6421,7 +6419,7 @@ describe("Stream", () => {
           Stream.runCollect(fast)
         ], { concurrency: "unbounded" })
 
-        deepStrictEqual(result, [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]])
+        Assert.equals(result, [[1, 2, 3, 4, 5], [1, 2, 3, 4, 5]])
       }))
 
     it.effect("propagates failures to all downstream streams", () =>
@@ -6435,7 +6433,7 @@ describe("Stream", () => {
           Stream.runCollect(right).pipe(Effect.exit)
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(result, [Exit.fail("boom"), Exit.fail("boom")])
+        Assert.equals(result, [Exit.fail("boom"), Exit.fail("boom")])
       }))
   })
 
@@ -6464,7 +6462,7 @@ describe("Stream", () => {
           dispatchEvents
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(result, [1, 2, 3, 4])
+        Assert.equals(result, [1, 2, 3, 4])
       }))
 
     it.effect("ends after the first event with once: true", () =>
@@ -6487,7 +6485,7 @@ describe("Stream", () => {
           dispatchEvents
         ], { concurrency: "unbounded" })
 
-        assert.deepStrictEqual(result, [1])
+        Assert.equals(result, [1])
       }))
   })
 })

@@ -1,26 +1,26 @@
 import * as Boolean from "effect/Boolean"
 import { pipe } from "effect/Function"
-import assert from "node:assert/strict"
+import { Assert } from "effect/testing"
 import { describe, it } from "vitest"
 
 describe("Boolean", () => {
   it("re-exports the global Boolean constructor", () => {
-    assert.strictEqual(Boolean.Boolean, globalThis.Boolean)
+    Assert.strictEquals(Boolean.Boolean, globalThis.Boolean)
   })
 })
 
 describe("isBoolean", () => {
   it("returns true for boolean values", () => {
-    assert.strictEqual(Boolean.isBoolean(true), true)
-    assert.strictEqual(Boolean.isBoolean(false), true)
+    Assert.isTrue(Boolean.isBoolean(true))
+    Assert.isTrue(Boolean.isBoolean(false))
   })
 
   it("returns false for non-boolean values", () => {
-    assert.strictEqual(Boolean.isBoolean(0), false)
-    assert.strictEqual(Boolean.isBoolean(1), false)
-    assert.strictEqual(Boolean.isBoolean("true"), false)
-    assert.strictEqual(Boolean.isBoolean(null), false)
-    assert.strictEqual(Boolean.isBoolean(undefined), false)
+    Assert.isFalse(Boolean.isBoolean(0))
+    Assert.isFalse(Boolean.isBoolean(1))
+    Assert.isFalse(Boolean.isBoolean("true"))
+    Assert.isFalse(Boolean.isBoolean(null))
+    Assert.isFalse(Boolean.isBoolean(undefined))
   })
 })
 
@@ -31,162 +31,162 @@ describe("match", () => {
   }
 
   it("calls onTrue when value is true (data-first)", () => {
-    assert.strictEqual(Boolean.match(true, options), "true")
+    Assert.strictEquals(Boolean.match(true, options), "true")
   })
 
   it("calls onFalse when value is false (data-first)", () => {
-    assert.strictEqual(Boolean.match(false, options), "false")
+    Assert.strictEquals(Boolean.match(false, options), "false")
   })
 
   it("works in data-last (pipeable) form", () => {
-    assert.strictEqual(pipe(true, Boolean.match(options)), "true")
-    assert.strictEqual(pipe(false, Boolean.match(options)), "false")
+    Assert.strictEquals(pipe(true, Boolean.match(options)), "true")
+    Assert.strictEquals(pipe(false, Boolean.match(options)), "false")
   })
 })
 
 describe("Order", () => {
   it("false < true", () => {
-    assert.strictEqual(Boolean.Order(false, true), -1)
+    Assert.strictEquals(Boolean.Order(false, true), -1)
   })
 
   it("true > false", () => {
-    assert.strictEqual(Boolean.Order(true, false), 1)
+    Assert.strictEquals(Boolean.Order(true, false), 1)
   })
 
   it("equal values return 0", () => {
-    assert.strictEqual(Boolean.Order(true, true), 0)
-    assert.strictEqual(Boolean.Order(false, false), 0)
+    Assert.strictEquals(Boolean.Order(true, true), 0)
+    Assert.strictEquals(Boolean.Order(false, false), 0)
   })
 })
 
 describe("Equivalence", () => {
   it("returns true for equal booleans", () => {
-    assert.strictEqual(Boolean.Equivalence(true, true), true)
-    assert.strictEqual(Boolean.Equivalence(false, false), true)
+    Assert.isTrue(Boolean.Equivalence(true, true))
+    Assert.isTrue(Boolean.Equivalence(false, false))
   })
 
   it("returns false for different booleans", () => {
-    assert.strictEqual(Boolean.Equivalence(true, false), false)
-    assert.strictEqual(Boolean.Equivalence(false, true), false)
+    Assert.isFalse(Boolean.Equivalence(true, false))
+    Assert.isFalse(Boolean.Equivalence(false, true))
   })
 })
 
 describe("not", () => {
   it("negates the value", () => {
-    assert.strictEqual(Boolean.not(true), false)
-    assert.strictEqual(Boolean.not(false), true)
+    Assert.isFalse(Boolean.not(true))
+    Assert.isTrue(Boolean.not(false))
   })
 })
 
 describe("and", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.and(true, true), true)
-    assert.strictEqual(Boolean.and(true, false), false)
-    assert.strictEqual(Boolean.and(false, true), false)
-    assert.strictEqual(Boolean.and(false, false), false)
+    Assert.isTrue(Boolean.and(true, true))
+    Assert.isFalse(Boolean.and(true, false))
+    Assert.isFalse(Boolean.and(false, true))
+    Assert.isFalse(Boolean.and(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.and(true)), true)
-    assert.strictEqual(pipe(true, Boolean.and(false)), false)
+    Assert.isTrue(pipe(true, Boolean.and(true)))
+    Assert.isFalse(pipe(true, Boolean.and(false)))
   })
 })
 
 describe("nand", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.nand(true, true), false)
-    assert.strictEqual(Boolean.nand(true, false), true)
-    assert.strictEqual(Boolean.nand(false, true), true)
-    assert.strictEqual(Boolean.nand(false, false), true)
+    Assert.isFalse(Boolean.nand(true, true))
+    Assert.isTrue(Boolean.nand(true, false))
+    Assert.isTrue(Boolean.nand(false, true))
+    Assert.isTrue(Boolean.nand(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.nand(true)), false)
-    assert.strictEqual(pipe(false, Boolean.nand(false)), true)
+    Assert.isFalse(pipe(true, Boolean.nand(true)))
+    Assert.isTrue(pipe(false, Boolean.nand(false)))
   })
 })
 
 describe("or", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.or(true, true), true)
-    assert.strictEqual(Boolean.or(true, false), true)
-    assert.strictEqual(Boolean.or(false, true), true)
-    assert.strictEqual(Boolean.or(false, false), false)
+    Assert.isTrue(Boolean.or(true, true))
+    Assert.isTrue(Boolean.or(true, false))
+    Assert.isTrue(Boolean.or(false, true))
+    Assert.isFalse(Boolean.or(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(false, Boolean.or(true)), true)
-    assert.strictEqual(pipe(false, Boolean.or(false)), false)
+    Assert.isTrue(pipe(false, Boolean.or(true)))
+    Assert.isFalse(pipe(false, Boolean.or(false)))
   })
 })
 
 describe("nor", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.nor(true, true), false)
-    assert.strictEqual(Boolean.nor(true, false), false)
-    assert.strictEqual(Boolean.nor(false, true), false)
-    assert.strictEqual(Boolean.nor(false, false), true)
+    Assert.isFalse(Boolean.nor(true, true))
+    Assert.isFalse(Boolean.nor(true, false))
+    Assert.isFalse(Boolean.nor(false, true))
+    Assert.isTrue(Boolean.nor(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.nor(true)), false)
-    assert.strictEqual(pipe(false, Boolean.nor(false)), true)
+    Assert.isFalse(pipe(true, Boolean.nor(true)))
+    Assert.isTrue(pipe(false, Boolean.nor(false)))
   })
 })
 
 describe("xor", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.xor(true, true), false)
-    assert.strictEqual(Boolean.xor(true, false), true)
-    assert.strictEqual(Boolean.xor(false, true), true)
-    assert.strictEqual(Boolean.xor(false, false), false)
+    Assert.isFalse(Boolean.xor(true, true))
+    Assert.isTrue(Boolean.xor(true, false))
+    Assert.isTrue(Boolean.xor(false, true))
+    Assert.isFalse(Boolean.xor(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.xor(false)), true)
-    assert.strictEqual(pipe(false, Boolean.xor(false)), false)
+    Assert.isTrue(pipe(true, Boolean.xor(false)))
+    Assert.isFalse(pipe(false, Boolean.xor(false)))
   })
 })
 
 describe("eqv", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.eqv(true, true), true)
-    assert.strictEqual(Boolean.eqv(true, false), false)
-    assert.strictEqual(Boolean.eqv(false, true), false)
-    assert.strictEqual(Boolean.eqv(false, false), true)
+    Assert.isTrue(Boolean.eqv(true, true))
+    Assert.isFalse(Boolean.eqv(true, false))
+    Assert.isFalse(Boolean.eqv(false, true))
+    Assert.isTrue(Boolean.eqv(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.eqv(true)), true)
-    assert.strictEqual(pipe(true, Boolean.eqv(false)), false)
+    Assert.isTrue(pipe(true, Boolean.eqv(true)))
+    Assert.isFalse(pipe(true, Boolean.eqv(false)))
   })
 })
 
 describe("implies", () => {
   it("truth table (data-first)", () => {
-    assert.strictEqual(Boolean.implies(true, true), true)
-    assert.strictEqual(Boolean.implies(true, false), false)
-    assert.strictEqual(Boolean.implies(false, true), true)
-    assert.strictEqual(Boolean.implies(false, false), true)
+    Assert.isTrue(Boolean.implies(true, true))
+    Assert.isFalse(Boolean.implies(true, false))
+    Assert.isTrue(Boolean.implies(false, true))
+    Assert.isTrue(Boolean.implies(false, false))
   })
 
   it("supports data-last form with the pipe value as the left operand", () => {
-    assert.strictEqual(pipe(true, Boolean.implies(false)), false)
-    assert.strictEqual(pipe(false, Boolean.implies(false)), true)
+    Assert.isFalse(pipe(true, Boolean.implies(false)))
+    Assert.isTrue(pipe(false, Boolean.implies(false)))
   })
 })
 
 describe("every", () => {
   it("returns true when all elements are true", () => {
-    assert.strictEqual(Boolean.every([true, true, true]), true)
+    Assert.isTrue(Boolean.every([true, true, true]))
   })
 
   it("returns false when any element is false", () => {
-    assert.strictEqual(Boolean.every([true, false, true]), false)
+    Assert.isFalse(Boolean.every([true, false, true]))
   })
 
   it("returns true for empty collection", () => {
-    assert.strictEqual(Boolean.every([]), true)
+    Assert.isTrue(Boolean.every([]))
   })
 
   it("short-circuits on first false", () => {
@@ -197,21 +197,21 @@ describe("every", () => {
         throw new Error("should not reach here")
       }
     }
-    assert.strictEqual(Boolean.every(iterable), false)
+    Assert.isFalse(Boolean.every(iterable))
   })
 })
 
 describe("some", () => {
   it("returns true when any element is true", () => {
-    assert.strictEqual(Boolean.some([true, false, false]), true)
+    Assert.isTrue(Boolean.some([true, false, false]))
   })
 
   it("returns false when all elements are false", () => {
-    assert.strictEqual(Boolean.some([false, false, false]), false)
+    Assert.isFalse(Boolean.some([false, false, false]))
   })
 
   it("returns false for empty collection", () => {
-    assert.strictEqual(Boolean.some([]), false)
+    Assert.isFalse(Boolean.some([]))
   })
 
   it("short-circuits on first true", () => {
@@ -222,32 +222,32 @@ describe("some", () => {
         throw new Error("should not reach here")
       }
     }
-    assert.strictEqual(Boolean.some(iterable), true)
+    Assert.isTrue(Boolean.some(iterable))
   })
 })
 
 describe("ReducerAnd", () => {
   it("initialValue is true (identity for AND)", () => {
-    assert.strictEqual(Boolean.ReducerAnd.initialValue, true)
+    Assert.strictEquals(Boolean.ReducerAnd.initialValue, true)
   })
 
   it("truth table", () => {
-    assert.strictEqual(Boolean.ReducerAnd.combine(true, true), true)
-    assert.strictEqual(Boolean.ReducerAnd.combine(true, false), false)
-    assert.strictEqual(Boolean.ReducerAnd.combine(false, true), false)
-    assert.strictEqual(Boolean.ReducerAnd.combine(false, false), false)
+    Assert.isTrue(Boolean.ReducerAnd.combine(true, true))
+    Assert.isFalse(Boolean.ReducerAnd.combine(true, false))
+    Assert.isFalse(Boolean.ReducerAnd.combine(false, true))
+    Assert.isFalse(Boolean.ReducerAnd.combine(false, false))
   })
 })
 
 describe("ReducerOr", () => {
   it("initialValue is false (identity for OR)", () => {
-    assert.strictEqual(Boolean.ReducerOr.initialValue, false)
+    Assert.strictEquals(Boolean.ReducerOr.initialValue, false)
   })
 
   it("truth table", () => {
-    assert.strictEqual(Boolean.ReducerOr.combine(true, true), true)
-    assert.strictEqual(Boolean.ReducerOr.combine(true, false), true)
-    assert.strictEqual(Boolean.ReducerOr.combine(false, true), true)
-    assert.strictEqual(Boolean.ReducerOr.combine(false, false), false)
+    Assert.isTrue(Boolean.ReducerOr.combine(true, true))
+    Assert.isTrue(Boolean.ReducerOr.combine(true, false))
+    Assert.isTrue(Boolean.ReducerOr.combine(false, true))
+    Assert.isFalse(Boolean.ReducerOr.combine(false, false))
   })
 })

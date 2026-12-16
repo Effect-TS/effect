@@ -1,35 +1,34 @@
 import { Equivalence, Number, pipe, Schema, String, Tuple } from "effect"
-import { TestSchema } from "effect/testing"
-import { deepStrictEqual, strictEqual } from "node:assert"
+import { Assert, TestSchema } from "effect/testing"
 import { describe, it } from "vitest"
 
 const tuple = ["a", 2, true] as [string, number, boolean]
 
 describe("Tuple", () => {
   it("make creates a tuple from ordered values", () => {
-    deepStrictEqual(Tuple.make("a", 2, true), ["a", 2, true])
+    Assert.equals(Tuple.make("a", 2, true), ["a", 2, true])
   })
 
   it("get", () => {
-    strictEqual(pipe(tuple, Tuple.get(0)), "a")
-    strictEqual(pipe(tuple, Tuple.get(1)), 2)
+    Assert.strictEquals(pipe(tuple, Tuple.get(0)), "a")
+    Assert.strictEquals(pipe(tuple, Tuple.get(1)), 2)
 
-    strictEqual(Tuple.get(tuple, 0), "a")
-    strictEqual(Tuple.get(tuple, 1), 2)
+    Assert.strictEquals(Tuple.get(tuple, 0), "a")
+    Assert.strictEquals(Tuple.get(tuple, 1), 2)
   })
 
   it("pick", () => {
-    deepStrictEqual(pipe(tuple, Tuple.pick([0, 2])), ["a", true])
-    deepStrictEqual(Tuple.pick(tuple, [0, 2]), ["a", true])
+    Assert.equals(pipe(tuple, Tuple.pick([0, 2])), ["a", true])
+    Assert.equals(Tuple.pick(tuple, [0, 2]), ["a", true])
   })
 
   it("omit", () => {
-    deepStrictEqual(pipe(tuple, Tuple.omit([1])), ["a", true])
-    deepStrictEqual(Tuple.omit(tuple, [1]), ["a", true])
+    Assert.equals(pipe(tuple, Tuple.omit([1])), ["a", true])
+    Assert.equals(Tuple.omit(tuple, [1]), ["a", true])
   })
 
   it("evolve", () => {
-    deepStrictEqual(
+    Assert.equals(
       pipe(
         tuple,
         Tuple.evolve([
@@ -40,7 +39,7 @@ describe("Tuple", () => {
       ),
       [1, 2, "b: true"]
     )
-    deepStrictEqual(
+    Assert.equals(
       Tuple.evolve(
         tuple,
         [
@@ -55,13 +54,13 @@ describe("Tuple", () => {
 
   describe("renameIndices", () => {
     it("partial index mapping", () => {
-      deepStrictEqual(pipe(tuple, Tuple.renameIndices(["1", "0"])), [2, "a", true])
-      deepStrictEqual(Tuple.renameIndices(tuple, ["1", "0"]), [2, "a", true])
+      Assert.equals(pipe(tuple, Tuple.renameIndices(["1", "0"])), [2, "a", true])
+      Assert.equals(Tuple.renameIndices(tuple, ["1", "0"]), [2, "a", true])
     })
 
     it("full index mapping", () => {
-      deepStrictEqual(pipe(tuple, Tuple.renameIndices(["2", "1", "0"])), [true, 2, "a"])
-      deepStrictEqual(Tuple.renameIndices(tuple, ["2", "1", "0"]), [true, 2, "a"])
+      Assert.equals(pipe(tuple, Tuple.renameIndices(["2", "1", "0"])), [true, 2, "a"])
+      Assert.equals(Tuple.renameIndices(tuple, ["2", "1", "0"]), [true, 2, "a"])
     })
   })
 
@@ -113,7 +112,7 @@ describe("Tuple", () => {
       String.ReducerConcat
     ])
 
-    deepStrictEqual(C.combine([1, "a"], [2, "b"]), [3, "ab"])
+    Assert.equals(C.combine([1, "a"], [2, "b"]), [3, "ab"])
   })
 
   it("makeReducer derives a tuple-shaped initial value and combines position-wise", () => {
@@ -122,17 +121,17 @@ describe("Tuple", () => {
       String.ReducerConcat
     ])
 
-    deepStrictEqual(R.initialValue, [0, ""])
+    Assert.equals(R.initialValue, [0, ""])
   })
 
   it("appendElement appends a single element in both data-first and data-last forms", () => {
-    deepStrictEqual(pipe(Tuple.make(1, 2), Tuple.appendElement("end")), [1, 2, "end"])
-    deepStrictEqual(Tuple.appendElement(Tuple.make(1, 2), "end"), [1, 2, "end"])
+    Assert.equals(pipe(Tuple.make(1, 2), Tuple.appendElement("end")), [1, 2, "end"])
+    Assert.equals(Tuple.appendElement(Tuple.make(1, 2), "end"), [1, 2, "end"])
   })
 
   it("appendElements concatenates a tuple in both data-first and data-last forms", () => {
-    deepStrictEqual(pipe(Tuple.make(1, 2), Tuple.appendElements(["a", "b"] as const)), [1, 2, "a", "b"])
-    deepStrictEqual(Tuple.appendElements(Tuple.make(1, 2), ["a", "b"] as const), [1, 2, "a", "b"])
+    Assert.equals(pipe(Tuple.make(1, 2), Tuple.appendElements(["a", "b"] as const)), [1, 2, "a", "b"])
+    Assert.equals(Tuple.appendElements(Tuple.make(1, 2), ["a", "b"] as const), [1, 2, "a", "b"])
   })
 
   it("makeEquivalence compares tuple positions independently", () => {
@@ -141,17 +140,17 @@ describe("Tuple", () => {
       Equivalence.strictEqual<number>()
     ])
 
-    strictEqual(eq(["Alice", 30], ["Alice", 30]), true)
-    strictEqual(eq(["Alice", 30], ["Bob", 30]), false)
-    strictEqual(eq(["Alice", 30], ["Alice", 31]), false)
+    Assert.isTrue(eq(["Alice", 30], ["Alice", 30]))
+    Assert.isFalse(eq(["Alice", 30], ["Bob", 30]))
+    Assert.isFalse(eq(["Alice", 30], ["Alice", 31]))
   })
 
   it("makeOrder orders tuple positions lexicographically", () => {
     const ord = Tuple.makeOrder([String.Order, Number.Order])
 
-    strictEqual(ord(["Alice", 30], ["Bob", 25]), -1)
-    strictEqual(ord(["Alice", 30], ["Alice", 30]), 0)
-    strictEqual(ord(["Bob", 25], ["Alice", 30]), 1)
-    strictEqual(ord(["Alice", 30], ["Alice", 25]), 1)
+    Assert.strictEquals(ord(["Alice", 30], ["Bob", 25]), -1)
+    Assert.strictEquals(ord(["Alice", 30], ["Alice", 30]), 0)
+    Assert.strictEquals(ord(["Bob", 25], ["Alice", 30]), 1)
+    Assert.strictEquals(ord(["Alice", 30], ["Alice", 25]), 1)
   })
 })

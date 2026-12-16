@@ -1,6 +1,6 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue } from "@effect/vitest/utils"
 import { Glob } from "effect"
+import { Assert } from "effect/testing"
 
 const cases: ReadonlyArray<{
   readonly pattern: string
@@ -45,41 +45,41 @@ describe("Glob", () => {
       it(`${pattern}${dot ? " (dot)" : ""}`, () => {
         const glob = Glob.make(pattern, { dot })
         for (const path of matches) {
-          assertTrue(Glob.match(glob, path), `expected ${pattern} to match ${path}`)
+          Assert.isTrue(Glob.match(glob, path), `expected ${pattern} to match ${path}`)
         }
         for (const path of rejects) {
-          assertFalse(Glob.match(glob, path), `expected ${pattern} not to match ${path}`)
+          Assert.isFalse(Glob.match(glob, path), `expected ${pattern} not to match ${path}`)
         }
       })
     }
 
     it("matches braces literally when they expand to more than 10,000 alternatives", () => {
-      assertTrue(Glob.match(Glob.make("{a,b}".repeat(13)), "b".repeat(13)))
+      Assert.isTrue(Glob.match(Glob.make("{a,b}".repeat(13)), "b".repeat(13)))
       const pattern = "{a,b}".repeat(20)
       const glob = Glob.make(pattern)
-      assertFalse(Glob.match(glob, "a".repeat(20)))
-      assertTrue(Glob.match(glob, pattern))
+      Assert.isFalse(Glob.match(glob, "a".repeat(20)))
+      Assert.isTrue(Glob.match(glob, pattern))
     })
 
     it("matches repeated wildcards without exponential backtracking", () => {
       const glob = Glob.make("*a".repeat(15) + "b")
       const start = performance.now()
-      assertFalse(Glob.match(glob, "a".repeat(30)))
-      assertTrue(performance.now() - start < 500)
+      Assert.isFalse(Glob.match(glob, "a".repeat(30)))
+      Assert.isTrue(performance.now() - start < 500)
     })
 
     it("compiles adversarial patterns without overflowing", () => {
       const brackets = "[{".repeat(20_000)
-      assertTrue(Glob.match(Glob.make(brackets), brackets))
+      Assert.isTrue(Glob.match(Glob.make(brackets), brackets))
       const nested = "{a,".repeat(100) + "b" + "}".repeat(100)
-      assertTrue(Glob.match(Glob.make(nested), nested))
+      Assert.isTrue(Glob.match(Glob.make(nested), nested))
     })
   })
 
   it("escape makes special characters literal", () => {
     const input = "a*b?c[d]{e,f}\\g"
     const glob = Glob.make(Glob.escape(input))
-    assertTrue(Glob.match(glob, input))
-    assertFalse(Glob.match(glob, "axbxcdeg"))
+    Assert.isTrue(Glob.match(glob, input))
+    Assert.isFalse(Glob.match(glob, "axbxcdeg"))
   })
 })

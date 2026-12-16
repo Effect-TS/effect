@@ -1,8 +1,9 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import * as Exit from "effect/Exit"
 import * as LayerRef from "effect/LayerRef"
 import * as Scope from "effect/Scope"
+import { Assert } from "effect/testing"
 
 class Resource extends Context.Service<Resource, { readonly id: number }>()("LayerRefTest/Resource") {}
 
@@ -29,21 +30,21 @@ describe("LayerRef", () => {
       const refScope = yield* Scope.make()
       const ref = yield* LayerRef.make(makeLayer(acquired, released)).pipe(Scope.provide(refScope))
 
-      assert.deepStrictEqual(acquired, [])
-      assert.deepStrictEqual(released, [])
+      Assert.equals(acquired, [])
+      Assert.equals(released, [])
 
       const context = yield* Effect.scoped(ref.contextEffect)
-      assert.strictEqual(Context.get(context, Resource).id, 1)
-      assert.deepStrictEqual(acquired, [1])
-      assert.deepStrictEqual(released, [1])
+      Assert.strictEquals(Context.get(context, Resource).id, 1)
+      Assert.equals(acquired, [1])
+      Assert.equals(released, [1])
 
       const contextFromLayer = yield* Effect.scoped(Layer.build(ref.get))
-      assert.strictEqual(Context.get(contextFromLayer, Resource).id, 2)
-      assert.deepStrictEqual(acquired, [1, 2])
-      assert.deepStrictEqual(released, [1, 2])
+      Assert.strictEquals(Context.get(contextFromLayer, Resource).id, 2)
+      Assert.equals(acquired, [1, 2])
+      Assert.equals(released, [1, 2])
 
       yield* Scope.close(refScope, Exit.void)
-      assert.deepStrictEqual(released, [1, 2])
+      Assert.equals(released, [1, 2])
     }))
 
   it.effect("invalidate releases an idle resource and acquires a fresh one", () =>
@@ -56,25 +57,25 @@ describe("LayerRef", () => {
       }).pipe(Scope.provide(refScope))
 
       const context = yield* Effect.scoped(ref.contextEffect)
-      assert.strictEqual(Context.get(context, Resource).id, 1)
-      assert.deepStrictEqual(acquired, [1])
-      assert.deepStrictEqual(released, [])
+      Assert.strictEquals(Context.get(context, Resource).id, 1)
+      Assert.equals(acquired, [1])
+      Assert.equals(released, [])
 
       const cachedContext = yield* Effect.scoped(ref.contextEffect)
-      assert.strictEqual(Context.get(cachedContext, Resource).id, 1)
-      assert.deepStrictEqual(acquired, [1])
-      assert.deepStrictEqual(released, [])
+      Assert.strictEquals(Context.get(cachedContext, Resource).id, 1)
+      Assert.equals(acquired, [1])
+      Assert.equals(released, [])
 
       yield* ref.invalidate
-      assert.deepStrictEqual(released, [1])
+      Assert.equals(released, [1])
 
       const freshContext = yield* Effect.scoped(ref.contextEffect)
-      assert.strictEqual(Context.get(freshContext, Resource).id, 2)
-      assert.deepStrictEqual(acquired, [1, 2])
-      assert.deepStrictEqual(released, [1])
+      Assert.strictEquals(Context.get(freshContext, Resource).id, 2)
+      Assert.equals(acquired, [1, 2])
+      Assert.equals(released, [1])
 
       yield* Scope.close(refScope, Exit.void)
-      assert.deepStrictEqual(released, [1, 2])
+      Assert.equals(released, [1, 2])
     }))
 
   it.live("invalidate rebuilds while an earlier borrower holds its context", () =>
@@ -91,15 +92,15 @@ describe("LayerRef", () => {
 
         yield* ref.invalidate
         const fresh = yield* Effect.scoped(ref.contextEffect)
-        assert.deepStrictEqual(released, [3])
+        Assert.equals(released, [3])
 
         yield* Scope.close(borrowerScope, Exit.void)
-        assert.deepStrictEqual(released, [3, 2])
+        Assert.equals(released, [3, 2])
         return [provided.id, Context.get(borrowed, Resource).id, Context.get(fresh, Resource).id]
       }).pipe(Effect.provide(layer))
 
-      assert.deepStrictEqual(ids, [1, 2, 3])
-      assert.deepStrictEqual(released, [3, 2, 1])
+      Assert.equals(ids, [1, 2, 3])
+      Assert.equals(released, [3, 2, 1])
     }))
 
   it.effect("invalidate shares parent-memoized dependencies across rebuilds", () =>
@@ -120,9 +121,9 @@ describe("LayerRef", () => {
         const first = yield* ResourceRef.contextEffect.pipe(Scope.provide(borrowerScope))
         yield* ResourceRef.invalidate
         const second = yield* Effect.scoped(ResourceRef.contextEffect)
-        assert.strictEqual(Context.get(first, Resource).id, 1)
-        assert.strictEqual(Context.get(second, Resource).id, 2)
-        assert.strictEqual(sharedBuilds, 1)
+        Assert.strictEquals(Context.get(first, Resource).id, 1)
+        Assert.strictEquals(Context.get(second, Resource).id, 2)
+        Assert.strictEquals(sharedBuilds, 1)
         yield* Scope.close(borrowerScope, Exit.void)
       }).pipe(Effect.provide(ResourceRef.layer))
     }))
@@ -137,16 +138,16 @@ describe("LayerRef", () => {
         preload: true
       }).pipe(Scope.provide(refScope))
 
-      assert.deepStrictEqual(acquired, [1])
-      assert.deepStrictEqual(released, [])
+      Assert.equals(acquired, [1])
+      Assert.equals(released, [])
 
       const context = yield* Effect.scoped(ref.contextEffect)
-      assert.strictEqual(Context.get(context, Resource).id, 1)
-      assert.deepStrictEqual(acquired, [1])
-      assert.deepStrictEqual(released, [])
+      Assert.strictEquals(Context.get(context, Resource).id, 1)
+      Assert.equals(acquired, [1])
+      Assert.equals(released, [])
 
       yield* Scope.close(refScope, Exit.void)
-      assert.deepStrictEqual(released, [1])
+      Assert.equals(released, [1])
     }))
 
   it.effect("Service exposes layer, get, contextEffect, and invalidate", () =>
@@ -161,21 +162,21 @@ describe("LayerRef", () => {
 
       yield* Effect.gen(function*() {
         const context = yield* Effect.scoped(ResourceRef.contextEffect)
-        assert.strictEqual(Context.get(context, Resource).id, 1)
+        Assert.strictEquals(Context.get(context, Resource).id, 1)
 
         const contextFromLayer = yield* Effect.scoped(Layer.build(ResourceRef.get))
-        assert.strictEqual(Context.get(contextFromLayer, Resource).id, 1)
-        assert.deepStrictEqual(acquired, [1])
-        assert.deepStrictEqual(released, [])
+        Assert.strictEquals(Context.get(contextFromLayer, Resource).id, 1)
+        Assert.equals(acquired, [1])
+        Assert.equals(released, [])
 
         yield* ResourceRef.invalidate
-        assert.deepStrictEqual(released, [1])
+        Assert.equals(released, [1])
 
         const freshContext = yield* Effect.scoped(ResourceRef.contextEffect)
-        assert.strictEqual(Context.get(freshContext, Resource).id, 2)
-        assert.deepStrictEqual(acquired, [1, 2])
+        Assert.strictEquals(Context.get(freshContext, Resource).id, 2)
+        Assert.equals(acquired, [1, 2])
       }).pipe(Effect.provide(ResourceRef.layer))
 
-      assert.deepStrictEqual(released, [1, 2])
+      Assert.equals(released, [1, 2])
     }))
 })

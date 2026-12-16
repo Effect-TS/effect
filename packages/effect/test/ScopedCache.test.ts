@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Cause,
   Clock,
@@ -17,7 +17,7 @@ import {
   Scope,
   ScopedCache
 } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { collectGarbage } from "./utils/gc.ts"
 
 describe("ScopedCache", () => {
@@ -35,16 +35,16 @@ describe("ScopedCache", () => {
         for (let i = 0; i < 10; i++) {
           const key = { region: "us-east-1" }
           references.push(new WeakRef(key))
-          assert.strictEqual(yield* Effect.scoped(ScopedCache.get(cache, key)), 1)
+          Assert.strictEquals(yield* Effect.scoped(ScopedCache.get(cache, key)), 1)
         }
-        assert.strictEqual(lookups, 1)
-        assert.strictEqual(yield* ScopedCache.size(cache), 1)
+        Assert.strictEquals(lookups, 1)
+        Assert.strictEquals(yield* ScopedCache.size(cache), 1)
         // The last key may still be held by the cache.
         references.pop()
         yield* collectGarbage
-        assert.isUndefined(control.deref())
-        for (const reference of references) assert.isUndefined(reference.deref())
-        assert.strictEqual(yield* ScopedCache.size(cache), 1)
+        Assert.isUndefined(control.deref())
+        for (const reference of references) Assert.isUndefined(reference.deref())
+        Assert.strictEquals(yield* ScopedCache.size(cache), 1)
       })
   )
 
@@ -62,8 +62,8 @@ describe("ScopedCache", () => {
           Effect.map((body) => new WeakRef(body))
         )
         yield* collectGarbage
-        assert.isTrue(yield* ScopedCache.has(cache, "key"))
-        assert.isUndefined(response.deref())
+        Assert.isTrue(yield* ScopedCache.has(cache, "key"))
+        Assert.isUndefined(response.deref())
       })
   )
 
@@ -76,7 +76,7 @@ describe("ScopedCache", () => {
             lookup: (key: string) => Effect.succeed(key.length)
           })
 
-          assert.strictEqual(cache.capacity, 10)
+          Assert.strictEquals(cache.capacity, 10)
         }))
 
       it.effect("creates cache with default infinite TTL", () =>
@@ -89,7 +89,7 @@ describe("ScopedCache", () => {
           // Add value and verify it doesn't expire
           yield* ScopedCache.get(cache, "test")
           yield* TestClock.adjust(Duration.hours(1000))
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("creates cache with custom TTL", () =>
@@ -102,10 +102,10 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "test")
           yield* TestClock.adjust("30 minutes")
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
 
           yield* TestClock.adjust("31 minutes")
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("uses a numeric zero TTL", () =>
@@ -118,7 +118,7 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "test")
 
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("lookup function context is preserved", () =>
@@ -133,7 +133,7 @@ describe("ScopedCache", () => {
             Effect.provideService(TestService, TestService.of({ value: 42 }))
           )
 
-          assert.strictEqual(yield* ScopedCache.get(cache, "test"), 42)
+          Assert.strictEquals(yield* ScopedCache.get(cache, "test"), 42)
         }))
 
       it.effect("requireServicesAt: 'lookup' provides services at lookup time", () =>
@@ -159,9 +159,9 @@ describe("ScopedCache", () => {
             Effect.provideService(CounterService, CounterService.of({ value: 200 }))
           )
 
-          assert.strictEqual(result1, 42)
-          assert.strictEqual(result2, 100)
-          assert.strictEqual(result3, 42) // Cached value from first lookup
+          Assert.strictEquals(result1, 42)
+          Assert.strictEquals(result2, 100)
+          Assert.strictEquals(result3, 42) // Cached value from first lookup
         }))
 
       it.effect("cache resources are released and future gets interrupt when scope closes", () =>
@@ -177,8 +177,8 @@ describe("ScopedCache", () => {
             })
           )
 
-          assert.strictEqual(cache.state._tag, "Closed")
-          assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(ScopedCache.get(cache, "test"))))
+          Assert.strictEquals(cache.state._tag, "Closed")
+          Assert.isTrue(Exit.hasInterrupts(yield* Effect.exit(ScopedCache.get(cache, "test"))))
         }))
 
       it.effect("pending gets interrupt when scope closes during lookup", () =>
@@ -203,8 +203,8 @@ describe("ScopedCache", () => {
           yield* Scope.close(owner, Exit.void)
           yield* Deferred.succeed(proceed, void 0)
 
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(get)))
-          assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getOption)))
+          Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(get)))
+          Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(getOption)))
         }))
     })
 
@@ -223,20 +223,20 @@ describe("ScopedCache", () => {
           // Success with long TTL
           yield* ScopedCache.get(cache, "long")
           yield* TestClock.adjust("30 minutes")
-          assert.isTrue(yield* ScopedCache.has(cache, "long"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "long"))
 
           // Success with short TTL
           yield* ScopedCache.get(cache, "short")
-          assert.isTrue(yield* ScopedCache.has(cache, "short"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "short"))
           yield* TestClock.adjust(Duration.sum(Duration.minutes(1), Duration.seconds(1)))
-          assert.isFalse(yield* ScopedCache.has(cache, "short"))
-          assert.isTrue(yield* ScopedCache.has(cache, "long"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "short"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "long"))
 
           // Failure with very short TTL
           yield* Effect.exit(ScopedCache.get(cache, "fail"))
-          assert.isTrue(yield* ScopedCache.has(cache, "fail"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "fail"))
           yield* TestClock.adjust("2 seconds")
-          assert.isFalse(yield* ScopedCache.has(cache, "fail"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "fail"))
         }))
 
       it.effect("TTL function receives correct parameters", () =>
@@ -255,15 +255,15 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           yield* Effect.exit(ScopedCache.get(cache, "fail"))
 
-          assert.strictEqual(receivedParams.length, 2)
-          assert.strictEqual(receivedParams[0].key, "test")
-          assert.isTrue(Exit.isSuccess(receivedParams[0].exit))
-          assert(Exit.isSuccess(receivedParams[0].exit))
-          assert.strictEqual(receivedParams[0].exit.value, 4)
+          Assert.strictEquals(receivedParams.length, 2)
+          Assert.strictEquals(receivedParams[0].key, "test")
+          Assert.isExitSuccess(receivedParams[0].exit)
+          Assert.ok(Exit.isSuccess(receivedParams[0].exit))
+          Assert.strictEquals(receivedParams[0].exit.value, 4)
 
-          assert.strictEqual(receivedParams[1].key, "fail")
-          assert.isTrue(Exit.isFailure(receivedParams[1].exit))
-          assert.deepStrictEqual(receivedParams[1].exit, Exit.fail("error"))
+          Assert.strictEquals(receivedParams[1].key, "fail")
+          Assert.isExitFailure(receivedParams[1].exit)
+          Assert.equals<unknown>(receivedParams[1].exit, Exit.fail("error"))
         }))
 
       it.effect("TTL based on result values", () =>
@@ -281,8 +281,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "abcd") // length 4
 
           yield* TestClock.adjust("30 minutes")
-          assert.isFalse(yield* ScopedCache.has(cache, "ab"))
-          assert.isTrue(yield* ScopedCache.has(cache, "abcd"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "ab"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "abcd"))
         }))
 
       it.effect("infinite TTL handling", () =>
@@ -295,7 +295,7 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "test")
           yield* TestClock.adjust(Duration.hours(1000))
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("zero duration TTL", () =>
@@ -308,7 +308,7 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "test")
           // Entry should expire immediately
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("TTL updates on refresh", () =>
@@ -328,16 +328,16 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "test")
           yield* TestClock.adjust("30 minutes")
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
 
           // Refresh should update TTL
           yield* ScopedCache.refresh(cache, "test")
 
           yield* TestClock.adjust("1 hour")
-          assert.isTrue(yield* ScopedCache.has(cache, "test")) // Still alive due to 2 hour TTL
+          Assert.isTrue(yield* ScopedCache.has(cache, "test")) // Still alive due to 2 hour TTL
 
           yield* TestClock.adjust("1 hours")
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
     })
   })
@@ -355,9 +355,9 @@ describe("ScopedCache", () => {
           const result2 = yield* ScopedCache.get(cache, "ab")
           const result3 = yield* ScopedCache.get(cache, "abc")
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
-          assert.strictEqual(result3, 3)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
+          Assert.strictEquals(result3, 3)
         }))
 
       it.effect("cache hit - same key multiple times doesn't invoke lookup again", () =>
@@ -371,8 +371,8 @@ describe("ScopedCache", () => {
             ScopedCache.get(cache, "test")
           ])
 
-          assert.deepStrictEqual(results, [4, 4, 4])
-          assert.strictEqual(lookupCount(), 1)
+          Assert.equals(results, [4, 4, 4])
+          Assert.strictEquals(lookupCount(), 1)
         }))
 
       it.effect("cache miss - invokes lookup again after TTL expiration", () =>
@@ -385,15 +385,15 @@ describe("ScopedCache", () => {
           })
 
           const result1 = yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(result1, 1)
+          Assert.strictEquals(result1, 1)
 
           yield* TestClock.adjust("30 minutes")
           const result2 = yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(result2, 1)
+          Assert.strictEquals(result2, 1)
 
           yield* TestClock.adjust("31 minutes")
           const result3 = yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(result3, 2)
+          Assert.strictEquals(result3, 2)
         }))
 
       it.effect("expires from lookup completion after the first caller is interrupted", () =>
@@ -411,12 +411,12 @@ describe("ScopedCache", () => {
           yield* Fiber.interrupt(first)
           yield* TestClock.adjust("2 minutes")
           yield* complete.open
-          assert.strictEqual(yield* Fiber.join(second), 1)
+          Assert.strictEquals(yield* Fiber.join(second), 1)
 
           yield* TestClock.adjust("30 seconds")
-          assert.strictEqual(yield* ScopedCache.get(cache, "key"), 1)
+          Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 1)
           yield* TestClock.adjust("31 seconds")
-          assert.strictEqual(yield* ScopedCache.get(cache, "key"), 2)
+          Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 2)
         }))
 
       it.effect("get succeeds after an expired entry's finalizer dies", () =>
@@ -432,7 +432,7 @@ describe("ScopedCache", () => {
               )
           })
 
-          assert.strictEqual(yield* ScopedCache.get(cache, "key"), 1)
+          Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 1)
 
           for (const expected of [2, 3]) {
             const reader = yield* ScopedCache.get(cache, "key").pipe(
@@ -442,7 +442,7 @@ describe("ScopedCache", () => {
             )
             yield* TestClock.adjust("1 second")
 
-            assert.deepStrictEqual(yield* Fiber.join(reader), Option.some(Exit.succeed(expected)))
+            Assert.equals(yield* Fiber.join(reader), Option.some(Exit.succeed(expected)))
           }
         }))
 
@@ -460,8 +460,8 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust(Duration.millis(150))
           const results = yield* Fiber.join(resultsFiber)
 
-          assert.strictEqual(lookupCount, 1)
-          assert.deepStrictEqual(results, [1, 1, 1])
+          Assert.strictEquals(lookupCount, 1)
+          Assert.equals(results, [1, 1, 1])
         }))
 
       it.effect("concurrent access - race between get and invalidate", () =>
@@ -486,9 +486,9 @@ describe("ScopedCache", () => {
           const result1 = yield* Fiber.join(fiber1)
           const result2 = yield* Fiber.join(fiber2)
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
-          assert.strictEqual(lookupCount, 2)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
+          Assert.strictEquals(lookupCount, 2)
         }))
     })
 
@@ -503,7 +503,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           const result = yield* ScopedCache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.some(4))
+          Assert.equals(result, Option.some(4))
         }))
 
       it.effect("returns None for non-existent key", () =>
@@ -515,7 +515,7 @@ describe("ScopedCache", () => {
 
           const result = yield* ScopedCache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for expired value", () =>
@@ -530,7 +530,7 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* ScopedCache.getOption(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("waits for value being computed and returns result", () =>
@@ -549,8 +549,8 @@ describe("ScopedCache", () => {
           const getResult = yield* Fiber.join(getFiber)
           const optionResult = yield* Fiber.join(optionFiber)
 
-          assert.strictEqual(getResult, 42)
-          assert.deepStrictEqual(optionResult, Option.some(42))
+          Assert.strictEquals(getResult, 42)
+          Assert.equals(optionResult, Option.some(42))
         }))
 
       it.effect("affects LRU order", () =>
@@ -567,9 +567,9 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "c")
 
-          assert.isTrue(yield* ScopedCache.has(cache, "a"))
-          assert.isFalse(yield* ScopedCache.has(cache, "b"))
-          assert.isTrue(yield* ScopedCache.has(cache, "c"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "c"))
         }))
     })
 
@@ -584,7 +584,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           const result = yield* ScopedCache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.some(4))
+          Assert.equals(result, Option.some(4))
         }))
 
       it.effect("returns None for failed cached value", () =>
@@ -597,7 +597,7 @@ describe("ScopedCache", () => {
           yield* Effect.exit(ScopedCache.get(cache, "test"))
           const result = yield* ScopedCache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for non-existent key", () =>
@@ -609,7 +609,7 @@ describe("ScopedCache", () => {
 
           const result = yield* ScopedCache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
 
       it.effect("returns None for expired value", () =>
@@ -624,7 +624,7 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* ScopedCache.getSuccess(cache, "test")
 
-          assert.deepStrictEqual(result, Option.none())
+          Assert.equals(result, Option.none())
         }))
     })
   })
@@ -638,8 +638,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.set(cache, "test", 42)
           const result = yield* ScopedCache.get(cache, "test")
 
-          assert.strictEqual(result, 42)
-          assert.strictEqual(lookupCount(), 0)
+          Assert.strictEquals(result, 42)
+          Assert.strictEquals(lookupCount(), 0)
         }))
 
       it.effect("overwrites existing key", () =>
@@ -653,7 +653,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.set(cache, "test", 100)
           const result = yield* ScopedCache.get(cache, "test")
 
-          assert.strictEqual(result, 100)
+          Assert.strictEquals(result, 100)
         }))
 
       it.effect("set with TTL - value expires", () =>
@@ -665,10 +665,10 @@ describe("ScopedCache", () => {
           })
 
           yield* ScopedCache.set(cache, "test", 42)
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
 
           yield* TestClock.adjust("2 hours")
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("set enforces capacity constraints", () =>
@@ -681,11 +681,11 @@ describe("ScopedCache", () => {
           yield* ScopedCache.set(cache, "a", 1)
           yield* ScopedCache.set(cache, "b", 2)
           const sizeBefore = yield* ScopedCache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           yield* ScopedCache.set(cache, "c", 3)
           const sizeAfter = yield* ScopedCache.size(cache)
-          assert.strictEqual(sizeAfter, 2)
+          Assert.strictEquals(sizeAfter, 2)
         }))
 
       it.effect("resource cleanup when overwriting existing entry", () =>
@@ -693,12 +693,12 @@ describe("ScopedCache", () => {
           const { cache, cleanupTracker } = yield* makeManagedResourceCache(10)
 
           yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           // Overwrite should clean up old resource
           yield* ScopedCache.set(cache, "test", "new-value")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 1)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["test"])
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 1)
+          Assert.equals(cleanupTracker.cleanedUp, ["test"])
         }))
     })
 
@@ -712,7 +712,7 @@ describe("ScopedCache", () => {
 
           const result = yield* ScopedCache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("returns false for expired key", () =>
@@ -727,7 +727,7 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust("2 hours")
           const result = yield* ScopedCache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("does not affect LRU order", () =>
@@ -741,14 +741,14 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "b")
 
           // Check "a" exists without affecting LRU order
-          assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "a"))
 
           // Add "c" - should still evict "a" (oldest) not "b"
           yield* ScopedCache.get(cache, "c")
 
-          assert.isFalse(yield* ScopedCache.has(cache, "a"))
-          assert.isTrue(yield* ScopedCache.has(cache, "b"))
-          assert.isTrue(yield* ScopedCache.has(cache, "c"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "a"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "b"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "c"))
         }))
     })
 
@@ -764,7 +764,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.invalidate(cache, "test")
           const result = yield* ScopedCache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("invalidating non-existent key doesn't error", () =>
@@ -777,7 +777,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.invalidate(cache, "test")
           const result = yield* ScopedCache.has(cache, "test")
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("get after invalidate invokes lookup again", () =>
@@ -792,8 +792,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.invalidate(cache, "test")
           const result2 = yield* ScopedCache.get(cache, "test")
 
-          assert.strictEqual(result1, 1)
-          assert.strictEqual(result2, 2)
+          Assert.strictEquals(result1, 1)
+          Assert.strictEquals(result2, 2)
         }))
 
       it.effect("resource cleanup when invalidating entry", () =>
@@ -801,11 +801,11 @@ describe("ScopedCache", () => {
           const { cache, cleanupTracker } = yield* makeManagedResourceCache(10)
 
           yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           yield* ScopedCache.invalidate(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 1)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["test"])
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 1)
+          Assert.equals(cleanupTracker.cleanedUp, ["test"])
         }))
     })
 
@@ -850,10 +850,10 @@ describe("ScopedCache", () => {
             const releasedBeforeClose = [...released]
             yield* Scope.close(owner, Exit.void)
 
-            assert.deepStrictEqual(releasedBeforeClose, [1])
-            assert.deepStrictEqual(original, exit)
-            assert.deepStrictEqual(values, Exit.isSuccess(exit) ? [1] : [])
-            assert.deepStrictEqual(
+            Assert.equals(releasedBeforeClose, [1])
+            Assert.equals(original, exit)
+            Assert.equals(values, Exit.isSuccess(exit) ? [1] : [])
+            Assert.equals(
               { invalidated, replacement, cached, released },
               { invalidated: false, replacement: 2, cached: Option.some(2), released: [1, 2] }
             )
@@ -870,8 +870,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           const result = yield* ScopedCache.invalidateWhen(cache, "test", (value) => value === 4)
 
-          assert.isTrue(result)
-          assert.isFalse(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(result)
+          Assert.isFalse(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("doesn't invalidate when predicate doesn't match", () =>
@@ -884,8 +884,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           const result = yield* ScopedCache.invalidateWhen(cache, "test", (value) => value === 5)
 
-          assert.isFalse(result)
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isFalse(result)
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("returns false for non-existent key", () =>
@@ -897,7 +897,7 @@ describe("ScopedCache", () => {
 
           const result = yield* ScopedCache.invalidateWhen(cache, "test", () => true)
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("returns false for failed cached value", () =>
@@ -910,7 +910,7 @@ describe("ScopedCache", () => {
           yield* Effect.exit(ScopedCache.get(cache, "test"))
           const result = yield* ScopedCache.invalidateWhen(cache, "test", () => true)
 
-          assert.isFalse(result)
+          Assert.isFalse(result)
         }))
 
       it.effect("resource cleanup when predicate matches", () =>
@@ -918,12 +918,12 @@ describe("ScopedCache", () => {
           const { cache, cleanupTracker } = yield* makeManagedResourceCache(10)
 
           yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           const result = yield* ScopedCache.invalidateWhen(cache, "test", (value) => value.includes("resource"))
-          assert.isTrue(result)
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 1)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["test"])
+          Assert.isTrue(result)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 1)
+          Assert.equals(cleanupTracker.cleanedUp, ["test"])
         }))
     })
 
@@ -939,7 +939,7 @@ describe("ScopedCache", () => {
             }
           })
 
-          assert.deepStrictEqual(yield* Effect.exit(ScopedCache.refresh(cache, "test")), Exit.die("lookup defect"))
+          Assert.equals(yield* Effect.exit(ScopedCache.refresh(cache, "test")), Exit.die("lookup defect"))
           const reader = yield* ScopedCache.get(cache, "test").pipe(
             Effect.exit,
             Effect.timeoutOption("1 second"),
@@ -947,8 +947,8 @@ describe("ScopedCache", () => {
           )
           yield* TestClock.adjust("1 second")
 
-          assert.deepStrictEqual(yield* Fiber.join(reader), Option.some(Exit.die("lookup defect")))
-          assert.strictEqual(lookups, 1)
+          Assert.equals(yield* Fiber.join(reader), Option.some(Exit.die("lookup defect")))
+          Assert.strictEquals(lookups, 1)
         }))
 
       it.effect("replaces an existing entry with a synchronous lookup defect", () =>
@@ -965,12 +965,12 @@ describe("ScopedCache", () => {
               )
             }
           })
-          assert.strictEqual(yield* ScopedCache.get(cache, "test"), 42)
+          Assert.strictEquals(yield* ScopedCache.get(cache, "test"), 42)
           fail = true
 
-          assert.deepStrictEqual(yield* Effect.exit(ScopedCache.refresh(cache, "test")), Exit.die("lookup defect"))
+          Assert.equals(yield* Effect.exit(ScopedCache.refresh(cache, "test")), Exit.die("lookup defect"))
 
-          assert.deepStrictEqual({
+          Assert.equals({
             result: yield* Effect.exit(ScopedCache.get(cache, "test")),
             released
           }, {
@@ -990,7 +990,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test")
           const result = yield* ScopedCache.refresh(cache, "test")
 
-          assert.strictEqual(result, 2)
+          Assert.strictEquals(result, 2)
         }))
 
       it.effect("refresh non-existent key invokes lookup and enforces capacity", () =>
@@ -1004,9 +1004,9 @@ describe("ScopedCache", () => {
           yield* ScopedCache.set(cache, "other", 99)
           const result = yield* ScopedCache.refresh(cache, "test")
 
-          assert.strictEqual(result, 1)
-          assert.strictEqual(yield* ScopedCache.size(cache), 1)
-          assert.deepStrictEqual(yield* ScopedCache.keys(cache), ["test"])
+          Assert.strictEquals(result, 1)
+          Assert.strictEquals(yield* ScopedCache.size(cache), 1)
+          Assert.equals(yield* ScopedCache.keys(cache), ["test"])
         }))
 
       it.effect("refresh enforces capacity when the existing key is evicted during lookup", () =>
@@ -1030,21 +1030,21 @@ describe("ScopedCache", () => {
           yield* ScopedCache.set(cache, "a", 1)
           const refresh = yield* ScopedCache.refresh(cache, "a").pipe(Effect.forkChild({ startImmediately: true }))
           yield* Deferred.await(started)
-          assert.strictEqual(yield* ScopedCache.get(cache, "b"), 99)
-          assert.isFalse(yield* ScopedCache.has(cache, "a"))
-          assert.deepStrictEqual(released, [])
+          Assert.strictEquals(yield* ScopedCache.get(cache, "b"), 99)
+          Assert.isFalse(yield* ScopedCache.has(cache, "a"))
+          Assert.equals(released, [])
 
           yield* Deferred.succeed(result, 2)
-          assert.strictEqual(yield* Fiber.join(refresh), 2)
-          assert.deepStrictEqual({
+          Assert.strictEquals(yield* Fiber.join(refresh), 2)
+          Assert.equals({
             size: yield* ScopedCache.size(cache),
             keys: (yield* ScopedCache.keys(cache)).sort(),
             released: released.slice()
           }, { size: 1, keys: ["a"], released: [99] })
-          assert.deepStrictEqual(yield* ScopedCache.getSuccess(cache, "a"), Option.some(2))
+          Assert.equals(yield* ScopedCache.getSuccess(cache, "a"), Option.some(2))
 
           yield* ScopedCache.invalidateAll(cache)
-          assert.deepStrictEqual(released, [99, 2])
+          Assert.equals(released, [99, 2])
         }))
 
       it.effect("refresh updates TTL", () =>
@@ -1060,7 +1060,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.refresh(cache, "test")
           yield* TestClock.adjust("40 minutes")
 
-          assert.isTrue(yield* ScopedCache.has(cache, "test"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "test"))
         }))
 
       it.effect("resource cleanup for old entry after refresh", () =>
@@ -1068,11 +1068,11 @@ describe("ScopedCache", () => {
           const { cache, cleanupTracker } = yield* makeManagedResourceCache(10)
 
           yield* ScopedCache.get(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           yield* ScopedCache.refresh(cache, "test")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 1)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["test"])
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 1)
+          Assert.equals(cleanupTracker.cleanedUp, ["test"])
         }))
     })
 
@@ -1105,11 +1105,11 @@ describe("ScopedCache", () => {
             const exit = yield* Effect.exit(
               operation === "invalidateAll" ? ScopedCache.invalidateAll(cache) : Scope.close(owner, Exit.void)
             )
-            assert.deepStrictEqual(released.sort(), ["a", "b", "healthy"])
-            assert.strictEqual(yield* ScopedCache.size(cache), 0)
+            Assert.equals(released.sort(), ["a", "b", "healthy"])
+            Assert.strictEquals(yield* ScopedCache.size(cache), 0)
             yield* Scope.close(owner, Exit.void)
-            assert(Exit.isFailure(exit))
-            assert.deepStrictEqual(
+            Assert.ok(Exit.isFailure(exit))
+            Assert.equals(
               exit.cause.reasons.map((reason) => Cause.isDieReason(reason) ? reason.defect : reason._tag).sort(),
               ["release a", "release b"]
             )
@@ -1144,13 +1144,13 @@ describe("ScopedCache", () => {
 
               yield* ScopedCache.get(cache, "key")
               yield* ScopedCache.invalidateAll(cache)
-              assert.deepStrictEqual(released, [1])
+              Assert.equals(released, [1])
               return yield* ScopedCache.getSuccess(cache, "key")
             }))
 
-            assert.strictEqual(acquired, 2)
-            assert.deepStrictEqual(released, [1, 2])
-            assert.deepStrictEqual(cached, Option.some(2))
+            Assert.strictEquals(acquired, 2)
+            Assert.equals(released, [1, 2])
+            Assert.equals(cached, Option.some(2))
           })
       )
 
@@ -1173,7 +1173,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "second")
           yield* ScopedCache.invalidateAll(cache)
 
-          assert.deepStrictEqual(observedKeys, [[], []])
+          Assert.equals(observedKeys, [[], []])
         }))
 
       it.effect("clears all entries", () =>
@@ -1189,9 +1189,9 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.invalidateAll(cache)
 
-          assert.isFalse(yield* ScopedCache.has(cache, "a"))
-          assert.isFalse(yield* ScopedCache.has(cache, "b"))
-          assert.isFalse(yield* ScopedCache.has(cache, "c"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "a"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "c"))
         }))
 
       it.effect("resource cleanup for all entries", () =>
@@ -1201,11 +1201,11 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "test1")
           yield* ScopedCache.get(cache, "test2")
           yield* ScopedCache.get(cache, "test3")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
-          assert.isUndefined(yield* ScopedCache.invalidateAll(cache))
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 3)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp.sort(), ["test1", "test2", "test3"])
+          Assert.isUndefined(yield* ScopedCache.invalidateAll(cache))
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 3)
+          Assert.equals(cleanupTracker.cleanedUp.sort(), ["test1", "test2", "test3"])
         }))
     })
   })
@@ -1221,7 +1221,7 @@ describe("ScopedCache", () => {
 
           const size = yield* ScopedCache.size(cache)
 
-          assert.strictEqual(size, 0)
+          Assert.strictEquals(size, 0)
         }))
 
       it.effect("decreases after invalidation", () =>
@@ -1238,7 +1238,7 @@ describe("ScopedCache", () => {
 
           const size = yield* ScopedCache.size(cache)
 
-          assert.strictEqual(size, 2)
+          Assert.strictEquals(size, 2)
         }))
 
       it.effect("expired entries are counted until accessed", () =>
@@ -1256,12 +1256,12 @@ describe("ScopedCache", () => {
 
           // Size still includes expired entries
           const sizeBefore = yield* ScopedCache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           // Accessing expired entries removes them
           yield* ScopedCache.has(cache, "a")
           const sizeAfter = yield* ScopedCache.size(cache)
-          assert.strictEqual(sizeAfter, 1)
+          Assert.strictEquals(sizeAfter, 1)
         }))
     })
 
@@ -1279,7 +1279,7 @@ describe("ScopedCache", () => {
 
           const keys = yield* ScopedCache.keys(cache)
 
-          assert.deepStrictEqual(keys.sort(), ["a", "b", "c"])
+          Assert.equals(keys.sort(), ["a", "b", "c"])
         }))
 
       it.effect("resource cleanup for expired entries as side effect", () =>
@@ -1288,15 +1288,15 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "a")
           yield* ScopedCache.get(cache, "b")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           yield* TestClock.adjust("2 hours")
 
           // keys() should clean up expired entries as side effect
           const keys = yield* ScopedCache.keys(cache)
-          assert.deepStrictEqual(keys, [])
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 2)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp.sort(), ["a", "b"])
+          Assert.equals(keys, [])
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 2)
+          Assert.equals(cleanupTracker.cleanedUp.sort(), ["a", "b"])
         }))
     })
 
@@ -1316,7 +1316,7 @@ describe("ScopedCache", () => {
           const values = yield* ScopedCache.values(cache)
           const valuesArray = values.sort()
 
-          assert.deepStrictEqual(valuesArray, [1, 2, 3])
+          Assert.equals(valuesArray, [1, 2, 3])
         }))
 
       it.effect("doesn't include failed lookups", () =>
@@ -1334,7 +1334,7 @@ describe("ScopedCache", () => {
           const values = yield* ScopedCache.values(cache)
           const valuesArray = values.sort()
 
-          assert.deepStrictEqual(valuesArray, [1, 2])
+          Assert.equals(valuesArray, [1, 2])
         }))
 
       it.effect("resource cleanup for expired entries as side effect", () =>
@@ -1343,15 +1343,15 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "a")
           yield* ScopedCache.get(cache, "b")
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 0)
 
           yield* TestClock.adjust("2 hours")
 
           // values() should clean up expired entries as side effect
           const values = yield* ScopedCache.values(cache)
-          assert.deepStrictEqual(values, [])
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 2)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp.sort(), ["a", "b"])
+          Assert.equals(values, [])
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 2)
+          Assert.equals(cleanupTracker.cleanedUp.sort(), ["a", "b"])
         }))
     })
 
@@ -1371,7 +1371,7 @@ describe("ScopedCache", () => {
           const entries = yield* ScopedCache.entries(cache)
           const entriesArray = entries.sort(([a], [b]) => a.localeCompare(b))
 
-          assert.deepStrictEqual(entriesArray, [["a", 1], ["ab", 2], ["abc", 3]])
+          Assert.equals(entriesArray, [["a", 1], ["ab", 2], ["abc", 3]])
         }))
 
       it.effect("filters out failed lookups", () =>
@@ -1389,7 +1389,7 @@ describe("ScopedCache", () => {
           const entries = yield* ScopedCache.entries(cache)
           const entriesArray = entries.sort(([a], [b]) => a.localeCompare(b))
 
-          assert.deepStrictEqual(entriesArray, [["a", 1], ["ab", 2]])
+          Assert.equals(entriesArray, [["a", 1], ["ab", 2]])
         }))
 
       it.effect("filters out expired entries", () =>
@@ -1406,7 +1406,7 @@ describe("ScopedCache", () => {
 
           const entries = yield* ScopedCache.entries(cache)
 
-          assert.deepStrictEqual(entries, [["b", 1]])
+          Assert.equals(entries, [["b", 1]])
         }))
 
       it.effect("removes expired entries as side effect with resource cleanup", () =>
@@ -1419,17 +1419,17 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust("2 hours")
 
           const sizeBefore = yield* ScopedCache.size(cache)
-          assert.strictEqual(sizeBefore, 2)
+          Assert.strictEquals(sizeBefore, 2)
 
           const entriesResult = yield* ScopedCache.entries(cache)
 
           const sizeAfter = yield* ScopedCache.size(cache)
 
           // entries() should remove expired entries as side effect
-          assert.strictEqual(sizeAfter, 0)
-          assert.strictEqual(entriesResult.length, 0)
-          assert.strictEqual(cleanupTracker.cleanedUp.length, 2)
-          assert.deepStrictEqual(cleanupTracker.cleanedUp.sort(), ["a", "b"])
+          Assert.strictEquals(sizeAfter, 0)
+          Assert.strictEquals(entriesResult.length, 0)
+          Assert.strictEquals(cleanupTracker.cleanedUp.length, 2)
+          Assert.equals(cleanupTracker.cleanedUp.sort(), ["a", "b"])
         }))
     })
   })
@@ -1448,17 +1448,17 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "third")
 
           // Check all entries are present
-          assert.isTrue(yield* ScopedCache.has(cache, "first"))
-          assert.isTrue(yield* ScopedCache.has(cache, "second"))
-          assert.isTrue(yield* ScopedCache.has(cache, "third"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "first"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "second"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "third"))
 
           // Add fourth entry, should evict first (oldest)
           yield* ScopedCache.get(cache, "fourth")
 
-          assert.isFalse(yield* ScopedCache.has(cache, "first"))
-          assert.isTrue(yield* ScopedCache.has(cache, "second"))
-          assert.isTrue(yield* ScopedCache.has(cache, "third"))
-          assert.isTrue(yield* ScopedCache.has(cache, "fourth"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "first"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "second"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "third"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "fourth"))
         }))
 
       it.effect("access order determines eviction", () =>
@@ -1478,10 +1478,10 @@ describe("ScopedCache", () => {
           // Add "d" - should evict "b" (now oldest)
           yield* ScopedCache.get(cache, "d")
 
-          assert.isTrue(yield* ScopedCache.has(cache, "a"))
-          assert.isFalse(yield* ScopedCache.has(cache, "b"))
-          assert.isTrue(yield* ScopedCache.has(cache, "c"))
-          assert.isTrue(yield* ScopedCache.has(cache, "d"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "c"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "d"))
         }))
 
       it.effect("reloading an expired entry makes it most recently used", () =>
@@ -1495,8 +1495,8 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "a")
           yield* ScopedCache.get(cache, "c")
 
-          assert.deepStrictEqual(yield* ScopedCache.keys(cache), ["a", "c"])
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["a", "b"])
+          Assert.equals(yield* ScopedCache.keys(cache), ["a", "c"])
+          Assert.equals(cleanupTracker.cleanedUp, ["a", "b"])
         }))
 
       it.effect("capacity of 1", () =>
@@ -1507,15 +1507,15 @@ describe("ScopedCache", () => {
           })
 
           yield* ScopedCache.get(cache, "a")
-          assert.isTrue(yield* ScopedCache.has(cache, "a"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "a"))
 
           yield* ScopedCache.get(cache, "b")
-          assert.isFalse(yield* ScopedCache.has(cache, "a"))
-          assert.isTrue(yield* ScopedCache.has(cache, "b"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "a"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "b"))
 
           yield* ScopedCache.get(cache, "c")
-          assert.isFalse(yield* ScopedCache.has(cache, "b"))
-          assert.isTrue(yield* ScopedCache.has(cache, "c"))
+          Assert.isFalse(yield* ScopedCache.has(cache, "b"))
+          Assert.isTrue(yield* ScopedCache.has(cache, "c"))
         }))
 
       it.effect("very large capacity", () =>
@@ -1532,11 +1532,11 @@ describe("ScopedCache", () => {
 
           // All should still be present
           for (let i = 0; i < 100; i++) {
-            assert.isTrue(yield* ScopedCache.has(cache, `key-${i}`))
+            Assert.isTrue(yield* ScopedCache.has(cache, `key-${i}`))
           }
 
           const size = yield* ScopedCache.size(cache)
-          assert.strictEqual(size, 100)
+          Assert.strictEquals(size, 100)
         }))
 
       it.effect("resource cleanup for evicted entries", () =>
@@ -1545,15 +1545,15 @@ describe("ScopedCache", () => {
 
           yield* ScopedCache.get(cache, "a")
           yield* ScopedCache.get(cache, "b")
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, [])
+          Assert.equals(cleanupTracker.cleanedUp, [])
 
           // Adding third entry should evict first and clean up its resource
           yield* ScopedCache.get(cache, "c")
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["a"])
+          Assert.equals(cleanupTracker.cleanedUp, ["a"])
 
           // Adding fourth entry should evict second
           yield* ScopedCache.get(cache, "d")
-          assert.deepStrictEqual(cleanupTracker.cleanedUp, ["a", "b"])
+          Assert.equals(cleanupTracker.cleanedUp, ["a", "b"])
         }))
     })
   })
@@ -1587,8 +1587,8 @@ describe("ScopedCache", () => {
           yield* finish.open
           yield* TestClock.adjust("1 second")
 
-          assert.deepStrictEqual(yield* Fiber.join(first), Option.some(Exit.succeed(42)))
-          assert.deepStrictEqual(yield* Fiber.join(second), Option.some(Exit.succeed(42)))
+          Assert.equals(yield* Fiber.join(first), Option.some(Exit.succeed(42)))
+          Assert.equals(yield* Fiber.join(second), Option.some(Exit.succeed(42)))
         }))
 
       it.effect("does not cache an asynchronous failure with zero TTL", () =>
@@ -1604,9 +1604,9 @@ describe("ScopedCache", () => {
             timeToLive: (exit) => Exit.isFailure(exit) ? Duration.zero : Duration.infinity
           })
 
-          assert.deepStrictEqual(yield* Effect.exit(ScopedCache.get(cache, "test")), Exit.fail("error"))
-          assert.deepStrictEqual(yield* Effect.exit(ScopedCache.get(cache, "test")), Exit.succeed(2))
-          assert.strictEqual(lookupCount, 2)
+          Assert.equals(yield* Effect.exit(ScopedCache.get(cache, "test")), Exit.fail("error"))
+          Assert.equals(yield* Effect.exit(ScopedCache.get(cache, "test")), Exit.succeed(2))
+          Assert.strictEquals(lookupCount, 2)
         }))
 
       it.effect("failed lookup caches the failure", () =>
@@ -1620,9 +1620,9 @@ describe("ScopedCache", () => {
           const result1 = yield* Effect.exit(ScopedCache.get(cache, "test"))
           const result2 = yield* Effect.exit(ScopedCache.get(cache, "test"))
 
-          assert.deepStrictEqual(result1, Exit.fail("error"))
-          assert.deepStrictEqual(result2, Exit.fail("error"))
-          assert.strictEqual(lookupCount, 1) // Only called once
+          Assert.equals(result1, Exit.fail("error"))
+          Assert.equals(result2, Exit.fail("error"))
+          Assert.strictEquals(lookupCount, 1) // Only called once
         }))
 
       it.effect("can refresh after failure", () =>
@@ -1634,11 +1634,11 @@ describe("ScopedCache", () => {
           })
 
           const failResult = yield* Effect.exit(ScopedCache.get(cache, "test"))
-          assert.isTrue(Exit.isFailure(failResult))
+          Assert.isExitFailure(failResult)
 
           shouldFail = false
           const successResult = yield* ScopedCache.refresh(cache, "test")
-          assert.strictEqual(successResult, 42)
+          Assert.strictEquals(successResult, 42)
         }))
 
       it.effect("multiple fibers encountering same error", () =>
@@ -1662,8 +1662,8 @@ describe("ScopedCache", () => {
 
           const results = yield* Effect.all(fibers.map(Fiber.join))
 
-          assert.strictEqual(lookupCount, 1)
-          assert.deepStrictEqual(results, [
+          Assert.strictEquals(lookupCount, 1)
+          Assert.equals(results, [
             Exit.fail("error"),
             Exit.fail("error"),
             Exit.fail("error")
@@ -1687,11 +1687,11 @@ describe("ScopedCache", () => {
 
           yield* Effect.exit(ScopedCache.get(cache, "fail1"))
           yield* Effect.exit(ScopedCache.get(cache, "fail2"))
-          assert.deepStrictEqual(resourceTracker, ["acquired-fail1", "acquired-fail2"])
+          Assert.equals(resourceTracker, ["acquired-fail1", "acquired-fail2"])
 
           // Adding third failed entry should evict first
           yield* Effect.exit(ScopedCache.get(cache, "fail3"))
-          assert.deepStrictEqual(resourceTracker, [
+          Assert.equals(resourceTracker, [
             "acquired-fail1",
             "acquired-fail2",
             "released-fail1",
@@ -1733,9 +1733,9 @@ describe("ScopedCache", () => {
         const acquired = resourceTracker.filter((r) => r.startsWith("acquired")).length
         const released = resourceTracker.filter((r) => r.startsWith("released")).length
 
-        assert.strictEqual(acquired, 5)
-        assert.strictEqual(released, 3)
-        assert.strictEqual(yield* ScopedCache.size(cache), 3)
+        Assert.strictEquals(acquired, 5)
+        Assert.strictEquals(released, 3)
+        Assert.strictEquals(yield* ScopedCache.size(cache), 3)
       }))
   })
 
@@ -1773,11 +1773,11 @@ describe("ScopedCache", () => {
           yield* TestClock.adjust("30 minutes") // "b" should expire
           yield* ScopedCache.has(cache, "b") // Trigger cleanup
 
-          assert.strictEqual(cleanupTimes.length, 2)
-          assert.strictEqual(cleanupTimes[0].key, "a")
-          assert.strictEqual(cleanupTimes[0].time, startTime + 65 * 60 * 1000)
-          assert.strictEqual(cleanupTimes[1].key, "b")
-          assert.strictEqual(cleanupTimes[1].time, startTime + 95 * 60 * 1000)
+          Assert.strictEquals(cleanupTimes.length, 2)
+          Assert.strictEquals(cleanupTimes[0].key, "a")
+          Assert.strictEquals(cleanupTimes[0].time, startTime + 65 * 60 * 1000)
+          Assert.strictEquals(cleanupTimes[1].key, "b")
+          Assert.strictEquals(cleanupTimes[1].time, startTime + 95 * 60 * 1000)
         }))
     })
 
@@ -1793,8 +1793,8 @@ describe("ScopedCache", () => {
           const result1 = yield* ScopedCache.get(cache, 5)
           const result2 = yield* ScopedCache.get(cache, 7)
 
-          assert.strictEqual(result1, 25)
-          assert.strictEqual(result2, 49)
+          Assert.strictEquals(result1, 25)
+          Assert.strictEquals(result2, 49)
         }))
 
       it.effect("complex object keys work correctly", () =>
@@ -1815,12 +1815,12 @@ describe("ScopedCache", () => {
           const result1 = yield* ScopedCache.get(cache, key1)
           const result2 = yield* ScopedCache.get(cache, key2)
 
-          assert.strictEqual(result1, "user1-100")
-          assert.strictEqual(result2, "user2-200")
+          Assert.strictEquals(result1, "user1-100")
+          Assert.strictEquals(result2, "user2-200")
 
           const key1Copy = new CacheKey({ userId: "user1", productId: 100 })
           const hasCopy = yield* ScopedCache.has(cache, key1Copy)
-          assert.isTrue(hasCopy)
+          Assert.isTrue(hasCopy)
         }))
     })
   })
@@ -1860,16 +1860,16 @@ describe("ScopedCache", () => {
         // Stop cancellation after the entry is detached, before it interrupts the lookup.
         while ((yield* ScopedCache.size(cache)) !== 0) {
           const task = tasks.shift()
-          assert.isDefined(task)
+          Assert.defined(task)
           task!()
         }
         yield* Scope.close(owner, Exit.void)
         yield* Deferred.succeed(proceed, void 0)
-        assert.isTrue(Exit.isSuccess(yield* Fiber.await(lookup)))
+        Assert.isExitSuccess(yield* Fiber.await(lookup))
         stepping = false
         while (tasks.length > 0) tasks.shift()!()
         yield* Fiber.await(get)
-        assert.strictEqual(released, 1)
+        Assert.strictEquals(released, 1)
       }))
 
     it.effect("a get made while an abandoned lookup is finalizing starts a new lookup", () =>
@@ -1898,9 +1898,9 @@ describe("ScopedCache", () => {
         yield* finishFinalizer.open
         yield* Fiber.join(interruptFirst)
 
-        assert.deepStrictEqual(yield* Fiber.await(fresh), Exit.succeed(2))
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 2)
-        assert.strictEqual(lookups, 2)
+        Assert.equals(yield* Fiber.await(fresh), Exit.succeed(2))
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 2)
+        Assert.strictEquals(lookups, 2)
       }))
 
     it.effect("a getOption waiter arriving during eviction keeps the lookup alive when the first caller leaves", () =>
@@ -1932,8 +1932,8 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(first)
         yield* finish.open
 
-        assert.deepStrictEqual(yield* Fiber.await(second), Exit.succeed(Option.some(42)))
-        assert.strictEqual(yield* ScopedCache.get(cache, "b"), 42)
+        Assert.equals(yield* Fiber.await(second), Exit.succeed(Option.some(42)))
+        Assert.strictEquals(yield* ScopedCache.get(cache, "b"), 42)
       }))
 
     it.effect("interrupting the only caller during eviction releases its lookup", () =>
@@ -1969,9 +1969,9 @@ describe("ScopedCache", () => {
         yield* acquired.await
         yield* Fiber.join(interrupt)
 
-        assert.strictEqual(acquisitions, 1)
-        assert.strictEqual(releases, 1)
-        assert.strictEqual(yield* ScopedCache.size(cache), 0)
+        Assert.strictEquals(acquisitions, 1)
+        Assert.strictEquals(releases, 1)
+        Assert.strictEquals(yield* ScopedCache.size(cache), 0)
       }))
 
     it.effect("an interrupt during eviction does not strand a pending lookup", () =>
@@ -2010,9 +2010,9 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(second)
         yield* Fiber.join(interruptFirst)
 
-        assert.isAbove(acquisitions, 0)
-        assert.strictEqual(releases, acquisitions)
-        assert.strictEqual(yield* ScopedCache.size(cache), 0)
+        Assert.greaterThan(acquisitions, 0)
+        Assert.strictEquals(releases, acquisitions)
+        Assert.strictEquals(yield* ScopedCache.size(cache), 0)
       }))
 
     it.effect("an interrupted get does not poison a getOption waiter", () =>
@@ -2030,7 +2030,7 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(first)
         yield* finish.open
 
-        assert.deepStrictEqual(yield* Fiber.await(second), Exit.succeed(Option.some(42)))
+        Assert.equals(yield* Fiber.await(second), Exit.succeed(Option.some(42)))
       }))
 
     it.effect("an interrupted get does not poison an invalidateWhen waiter", () =>
@@ -2050,8 +2050,8 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(first)
         yield* finish.open
 
-        assert.deepStrictEqual(yield* Fiber.await(waiter), Exit.succeed(false))
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 42)
+        Assert.equals(yield* Fiber.await(waiter), Exit.succeed(false))
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 42)
       }))
 
     it.effect("an interrupted refresh does not poison a get joining its new entry", () =>
@@ -2069,7 +2069,7 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(refresh)
         yield* finish.open
 
-        assert.deepStrictEqual(yield* Fiber.await(get), Exit.succeed(42))
+        Assert.equals(yield* Fiber.await(get), Exit.succeed(42))
       }))
 
     it.effect("an abandoned get reports defects from its scope finalizer", () =>
@@ -2087,9 +2087,9 @@ describe("ScopedCache", () => {
         yield* acquired.await
         yield* Fiber.interrupt(get)
         const exit = yield* Fiber.await(get)
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
-          assert.isTrue(exit.cause.reasons.some(Cause.isDieReason))
+          Assert.isTrue(exit.cause.reasons.some(Cause.isDieReason))
         }
       }))
 
@@ -2114,9 +2114,9 @@ describe("ScopedCache", () => {
         yield* Fiber.interrupt(first)
         yield* finish.open
 
-        assert.deepStrictEqual(yield* Fiber.await(second), Exit.succeed(42))
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 42)
-        assert.strictEqual(lookups, 1)
+        Assert.equals(yield* Fiber.await(second), Exit.succeed(42))
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 42)
+        Assert.strictEquals(lookups, 1)
       }))
 
     it.effect("the last interrupted get releases its resource and allows a new lookup", () =>
@@ -2140,9 +2140,9 @@ describe("ScopedCache", () => {
         const first = yield* ScopedCache.get(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
         yield* acquired.await
         yield* Fiber.interrupt(first)
-        assert.strictEqual(releases, 1)
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 42)
-        assert.strictEqual(lookups, 2)
+        Assert.strictEquals(releases, 1)
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 42)
+        Assert.strictEquals(lookups, 2)
       }))
 
     it.effect("an interrupted refresh cannot replace a usable entry or leak its scope", () =>
@@ -2166,14 +2166,14 @@ describe("ScopedCache", () => {
           })
         })
 
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 1)
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 1)
         const refresh = yield* ScopedCache.refresh(cache, "key").pipe(Effect.forkChild({ startImmediately: true }))
         yield* acquired.await
         yield* Fiber.interrupt(refresh)
 
-        assert.isTrue(released.includes(2))
-        assert.strictEqual(yield* ScopedCache.get(cache, "key"), 1)
-        assert.isFalse(released.includes(1))
+        Assert.isTrue(released.includes(2))
+        Assert.strictEquals(yield* ScopedCache.get(cache, "key"), 1)
+        Assert.isFalse(released.includes(1))
       }))
 
     describe("Concurrent Resource Access", () => {
@@ -2199,7 +2199,7 @@ describe("ScopedCache", () => {
           yield* ScopedCache.get(cache, "key1")
           yield* ScopedCache.get(cache, "key2")
           yield* ScopedCache.get(cache, "key3")
-          assert.strictEqual(activeResources.size, 3)
+          Assert.strictEquals(activeResources.size, 3)
 
           // Concurrent invalidations
           yield* Effect.all([
@@ -2210,7 +2210,7 @@ describe("ScopedCache", () => {
             ScopedCache.invalidate(cache, "key2") // Duplicate
           ], { concurrency: "unbounded" })
 
-          assert.strictEqual(activeResources.size, 0)
+          Assert.strictEquals(activeResources.size, 0)
         }))
 
       it.effect("concurrent refresh operations don't interfere", () =>
@@ -2242,13 +2242,13 @@ describe("ScopedCache", () => {
           const results = yield* Effect.all(fibers.map(Fiber.join))
 
           // Each refresh should get a unique value
-          assert.deepStrictEqual(results, [
+          Assert.equals(results, [
             "a-1", // First refresh
             "b-2", // Second refresh
             "a-3", // Third refresh
             "b-4" // Fourth refresh
           ])
-          assert.strictEqual(counter, 4)
+          Assert.strictEquals(counter, 4)
         }))
     })
   })
@@ -2273,16 +2273,16 @@ describe("ScopedCache", () => {
         })
         yield* ScopedCache.get(cache, "a")
         yield* TestClock.adjust("1 second")
-        assert.deepStrictEqual(released, [])
+        Assert.equals(released, [])
         const result = scan === "keys"
           ? yield* ScopedCache.keys(cache)
           : scan === "values"
           ? yield* ScopedCache.values(cache)
           : yield* ScopedCache.entries(cache)
-        assert.deepStrictEqual(result, [])
+        Assert.equals(result, [])
         yield* TestClock.adjust("1 second")
-        assert.deepStrictEqual(released, ["a"])
-        assert.deepStrictEqual(
+        Assert.equals(released, ["a"])
+        Assert.equals(
           logged.map((event) => ({
             level: event.logLevel,
             defects: event.cause.reasons.filter(Cause.isDieReason).map((reason) => reason.defect)

@@ -1,10 +1,10 @@
 import { describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue } from "@effect/vitest/utils"
 import { MutableHashSet } from "effect"
+import { Assert } from "effect/testing"
 
 describe("MutableHashSet", () => {
   it("isMutableHashSet distinguishes Effect mutable hash sets from native sets", () => {
-    assertTrue(MutableHashSet.isMutableHashSet(MutableHashSet.make("a", "b")))
-    assertFalse(MutableHashSet.isMutableHashSet(new Set(["a", "b"])))
+    Assert.isTrue(MutableHashSet.isMutableHashSet(MutableHashSet.make("a", "b")))
+    Assert.isFalse(MutableHashSet.isMutableHashSet(new Set(["a", "b"])))
   })
 })

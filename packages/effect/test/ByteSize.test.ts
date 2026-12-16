@@ -1,27 +1,19 @@
 import { describe, it } from "@effect/vitest"
-import {
-  assertFalse,
-  assertNone,
-  assertSome,
-  assertTrue,
-  deepStrictEqual,
-  strictEqual,
-  throws
-} from "@effect/vitest/utils"
 import { ByteSize, Equal, Hash, Option } from "effect"
+import { Assert } from "effect/testing"
 import * as fc from "fast-check"
 
 const arb = fc.bigInt({ min: 0n, max: 10n ** 40n }).map(ByteSize.bytes)
 
 describe("ByteSize", () => {
   it("decodes strict inputs and validates numeric values at runtime", () => {
-    deepStrictEqual(ByteSize.fromInputUnsafe("4MB"), ByteSize.megabytes(4))
-    assertSome(ByteSize.fromInput("100kB"), ByteSize.kilobytes(100))
-    assertSome(ByteSize.fromInput("2 mebibytes"), ByteSize.mebibytes(2))
-    assertSome(ByteSize.fromInput("0B"), ByteSize.zero)
+    Assert.equals(ByteSize.fromInputUnsafe("4MB"), ByteSize.megabytes(4))
+    Assert.some(ByteSize.fromInput("100kB"), ByteSize.kilobytes(100))
+    Assert.some(ByteSize.fromInput("2 mebibytes"), ByteSize.mebibytes(2))
+    Assert.some(ByteSize.fromInput("0B"), ByteSize.zero)
     for (const input of [-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1, -1n]) {
-      assertNone(ByteSize.fromInput(input))
-      throws(() => ByteSize.fromInputUnsafe(input))
+      Assert.isNone(ByteSize.fromInput(input))
+      Assert.throws(() => ByteSize.fromInputUnsafe(input))
     }
   })
 
@@ -49,29 +41,29 @@ describe("ByteSize", () => {
       ByteSize.yobibytes
     ]
     decimal.forEach((constructor, index) => {
-      strictEqual(ByteSize.toBigInt(constructor(1n)), 1_000n ** BigInt(index + 1))
+      Assert.strictEquals(ByteSize.toBigInt(constructor(1n)), 1_000n ** BigInt(index + 1))
     })
     binary.forEach((constructor, index) => {
-      strictEqual(ByteSize.toBigInt(constructor(1n)), 1_024n ** BigInt(index + 1))
+      Assert.strictEquals(ByteSize.toBigInt(constructor(1n)), 1_024n ** BigInt(index + 1))
     })
   })
 
   it("validates primitive and unit constructor inputs", () => {
-    deepStrictEqual(ByteSize.bytes(-0), ByteSize.zero)
-    deepStrictEqual(ByteSize.bytes(0n), ByteSize.zero)
+    Assert.equals(ByteSize.bytes(-0), ByteSize.zero)
+    Assert.equals(ByteSize.bytes(0n), ByteSize.zero)
     for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, -Infinity]) {
-      throws(() => ByteSize.bytes(value))
+      Assert.throws(() => ByteSize.bytes(value))
     }
-    throws(() => ByteSize.bytes(-1n))
-    deepStrictEqual(ByteSize.kilobytes(1.5), ByteSize.bytes(1500))
-    deepStrictEqual(ByteSize.megabytes(2.01), ByteSize.bytes(2_010_000))
-    deepStrictEqual(ByteSize.quettabytes(4e-15), ByteSize.bytes(4_000_000_000_000_000))
-    deepStrictEqual(ByteSize.petabytes(8.00000000000001), ByteSize.bytes(8_000_000_000_000_010))
-    deepStrictEqual(ByteSize.kibibytes(0.5), ByteSize.bytes(512))
-    throws(() => ByteSize.kibibytes(0.1))
-    throws(() => ByteSize.kilobytes(1.0005))
-    throws(() => ByteSize.yottabytes(9.718626485371681e-10))
-    throws(() => ByteSize.petabytes(9.007199254740993))
+    Assert.throws(() => ByteSize.bytes(-1n))
+    Assert.equals(ByteSize.kilobytes(1.5), ByteSize.bytes(1500))
+    Assert.equals(ByteSize.megabytes(2.01), ByteSize.bytes(2_010_000))
+    Assert.equals(ByteSize.quettabytes(4e-15), ByteSize.bytes(4_000_000_000_000_000))
+    Assert.equals(ByteSize.petabytes(8.00000000000001), ByteSize.bytes(8_000_000_000_000_010))
+    Assert.equals(ByteSize.kibibytes(0.5), ByteSize.bytes(512))
+    Assert.throws(() => ByteSize.kibibytes(0.1))
+    Assert.throws(() => ByteSize.kilobytes(1.0005))
+    Assert.throws(() => ByteSize.yottabytes(9.718626485371681e-10))
+    Assert.throws(() => ByteSize.petabytes(9.007199254740993))
   })
 
   it("parses strict SI and IEC strings exactly", () => {
@@ -87,8 +79,8 @@ describe("ByteSize", () => {
       ["  9007199254740993 B  ", 9_007_199_254_740_993n]
     ]
     for (const [input, expected] of cases) {
-      deepStrictEqual(ByteSize.fromStringUnsafe(input), ByteSize.bytes(expected))
-      assertSome(ByteSize.fromString(input), ByteSize.bytes(expected))
+      Assert.equals(ByteSize.fromStringUnsafe(input), ByteSize.bytes(expected))
+      Assert.some(ByteSize.fromString(input), ByteSize.bytes(expected))
     }
   })
 
@@ -110,82 +102,85 @@ describe("ByteSize", () => {
       "1 MiB trailing"
     ]
     for (const input of invalid) {
-      assertNone(ByteSize.fromString(input))
-      throws(() => ByteSize.fromStringUnsafe(input))
+      Assert.isNone(ByteSize.fromString(input))
+      Assert.throws(() => ByteSize.fromStringUnsafe(input))
     }
   })
 
   it("uses a branded bigint representation", () => {
     const value = ByteSize.bytes(9_007_199_254_740_993n)
-    strictEqual(typeof value, "bigint")
-    strictEqual(String(value), "9007199254740993")
-    assertTrue(Equal.equals(value, ByteSize.bytes(9_007_199_254_740_993n)))
-    strictEqual(Hash.hash(value), Hash.hash(9_007_199_254_740_993n))
-    assertTrue(ByteSize.isByteSize(value))
-    assertTrue(ByteSize.isByteSize(0n))
-    assertFalse(ByteSize.isByteSize(-1n))
+    Assert.strictEquals(typeof value, "bigint")
+    Assert.strictEquals(String(value), "9007199254740993")
+    Assert.isTrue(Equal.equals(value, ByteSize.bytes(9_007_199_254_740_993n)))
+    Assert.strictEquals(Hash.hash(value), Hash.hash(9_007_199_254_740_993n))
+    Assert.isTrue(ByteSize.isByteSize(value))
+    Assert.isTrue(ByteSize.isByteSize(0n))
+    Assert.isFalse(ByteSize.isByteSize(-1n))
   })
 
   it("converts to numbers only within the safe-integer range", () => {
-    assertSome(ByteSize.toNumber(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER))), Number.MAX_SAFE_INTEGER)
-    assertNone(ByteSize.toNumber(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER) + 1n)))
-    throws(() => ByteSize.toNumberUnsafe(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER) + 1n)))
-    strictEqual(ByteSize.toUnit(ByteSize.kibibytes(3), "KiB"), 3)
+    Assert.some(ByteSize.toNumber(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER))), Number.MAX_SAFE_INTEGER)
+    Assert.isNone(ByteSize.toNumber(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER) + 1n)))
+    Assert.throws(() => ByteSize.toNumberUnsafe(ByteSize.bytes(BigInt(Number.MAX_SAFE_INTEGER) + 1n)))
+    Assert.strictEquals(ByteSize.toUnit(ByteSize.kibibytes(3), "KiB"), 3)
   })
 
   it("supports ordering and checked arithmetic", () => {
     const one = ByteSize.bytes(1)
     const two = ByteSize.bytes(2)
     const three = ByteSize.bytes(3)
-    strictEqual(ByteSize.Order(one, two), -1)
-    strictEqual(ByteSize.Order(two, two), 0)
-    strictEqual(ByteSize.Order(two, one), 1)
-    deepStrictEqual(ByteSize.sum(one, two), three)
-    assertSome(ByteSize.subtract(three, one), two)
-    assertNone(ByteSize.subtract(one, two))
-    throws(() => ByteSize.subtractUnsafe(one, two))
-    assertSome(ByteSize.times(three, 2), ByteSize.bytes(6))
-    assertNone(ByteSize.times(three, -1))
-    assertNone(ByteSize.times(three, 0.5))
-    assertSome(ByteSize.divide(ByteSize.bytes(7), 2), three)
-    assertNone(ByteSize.divide(three, 0))
-    assertNone(ByteSize.divide(three, 0.5))
-    deepStrictEqual(ByteSize.ReducerSum.combineAll([one, two]), three)
-    deepStrictEqual(ByteSize.ReducerSum.combineAll([]), ByteSize.zero)
-    deepStrictEqual(ByteSize.CombinerMin.combine(one, two), one)
-    deepStrictEqual(ByteSize.CombinerMax.combine(one, two), two)
+    Assert.strictEquals(ByteSize.Order(one, two), -1)
+    Assert.strictEquals(ByteSize.Order(two, two), 0)
+    Assert.strictEquals(ByteSize.Order(two, one), 1)
+    Assert.equals(ByteSize.sum(one, two), three)
+    Assert.some(ByteSize.subtract(three, one), two)
+    Assert.isNone(ByteSize.subtract(one, two))
+    Assert.throws(() => ByteSize.subtractUnsafe(one, two))
+    Assert.some(ByteSize.times(three, 2), ByteSize.bytes(6))
+    Assert.isNone(ByteSize.times(three, -1))
+    Assert.isNone(ByteSize.times(three, 0.5))
+    Assert.some(ByteSize.divide(ByteSize.bytes(7), 2), three)
+    Assert.isNone(ByteSize.divide(three, 0))
+    Assert.isNone(ByteSize.divide(three, 0.5))
+    Assert.equals(ByteSize.ReducerSum.combineAll([one, two]), three)
+    Assert.equals(ByteSize.ReducerSum.combineAll([]), ByteSize.zero)
+    Assert.equals(ByteSize.CombinerMin.combine(one, two), one)
+    Assert.equals(ByteSize.CombinerMax.combine(one, two), two)
   })
 
   it("formats without losing the represented value", () => {
-    strictEqual(ByteSize.format(ByteSize.bytes(0)), "0 B")
-    strictEqual(ByteSize.format(ByteSize.bytes(1536)), "1.5 KiB")
-    strictEqual(ByteSize.format(ByteSize.bytes(1536), { system: "decimal" }), "1.54 kB")
-    strictEqual(ByteSize.format(ByteSize.bytes(1500), { unit: "kB", precision: 3, trailingZeros: true }), "1.500 kB")
-    strictEqual(ByteSize.format(ByteSize.mebibytes(1)), "1 MiB")
-    strictEqual(ByteSize.format(ByteSize.subtractUnsafe(ByteSize.mebibytes(1), ByteSize.bytes(1))), "1 MiB")
-    strictEqual(ByteSize.format(ByteSize.bytes(10n ** 35n), { system: "decimal" }), "100000 QB")
-    throws(() => ByteSize.format(ByteSize.zero, { precision: 21 }))
+    Assert.strictEquals(ByteSize.format(ByteSize.bytes(0)), "0 B")
+    Assert.strictEquals(ByteSize.format(ByteSize.bytes(1536)), "1.5 KiB")
+    Assert.strictEquals(ByteSize.format(ByteSize.bytes(1536), { system: "decimal" }), "1.54 kB")
+    Assert.strictEquals(
+      ByteSize.format(ByteSize.bytes(1500), { unit: "kB", precision: 3, trailingZeros: true }),
+      "1.500 kB"
+    )
+    Assert.strictEquals(ByteSize.format(ByteSize.mebibytes(1)), "1 MiB")
+    Assert.strictEquals(ByteSize.format(ByteSize.subtractUnsafe(ByteSize.mebibytes(1), ByteSize.bytes(1))), "1 MiB")
+    Assert.strictEquals(ByteSize.format(ByteSize.bytes(10n ** 35n), { system: "decimal" }), "100000 QB")
+    Assert.throws(() => ByteSize.format(ByteSize.zero, { precision: 21 }))
   })
 
   it("roundtrips canonical strings", () => {
     fc.assert(fc.property(arb, (value) => {
-      deepStrictEqual(ByteSize.fromStringUnsafe(`${value} B`), value)
+      Assert.equals(ByteSize.fromStringUnsafe(`${value} B`), value)
     }))
   })
 
   it("preserves arithmetic invariants", () => {
     fc.assert(fc.property(arb, arb, (a, b) => {
       if (ByteSize.isGreaterThanOrEqualTo(a, b)) {
-        deepStrictEqual(ByteSize.sum(ByteSize.subtractUnsafe(a, b), b), a)
+        Assert.equals(ByteSize.sum(ByteSize.subtractUnsafe(a, b), b), a)
       } else {
-        assertNone(ByteSize.subtract(a, b))
+        Assert.isNone(ByteSize.subtract(a, b))
       }
     }))
     fc.assert(fc.property(arb, fc.bigInt({ min: 1n, max: 1_000n }), (value, divisor) => {
       const quotient = Option.getOrThrow(ByteSize.divide(value, divisor))
       const product = Option.getOrThrow(ByteSize.times(quotient, divisor))
-      assertTrue(ByteSize.isLessThanOrEqualTo(product, value))
-      assertTrue(ByteSize.isLessThan(value, ByteSize.sum(product, ByteSize.bytes(divisor))))
+      Assert.isTrue(ByteSize.isLessThanOrEqualTo(product, value))
+      Assert.isTrue(ByteSize.isLessThan(value, ByteSize.sum(product, ByteSize.bytes(divisor))))
     }))
   })
 

@@ -1,11 +1,12 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Option, PartitionedSemaphore, Scheduler, Semaphore } from "effect"
+import { Assert } from "effect/testing"
 
 describe("PartitionedSemaphore", () => {
   it("isPartitionedSemaphore accepts a PartitionedSemaphore and rejects a Semaphore", () => {
-    assert.isTrue(PartitionedSemaphore.isPartitionedSemaphore(PartitionedSemaphore.makeUnsafe({ permits: 1 })))
-    assert.isTrue(PartitionedSemaphore.isPartitionedSemaphore(PartitionedSemaphore.makeUnsafe({ permits: Infinity })))
-    assert.isFalse(PartitionedSemaphore.isPartitionedSemaphore(Semaphore.makeUnsafe(1)))
+    Assert.isTrue(PartitionedSemaphore.isPartitionedSemaphore(PartitionedSemaphore.makeUnsafe({ permits: 1 })))
+    Assert.isTrue(PartitionedSemaphore.isPartitionedSemaphore(PartitionedSemaphore.makeUnsafe({ permits: Infinity })))
+    Assert.isFalse(PartitionedSemaphore.isPartitionedSemaphore(Semaphore.makeUnsafe(1)))
   })
 
   it.effect("multi-permit waiters in different partitions do not deadlock", () =>
@@ -20,8 +21,8 @@ describe("PartitionedSemaphore", () => {
       }
 
       yield* sem.release(2)
-      assert.deepStrictEqual(completed, ["x", "y"])
-      assert.strictEqual(yield* sem.available, 2)
+      Assert.equals(completed, ["x", "y"])
+      Assert.strictEquals(yield* sem.available, 2)
     }))
 
   it.effect("a resumed waiter can immediately reacquire released permits", () =>
@@ -37,8 +38,8 @@ describe("PartitionedSemaphore", () => {
       }).pipe(Effect.forkChild({ startImmediately: true }))
 
       yield* sem.release(1)
-      assert.deepStrictEqual(yield* Fiber.join(waiter), [1, 1, Option.some("ok")])
-      assert.strictEqual(yield* sem.available, 1)
+      Assert.equals(yield* Fiber.join(waiter), [1, 1, Option.some("ok")])
+      Assert.strictEquals(yield* sem.available, 1)
     }))
 
   it.effect("drains a long queue of synchronous withPermit tasks", () =>
@@ -62,43 +63,43 @@ describe("PartitionedSemaphore", () => {
           Effect.forkDetach({ startImmediately: true })
         )
       }
-      assert.strictEqual(completed, 0)
+      Assert.strictEquals(completed, 0)
       yield* sem.release(1).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
       while (tasks.length > 0) tasks.shift()!()
-      assert.strictEqual(completed, 10_000)
-      assert.strictEqual(yield* sem.available, 1)
+      Assert.strictEquals(completed, 10_000)
+      Assert.strictEquals(yield* sem.available, 1)
     }))
 
   it.effect("module-level combinators delegate to the instance api", () =>
     Effect.gen(function*() {
       const sem = yield* PartitionedSemaphore.make<string>({ permits: 2 })
 
-      assert.strictEqual(PartitionedSemaphore.capacity(sem), 2)
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 2)
+      Assert.strictEquals(PartitionedSemaphore.capacity(sem), 2)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 2)
 
       yield* PartitionedSemaphore.take(sem, "a", 1)
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 1)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 1)
 
       const value = yield* PartitionedSemaphore.withPermit(sem, "a", Effect.succeed(1))
-      assert.strictEqual(value, 1)
+      Assert.strictEquals(value, 1)
 
       const released = yield* PartitionedSemaphore.release(sem, 1)
-      assert.strictEqual(released, 2)
+      Assert.strictEquals(released, 2)
 
       const value2 = yield* PartitionedSemaphore.withPermits(sem, "b", 2, Effect.succeed(2))
-      assert.strictEqual(value2, 2)
+      Assert.strictEquals(value2, 2)
 
       const available = yield* PartitionedSemaphore.withPermitsIfAvailable(sem, 1, Effect.succeed("ok"))
-      assert.deepStrictEqual(available, Option.some("ok"))
+      Assert.equals(available, Option.some("ok"))
 
       const piped = yield* Effect.succeed(3).pipe(PartitionedSemaphore.withPermit(sem, "c"))
-      assert.strictEqual(piped, 3)
+      Assert.strictEquals(piped, 3)
 
       const piped2 = yield* Effect.succeed(4).pipe(PartitionedSemaphore.withPermits(sem, "c", 1))
-      assert.strictEqual(piped2, 4)
+      Assert.strictEquals(piped2, 4)
 
       const pipedAvailable = yield* Effect.succeed("pipe").pipe(PartitionedSemaphore.withPermitsIfAvailable(sem, 1))
-      assert.deepStrictEqual(pipedAvailable, Option.some("pipe"))
+      Assert.equals(pipedAvailable, Option.some("pipe"))
     }))
 
   it.effect("zero permits run immediately", () =>
@@ -115,8 +116,8 @@ describe("PartitionedSemaphore", () => {
         })
       )
 
-      assert.isTrue(executed)
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 1)
+      Assert.isTrue(executed)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 1)
     }))
 
   it.effect("withPermitsIfAvailable does not block or run when unavailable", () =>
@@ -135,8 +136,8 @@ describe("PartitionedSemaphore", () => {
         })
       )
 
-      assert.deepStrictEqual(result, Option.none())
-      assert.isFalse(executed)
+      Assert.equals(result, Option.none())
+      Assert.isFalse(executed)
     }))
 
   it.effect("interrupting a partially satisfied waiter releases all acquired permits", () =>
@@ -148,12 +149,12 @@ describe("PartitionedSemaphore", () => {
       yield* Effect.yieldNow
 
       yield* PartitionedSemaphore.release(sem, 1)
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 0)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 0)
       yield* Fiber.interrupt(waiter)
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 2)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 2)
       yield* PartitionedSemaphore.release(sem, 2)
 
-      assert.strictEqual(yield* PartitionedSemaphore.available(sem), 4)
+      Assert.strictEquals(yield* PartitionedSemaphore.available(sem), 4)
       yield* PartitionedSemaphore.take(sem, "c", 4)
     }))
 
@@ -177,13 +178,13 @@ describe("PartitionedSemaphore", () => {
         Effect.provideService(Scheduler.Scheduler, scheduler),
         Effect.forkChild({ startImmediately: true })
       )
-      assert.isTrue(paused)
+      Assert.isTrue(paused)
       taker.interruptUnsafe()
       while (tasks.length > 0) tasks.shift()!()
       const exit = yield* Fiber.await(taker)
 
-      assert.isTrue(Exit.isFailure(exit))
-      assert.strictEqual(yield* sem.available, 1)
+      Assert.isExitFailure(exit)
+      Assert.strictEquals(yield* sem.available, 1)
     }))
 
   it.effect("competing takes cannot acquire the same permit across scheduler yields", () =>
@@ -208,20 +209,20 @@ describe("PartitionedSemaphore", () => {
           Effect.forkChild({ startImmediately: true })
         )
         const second = yield* sem.take("second", 1).pipe(Effect.forkChild({ startImmediately: true }))
-        assert.isAtLeast(yield* sem.available, 0)
+        Assert.greaterThanOrEqualTo(yield* sem.available, 0)
         while (tasks.length > 0) tasks.shift()!()
 
         const firstExit = first.pollUnsafe()
         const secondExit = second.pollUnsafe()
         const firstSucceeded = firstExit !== undefined && Exit.isSuccess(firstExit)
         const secondSucceeded = secondExit !== undefined && Exit.isSuccess(secondExit)
-        assert.isFalse(firstSucceeded && secondSucceeded, "yield point " + yieldPoint)
-        assert.isAtLeast(yield* sem.available, 0, "yield point " + yieldPoint)
+        Assert.isFalse(firstSucceeded && secondSucceeded, "yield point " + yieldPoint)
+        Assert.greaterThanOrEqualTo(yield* sem.available, 0, "yield point " + yieldPoint)
 
         yield* Fiber.interrupt(first)
         yield* Fiber.interrupt(second)
         yield* sem.release(Number(firstSucceeded) + Number(secondSucceeded))
-        assert.strictEqual(yield* sem.available, 1, "yield point " + yieldPoint)
+        Assert.strictEquals(yield* sem.available, 1, "yield point " + yieldPoint)
       }
     }))
 
@@ -249,14 +250,14 @@ describe("PartitionedSemaphore", () => {
         Effect.provideService(Scheduler.Scheduler, scheduler),
         Effect.forkChild({ startImmediately: true })
       )
-      assert.isTrue(paused)
+      Assert.isTrue(paused)
       fiber.interruptUnsafe()
       while (tasks.length > 0) tasks.shift()!()
       const exit = yield* Fiber.await(fiber)
 
-      assert.isTrue(Exit.isFailure(exit))
-      assert.isFalse(ran)
-      assert.strictEqual(yield* sem.available, 1)
+      Assert.isExitFailure(exit)
+      Assert.isFalse(ran)
+      Assert.strictEquals(yield* sem.available, 1)
     }))
 
   for (const key of ["other", "same"]) {
@@ -298,7 +299,7 @@ describe("PartitionedSemaphore", () => {
         const exit = next.pollUnsafe()
         yield* Fiber.interrupt(next)
 
-        assert.deepStrictEqual(exit, Exit.void)
+        Assert.equals(exit, Exit.void)
       }))
   }
 })

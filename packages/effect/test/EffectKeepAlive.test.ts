@@ -1,4 +1,5 @@
-import { assert, describe, it, vitest } from "@effect/vitest"
+import { describe, it, vitest } from "@effect/vitest"
+import { Assert } from "effect/testing"
 
 describe("Effect keepAlive", { concurrent: false }, () => {
   it("makeRunMain keeps process alive until completion", async () => {
@@ -28,9 +29,9 @@ describe("Effect keepAlive", { concurrent: false }, () => {
         })
         runMain(Effect.void)
       })
-      assert.strictEqual(started, 1)
-      assert.strictEqual(stopped, 1)
-      assert.strictEqual(stoppedHandle, running)
+      Assert.strictEquals(started, 1)
+      Assert.strictEquals(stopped, 1)
+      Assert.strictEquals(stoppedHandle, running)
     } finally {
       ;(globalThis as any).setInterval = originalSetInterval
       ;(globalThis as any).clearInterval = originalClearInterval
@@ -61,7 +62,7 @@ describe("Effect keepAlive", { concurrent: false }, () => {
         })
         runMain(Effect.void)
       })
-      assert.strictEqual(attempts, 1)
+      Assert.strictEquals(attempts, 1)
     } finally {
       ;(globalThis as any).setInterval = originalSetInterval
       ;(globalThis as any).clearInterval = originalClearInterval

@@ -1,7 +1,8 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, References, Schema } from "effect"
 import { frames, makeStackCleaner, stackLine } from "effect/internal/tracer"
 import { Atom } from "effect/reactivity"
+import { Assert } from "effect/testing"
 import { vi } from "vitest"
 
 const withCaptureDisabled = <A>(run: () => A): A => {
@@ -60,10 +61,10 @@ describe("stack capture", { concurrent: false }, () => {
     for (const header of ["Error\n", "Error: \n", "Error\r\n", ""]) {
       const trace = "wrapper@bundle.js:1:1\n  caller@bundle.js:2:1\nparent@bundle.js:3:1"
       const stack = header + trace
-      assert.strictEqual(frames({ stack }), "\n" + trace)
-      assert.strictEqual(makeStackCleaner(2)(() => stack)(), "caller@bundle.js:2:1")
-      assert.strictEqual(stackLine(stack, 2), "  caller@bundle.js:2:1")
-      assert.isUndefined(stackLine(stack, 4))
+      Assert.strictEquals(frames({ stack }), "\n" + trace)
+      Assert.strictEquals(makeStackCleaner(2)(() => stack)(), "caller@bundle.js:2:1")
+      Assert.strictEquals(stackLine(stack, 2), "  caller@bundle.js:2:1")
+      Assert.isUndefined(stackLine(stack, 4))
     }
   })
 
@@ -81,11 +82,11 @@ describe("stack capture", { concurrent: false }, () => {
     })
     try {
       await import("effect/Utils")
-      assert.deepStrictEqual(limits.splice(0), [2])
-      assert.strictEqual(original.stackTraceLimit, 10)
+      Assert.equals(limits.splice(0), [2])
+      Assert.strictEquals(original.stackTraceLimit, 10)
       await import("effect/internal/effect")
-      assert.deepStrictEqual(limits, [1])
-      assert.strictEqual(original.stackTraceLimit, 10)
+      Assert.equals(limits, [1])
+      Assert.strictEquals(original.stackTraceLimit, 10)
     } finally {
       globalThis.Error = original
       original.stackTraceLimit = previous
@@ -119,32 +120,32 @@ describe("stack capture", { concurrent: false }, () => {
       original.stackTraceLimit = limit
       vi.resetModules()
     }
-    assert.strictEqual(stackReads, 0)
+    Assert.strictEquals(stackReads, 0)
   })
 
   it("Effect.fn skips definition capture at limit zero", () => {
     const count = withCaptureDisabled(() => countErrors(() => Effect.fn("test")(() => Effect.void)))
-    assert.strictEqual(count, 0)
+    Assert.strictEquals(count, 0)
   })
 
   it("Effect.fn skips invocation capture at limit zero", () => {
     const fn = Effect.fn("test")(() => Effect.void)
     const count = withCaptureDisabled(() => countErrors(() => Effect.runSync(fn())))
-    assert.strictEqual(count, 0)
+    Assert.strictEquals(count, 0)
   })
 
   it("default spans skip capture at limit zero", () => {
     const count = withCaptureDisabled(() => countErrors(() => Effect.runSync(Effect.withSpan(Effect.void, "test"))))
-    assert.strictEqual(count, 0)
+    Assert.strictEquals(count, 0)
   })
 
   it("explicit span capture works at limit zero", () => {
     const frame = withCaptureDisabled(() => {
       const frame = Effect.runSync(Effect.withSpan(References.CurrentStackFrame, "test", { captureStackTrace: true }))
-      assert.strictEqual(Error.stackTraceLimit, 0)
+      Assert.strictEquals(Error.stackTraceLimit, 0)
       return frame
     })
-    assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+    Assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
   it("data-last withSpan honors captureStackTrace options", () => {
@@ -158,7 +159,7 @@ describe("stack capture", { concurrent: false }, () => {
       return { frame, errors }
     }
 
-    assert.strictEqual(run(() => Effect.withSpan("default")).errors, 1)
+    Assert.strictEquals(run(() => Effect.withSpan("default")).errors, 1)
 
     for (
       const make of [
@@ -167,8 +168,8 @@ describe("stack capture", { concurrent: false }, () => {
       ]
     ) {
       const { errors, frame } = run(make)
-      assert.strictEqual(errors, 0)
-      assert.isUndefined(frame?.stack())
+      Assert.strictEquals(errors, 0)
+      Assert.isUndefined(frame?.stack())
     }
 
     let attributeReads = 0
@@ -178,10 +179,10 @@ describe("stack capture", { concurrent: false }, () => {
         return { key: "value" }
       }
     })
-    assert.strictEqual(attributeReads, 0)
+    Assert.strictEquals(attributeReads, 0)
     const frame = Effect.runSync(References.CurrentStackFrame.pipe(wrap))
-    assert.isTrue(attributeReads > 0)
-    assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
+    Assert.isTrue(attributeReads > 0)
+    Assert.match(frame!.stack()!, /StackCapture\.test\.ts:\d+:\d+/)
   })
 
   it("atom labels format the location once, on first read", () => {
@@ -191,13 +192,13 @@ describe("stack capture", { concurrent: false }, () => {
         Atom.make(0).pipe(Atom.serializable({ key: "count", schema: Schema.Number }))
       ] as const
     )
-    assert.deepStrictEqual([labeled.label![0], serializable.label![0], stackReads()], ["counter", "count", 0])
+    Assert.equals([labeled.label![0], serializable.label![0], stackReads()], ["counter", "count", 0])
     const location = labeled.label![1]
-    assert.strictEqual(stackReads(), 1)
+    Assert.strictEquals(stackReads(), 1)
     const serializableLocation = serializable.label![1]
-    assert.strictEqual(stackReads(), 2)
-    assert.deepStrictEqual([labeled.label![1], serializable.label![1]], [location, serializableLocation])
-    assert.strictEqual(stackReads(), 2)
+    Assert.strictEquals(stackReads(), 2)
+    Assert.equals([labeled.label![1], serializable.label![1]], [location, serializableLocation])
+    Assert.strictEquals(stackReads(), 2)
   })
 
   it("atom labels skip capture at limit zero", () => {
@@ -210,8 +211,8 @@ describe("stack capture", { concurrent: false }, () => {
         )
       })
     )
-    assert.strictEqual(count, 0)
-    assert.deepStrictEqual(labels, [["counter", ""], ["count", ""]])
+    Assert.strictEquals(count, 0)
+    Assert.equals(labels, [["counter", ""], ["count", ""]])
   })
 
   it("continuations mark stack frames directly without internalCall", () => {
@@ -228,8 +229,8 @@ describe("stack capture", { concurrent: false }, () => {
       ] as const
     ) {
       const stack = Effect.runSync(effect)
-      assert.match(stack, marker)
-      assert.notMatch(stack, /~effect\/Utils\/internal/)
+      Assert.match(stack, marker)
+      Assert.notMatch(stack, /~effect\/Utils\/internal/)
     }
   })
 
@@ -251,6 +252,6 @@ describe("stack capture", { concurrent: false }, () => {
       vi.resetModules()
     }
     const stack = EffectMod.runSync(EffectMod.map(EffectMod.succeed(1), () => new Error().stack ?? ""))
-    assert.match(stack, /~effect\/Utils\/internal/)
+    Assert.match(stack, /~effect\/Utils\/internal/)
   })
 })

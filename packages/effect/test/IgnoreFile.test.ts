@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { IgnoreFile, PathFilter, Result } from "effect"
+import { Assert } from "effect/testing"
 
 // The tables write directories with a trailing "/", which only this helper
 // interprets: `PathFilter` takes directory-ness as an option.
@@ -16,10 +16,10 @@ const assertIgnores = (
   label: string
 ) => {
   for (const path of ignored) {
-    assertTrue(excludes(filter, path), `expected ${label} to ignore ${JSON.stringify(path)}`)
+    Assert.isTrue(excludes(filter, path), `expected ${label} to ignore ${JSON.stringify(path)}`)
   }
   for (const path of kept) {
-    assertFalse(excludes(filter, path), `expected ${label} to keep ${JSON.stringify(path)}`)
+    Assert.isFalse(excludes(filter, path), `expected ${label} to keep ${JSON.stringify(path)}`)
   }
 }
 
@@ -262,7 +262,7 @@ describe("IgnoreFile", () => {
 
     it("documented deviations", () => {
       for (const { effect, path, source } of gitDeviations) {
-        assert.strictEqual(excludes(IgnoreFile.gitignore(source), path), effect, `${source} against ${path}`)
+        Assert.strictEquals(excludes(IgnoreFile.gitignore(source), path), effect, `${source} against ${path}`)
       }
     })
   })
@@ -270,7 +270,7 @@ describe("IgnoreFile", () => {
   describe("dockerignore", () => {
     it("moby/patternmatcher fixtures", () => {
       for (const [source, path, expected] of dockerReference) {
-        assert.strictEqual(excludes(dockerignore(source), path), expected, `${source} against ${path}`)
+        Assert.strictEquals(excludes(dockerignore(source), path), expected, `${source} against ${path}`)
       }
     })
 
@@ -285,33 +285,33 @@ describe("IgnoreFile", () => {
       // fails when the reference compiles its expression
       const leaks = ["\\d", "a^b*", "[*]", "[?]", "a*\\", "[[:foo:]]", "[[:toString:]]"]
       for (const source of [...reference, ...leaks]) {
-        assertTrue(Result.isFailure(IgnoreFile.dockerignore(source)), `expected ${JSON.stringify(source)} to fail`)
+        Assert.isFailure(IgnoreFile.dockerignore(source), `expected ${JSON.stringify(source)} to fail`)
       }
       const result = IgnoreFile.dockerignore("ok\n\n[\n")
-      assert(Result.isFailure(result))
-      assert.strictEqual(result.failure._tag, "IgnoreFileParseError")
-      assert.strictEqual(result.failure.line, 3)
+      Assert.ok(Result.isFailure(result))
+      Assert.strictEquals(result.failure._tag, "IgnoreFileParseError")
+      Assert.strictEquals(result.failure.line, 3)
     })
 
     it("trims whitespace in linear time", () => {
       const start = performance.now()
-      assertTrue(Result.isSuccess(IgnoreFile.dockerignore("x" + " ".repeat(40_000) + "y")))
-      assertTrue(performance.now() - start < 500)
+      Assert.isSuccess(IgnoreFile.dockerignore("x" + " ".repeat(40_000) + "y"))
+      Assert.isTrue(performance.now() - start < 500)
     })
 
     it("matches repeated wildcards in linear time", () => {
       const filter = dockerignore("*a".repeat(30) + "b")
       const start = performance.now()
-      assertFalse(PathFilter.excludes(filter, "a".repeat(5_000)))
-      assertTrue(performance.now() - start < 500)
+      Assert.isFalse(PathFilter.excludes(filter, "a".repeat(5_000)))
+      Assert.isTrue(performance.now() - start < 500)
     })
   })
 
   it("rejects a scope with empty, . or .. segments", () => {
     for (const scope of ["a//b", "./a", "a/.."]) {
-      assert.throws(() => IgnoreFile.gitignore("x\n", { scope }))
+      Assert.throws(() => IgnoreFile.gitignore("x\n", { scope }))
     }
     // even when the source has no rules
-    assert.throws(() => IgnoreFile.gitignore("", { scope: ".." }))
+    Assert.throws(() => IgnoreFile.gitignore("", { scope: ".." }))
   })
 })

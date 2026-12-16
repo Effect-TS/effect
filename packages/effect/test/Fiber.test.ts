@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import {
   Cause,
   Context,
@@ -9,11 +9,11 @@ import {
   Latch,
   Option,
   References,
-  Result,
   Scheduler,
   Scope,
   Tracer
 } from "effect"
+import { Assert } from "effect/testing"
 
 describe("Fiber", () => {
   describe("cache", () => {
@@ -35,9 +35,9 @@ describe("Fiber", () => {
     it("holds the reference defaults when the context provides none", () => {
       const { cache, references } = Effect.runSync(cachedAndReferenced)
       for (const [name, value] of Object.entries(references)) {
-        assert.strictEqual(cache[name as keyof typeof references], value, name)
+        Assert.strictEquals(cache[name as keyof typeof references], value, name)
       }
-      assert.instanceOf(cache.scheduler, Scheduler.MixedScheduler)
+      Assert.instanceOf(cache.scheduler, Scheduler.MixedScheduler)
     })
 
     it("holds the runFork scheduler option after a fiber ran on the same context", () => {
@@ -45,10 +45,10 @@ describe("Fiber", () => {
       const scheduler = new Scheduler.MixedScheduler("sync")
       const fiber = Effect.runFork(cachedAndReferenced, { scheduler })
       const exit = fiber.pollUnsafe()
-      assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
+      Assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
       const { cache, references } = (exit as Exit.Success<Effect.Success<typeof cachedAndReferenced>>).value
-      assert.strictEqual(cache.scheduler, scheduler)
-      assert.strictEqual(references.scheduler, scheduler)
+      Assert.strictEquals(cache.scheduler, scheduler)
+      Assert.strictEquals(references.scheduler, scheduler)
     })
 
     it("preserves context maxDepth under runForkWith with a scheduler override", () => {
@@ -59,10 +59,10 @@ describe("Fiber", () => {
         { scheduler }
       )
       const exit = fiber.pollUnsafe()
-      assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
+      Assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
       const ctx = (exit as Exit.Success<Context.Context<never>>).value
-      assert.strictEqual((ctx as unknown as { readonly maxDepth: number }).maxDepth, 2)
-      assert.strictEqual(Context.get(ctx, Scheduler.Scheduler), scheduler)
+      Assert.strictEquals((ctx as unknown as { readonly maxDepth: number }).maxDepth, 2)
+      Assert.strictEquals(Context.get(ctx, Scheduler.Scheduler), scheduler)
     })
 
     it("derives nested span caches without re-reading services, then restores the outer cache", () => {
@@ -82,16 +82,16 @@ describe("Fiber", () => {
         return [yield* read, yield* inner(), yield* read, logLevelReads] as const
       })
       const [before, nested, after, reads] = Effect.runSyncWith(Context.makeUnsafe<never>(services))(outer())
-      assert.strictEqual(reads, 0)
+      Assert.strictEquals(reads, 0)
       for (const [cache, name] of [[before, "outer"], [nested, "inner"]] as const) {
-        assert.strictEqual((cache.span as Tracer.Span).name, name)
-        assert.strictEqual(cache.stackFrame?.name, name)
-        assert.strictEqual(cache.logLevel, "Debug")
+        Assert.strictEquals((cache.span as Tracer.Span).name, name)
+        Assert.strictEquals(cache.stackFrame?.name, name)
+        Assert.strictEquals(cache.logLevel, "Debug")
       }
-      assert.strictEqual(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
+      Assert.strictEquals(Option.getOrUndefined((nested.span as Tracer.Span).parent), before.span)
       // Definition frame sits between the two span frames
-      assert.strictEqual(nested.stackFrame?.parent?.parent, before.stackFrame)
-      assert.strictEqual(after, before)
+      Assert.strictEquals(nested.stackFrame?.parent?.parent, before.stackFrame)
+      Assert.strictEquals(after, before)
     })
 
     it("reads every cached service when one changes together with a span", () => {
@@ -107,8 +107,8 @@ describe("Fiber", () => {
           Effect.setContext(Context.add(context, Tracer.ParentSpan, span)),
           Effect.setContext(Context.empty())
         ))
-        assert.strictEqual(cache.span, span)
-        assert.strictEqual(cache.logLevel, "Error")
+        Assert.strictEquals(cache.span, span)
+        Assert.strictEquals(cache.logLevel, "Error")
       }
     })
 
@@ -123,7 +123,7 @@ describe("Fiber", () => {
         scheduler: ["effect/Scheduler", new Scheduler.MixedScheduler("sync")],
         maxOpsBeforeYield: ["effect/Scheduler/MaxOpsBeforeYield", 4096],
         preventYield: ["effect/Scheduler/PreventSchedulerYield", true],
-        tracer: ["effect/Tracer", Tracer.make({ span: () => assert.fail("no span is created") })],
+        tracer: ["effect/Tracer", Tracer.make({ span: () => Assert.fail("no span is created") })],
         span: ["effect/Tracer/ParentSpan", Tracer.externalSpan({ spanId: "span", traceId: "trace" })],
         tracerEnabled: ["effect/References/TracerEnabled", false],
         stackFrame: ["effect/References/CurrentStackFrame", {
@@ -143,7 +143,7 @@ describe("Fiber", () => {
             Context.addUnsafe(context, key, value)
           )
         )
-        assert.strictEqual(Effect.runSync(added), value, field)
+        Assert.strictEquals(Effect.runSync(added), value, field)
       }
     })
   })
@@ -160,10 +160,10 @@ describe("Fiber", () => {
           : Fiber.awaitAll([observed])
         const waiter = yield* Effect.forkChild(wait, { startImmediately: true })
         yield* Fiber.interrupt(waiter)
-        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
-        assert.isUndefined(observed.pollUnsafe())
+        Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(waiter)))
+        Assert.isUndefined(observed.pollUnsafe())
         yield* Deferred.succeed(release, 42)
-        assert.deepStrictEqual(yield* Fiber.await(observed), Exit.succeed(42))
+        Assert.equals(yield* Fiber.await(observed), Exit.succeed(42))
       }))
   }
 
@@ -175,12 +175,12 @@ describe("Fiber", () => {
       const result = yield* Effect.withFiber((fiber: any) =>
         fiber.succeedWith([fiber.children().has(child), fiber.currentSpanLocal?.name])
       ).pipe(Effect.withSpan("span"))
-      assert.deepStrictEqual(result, [true, "span"])
+      Assert.equals(result, [true, "span"])
     }))
 
   it("is a fiber", async () => {
     const result = Effect.runFork(Effect.succeed(1))
-    assert.isTrue(Fiber.isFiber(result))
+    Assert.isTrue(Fiber.isFiber(result))
   })
 
   it("runIn closes the latest registration first when a fiber is registered twice", async () => {
@@ -192,7 +192,7 @@ describe("Fiber", () => {
     Fiber.runIn(fiber, scope)
 
     await Effect.runPromise(Scope.close(scope, Exit.void))
-    assert.deepStrictEqual(events, ["interrupted", "finalizer"])
+    Assert.equals(events, ["interrupted", "finalizer"])
   })
 
   it.effect("runIn does not wait for the fiber that closes the scope", () =>
@@ -200,7 +200,7 @@ describe("Fiber", () => {
       const scope = yield* Scope.make()
       const fiber = yield* Scope.close(scope, Exit.void).pipe(Effect.as("closed"), Effect.forkDetach)
       Fiber.runIn(fiber, scope)
-      assert.deepStrictEqual(yield* Fiber.await(fiber), Exit.succeed("closed"))
+      Assert.equals(yield* Fiber.await(fiber), Exit.succeed("closed"))
     }))
 
   it("notifies all observers when an observer cancels during exit", () => {
@@ -217,7 +217,7 @@ describe("Fiber", () => {
 
     fiber.interruptUnsafe()
 
-    assert.deepStrictEqual(observed, [1, 2])
+    Assert.equals(observed, [1, 2])
   })
 
   it("stops notifying an observer once it is removed", () => {
@@ -229,7 +229,7 @@ describe("Fiber", () => {
 
     fiber.interruptUnsafe()
 
-    assert.deepStrictEqual(observed, [0, 2])
+    Assert.equals(observed, [0, 2])
   })
 
   describe("joinAll", () => {
@@ -244,7 +244,7 @@ describe("Fiber", () => {
         const kept = yield* Fiber.joinAll(fibers).pipe(Effect.forkChild({ startImmediately: true }))
         yield* Fiber.interrupt(interrupted)
         yield* latch.open
-        assert.deepStrictEqual(yield* Fiber.join(kept), [1, 2])
+        Assert.equals(yield* Fiber.join(kept), [1, 2])
       }))
 
     it.effect("cleans up observers on interruption", () =>
@@ -256,9 +256,9 @@ describe("Fiber", () => {
           )
         const before = observerCounts()
         const joinFiber = yield* Fiber.joinAll(fibers).pipe(Effect.forkChild({ startImmediately: true }))
-        assert.deepStrictEqual(observerCounts(), before.map((count) => count + 1))
+        Assert.equals(observerCounts(), before.map((count) => count + 1))
         yield* Fiber.interrupt(joinFiber)
-        assert.deepStrictEqual(observerCounts(), before)
+        Assert.equals(observerCounts(), before)
       }))
   })
 
@@ -281,7 +281,7 @@ describe("Fiber", () => {
             yield fiber
           })()
         )
-        assert.isTrue(cleaned)
+        Assert.isTrue(cleaned)
       }))
   })
 
@@ -305,7 +305,7 @@ describe("Fiber", () => {
           })(),
           0
         )
-        assert.isTrue(cleaned)
+        Assert.isTrue(cleaned)
       }))
   })
 
@@ -320,8 +320,8 @@ describe("Fiber", () => {
       )
       yield* Fiber.interrupt(fiber)
       const exit = yield* Fiber.await(fiber)
-      assert.isTrue(Exit.hasInterrupts(exit))
-      assert.deepStrictEqual(Exit.findDefect(exit), Result.succeed("boom"))
+      Assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.success(Exit.findDefect(exit), "boom")
     }))
 
   it.effect(
@@ -335,7 +335,7 @@ describe("Fiber", () => {
         }).pipe(Effect.forkChild({ startImmediately: true }))
 
         const exit = yield* Fiber.await(child)
-        assert.isTrue(Exit.hasInterrupts(exit))
+        Assert.isTrue(Exit.hasInterrupts(exit))
       })
   )
 
@@ -362,12 +362,12 @@ describe("Fiber", () => {
 
       const exit = yield* Fiber.await(target)
       if (exit._tag !== "Failure") {
-        return assert.fail("expected interrupted fiber to exit with failure")
+        return Assert.fail("expected interrupted fiber to exit with failure")
       }
       const annotations = Cause.reasonAnnotations(exit.cause.reasons[0])
-      assert.strictEqual(Context.getUnsafe(annotations, Cause.StackTrace), targetFrame)
-      assert.strictEqual(Context.getUnsafe(annotations, Cause.InterruptorStackTrace), interruptorFrame)
-      assert.isTrue(Cause.pretty(exit.cause).includes("interruptor-call-site.ts:2:2"))
+      Assert.strictEquals(Context.getUnsafe(annotations, Cause.StackTrace), targetFrame)
+      Assert.strictEquals(Context.getUnsafe(annotations, Cause.InterruptorStackTrace), interruptorFrame)
+      Assert.isTrue(Cause.pretty(exit.cause).includes("interruptor-call-site.ts:2:2"))
     }))
 
   it.effect("delivers a pending interrupt when interruptibleMask restores interruptibility", () =>
@@ -395,7 +395,7 @@ describe("Fiber", () => {
         child.interruptUnsafe(123, Context.make(Note, "cancelled"))
         events.push("interrupted")
       })
-      assert.isUndefined(child.pollUnsafe())
+      Assert.isUndefined(child.pollUnsafe())
 
       yield* resume.open
       events.push("resumed")
@@ -404,15 +404,15 @@ describe("Fiber", () => {
 
       const exit = child.pollUnsafe()
       if (exit === undefined) {
-        assert.fail("fiber did not exit after interruptibleMask restored interruptibility")
+        Assert.fail("fiber did not exit after interruptibleMask restored interruptibility")
       }
-      assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.isTrue(Exit.hasInterrupts(exit))
       if (exit._tag !== "Failure") {
-        assert.fail("expected interrupted fiber to exit with failure")
+        Assert.fail("expected interrupted fiber to exit with failure")
       }
-      assert.deepStrictEqual(Cause.interruptors(exit.cause), new Set([123]))
-      assert.strictEqual(Context.getUnsafe(Cause.annotations(exit.cause), Note), "cancelled")
-      assert.deepStrictEqual(events, ["masked", "interrupted", "resumed", "interruptibleMask"])
+      Assert.equals(Cause.interruptors(exit.cause), new Set([123]))
+      Assert.strictEquals(Context.getUnsafe(Cause.annotations(exit.cause), Note), "cancelled")
+      Assert.equals(events, ["masked", "interrupted", "resumed", "interruptibleMask"])
     }))
 
   it.effect("runs an async interrupt finalizer exactly once, in order", () =>
@@ -442,8 +442,8 @@ describe("Fiber", () => {
 
       const exit = yield* Fiber.await(child)
       events.push("awaited")
-      assert.isTrue(Exit.hasInterrupts(exit))
-      assert.deepStrictEqual(events, ["acquired", "finalizer-start", "finalizer-end", "awaited"])
+      Assert.isTrue(Exit.hasInterrupts(exit))
+      Assert.equals(events, ["acquired", "finalizer-start", "finalizer-end", "awaited"])
     }))
 
   it("does not lose interruption on a deferred fiber when interrupt evaluation yields", () => {
@@ -473,8 +473,8 @@ describe("Fiber", () => {
 
     while (tasks.length > 0) tasks.shift()!()
 
-    assert.isFalse(childRan)
-    assert.isTrue(Exit.hasInterrupts(child.pollUnsafe()!))
-    assert.deepStrictEqual(main.pollUnsafe(), Exit.void)
+    Assert.isFalse(childRan)
+    Assert.isTrue(Exit.hasInterrupts(child.pollUnsafe()!))
+    Assert.equals(main.pollUnsafe(), Exit.void)
   })
 })

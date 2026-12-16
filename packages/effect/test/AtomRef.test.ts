@@ -1,5 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { AtomRef } from "effect/reactivity"
+import { Assert } from "effect/testing"
 
 describe("AtomRef", () => {
   it("notifies each subscribed listener once when a listener resubscribes itself", () => {
@@ -22,6 +23,6 @@ describe("AtomRef", () => {
 
     ref.set(1)
 
-    assert.deepStrictEqual(calls, { A: 1, B: 1, C: 1 })
+    Assert.equals(calls, { A: 1, B: 1, C: 1 })
   })
 })

@@ -1,17 +1,18 @@
-import { afterEach, assert, describe, it, vi } from "@effect/vitest"
+import { afterEach, describe, it, vi } from "@effect/vitest"
 import { Context, Effect, Exit } from "effect"
 import * as Scheduler from "effect/Scheduler"
+import { Assert } from "effect/testing"
 
 describe("Scheduler", () => {
   it("runFork runs on the default scheduler of the Scheduler reference", () => {
     const fiber = Effect.runFork(Effect.withFiber((fiber) => Effect.succeed(fiber)))
     const exit = fiber.pollUnsafe()
-    assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
-    assert.strictEqual(fiber.cache.scheduler, Context.get(Context.empty(), Scheduler.Scheduler))
+    Assert.isTrue(exit !== undefined && Exit.isSuccess(exit))
+    Assert.strictEquals(fiber.cache.scheduler, Context.get(Context.empty(), Scheduler.Scheduler))
     // Calling the default directly still makes a new scheduler
     const fresh = Scheduler.Scheduler.defaultValue()
-    assert.instanceOf(fresh, Scheduler.MixedScheduler)
-    assert.notStrictEqual(fresh, fiber.cache.scheduler)
+    Assert.instanceOf(fresh, Scheduler.MixedScheduler)
+    Assert.notStrictEquals(fresh, fiber.cache.scheduler)
   })
   it("runSyncExit does not create a dispatcher for synchronous effects", () => {
     const makeDispatcher = vi.spyOn(Scheduler.MixedScheduler.prototype, "makeDispatcher")
@@ -19,14 +20,14 @@ describe("Scheduler", () => {
     const calls = makeDispatcher.mock.calls.length
     makeDispatcher.mockRestore()
 
-    assert.deepStrictEqual(exit, Exit.succeed(1))
-    assert.strictEqual(calls, 0)
+    Assert.equals(exit, Exit.succeed(1))
+    Assert.strictEquals(calls, 0)
   })
 
   it("runSyncExit flushes dispatcher work after yielding", () => {
     const exit = Effect.runSyncExit(Effect.as(Effect.yieldNow, 1))
 
-    assert.deepStrictEqual(exit, Exit.succeed(1))
+    Assert.equals(exit, Exit.succeed(1))
   })
 
   it("runSyncExit does not schedule timers after yielding", () => {
@@ -40,9 +41,9 @@ describe("Scheduler", () => {
     try {
       const exit = Effect.runSyncExit(Effect.as(Effect.yieldNow, 1))
 
-      assert.deepStrictEqual(exit, Exit.succeed(1))
-      assert.strictEqual(setImmediate.mock.calls.length, 0)
-      assert.strictEqual(setTimeout.mock.calls.length, 0)
+      Assert.equals(exit, Exit.succeed(1))
+      Assert.strictEquals(setImmediate.mock.calls.length, 0)
+      Assert.strictEquals(setTimeout.mock.calls.length, 0)
     } finally {
       setImmediate.mockRestore()
       setTimeout.mockRestore()
@@ -60,11 +61,11 @@ describe("Scheduler", () => {
       scheduler.scheduleTask(() => order.push("p10-2"), 10)
       scheduler.scheduleTask(() => order.push("p0-2"), 0)
 
-      assert.deepStrictEqual(order, [])
+      Assert.equals(order, [])
 
       scheduler.flush()
 
-      assert.deepStrictEqual(order, [
+      Assert.equals(order, [
         "p-1-1",
         "p0-1",
         "p0-2",
@@ -84,7 +85,7 @@ describe("Scheduler", () => {
 
       scheduler.flush()
 
-      assert.deepStrictEqual(order, [1, 2, 3])
+      Assert.equals(order, [1, 2, 3])
     }))
 
   it.effect("PreventSchedulerYield disables shouldYield checks", () =>
@@ -104,14 +105,14 @@ describe("Scheduler", () => {
       yield* Effect.sync(() => undefined).pipe(
         Effect.provideService(Scheduler.Scheduler, scheduler)
       )
-      assert.strictEqual(calls > 0, true)
+      Assert.strictEquals(calls > 0, true)
 
       calls = 0
       yield* Effect.sync(() => undefined).pipe(
         Effect.provideService(Scheduler.Scheduler, scheduler),
         Effect.provideService(Scheduler.PreventSchedulerYield, true)
       )
-      assert.strictEqual(calls, 0)
+      Assert.strictEquals(calls, 0)
     }))
 
   it("automatic dispatch failures terminate the fiber with a defect", () => {
@@ -135,7 +136,7 @@ describe("Scheduler", () => {
       { scheduler }
     )
 
-    assert.deepStrictEqual(fiber.pollUnsafe(), Exit.die(defect))
+    Assert.exitDie(fiber.pollUnsafe(), defect)
   })
 
   for (const budget of [1, 2, 3]) {
@@ -161,7 +162,7 @@ describe("Scheduler", () => {
       for (let i = 0; i < 1000 && tasks.length > 0; i++) {
         tasks.shift()!()
       }
-      assert.deepStrictEqual(fiber.pollUnsafe(), Exit.succeed([1, 2, 3]))
+      Assert.exitSuccess(fiber.pollUnsafe(), [1, 2, 3])
     })
   }
 
@@ -181,7 +182,7 @@ describe("Scheduler", () => {
       yield* Effect.all([chain("a"), chain("b")], { concurrency: "unbounded" }).pipe(
         Effect.provideService(Scheduler.MaxOpsBeforeYield, 16)
       )
-      assert.notStrictEqual(order.join(""), "a".repeat(100) + "b".repeat(100))
+      Assert.notStrictEquals(order.join(""), "a".repeat(100) + "b".repeat(100))
     }))
 
   it("MixedScheduler falls back to a microtask when timers cannot be set", async () => {
@@ -194,8 +195,8 @@ describe("Scheduler", () => {
       const result = await Effect.runPromise(
         Effect.forEach(Array.from({ length: count }, (_, i) => i), (i) => Effect.succeed(i))
       )
-      assert.strictEqual(result.length, count)
-      assert.isAbove(setImmediate.mock.calls.length, 0)
+      Assert.strictEquals(result.length, count)
+      Assert.greaterThan(setImmediate.mock.calls.length, 0)
     } finally {
       setImmediate.mockRestore()
     }
@@ -216,7 +217,7 @@ describe("Scheduler", () => {
       dispatcher.scheduleTask(() => runs++, 0)
       dispatcher.flush()
       posted[0]()
-      assert.strictEqual(runs, 1)
+      Assert.strictEquals(runs, 1)
     })
 
     it("yields through MessageChannel in browsers without scheduler.postTask", () => {
@@ -236,9 +237,9 @@ describe("Scheduler", () => {
       dispatcher.flush()
       dispatcher.scheduleTask(() => order.push("b"), 0)
       messages[0]()
-      assert.deepStrictEqual(order, ["a"])
+      Assert.equals(order, ["a"])
       messages[1]()
-      assert.deepStrictEqual(order, ["a", "b"])
+      Assert.equals(order, ["a", "b"])
     })
 
     // `undefined` removes the global (Bun defines `onmessage`, Cloudflare Workers do not)
@@ -255,8 +256,8 @@ describe("Scheduler", () => {
       const dispatcher = new Browser.MixedScheduler().makeDispatcher()
       dispatcher.scheduleTask(() => {}, 0)
       dispatcher.flush()
-      assert.strictEqual(setTimeout.mock.calls.length, 1)
-      assert.deepStrictEqual(clearTimeout.mock.calls, [[setTimeout.mock.results[0].value]])
+      Assert.strictEquals(setTimeout.mock.calls.length, 1)
+      Assert.equals(clearTimeout.mock.calls, [[setTimeout.mock.results[0].value]])
     })
 
     it("rethrows a task error from a timer, so it is reported as uncaught", () => {
@@ -269,7 +270,7 @@ describe("Scheduler", () => {
         throw error
       }, 0)
       posted[0]()
-      assert.throws(timers[0], "boom")
+      Assert.includes(Assert.throws(timers[0], Error).message, "boom")
     })
   })
 })

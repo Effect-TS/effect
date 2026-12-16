@@ -1,5 +1,6 @@
 import { Chunk, Effect, TxChunk } from "effect"
-import { describe, expect, it } from "vitest"
+import { Assert } from "effect/testing"
+import { describe, it } from "vitest"
 
 describe("TxChunk", () => {
   describe("constructors", () => {
@@ -12,7 +13,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3])
     })
 
     it("empty should create an empty TxChunk", async () => {
@@ -23,7 +24,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([])
+      Assert.equals(Chunk.toReadonlyArray(result), [])
     })
 
     it("fromIterable should create a TxChunk from an iterable", async () => {
@@ -34,7 +35,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([4, 5, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [4, 5, 6])
     })
   })
 
@@ -47,7 +48,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3])
     })
 
     it("set should replace the entire chunk", async () => {
@@ -62,7 +63,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([7, 8, 9])
+      Assert.equals(Chunk.toReadonlyArray(result), [7, 8, 9])
     })
 
     it("append should add element to the end", async () => {
@@ -76,7 +77,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4])
     })
 
     it("prepend should add element to the beginning", async () => {
@@ -90,7 +91,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4])
     })
 
     it("size should return the chunk size", async () => {
@@ -101,7 +102,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toBe(3)
+      Assert.strictEquals(result, 3)
     })
 
     it("isEmpty should return true for empty chunk", async () => {
@@ -112,7 +113,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toBe(true)
+      Assert.strictEquals(result, true)
     })
 
     it("isEmpty should return false for non-empty chunk", async () => {
@@ -123,7 +124,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toBe(false)
+      Assert.strictEquals(result, false)
     })
 
     it("isNonEmpty should return false for empty chunk", async () => {
@@ -134,7 +135,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toBe(false)
+      Assert.strictEquals(result, false)
     })
 
     it("isNonEmpty should return true for non-empty chunk", async () => {
@@ -145,7 +146,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toBe(true)
+      Assert.strictEquals(result, true)
     })
   })
 
@@ -164,7 +165,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([0, 1, 2, 3, 4])
+      Assert.equals(Chunk.toReadonlyArray(result), [0, 1, 2, 3, 4])
     })
 
     it("modify should transform and return a value atomically", async () => {
@@ -181,8 +182,8 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result.oldSize).toBe(3)
-      expect(Chunk.toReadonlyArray(result.newChunk)).toEqual([1, 2, 3, 4])
+      Assert.strictEquals(result.oldSize, 3)
+      Assert.equals(Chunk.toReadonlyArray(result.newChunk), [1, 2, 3, 4])
     })
 
     it("update should transform the chunk", async () => {
@@ -196,7 +197,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([2, 4, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [2, 4, 6])
     })
   })
 
@@ -212,7 +213,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3])
     })
 
     it("drop should remove first n elements", async () => {
@@ -226,7 +227,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([3, 4, 5])
+      Assert.equals(Chunk.toReadonlyArray(result), [3, 4, 5])
     })
 
     it("slice should extract elements from start to end", async () => {
@@ -240,7 +241,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([2, 3, 4])
+      Assert.equals(Chunk.toReadonlyArray(result), [2, 3, 4])
     })
   })
 
@@ -256,7 +257,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([2, 4, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [2, 4, 6])
     })
 
     it("filter should keep elements that satisfy predicate", async () => {
@@ -270,7 +271,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([2, 4])
+      Assert.equals(Chunk.toReadonlyArray(result), [2, 4])
     })
   })
 
@@ -287,7 +288,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4, 5, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4, 5, 6])
     })
 
     it("prependAll should concatenate chunk to the beginning", async () => {
@@ -302,7 +303,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4, 5, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4, 5, 6])
     })
 
     it("concat should concatenate another TxChunk to the end", async () => {
@@ -317,7 +318,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4, 5, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4, 5, 6])
     })
 
     it("concat should work atomically within transactions", async () => {
@@ -336,7 +337,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(Chunk.toReadonlyArray(result)).toEqual([1, 2, 3, 4, 5, 6])
+      Assert.equals(Chunk.toReadonlyArray(result), [1, 2, 3, 4, 5, 6])
     })
   })
 
@@ -355,7 +356,7 @@ describe("TxChunk", () => {
       }))
 
       const result = await Effect.runPromise(program)
-      expect(result).toEqual([true, false, false, false, false, false])
+      Assert.equals(result, [true, false, false, false, false, false])
     })
   })
 })

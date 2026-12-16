@@ -1,6 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Fiber, identity, Latch, pipe, Ref, Scope, ScopedRef } from "effect"
+import { Assert } from "effect/testing"
 import * as Counter from "./utils/counter.ts"
 
 describe("ScopedRef", () => {
@@ -10,7 +10,7 @@ describe("ScopedRef", () => {
       const ref = yield* ScopedRef.make(() => 0)
       yield* ScopedRef.set(ref, counter.acquire())
       const result = yield* (ScopedRef.get(ref))
-      strictEqual(result, 1)
+      Assert.strictEquals(result, 1)
     }))
   it.effect("dual set", () =>
     Effect.gen(function*() {
@@ -21,7 +21,7 @@ describe("ScopedRef", () => {
         Effect.andThen(ScopedRef.set(ref, counter.acquire()))
       )
       const result = yield* ScopedRef.get(ref)
-      strictEqual(result, 2)
+      Assert.strictEquals(result, 2)
     }))
   it.effect("releases the previous resource when replaced", () =>
     Effect.gen(function*() {
@@ -34,8 +34,8 @@ describe("ScopedRef", () => {
 
       const acquired = yield* counter.acquired()
       const released = yield* counter.released()
-      strictEqual(acquired, 2)
-      strictEqual(released, 1)
+      Assert.strictEquals(acquired, 2)
+      Assert.strictEquals(released, 1)
     }))
   it.effect("releases each previous resource across multiple replacements", () =>
     Effect.gen(function*() {
@@ -50,8 +50,8 @@ describe("ScopedRef", () => {
       )
       const acquired = yield* counter.acquired()
       const released = yield* counter.released()
-      strictEqual(acquired, 3)
-      strictEqual(released, 2)
+      Assert.strictEquals(acquired, 3)
+      Assert.strictEquals(released, 2)
     }))
   it.effect("releases the current resource when the scoped ref scope closes", () =>
     Effect.gen(function*() {
@@ -69,8 +69,8 @@ describe("ScopedRef", () => {
       )
       const acquired = yield* counter.acquired()
       const released = yield* counter.released()
-      strictEqual(acquired, 3)
-      strictEqual(released, 3)
+      Assert.strictEquals(acquired, 3)
+      Assert.strictEquals(released, 3)
     }))
   it.effect("owner finalizers registered after the ref still see a live value after set", () =>
     Effect.gen(function*() {
@@ -85,7 +85,7 @@ describe("ScopedRef", () => {
       )
       yield* ScopedRef.set(ref, resource(2))
       yield* Scope.close(owner, Exit.void)
-      assert.deepStrictEqual(log, ["release 1", "use 2", "release 2"])
+      Assert.equals(log, ["release 1", "use 2", "release 2"])
     }))
   it.effect("keeps the current resource when replacement acquisition fails", () =>
     Effect.gen(function*() {
@@ -99,8 +99,8 @@ describe("ScopedRef", () => {
 
       yield* ScopedRef.set(ref, Effect.fail("boom")).pipe(Effect.catch(() => Effect.void))
 
-      strictEqual(released, false, "failed replacement must not release the current resource")
-      strictEqual(yield* ScopedRef.get(ref), 1)
+      Assert.strictEquals(released, false, "failed replacement must not release the current resource")
+      Assert.strictEquals(yield* ScopedRef.get(ref), 1)
     }))
   it.effect("releases a replacement when the old finalizer defects", () =>
     Effect.gen(function*() {
@@ -125,14 +125,14 @@ describe("ScopedRef", () => {
           () => Ref.update(replacementReleased, (n) => n + 1)
         )
       ).pipe(Effect.exit)
-      strictEqual(yield* ScopedRef.get(ref), 0)
+      Assert.strictEquals(yield* ScopedRef.get(ref), 0)
       const ownerCloseExit = yield* Scope.close(ownerScope, Exit.void).pipe(Effect.exit)
 
-      assert.deepStrictEqual(setExit, Exit.die("old-release-defect"))
-      assert.deepStrictEqual(ownerCloseExit, Exit.void)
-      strictEqual(yield* Ref.get(oldReleased), 1)
-      strictEqual(yield* Ref.get(replacementAcquired), 1)
-      strictEqual(yield* Ref.get(replacementReleased), 1)
+      Assert.equals(setExit, Exit.die("old-release-defect"))
+      Assert.equals(ownerCloseExit, Exit.void)
+      Assert.strictEquals(yield* Ref.get(oldReleased), 1)
+      Assert.strictEquals(yield* Ref.get(replacementAcquired), 1)
+      Assert.strictEquals(yield* Ref.get(replacementReleased), 1)
     }))
   it.effect("a set in flight when the owning scope closes releases its value", () =>
     Effect.gen(function*() {
@@ -150,11 +150,11 @@ describe("ScopedRef", () => {
       yield* Scope.close(owner, Exit.void)
       yield* gate.open
       yield* Fiber.await(setter)
-      assert.deepStrictEqual(yield* Ref.get(released), [1])
+      Assert.equals(yield* Ref.get(released), [1])
     }))
   it.effect("fromAcquire tracks the initial resource through replacement and scope close", () =>
     Effect.gen(function*() {
       const ref = yield* Effect.scoped(ScopedRef.make(() => 0))
-      strictEqual(ref.pipe(identity), ref)
+      Assert.strictEquals(ref.pipe(identity), ref)
     }))
 })

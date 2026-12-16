@@ -1,6 +1,6 @@
-import { assert, describe, it, test } from "@effect/vitest"
-import { strictEqual } from "@effect/vitest/utils"
+import { describe, it, test } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, ManagedRuntime, Pool, Scope } from "effect"
+import { Assert } from "effect/testing"
 
 describe("ManagedRuntime", () => {
   test("memoizes the layer build", async () => {
@@ -12,7 +12,7 @@ describe("ManagedRuntime", () => {
     await runtime.runPromise(Effect.void)
     await runtime.runPromise(Effect.void)
     await runtime.dispose()
-    strictEqual(count, 1)
+    Assert.strictEquals(count, 1)
   })
 
   test("provides context", async () => {
@@ -21,7 +21,7 @@ describe("ManagedRuntime", () => {
     const runtime = ManagedRuntime.make(layer)
     const result = await runtime.runPromise(tag)
     await runtime.dispose()
-    strictEqual(result, "test")
+    Assert.strictEquals(result, "test")
   })
 
   test("allows sharing a MemoMap", async () => {
@@ -35,7 +35,7 @@ describe("ManagedRuntime", () => {
     await runtimeB.runPromise(Effect.void)
     await runtimeA.dispose()
     await runtimeB.dispose()
-    strictEqual(count, 1)
+    Assert.strictEquals(count, 1)
   })
 
   it("can be built synchronously", () => {
@@ -44,7 +44,7 @@ describe("ManagedRuntime", () => {
     const managedRuntime = ManagedRuntime.make(layer)
     const services = Effect.runSync(managedRuntime.contextEffect)
     const result = Context.get(services, tag)
-    strictEqual(result, "test")
+    Assert.strictEquals(result, "test")
   })
 
   test("supports await using", async () => {
@@ -57,9 +57,9 @@ describe("ManagedRuntime", () => {
     {
       await using runtime = ManagedRuntime.make(layer)
       await runtime.runPromise(Effect.void)
-      strictEqual(count, 0)
+      Assert.strictEquals(count, 0)
     }
-    strictEqual(count, 1)
+    Assert.strictEquals(count, 1)
   })
 
   it("fibers are interrupted on dispose", async () => {
@@ -67,8 +67,8 @@ describe("ManagedRuntime", () => {
     const fiber = runtime.runFork(Effect.never)
     await runtime.dispose()
     const exit = fiber.pollUnsafe()
-    assert(exit)
-    assert.isTrue(Exit.hasInterrupts(exit))
+    Assert.ok(exit)
+    Assert.isTrue(Exit.hasInterrupts(exit))
   })
 
   test("disposeEffect inside runPromise after an async boundary releases the layer", async () => {
@@ -84,7 +84,7 @@ describe("ManagedRuntime", () => {
       runtime.runPromise(Effect.sleep(1).pipe(Effect.ensuring(runtime.disposeEffect))).then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.deepEqual({ result, released }, { result: "settled", released: true })
+    Assert.equals({ result, released }, { result: "settled", released: true })
   })
 
   test("disposeEffect inside an immediately started request child releases the layer", async () => {
@@ -104,7 +104,7 @@ describe("ManagedRuntime", () => {
       })).then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.deepEqual({ result, released }, { result: "settled", released: true })
+    Assert.equals({ result, released }, { result: "settled", released: true })
   })
 
   test("a request that disposes the runtime before its first async step keeps running", async () => {
@@ -122,7 +122,7 @@ describe("ManagedRuntime", () => {
       yield* Effect.yieldNow
       return "finished"
     }))
-    assert.deepEqual({ result, released }, { result: "finished", released: true })
+    Assert.equals({ result, released }, { result: "finished", released: true })
   })
 
   test("a layer build that disposes the runtime is interrupted", async () => {
@@ -135,7 +135,7 @@ describe("ManagedRuntime", () => {
       Effect.runPromiseExit(runtime.contextEffect).then(Exit.isFailure),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    strictEqual(result, true)
+    Assert.strictEquals(result, true)
   })
 
   test("detached-fiber disposal still interrupts and awaits its former request", async () => {
@@ -171,7 +171,7 @@ describe("ManagedRuntime", () => {
       disposing.then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.deepEqual({ result, events }, {
+    Assert.equals({ result, events }, {
       result: "settled",
       events: ["former request cleaned up", "layer released"]
     })
@@ -226,7 +226,7 @@ describe("ManagedRuntime", () => {
         return events
       }))
 
-      assert.deepEqual(events, ["request cleanup: Success", "pool closed"])
+      Assert.equals(events, ["request cleanup: Success", "pool closed"])
     })
   }
 
@@ -256,7 +256,7 @@ describe("ManagedRuntime", () => {
       yield* Deferred.succeed(release, undefined)
       yield* Fiber.join(first)
       yield* Fiber.join(second)
-      assert.deepEqual(events, ["layer released", "second disposeEffect done"])
+      Assert.equals(events, ["layer released", "second disposeEffect done"])
     }))
 
   test("a layer build interrupted by dispose can dispose the runtime", async () => {
@@ -280,7 +280,7 @@ describe("ManagedRuntime", () => {
       runtime.dispose().then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.deepEqual({ result, cleaned }, { result: "settled", cleaned: true })
+    Assert.equals({ result, cleaned }, { result: "settled", cleaned: true })
   })
 
   test("a layer finalizer shared through a MemoMap can dispose the runtime releasing it", async () => {
@@ -306,7 +306,7 @@ describe("ManagedRuntime", () => {
       runtimeB.dispose().then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.deepEqual({ result, released }, { result: "settled", released: true })
+    Assert.equals({ result, released }, { result: "settled", released: true })
   })
 
   test("runtimes whose layer finalizers dispose each other can be disposed", async () => {
@@ -324,7 +324,7 @@ describe("ManagedRuntime", () => {
       runtimeA.dispose().then(() => "settled"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 500))
     ])
-    assert.strictEqual(result, "settled")
+    Assert.strictEquals(result, "settled")
   })
 
   it("completes sequential layer finalizers when disposeEffect is interrupted", async () => {
@@ -363,6 +363,6 @@ describe("ManagedRuntime", () => {
       return ran
     }))
 
-    assert.deepEqual(ran, ["flush logs", "close database"])
+    Assert.equals(ran, ["flush logs", "close database"])
   })
 })

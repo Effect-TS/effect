@@ -1,6 +1,6 @@
-import { assert, describe, expect, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, FiberDiagnostics, Scope, Supervisor } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 const reasons = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isSuccess(exit) ? [] : exit.cause.reasons.map((reason) =>
@@ -35,8 +35,8 @@ describe("Scope", () => {
       const whileBlocked = order.slice()
       yield* Deferred.succeed(resume, undefined)
       yield* Fiber.join(closing)
-      assert.deepStrictEqual(whileBlocked, [])
-      assert.deepStrictEqual(order, ["release", "effect", "scope"])
+      Assert.equals(whileBlocked, [])
+      Assert.equals(order, ["release", "effect", "scope"])
     }))
 
   describe("parallel finalization", () => {
@@ -47,9 +47,9 @@ describe("Scope", () => {
         yield* Scope.addFinalizer(scope, Effect.sleep(Duration.seconds(1)))
         yield* Scope.addFinalizer(scope, Effect.sleep(Duration.seconds(1)))
         const fiber = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
-        expect(fiber.pollUnsafe()).toBeUndefined()
+        Assert.isUndefined(fiber.pollUnsafe())
         yield* TestClock.adjust(Duration.seconds(1))
-        expect(fiber.pollUnsafe()).toBeDefined()
+        Assert.defined(fiber.pollUnsafe())
       }))
 
     it.effect("closes empty child scopes and immediate Exit finalizers without forking fibers", () =>
@@ -64,8 +64,8 @@ describe("Scope", () => {
           Effect.provideService(Supervisor.Supervisor, diagnostics)
         )
 
-        expect(FiberDiagnostics.statsUnsafe(diagnostics).started).toBe(0)
-        expect(child.state).toEqual({ _tag: "Closed", exit: closeExit })
+        Assert.strictEquals(FiberDiagnostics.statsUnsafe(diagnostics).started, 0)
+        Assert.equals(child.state, { _tag: "Closed", exit: closeExit })
       }))
 
     it.effect("awaits async finalizers alongside immediate Exits and preserves cause order", () =>
@@ -78,9 +78,9 @@ describe("Scope", () => {
         yield* Scope.addFinalizer(scope, Exit.die("last"))
 
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
-        expect(closing.pollUnsafe()).toBeUndefined()
+        Assert.isUndefined(closing.pollUnsafe())
         yield* Deferred.succeed(release, undefined)
-        expect(reasons(yield* Fiber.await(closing))).toEqual(["die:last", "die:child", "die:first"])
+        Assert.equals(reasons(yield* Fiber.await(closing)), ["die:last", "die:child", "die:first"])
       }))
 
     it.effect("continues finalizing when a finalizer returns undefined", () =>
@@ -96,10 +96,10 @@ describe("Scope", () => {
         )
 
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void), { startImmediately: true })
-        expect(closing.pollUnsafe()).toBeUndefined()
+        Assert.isUndefined(closing.pollUnsafe())
         yield* Deferred.succeed(release, undefined)
-        expect(Exit.isFailure(yield* Fiber.await(closing))).toBe(true)
-        expect(ran).toEqual(["older", "newer"])
+        Assert.isTrue(Exit.isFailure(yield* Fiber.await(closing)))
+        Assert.equals(ran, ["older", "newer"])
       }))
   })
 
@@ -119,7 +119,7 @@ describe("Scope", () => {
         await Effect.runPromiseExit(Effect.andThen(Effect.yieldNow, Scope.close(scope, Exit.void)), {
           signal: controller.signal
         })
-        expect(cleaned).toBe(true)
+        Assert.strictEquals(cleaned, true)
       })
 
       it.effect(strategy + ": completes direct close after interruption", () =>
@@ -154,13 +154,13 @@ describe("Scope", () => {
           if (strategy === "parallel") yield* Deferred.await(otherStarted)
           const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing), { startImmediately: true })
           yield* Effect.yieldNow
-          expect(interrupting.pollUnsafe()).toBeUndefined()
+          Assert.isUndefined(interrupting.pollUnsafe())
           yield* Deferred.succeed(release, undefined)
           yield* Fiber.join(interrupting)
           yield* Fiber.await(closing)
           yield* Scope.close(scope, Exit.void)
           if (strategy === "parallel") ran.sort()
-          expect(ran).toEqual(["first", "second"])
+          Assert.equals(ran, ["first", "second"])
         }))
     }
 
@@ -186,14 +186,14 @@ describe("Scope", () => {
         )
 
         const finalizers = Scope.closeUnsafe(scope, Exit.void)
-        expect(finalizers).toBeDefined()
+        Assert.defined(finalizers)
         if (finalizers === undefined) throw new Error("expected finalizers")
         const closing = yield* Effect.forkChild(Effect.uninterruptible(finalizers), { startImmediately: true })
         yield* Deferred.await(started)
         const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing), { startImmediately: true })
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(interrupting)
-        expect(ran).toEqual(["first", "second"])
+        Assert.equals(ran, ["first", "second"])
       }))
   })
 
@@ -215,8 +215,8 @@ describe("Scope", () => {
             throw "release"
           })
           const exit = yield* Effect.exit(Scope.close(scope, Exit.void))
-          expect(log).toEqual(["throwing", "remaining"])
-          expect(reasons(exit)).toEqual(["die:release"])
+          Assert.equals(log, ["throwing", "remaining"])
+          Assert.equals(reasons(exit), ["die:release"])
         }))
     }
 
@@ -229,7 +229,7 @@ describe("Scope", () => {
           })
           return yield* Effect.fail("error")
         }).pipe(Effect.scoped, Effect.exit)
-        expect(reasons(exit)).toEqual(["die:error", "die:release"])
+        Assert.equals(reasons(exit), ["die:error", "die:release"])
       }))
   })
 
@@ -238,10 +238,10 @@ describe("Scope", () => {
       Effect.gen(function*() {
         const parent = Scope.makeUnsafe()
         const child = Scope.forkUnsafe(parent)
-        expect(child.state._tag).toBe("Empty")
-        expect(parent.state._tag).toBe("Open")
+        Assert.strictEquals(child.state._tag, "Empty")
+        Assert.strictEquals(parent.state._tag, "Open")
         yield* Scope.close(child, Exit.void)
-        expect(parent.state._tag).toBe("Empty")
+        Assert.strictEquals(parent.state._tag, "Empty")
       }))
 
     it.effect("a throwing child finalizer does not leave the child in its parent", () =>
@@ -252,9 +252,9 @@ describe("Scope", () => {
           throw new Error("boom")
         })
         const result = yield* Effect.exit(Scope.close(child, Exit.void))
-        expect(Exit.isFailure(result)).toBe(true)
-        expect(child.state._tag).toBe("Closed")
-        expect(parent.state._tag).toBe("Empty")
+        Assert.isTrue(Exit.isFailure(result))
+        Assert.strictEquals(child.state._tag, "Closed")
+        Assert.strictEquals(parent.state._tag, "Empty")
       }))
 
     it.effect("an interrupted close does not leave the child in its parent", () =>
@@ -272,8 +272,8 @@ describe("Scope", () => {
         const interrupting = yield* Effect.forkChild(Fiber.interrupt(fiber), { startImmediately: true })
         yield* Deferred.succeed(release, undefined)
         yield* Fiber.join(interrupting)
-        expect(child.state._tag).toBe("Closed")
-        expect(parent.state._tag).toBe("Empty")
+        Assert.strictEquals(child.state._tag, "Closed")
+        Assert.strictEquals(parent.state._tag, "Empty")
       }))
 
     it.effect("closing the parent closes the child with the parent's exit only once", () =>
@@ -288,7 +288,7 @@ describe("Scope", () => {
         const failure = Exit.fail("parent failed")
         yield* Scope.close(parent, failure)
         yield* Scope.close(child, Exit.void)
-        expect(exits).toEqual([failure])
+        Assert.equals(exits, [failure])
       }))
   })
 })

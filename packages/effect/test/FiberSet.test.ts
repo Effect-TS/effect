@@ -1,7 +1,6 @@
-import { assert, describe, it } from "@effect/vitest"
-import { assertFalse, assertTrue, strictEqual } from "@effect/vitest/utils"
+import { describe, it } from "@effect/vitest"
 import { Array, Deferred, Effect, Exit, Fiber, FiberSet, pipe, Ref, Scope } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { assertRegistersDuringStartup } from "./utils/forkRegistration.ts"
 
 describe("FiberSet", () => {
@@ -24,15 +23,15 @@ describe("FiberSet", () => {
         }),
         { startImmediately: false }
       )
-      assert.isFalse(started)
+      Assert.isFalse(started)
       yield* Fiber.join(fiber)
-      assert.isTrue(started)
+      Assert.isTrue(started)
     }))
 
   it.effect("identifies FiberSet in JSON", () =>
     Effect.gen(function*() {
       const set = yield* FiberSet.make()
-      strictEqual((set.toJSON() as { readonly _id: string })._id, "FiberSet")
+      Assert.strictEquals((set.toJSON() as { readonly _id: string })._id, "FiberSet")
     }))
 
   it.effect("interrupts running fibers when the scope closes", () =>
@@ -53,7 +52,7 @@ describe("FiberSet", () => {
         })
       )
 
-      strictEqual(yield* Ref.get(ref), 10)
+      Assert.strictEquals(yield* Ref.get(ref), 10)
     }))
 
   it.effect("runtime", () =>
@@ -76,7 +75,7 @@ describe("FiberSet", () => {
         Effect.scoped
       )
 
-      strictEqual(yield* Ref.get(ref), 10)
+      Assert.strictEquals(yield* Ref.get(ref), 10)
     }))
 
   it.effect("join reports the first failure without interrupting siblings or closing the set", () =>
@@ -85,7 +84,7 @@ describe("FiberSet", () => {
       const release = yield* Deferred.make<void>()
       const sibling = yield* FiberSet.run(set, Deferred.await(release))
       yield* FiberSet.run(set, Effect.fail("fail"))
-      strictEqual(yield* Effect.flip(FiberSet.join(set)), "fail")
+      Assert.strictEquals(yield* Effect.flip(FiberSet.join(set)), "fail")
       const next = yield* FiberSet.run(set, Deferred.succeed(release, undefined))
       yield* Fiber.join(next)
       yield* Fiber.join(sibling)
@@ -97,9 +96,9 @@ describe("FiberSet", () => {
       const set = yield* pipe(FiberSet.make(), Scope.provide(scope))
       FiberSet.addUnsafe(set, Effect.runFork(Effect.never))
       FiberSet.addUnsafe(set, Effect.runFork(Effect.never))
-      strictEqual(yield* FiberSet.size(set), 2)
+      Assert.strictEquals(yield* FiberSet.size(set), 2)
       yield* Scope.close(scope, Exit.void)
-      strictEqual(yield* FiberSet.size(set), 0)
+      Assert.strictEquals(yield* FiberSet.size(set), 0)
     }))
 
   it.effect("propagateInterruption false ignores external interruption", () =>
@@ -110,7 +109,7 @@ describe("FiberSet", () => {
       })
       yield* Effect.yieldNow
       yield* Fiber.interrupt(fiber)
-      assertFalse(yield* Deferred.isDone(set.deferred))
+      Assert.isFalse(yield* Deferred.isDone(set.deferred))
     }))
 
   it.effect("propagateInterruption true fails join on external interruption", () =>
@@ -122,8 +121,8 @@ describe("FiberSet", () => {
       )
       fiber.interruptUnsafe()
       yield* Deferred.succeed(release, undefined)
-      assertTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
-      assertTrue(Exit.hasInterrupts(
+      Assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(fiber)))
+      Assert.isTrue(Exit.hasInterrupts(
         yield* FiberSet.join(set).pipe(
           Effect.exit
         )
@@ -140,15 +139,15 @@ describe("FiberSet", () => {
 
       const fiber = yield* Effect.forkChild(FiberSet.awaitEmpty(set))
       yield* TestClock.adjust(500)
-      assert.isUndefined(fiber.pollUnsafe())
+      Assert.isUndefined(fiber.pollUnsafe())
       yield* TestClock.adjust(500)
-      assert.isDefined(fiber.pollUnsafe())
+      Assert.defined(fiber.pollUnsafe())
     }))
 
   it.effect("makeRuntimePromise", () =>
     Effect.gen(function*() {
       const run = yield* FiberSet.makeRuntimePromise()
       const result = yield* Effect.promise(() => run(Effect.succeed("done")))
-      strictEqual(result, "done")
+      Assert.strictEquals(result, "done")
     }))
 })
