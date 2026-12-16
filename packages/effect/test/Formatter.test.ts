@@ -54,6 +54,8 @@ describe("Formatter", () => {
 
     it("number", () => {
       strictEqual(format(123), `123`)
+      strictEqual(format(-0), `-0`)
+      strictEqual(format([-0, 0]), `[-0,0]`)
     })
 
     it("boolean", () => {

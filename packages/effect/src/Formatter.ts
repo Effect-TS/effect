@@ -142,14 +142,11 @@ export function format(input: unknown, options?: {
   }
 
   function recurUnsafe(v: unknown, d = 0): string {
+    if (typeof v === "number") return Object.is(v, -0) ? "-0" : String(v)
+
     if (typeof v === "string") return JSON.stringify(v)
 
-    if (
-      typeof v === "number" ||
-      v == null ||
-      typeof v === "boolean" ||
-      typeof v === "symbol"
-    ) return String(v)
+    if (v == null || typeof v === "boolean" || typeof v === "symbol") return String(v)
 
     if (typeof v === "bigint") return String(v) + "n"
 
