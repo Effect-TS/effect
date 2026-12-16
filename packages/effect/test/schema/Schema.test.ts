@@ -6832,6 +6832,61 @@ Expected a value between -2147483648 and 2147483647`
     }
   })
 
+  it("built-in guards resolve globalThis constructors lazily", () => {
+    const cases = [
+      { key: "RegExp", schema: Schema.RegExp, instance: /a/, invalid: ["/a/", {}] },
+      {
+        key: "URL",
+        schema: Schema.URL,
+        instance: new URL("https://effect.website"),
+        invalid: ["https://effect.website", {}]
+      },
+      { key: "File", schema: Schema.File, instance: new File(["a"], "a.txt"), invalid: ["a.txt", {}] },
+      { key: "FormData", schema: Schema.FormData, instance: new FormData(), invalid: [{}, []] },
+      {
+        key: "URLSearchParams",
+        schema: Schema.URLSearchParams,
+        instance: new URLSearchParams("a=1"),
+        invalid: ["a=1", {}]
+      },
+      { key: "Uint8Array", schema: Schema.Uint8Array, instance: new Uint8Array([1, 2]), invalid: [[1, 2], {}] }
+    ] as const
+
+    for (const { instance, invalid, key, schema } of cases) {
+      const is = Schema.is(schema)
+      assertTrue(is(instance))
+      for (const value of [undefined, null, ...invalid]) {
+        assertFalse(is(value))
+      }
+
+      class Custom {
+        readonly marker = true
+      }
+      const custom = new Custom()
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, key)
+      if (descriptor === undefined) {
+        fail(`Expected globalThis.${key} descriptor`)
+      }
+      let acceptsCustom = false
+      let acceptsOriginal = true
+      try {
+        Object.defineProperty(globalThis, key, {
+          value: Custom,
+          writable: true,
+          enumerable: descriptor.enumerable ?? false,
+          configurable: true
+        })
+        acceptsCustom = is(custom)
+        acceptsOriginal = is(instance)
+      } finally {
+        Object.defineProperty(globalThis, key, descriptor)
+      }
+      assertTrue(acceptsCustom)
+      assertFalse(acceptsOriginal)
+      assertTrue(is(instance))
+    }
+  })
+
   it("fromFormData", async () => {
     const schema = Schema.fromFormData(Schema.Struct({
       a: Schema.NonEmptyString,

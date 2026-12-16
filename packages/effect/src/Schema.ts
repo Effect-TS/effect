@@ -9559,8 +9559,9 @@ export interface RegExp extends instanceOf<globalThis.RegExp> {
  * @category schemas
  * @since 4.0.0
  */
-export const RegExp: RegExp = instanceOf(
-  globalThis.RegExp,
+// Read the global inside the guard so module evaluation stays pure.
+export const RegExp: RegExp = declare(
+  (u): u is globalThis.RegExp => u instanceof globalThis.RegExp,
   {
     representation: {
       id: "effect/schema/RegExp",
@@ -9618,8 +9619,9 @@ const URLString = String.annotate({ expected: "a string that will be decoded as 
  * @category schemas
  * @since 4.0.0
  */
-export const URL: URL = instanceOf(
-  globalThis.URL,
+// Read the global inside the guard so module evaluation stays pure.
+export const URL: URL = declare(
+  (u): u is globalThis.URL => u instanceof globalThis.URL,
   {
     representation: {
       id: "effect/schema/URL",
@@ -9872,7 +9874,8 @@ export interface File extends instanceOf<globalThis.File> {
  * @category schemas
  * @since 4.0.0
  */
-export const File: File = instanceOf(globalThis.File, {
+// Read the global inside the guard so module evaluation stays pure.
+export const File: File = declare((u): u is globalThis.File => u instanceof globalThis.File, {
   representation: {
     id: "effect/schema/File",
     payload: null
@@ -10105,21 +10108,25 @@ export interface URLSearchParams extends instanceOf<globalThis.URLSearchParams> 
  * @category schemas
  * @since 4.0.0
  */
-export const URLSearchParams: URLSearchParams = instanceOf(globalThis.URLSearchParams, {
-  representation: {
-    id: "effect/schema/URLSearchParams",
-    payload: null
-  },
-  expected: "URLSearchParams",
-  toCodecJson: () =>
-    link<globalThis.URLSearchParams>()(
-      String.annotate({ expected: "a query string that will be decoded as URLSearchParams" }),
-      SchemaTransformation.transform({
-        decode: (e) => new globalThis.URLSearchParams(e),
-        encode: (params) => params.toString()
-      })
-    )
-})
+// Read the global inside the guard so module evaluation stays pure.
+export const URLSearchParams: URLSearchParams = declare(
+  (u): u is globalThis.URLSearchParams => u instanceof globalThis.URLSearchParams,
+  {
+    representation: {
+      id: "effect/schema/URLSearchParams",
+      payload: null
+    },
+    expected: "URLSearchParams",
+    toCodecJson: () =>
+      link<globalThis.URLSearchParams>()(
+        String.annotate({ expected: "a query string that will be decoded as URLSearchParams" }),
+        SchemaTransformation.transform({
+          decode: (e) => new globalThis.URLSearchParams(e),
+          encode: (params) => params.toString()
+        })
+      )
+  }
+)
 /**
  * Type-level representation returned by {@link fromURLSearchParams}.
  *
@@ -10614,18 +10621,22 @@ const Base64String = String.annotate({
  * @category schemas
  * @since 4.0.0
  */
-export const Uint8Array: Uint8Array = instanceOf(globalThis.Uint8Array<ArrayBufferLike>, {
-  representation: {
-    id: "effect/schema/Uint8Array",
-    payload: null
-  },
-  expected: "Uint8Array",
-  toCodecJson: () =>
-    link<globalThis.Uint8Array<ArrayBufferLike>>()(
-      Base64String,
-      SchemaTransformation.uint8ArrayFromBase64String
-    )
-})
+// Read the global inside the guard so module evaluation stays pure.
+export const Uint8Array: Uint8Array = declare(
+  (u): u is globalThis.Uint8Array<ArrayBufferLike> => u instanceof globalThis.Uint8Array,
+  {
+    representation: {
+      id: "effect/schema/Uint8Array",
+      payload: null
+    },
+    expected: "Uint8Array",
+    toCodecJson: () =>
+      link<globalThis.Uint8Array<ArrayBufferLike>>()(
+        Base64String,
+        SchemaTransformation.uint8ArrayFromBase64String
+      )
+  }
+)
 /**
  * Type-level representation of {@link Uint8ArrayFromBase64}.
  *
