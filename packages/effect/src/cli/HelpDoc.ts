@@ -200,6 +200,11 @@ export interface FlagDoc {
    * Whether this flag is required
    */
   readonly required: boolean
+
+  /**
+   * Default value for the flag, if one was set via `withDefault`
+   */
+  readonly defaultValue?: Option.Option<string>
 }
 
 /**
@@ -352,4 +357,9 @@ export interface ArgDoc {
    * Whether this argument is variadic (accepts multiple values)
    */
   readonly variadic: boolean
+
+  /**
+   * Default value for the argument, if one was set via `withDefault`
+   */
+  readonly defaultValue?: Option.Option<string>
 }

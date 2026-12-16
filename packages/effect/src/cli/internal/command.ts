@@ -136,13 +136,15 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
     for (const arg of config.arguments) {
       const singles = Param.extractSingleParams(arg)
       const metadata = Param.getParamMetadata(arg)
+      const defaultValue = extractParamDefault(arg)
       for (const single of singles) {
         args.push({
           name: single.name,
           type: single.typeName ?? Primitive.getTypeName(single.primitiveType),
           description: single.description,
           required: metadata.isRequired,
-          variadic: metadata.isVariadic
+          variadic: metadata.isVariadic,
+          ...(Option.isSome(defaultValue) && { defaultValue })
         })
       }
     }
@@ -166,7 +168,7 @@ export const makeCommand = <const Name extends string, Input, E, R, ContextInput
         // Hidden flags still parse on the command line but are omitted from
         // generated --help output.
         if (single.hidden) continue
-        flags.push(toFlagDoc(single, metadata))
+        flags.push(toFlagDoc(single, metadata, option))
       }
     }
 
@@ -243,17 +245,46 @@ const noExamples = (): ReadonlyArray<Command.Example> => []
  */
 export const toFlagDoc = (
   single: Param.Single<typeof Param.flagKind, unknown>,
-  metadata: ReturnType<typeof Param.getParamMetadata>
+  metadata: ReturnType<typeof Param.getParamMetadata>,
+  originalParam?: Param.Any
 ): FlagDoc => {
   const formattedAliases = single.aliases.map((alias) => alias.length === 1 ? `-${alias}` : `--${alias}`)
   const type = single.typeName ?? Primitive.getTypeName(single.primitiveType)
+  const defaultValue = originalParam !== undefined ? extractParamDefault(originalParam) : Option.none()
   return {
     name: single.name,
     aliases: formattedAliases,
     type: single.optionalValue === undefined ? type : `[=${type}]`,
     description: appendChoiceKeys(single.description, Primitive.getChoiceKeys(single.primitiveType)),
-    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional
+    required: single.primitiveType._tag !== "Boolean" && !metadata.isOptional,
+    ...(Option.isSome(defaultValue) && { defaultValue })
   }
+}
+
+/**
+ * Walks a param tree to find the first `withDefault` value. The `fallback`
+ * field lives on `Transform` nodes (not on `Single`), so we must traverse
+ * the wrapper chain before `extractSingleParams` discards it.
+ *
+ * @internal
+ */
+const extractParamDefault = (param: Param.Any): Option.Option<string> => {
+  const p = param as any
+  if (p.fallback?._tag === "Default") {
+    const value = p.fallback.value
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      return Option.some(String(value))
+    }
+    try {
+      return Option.some(JSON.stringify(value))
+    } catch {
+      return Option.none()
+    }
+  }
+  if (p.param !== undefined) {
+    return extractParamDefault(p.param)
+  }
+  return Option.none()
 }
 
 const appendChoiceKeys = (
