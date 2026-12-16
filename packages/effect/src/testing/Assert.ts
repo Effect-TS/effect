@@ -2164,7 +2164,8 @@ export function helper<F extends (...args: Array<any>) => any>(fn: F): F {
   }
   for (const key of Reflect.ownKeys(fn)) {
     if (key === "prototype" || key === "caller" || key === "arguments") continue
-    Object.defineProperty(wrapped, key, Object.getOwnPropertyDescriptor(fn, key)!)
+    const descriptor = Object.getOwnPropertyDescriptor(fn, key)
+    if (descriptor !== undefined) Object.defineProperty(wrapped, key, descriptor)
   }
   return wrapped as F
 }

@@ -236,21 +236,42 @@ describe("Assert", () => {
       })
       assert.strictEqual(lineOf(nested), line)
 
-      const asyncHelper = Assert.helper(async (actual: number, expected: number) => {
-        await Promise.resolve()
+      const asyncInner = Assert.helper(async (actual: number, expected: number) => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
         Assert.equals(actual, expected)
       })
+      const asyncOuter = Assert.helper(async (actual: number, expected: number) => {
+        await Promise.resolve()
+        await asyncInner(actual, expected)
+      })
       line = lineOf(new Error()) + 1
-      const asyncErr = await asyncHelper(1, 2).then(() => undefined, (e: unknown) => e)
+      const asyncErr = await asyncOuter(1, 2).then(() => undefined, (e: unknown) => e)
       assert.instanceOf(asyncErr, Assert.AssertionError)
       assert.strictEqual(lineOf(asyncErr), line)
 
-      // Non-AssertionError keeps its own stack
+      // Deep sync recursion still points at the helper caller after unwinding
+      const recurse = (n: number): number => n === 0 ? Assert.fail("deep") : 1 + recurse(n - 1)
+      const deepHelper = Assert.helper(() => recurse(30))
+      const deepErr = catchAssertion(() => {
+        line = lineOf(new Error()) + 1
+        deepHelper()
+      })
+      assert.strictEqual(lineOf(deepErr), line)
+
+      // Non-AssertionError keeps its own stack synchronously and asynchronously
       const buggy = Assert.helper(() => {
         line = lineOf(new Error()) + 1
         throw new TypeError("bug")
       })
       assert.strictEqual(lineOf(Assert.throws(() => buggy(), TypeError)), line)
+      const asyncBuggy = Assert.helper(async () => {
+        await Promise.resolve()
+        line = lineOf(new Error()) + 1
+        throw new TypeError("async bug")
+      })
+      const asyncBugErr = await asyncBuggy().then(() => undefined, (e: unknown) => e)
+      assert.instanceOf(asyncBugErr, TypeError)
+      assert.strictEqual(lineOf(asyncBugErr), line)
 
       // Preserves identity of frozen AssertionError, Effects, Exits, custom thenables, and properties
       const frozen = Object.freeze(new Assert.AssertionError({ message: "frozen" }))
@@ -321,7 +342,7 @@ describe("Assert", () => {
       Assert.notEquals({ id: 1, name: "Ada" }, { id: 2, name: "Ada" }, { equivalence: byId })
       catchAssertion(() => Assert.notEquals({ id: 1, name: "Ada" }, { id: 1, name: "Grace" }, { equivalence: byId }))
 
-      // Mutable test data compared via snapshots
+      // Mutable test data: snapshots and custom Equivalence reflect updates after mutation
       const log = ["a"]
       const snap1 = [...log]
       Assert.equals(snap1, ["a"])
@@ -329,6 +350,13 @@ describe("Assert", () => {
       const snap2 = [...log]
       Assert.notEquals(snap2, snap1)
       Assert.equals(snap2, ["a", "b"])
+      Assert.sameHash(snap2, ["a", "b"])
+
+      const state = { id: 1, name: "Ada" }
+      const baseline = { id: 1, name: "Grace" }
+      Assert.equals(state, baseline, { equivalence: byId })
+      state.id = 2
+      Assert.notEquals(state, baseline, { equivalence: byId })
     })
 
     it("sameHash diagnoses broken hashes and strictEquals compares via Object.is", () => {
@@ -691,6 +719,22 @@ describe("Assert", () => {
       Assert.endsWith(
         catchAssertion(() => Assert.sameMembers([1, 1, 2], [1, 2, 2])).message,
         "(missing [2], not expected [1])"
+      )
+      class Colliding implements Equal.Equal {
+        readonly id: number
+        constructor(id: number) {
+          this.id = id
+        }
+        [Equal.symbol](that: unknown): boolean {
+          return that instanceof Colliding && that.id === this.id
+        }
+        [Hash.symbol](): number {
+          return 0
+        }
+      }
+      Assert.sameMembers([new Colliding(1), new Colliding(2)], [new Colliding(2), new Colliding(1)])
+      catchAssertion(() =>
+        Assert.sameMembers([new Colliding(1), new Colliding(1)], [new Colliding(1), new Colliding(2)])
       )
       const iterErr = catchAssertion(() => Assert.sameMembers([1].values(), [2].values()))
       assert.deepStrictEqual(iterErr.actual, [1])
