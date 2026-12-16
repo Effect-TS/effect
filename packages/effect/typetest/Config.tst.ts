@@ -3,19 +3,17 @@ import { describe, expect, it } from "tstyche"
 
 describe("Config", () => {
   describe("services", () => {
+    type Options = { host: string }
     class Host extends Context.Service<Host, string>()("Host") {}
     class Port extends Context.Service<Port, number>()("Port") {}
     const host = Config.String("host").pipe(Config.mapEffect(() => Host))
     const port = Config.mapEffect(Config.Int("port"), () => Port)
 
     it("preserves service-free annotations and explicit generic calls", () => {
-      type Options = { host: string }
       const options: Config.Wrap<Options> = { host: Config.String("host") }
       expect(Config.unwrap<Options>(options)).type.toBe<Config.Config<Options>>()
       expect(Config.mapEffect<string, number>(options.host, (value) => Effect.succeed(value.length)))
         .type.toBe<Config.Config<number>>()
-      const read = (value: unknown) => Config.isConfig(value) ? value : undefined
-      expect<ReturnType<typeof read>>().type.toBe<Config.Config<unknown> | undefined>()
       const make = <T, R>(wrapped: Config.Wrap<T, R>): Config.Config<T, R> => Config.unwrap(wrapped)
       expect(make<Options, Host>({ host })).type.toBe<Config.Config<Options, Host>>()
     })
@@ -26,13 +24,15 @@ describe("Config", () => {
         return value
       })
       expect<ReturnType<typeof read>>().type.toBe<Effect.Effect<string, Config.ConfigError>>()
-      const guarded = (value: typeof host | string) => Config.isConfig(value) ? value : host
-      expect<ReturnType<typeof guarded>>().type.toBe<Config.Config<string, Host>>()
-      const unwrap = (wrapped: Config.Wrap<{ host: string }>) =>
-        Config.isConfig(wrapped) ? wrapped : Config.all(wrapped)
-      expect<ReturnType<typeof unwrap>>().type.toBe<Config.Config<{ host: string }>>()
-      const narrow = (value: any) => Config.isConfig(value) ? value : undefined
-      expect<ReturnType<typeof narrow>>().type.toBe<Config.Config<unknown> | undefined>()
+      const unwrap = (wrapped: Config.Wrap<Options>) => Config.isConfig(wrapped) ? wrapped : Config.all(wrapped)
+      expect<ReturnType<typeof unwrap>>().type.toBe<Config.Config<Options>>()
+
+      const union = host as typeof host | string
+      const unknownValue: unknown = host
+      const anyValue: any = host
+      if (Config.isConfig(union)) expect(union).type.toBe<Config.Config<string, Host>>()
+      if (Config.isConfig(unknownValue)) expect(unknownValue).type.toBe<Config.Config<unknown>>()
+      if (Config.isConfig(anyValue)) expect(anyValue).type.toBe<Config.Config<unknown>>()
       expect(Config.isConfig).type.toBeAssignableTo<(value: unknown) => value is Config.Config<unknown>>()
     })
 

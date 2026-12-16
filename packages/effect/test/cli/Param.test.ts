@@ -509,24 +509,18 @@ describe("Param", () => {
   })
 
   describe("withFallbackConfig", () => {
-    it.effect("reads services from the command context only when a fallback is needed", () =>
-      Effect.gen(function*() {
-        class Name extends Context.Service<Name, string>()("Name") {}
-        const fallback = Config.succeed("fallback").pipe(
-          Config.mapEffect((prefix) => Effect.map(Name, (name) => prefix + "-" + name))
-        )
-        const names: Array<string> = []
-        const command = Command.make("app", {
-          name: Flag.String("name").pipe(Flag.withFallbackConfig(fallback))
-        }, ({ name }) =>
-          Effect.sync(() => {
-            names.push(name)
-          }))
-        const run = Command.runWith(command, { version: "1" })
-        yield* run([]).pipe(Effect.provideService(Name, "Alice"))
-        yield* run(["--name", "Bob"]).pipe(Effect.provideService(Name, "unused"))
-        assert.deepStrictEqual(names, ["fallback-Alice", "Bob"])
-      }).pipe(Effect.provide(TestLayer)))
+    it.effect("uses a service-backed config when the flag is missing", () => {
+      class Name extends Context.Service<Name, string>()("Name") {}
+      const fallback = Config.succeed("fallback").pipe(Config.mapEffect(() => Name))
+      const flag = Flag.String("name").pipe(Flag.withFallbackConfig(fallback))
+
+      return Effect.gen(function*() {
+        const [, missing] = yield* flag.parse({ flags: {}, arguments: [] })
+        const [, supplied] = yield* flag.parse({ flags: { name: ["Bob"] }, arguments: [] })
+        assert.strictEqual(missing, "Alice")
+        assert.strictEqual(supplied, "Bob")
+      }).pipe(Effect.provideService(Name, "Alice"), Effect.provide(TestLayer))
+    })
 
     it.effect("uses ConfigProvider when a boolean flag is missing", () => {
       const provider = ConfigProvider.fromEnv({
