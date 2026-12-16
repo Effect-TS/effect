@@ -2,7 +2,7 @@ import * as Config from "@effect/ai-codegen/Config"
 import * as Generator from "@effect/ai-codegen/Generator"
 import * as SpecFetcher from "@effect/ai-codegen/SpecFetcher"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Yaml from "effect/encoding/Yaml"
 import * as Exit from "effect/Exit"
@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { gzipSync } from "node:zlib"
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
@@ -328,12 +329,12 @@ describe("OpenAI generation", () => {
       const decode = Schema.decodeUnknownExit(schema)
       for (const value of valid) {
         const exit = decode(value)
-        assert.isTrue(Exit.isSuccess(exit), `expected to accept ${JSON.stringify(value)}`)
+        Assert.isExitSuccess(exit, `expected to accept ${JSON.stringify(value)}`)
         // Accepted values must decode without losing keys
-        if (Exit.isSuccess(exit)) assert.deepStrictEqual(exit.value, value)
+        if (Exit.isSuccess(exit)) Assert.equals(exit.value, value)
       }
       for (const value of invalid) {
-        assert.isTrue(Exit.isFailure(decode(value)), `expected to reject ${JSON.stringify(value)}`)
+        Assert.isExitFailure(decode(value), `expected to reject ${JSON.stringify(value)}`)
       }
     }).pipe(
       Effect.scoped,
@@ -348,7 +349,7 @@ describe("SpecFetcher", () => {
       const exit = yield* Effect.exit(
         fetcher.fetch(Config.SpecSource.Url("https://example.com/openapi.yml"), "openai")
       )
-      assert.isTrue(Exit.isFailure(exit))
+      Assert.isExitFailure(exit)
     }).pipe(Effect.provide(SpecFetcher.layer.pipe(
       Layer.provide(Layer.succeed(
         HttpClient.HttpClient,
@@ -363,7 +364,7 @@ describe("SpecFetcher", () => {
     Effect.gen(function*() {
       const fetcher = yield* SpecFetcher.SpecFetcher
       const spec = yield* fetcher.fetch(Config.SpecSource.Url("https://example.com/openapi.json.gz"), "anthropic")
-      assert.deepStrictEqual(spec, { openapi: "3.1.0", paths: {} })
+      Assert.equals(spec, { openapi: "3.1.0", paths: {} })
     }).pipe(Effect.provide(SpecFetcher.layer.pipe(
       Layer.provide(Layer.succeed(
         HttpClient.HttpClient,

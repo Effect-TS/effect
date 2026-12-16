@@ -1,4 +1,5 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { addReporterSection, fetchPullRequests, type Issue, type PullRequest } from "./issue-reporters.ts"
 
 const issue = (number: number, login: string, authorAssociation = "CONTRIBUTOR", repo = "Effect-TS/effect"): Issue => ({
@@ -55,7 +56,7 @@ ${line(10961)}
     )
     const result = addReporterSection(changelog, "4.1.7", prs)
 
-    assert.strictEqual(
+    Assert.strictEquals(
       result,
       changelog.replace(
         "\n## 4.1.7\n",
@@ -69,7 +70,7 @@ ${line(10961)}
 `
       )
     )
-    assert.strictEqual(addReporterSection(result, "4.1.7", prs), result)
+    Assert.strictEquals(addReporterSection(result, "4.1.7", prs), result)
   })
 })
 
@@ -96,8 +97,8 @@ describe("fetchPullRequests", () => {
         }
       }
     })
-    assert.deepStrictEqual(result.get(1)?.issues, [issue(10, "first"), issue(11, "second")])
-    assert.deepStrictEqual([...result.keys()].sort((a, b) => a - b), numbers)
-    assert.isAtMost(peak, 10)
+    Assert.equals(result.get(1)?.issues, [issue(10, "first"), issue(11, "second")])
+    Assert.equals([...result.keys()].sort((a, b) => a - b), numbers)
+    Assert.lessThanOrEqualTo(peak, 10)
   })
 })

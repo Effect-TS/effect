@@ -1,7 +1,7 @@
 /** CLI tests run scratch projects in process; the bin test uses Node to load the config. */
 import * as Generator from "@effect/graphql-generator/Generator"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import { CliOutput } from "effect/cli"
 import * as Effect from "effect/Effect"
@@ -14,7 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Runtime from "effect/Runtime"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
-import { TestConsole } from "effect/testing"
+import { Assert, TestConsole } from "effect/testing"
 import { fileURLToPath } from "node:url"
 
 const schemaSdl = `type User {
@@ -118,13 +118,13 @@ describe("graphqlgen CLI", () => {
   it.effect("unknown flags exit 2", () =>
     Effect.gen(function*() {
       const result = yield* runCli(["--unknown"])
-      assert.strictEqual(result.exitCode, 2, result.output)
+      Assert.strictEquals(result.exitCode, 2, result.output)
     }))
 
   it.effect("--watch --check exits 2", () =>
     Effect.gen(function*() {
       const result = yield* runCli(["--watch", "--check"])
-      assert.strictEqual(result.exitCode, 2, result.output)
+      Assert.strictEquals(result.exitCode, 2, result.output)
     }))
 
   it.effect("a clean run writes the generated files, deletes stale ones and exits 0; a second run writes nothing", () =>
@@ -135,18 +135,18 @@ describe("graphqlgen CLI", () => {
       yield* write(p.dir, { "src/stale.graphql.ts": header("stale.graphql") })
 
       const first = yield* runCli(["--config", p.configPath])
-      assert.strictEqual(first.exitCode, 0, first.output)
-      assert.isFalse(yield* exists(p.file("src/stale.graphql.ts")))
+      Assert.strictEquals(first.exitCode, 0, first.output)
+      Assert.isFalse(yield* exists(p.file("src/stale.graphql.ts")))
       for (const file of expected.files) {
-        assert.strictEqual(yield* read(file.path), file.contents, file.path)
+        Assert.strictEquals(yield* read(file.path), file.contents, file.path)
         yield* fs.utimes(file.path, 0, 0)
       }
 
       const second = yield* runCli(["--config", p.configPath])
-      assert.strictEqual(second.exitCode, 0, second.output)
+      Assert.strictEquals(second.exitCode, 0, second.output)
       for (const file of expected.files) {
         const info = yield* fs.stat(file.path)
-        assert.strictEqual(Option.getOrThrow(info.mtime).getTime(), 0, `${file.path} was rewritten`)
+        Assert.strictEquals(Option.getOrThrow(info.mtime).getTime(), 0, `${file.path} was rewritten`)
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
@@ -159,12 +159,12 @@ describe("graphqlgen CLI", () => {
       })
 
       const result = yield* runCli(["--config", p.configPath])
-      assert.strictEqual(result.exitCode, 1, result.output)
-      assert.include(result.stderr, `src/b.graphql:3:5: error: Cannot query field "nope" on type "User".`)
-      assert.include(result.stderr, "3 |     nope")
-      assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
-      assert.isFalse(yield* exists(p.file("schema.graphql.ts")))
-      assert.isTrue(yield* exists(p.file("src/stale.graphql.ts")))
+      Assert.strictEquals(result.exitCode, 1, result.output)
+      Assert.includes(result.stderr, `src/b.graphql:3:5: error: Cannot query field "nope" on type "User".`)
+      Assert.includes(result.stderr, "3 |     nope")
+      Assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
+      Assert.isFalse(yield* exists(p.file("schema.graphql.ts")))
+      Assert.isTrue(yield* exists(p.file("src/stale.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("a config that fails to decode exits 2 naming the issue path", () =>
@@ -175,9 +175,9 @@ describe("graphqlgen CLI", () => {
       )
 
       const result = yield* runCli(["--config", p.configPath])
-      assert.strictEqual(result.exitCode, 2, result.output)
-      assert.include(result.stderr, "documents")
-      assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
+      Assert.strictEquals(result.exitCode, 2, result.output)
+      Assert.includes(result.stderr, "documents")
+      Assert.isFalse(yield* exists(p.file("src/a.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("--check exits 0 when up to date, otherwise lists every create, change and delete and exits 1", () =>
@@ -187,18 +187,18 @@ describe("graphqlgen CLI", () => {
       yield* runCli(["--config", p.configPath])
 
       const upToDate = yield* runCli(["--config", p.configPath, "--check"])
-      assert.strictEqual(upToDate.exitCode, 0, upToDate.output)
+      Assert.strictEquals(upToDate.exitCode, 0, upToDate.output)
 
       yield* write(p.dir, { "src/changed.graphql": query("Changed", "name"), "src/created.graphql": query("Created") })
       yield* fs.remove(p.file("src/removed.graphql"))
 
       const result = yield* runCli(["--config", p.configPath, "--check"])
-      assert.strictEqual(result.exitCode, 1, result.output)
-      assert.match(result.stdout, /would create \S*src\/created\.graphql\.ts/)
-      assert.match(result.stdout, /would update \S*src\/changed\.graphql\.ts/)
-      assert.match(result.stdout, /would delete \S*src\/removed\.graphql\.ts/)
-      assert.isFalse(yield* exists(p.file("src/created.graphql.ts")))
-      assert.isTrue(yield* exists(p.file("src/removed.graphql.ts")))
+      Assert.strictEquals(result.exitCode, 1, result.output)
+      Assert.match(result.stdout, /would create \S*src\/created\.graphql\.ts/)
+      Assert.match(result.stdout, /would update \S*src\/changed\.graphql\.ts/)
+      Assert.match(result.stdout, /would delete \S*src\/removed\.graphql\.ts/)
+      Assert.isFalse(yield* exists(p.file("src/created.graphql.ts")))
+      Assert.isTrue(yield* exists(p.file("src/removed.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("documents skip the schema file, node_modules and dot-directories without a diagnostic", () =>
@@ -209,9 +209,9 @@ describe("graphqlgen CLI", () => {
       )
 
       const result = yield* runCli(["--config", p.configPath])
-      assert.strictEqual(result.exitCode, 0, result.output)
-      assert.strictEqual(result.stderr, "")
-      assert.isTrue(yield* exists(p.file("src/a.graphql.ts")))
+      Assert.strictEquals(result.exitCode, 0, result.output)
+      Assert.strictEquals(result.stderr, "")
+      Assert.isTrue(yield* exists(p.file("src/a.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("documents patterns rooted in node_modules or a dot-directory match nothing; ../ roots still work", () =>
@@ -231,12 +231,12 @@ describe("graphqlgen CLI", () => {
       })
 
       const result = yield* runCli(["--config", p.file("app/graphql.config.ts")])
-      assert.strictEqual(result.exitCode, 0, result.output)
-      assert.isTrue(yield* exists(p.file("shared/a.graphql.ts")))
-      assert.isFalse(yield* exists(p.file("app/.cache/q.graphql.ts")))
-      assert.isFalse(yield* exists(p.file("app/node_modules/pkg/q.graphql.ts")))
-      assert.isTrue(yield* exists(p.file("app/.cache/orphan.graphql.ts")))
-      assert.isTrue(yield* exists(p.file("app/node_modules/pkg/orphan.graphql.ts")))
+      Assert.strictEquals(result.exitCode, 0, result.output)
+      Assert.isTrue(yield* exists(p.file("shared/a.graphql.ts")))
+      Assert.isFalse(yield* exists(p.file("app/.cache/q.graphql.ts")))
+      Assert.isFalse(yield* exists(p.file("app/node_modules/pkg/q.graphql.ts")))
+      Assert.isTrue(yield* exists(p.file("app/.cache/orphan.graphql.ts")))
+      Assert.isTrue(yield* exists(p.file("app/node_modules/pkg/orphan.graphql.ts")))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("bin.ts loads graphql.config.ts from the working directory under Node", () =>
@@ -244,7 +244,7 @@ describe("graphqlgen CLI", () => {
       const p = yield* baseProject({ "src/a.graphql": query("A") })
 
       const result = yield* runBin(p.dir)
-      assert.strictEqual(result.exitCode, ChildProcessSpawner.ExitCode(0), result.stderr)
-      assert.include(yield* read(p.file("src/a.graphql.ts")), header("a.graphql"))
+      Assert.strictEquals(result.exitCode, ChildProcessSpawner.ExitCode(0), result.stderr)
+      Assert.includes(yield* read(p.file("src/a.graphql.ts")), header("a.graphql"))
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 })

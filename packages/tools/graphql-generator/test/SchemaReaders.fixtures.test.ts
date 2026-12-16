@@ -3,8 +3,9 @@
  * keys read from `test/fixtures/introspection/modern.json`.
  */
 import * as IntrospectionReader from "@effect/graphql-generator/internal/IntrospectionReader"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import { source } from "./utils/ast.ts"
 import {
   assertModelsEqual,
@@ -56,7 +57,7 @@ describe("SdlReader", () => {
   })
 
   it("a type named Subscription is the subscription root when there is no schema definition", () => {
-    assert.strictEqual(readSdl("type Query { a: Int } type Subscription { b: Int }").subscriptionType, "Subscription")
+    Assert.strictEquals(readSdl("type Query { a: Int } type Subscription { b: Int }").subscriptionType, "Subscription")
   })
 
   it("merges every extend form into its definition in document order", () => {
@@ -110,7 +111,7 @@ describe("IntrospectionReader", () => {
 
   it("rejects JSON with neither the { __schema } nor the { data: { __schema } } shape", () => {
     const result = IntrospectionReader.read(source("{\"schema\":{}}", "bad.json"))
-    assert(Result.isFailure(result), "expected a diagnostic")
-    assert.strictEqual(result.failure.path, "bad.json")
+    Assert.ok(Result.isFailure(result), "expected a diagnostic")
+    Assert.strictEquals(result.failure.path, "bad.json")
   })
 })

@@ -1,5 +1,6 @@
 import * as Validate from "@effect/graphql-generator/internal/Validate"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { parseOrThrow, source } from "./utils/ast.ts"
 import { readSdl } from "./utils/model.ts"
 
@@ -21,13 +22,13 @@ const validate = validateWith(schema)
 
 describe("Validate", () => {
   it("fields exist on their parent type", () => {
-    assert.deepStrictEqual(validate({ "q.graphql": "query Q { user(id: \"1\") { homepage } }" }), [
+    Assert.equals(validate({ "q.graphql": "query Q { user(id: \"1\") { homepage } }" }), [
       "q.graphql:1:27 Cannot query field \"homepage\" on type \"User\"."
     ])
   })
 
   it("arguments exist and required arguments are provided", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({ "q.graphql": "query Q { user(id: \"1\", locale: \"en\") { friends { id } } }" }),
       [
         "q.graphql:1:25 Unknown argument \"locale\" on field \"Query.user\".",
@@ -37,7 +38,7 @@ describe("Validate", () => {
   })
 
   it("variables are defined, used and of input types", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({ "q.graphql": "query Q($unused: ID, $u: User) { user(id: $u) { friends(first: $n) { id } } }" }),
       [
         "q.graphql:1:9 Variable \"$unused\" is never used in operation \"Q\".",
@@ -48,7 +49,7 @@ describe("Validate", () => {
   })
 
   it("fragments are defined and used", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({ "q.graphql": "query Q { user(id: \"1\") { ...Missing } } fragment Unused on User { id }" }),
       [
         "q.graphql:1:30 Unknown fragment \"Missing\".",
@@ -58,13 +59,13 @@ describe("Validate", () => {
   })
 
   it("fragments are spread onto a possible type", () => {
-    assert.deepStrictEqual(validate({ "q.graphql": "query Q { user(id: \"1\") { ... on Dog { id } } }" }), [
+    Assert.equals(validate({ "q.graphql": "query Q { user(id: \"1\") { ... on Dog { id } } }" }), [
       "q.graphql:1:27 Fragment cannot be spread here as objects of type \"User\" can never be of type \"Dog\"."
     ])
   })
 
   it("a composite type overlaps itself, even with no possible types", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({
         "q.graphql": "query Q { orphan { ... on Orphan { id } ...OrphanId } } fragment OrphanId on Orphan { id }"
       }),
@@ -73,7 +74,7 @@ describe("Validate", () => {
   })
 
   it("operations are named and operation names are unique", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({ "q.graphql": "{ orphan { id } } query Q { orphan { id } } query Q { orphan { id } }" }),
       [
         "q.graphql:1:1 Anonymous operations are not supported, name this operation.",
@@ -84,7 +85,7 @@ describe("Validate", () => {
   })
 
   it("operations and fragments share one name namespace across files", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({
         "a.graphql": "query A { user(id: \"1\") { ...Friends } } fragment Friends on User { id }",
         "b.graphql": "query Friends { orphan { id } }"
@@ -97,7 +98,7 @@ describe("Validate", () => {
   })
 
   it("leaf fields have no selection set and composite fields have one", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({ "q.graphql": "query Q { user(id: \"1\") { id { name } friends(first: 1) } }" }),
       [
         "q.graphql:1:30 Field \"id\" must not have a selection since type \"ID!\" has no subfields.",
@@ -107,7 +108,7 @@ describe("Validate", () => {
   })
 
   it("fields sharing a response key are the same field with the same arguments", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({
         "q.graphql": "query Q { user(id: \"1\") { name: id name friends(first: 1) { id } friends(first: 2) { id } } }"
       }),
@@ -119,7 +120,7 @@ describe("Validate", () => {
   })
 
   it("fragments and the variables they use resolve across files", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({
         "viewer.graphql": "query Viewer($id: ID!) { ...ViewerUser }",
         "fragments.graphql": "fragment ViewerUser on Query { user(id: $id) { name } }"
@@ -129,7 +130,7 @@ describe("Validate", () => {
   })
 
   it("a diagnostic is reported in the file holding the offending node", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validate({
         "viewer.graphql": "query Viewer { user(id: \"1\") { ...A } ...ViewerUser } fragment B on User { ...A }",
         "fragments.graphql": "fragment ViewerUser on Query { user(id: $id) { id } } fragment A on User { ...B }"
@@ -163,7 +164,7 @@ type Mutation { createUser(input: UserInput!): User }
 
 describe("Validate: positions, merging, directives and values", () => {
   it("a variable is used only where its type is allowed; a default lets a nullable variable fill a non-null position", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validateValues({
         "q.graphql": [
           `query A($id: ID) { user(id: $id) { id } }`,
@@ -180,7 +181,7 @@ describe("Validate: positions, merging, directives and values", () => {
 
   it("a subscription selects exactly one root field", () => {
     const validateSubscriptions = validateWith(readSdl(`type Query { a: Int } type Subscription { x: Int y: Int }`))
-    assert.deepStrictEqual(validateSubscriptions({ "q.graphql": `subscription S { x y }` }), [
+    Assert.equals(validateSubscriptions({ "q.graphql": `subscription S { x y }` }), [
       `q.graphql:1:20 Subscription "S" must select only one top level field.`
     ])
   })
@@ -189,7 +190,7 @@ describe("Validate: positions, merging, directives and values", () => {
     const validateLists = validateWith(
       readSdl(`input I { id: ID! } type Query { many(inputs: [I!]!): Int nested(inputs: [[I!]]): Int }`)
     )
-    assert.deepStrictEqual(
+    Assert.equals(
       validateLists({
         "q.graphql": [
           `query Q($id: ID) { many(inputs: { id: $id }) }`,
@@ -204,7 +205,7 @@ describe("Validate: positions, merging, directives and values", () => {
   })
 
   it("fields sharing a response key are compared through fragments, inline fragments and subselections", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validateValues({
         "q.graphql": [
           `query Q { user(id: "1") { ...A ...B } }`,
@@ -224,7 +225,7 @@ describe("Validate: positions, merging, directives and values", () => {
   })
 
   it("@skip and @include need an if: Boolean!, appear once per location and only on fields and fragments; other directives are tolerated", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validateValues({
         "q.graphql": [
           `query Q($s: String!) { user(id: "1") { a: name @include b: email @skip(if: $s) c: id @skip(if: false) @skip(if: true) d: name @cached } }`,
@@ -241,7 +242,7 @@ describe("Validate: positions, merging, directives and values", () => {
   })
 
   it("literal arguments and variable defaults match their input types; custom scalars take any literal and ID takes an Int", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validateValues({
         "q.graphql": [
           `query Q($r: Role = "ADMIN") {`,
@@ -272,7 +273,7 @@ describe("Validate: positions, merging, directives and values", () => {
   })
 
   it("variable, argument and input field names are unique", () => {
-    assert.deepStrictEqual(
+    Assert.equals(
       validateValues({
         "q.graphql": [
           `query Q($a: ID!, $a: ID!) { user(id: $a, id: "2") { id } }`,

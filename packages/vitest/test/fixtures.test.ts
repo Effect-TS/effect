@@ -1,24 +1,25 @@
-import { assert, beforeEach, describe, makeMethods, test } from "@effect/vitest"
+import { beforeEach, describe, makeMethods, test } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
+import { Assert } from "effect/testing"
 
 describe("makeMethods fixtures", () => {
   const it = makeMethods(test.extend("value", () => 1))
 
-  it.effect("it.effect", ({ value }) => Effect.sync(() => assert.strictEqual(value, 1)))
+  it.effect("it.effect", ({ value }) => Effect.sync(() => Assert.strictEquals(value, 1)))
 
   it.effect.each(["a"])("it.effect.each", (text, { value }) =>
     Effect.sync(() => {
-      assert.strictEqual(text, "a")
-      assert.strictEqual(value, 1)
+      Assert.strictEquals(text, "a")
+      Assert.strictEquals(value, 1)
     }))
 
   it.layer(Layer.empty)((it) => {
-    it.effect("anonymous layer it.effect", ({ value }) => Effect.sync(() => assert.strictEqual(value, 1)))
+    it.effect("anonymous layer it.effect", ({ value }) => Effect.sync(() => Assert.strictEquals(value, 1)))
   })
 
   it.layer(Layer.empty)("outer layer", (it) => {
     it.layer(Layer.empty)("nested layer", (it) => {
-      it.effect("nested it.effect", ({ value }) => Effect.sync(() => assert.strictEqual(value, 1)))
+      it.effect("nested it.effect", ({ value }) => Effect.sync(() => Assert.strictEquals(value, 1)))
     })
   })
 })
@@ -29,7 +30,7 @@ describe("Effect hook fixtures", () => {
 
   beforeEach<{ value: number }>(({ value }) => Effect.sync(() => (hookValue = value)))
 
-  it.effect("beforeEach can destructure fixtures", () => Effect.sync(() => assert.strictEqual(hookValue, 1)))
+  it.effect("beforeEach can destructure fixtures", () => Effect.sync(() => Assert.strictEquals(hookValue, 1)))
 })
 
 describe("makeMethods registers through the given test API", { concurrent: false }, () => {
@@ -54,7 +55,7 @@ describe("makeMethods registers through the given test API", { concurrent: false
   })
 
   test("runs auto fixtures", () => {
-    assert.deepStrictEqual(setups, ["fails", "prop", "effect.prop", "live.prop", "skipIf", "runIf", "nested prop"])
+    Assert.equals(setups, ["fails", "prop", "effect.prop", "live.prop", "skipIf", "runIf", "nested prop"])
   })
 })
 
@@ -74,6 +75,6 @@ describe("makeMethods fixture lifecycle", { concurrent: false }, () => {
     ))
 
   test("wraps the test's scope", () => {
-    assert.deepStrictEqual(events, ["setup", "acquire", "release", "teardown"])
+    Assert.equals(events, ["setup", "acquire", "release", "teardown"])
   })
 })

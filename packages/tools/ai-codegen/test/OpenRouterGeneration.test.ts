@@ -1,13 +1,13 @@
 import * as Config from "@effect/ai-codegen/Config"
 import * as Generator from "@effect/ai-codegen/Generator"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
+import { Assert } from "effect/testing"
 
 const generateAndImport = Effect.fn(function*(schemas: Record<string, unknown>) {
   const fs = yield* FileSystem.FileSystem
@@ -59,20 +59,20 @@ describe("OpenRouter generation", () => {
           required: ["first", "second"]
         }
       })
-      assert(SchemaAST.isObjects(schema.ast))
+      Assert.ok(SchemaAST.isObjects(schema.ast))
       const [first, second] = schema.ast.propertySignatures
-      assert(SchemaAST.isSuspend(first.type))
-      assert(SchemaAST.isSuspend(second.type))
-      assert.strictEqual(first.type.thunk(), second.type.thunk())
-      assert.strictEqual(first.type.annotations?.description, "First")
-      assert.strictEqual(second.type.annotations?.description, "Second")
-      assert.strictEqual(first.type.thunk().annotations?.description, "Base")
+      Assert.ok(SchemaAST.isSuspend(first.type))
+      Assert.ok(SchemaAST.isSuspend(second.type))
+      Assert.strictEquals(first.type.thunk(), second.type.thunk())
+      Assert.strictEquals(first.type.annotations?.description, "First")
+      Assert.strictEquals(second.type.annotations?.description, "Second")
+      Assert.strictEquals(first.type.thunk().annotations?.description, "Base")
 
       const decode = Schema.decodeUnknownExit(schema)
       const value = { first: { a: "a" }, second: { b: 1 } }
-      assert.deepStrictEqual(decode(value), Exit.succeed(value))
-      assert.isTrue(Exit.isFailure(decode({ first: { a: 1 }, second: { b: 1 } })))
-      assert.isTrue(Exit.isFailure(decode({ first: { a: "a" }, second: { b: "b" } })))
+      Assert.exitSuccess(decode(value), value)
+      Assert.isExitFailure(decode({ first: { a: 1 }, second: { b: 1 } }))
+      Assert.isExitFailure(decode({ first: { a: "a" }, second: { b: "b" } }))
     }).pipe(Effect.provide(Generator.layerSchema.pipe(Layer.provideMerge(NodeServices.layer)))))
 
   it.effect.each([
@@ -177,10 +177,10 @@ describe("OpenRouter generation", () => {
       const decode = Schema.decodeUnknownExit(schema)
 
       for (const input of valid) {
-        assert.deepStrictEqual(decode(input), Exit.succeed(input))
+        Assert.exitSuccess(decode(input), input)
       }
       for (const input of invalid) {
-        assert.isTrue(Exit.isFailure(decode(input)))
+        Assert.isExitFailure(decode(input))
       }
     }).pipe(Effect.provide(Generator.layerSchema.pipe(Layer.provideMerge(NodeServices.layer)))))
 })

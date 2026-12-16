@@ -1,10 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Codegen from "@effect/utils/Codegen"
 import * as Glob from "@effect/utils/Glob"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import * as path from "node:path"
 
 const MainLayer = Codegen.layer.pipe(Layer.provide(Glob.layer), Layer.provideMerge(NodeServices.layer))
@@ -20,7 +21,7 @@ describe("BarrelGenerator", () => {
       const generator = yield* Codegen.BarrelGenerator
       const files = yield* generator.discoverFiles(barrel, directory)
 
-      assert.deepStrictEqual(files, [{ path: barrel, pattern: "*.ts", offset: 1 }])
+      Assert.equals(files, [{ path: barrel, pattern: "*.ts", offset: 1 }])
     }).pipe(Effect.provide(MainLayer)))
 
   it.effect("excludes modules with a parenthesized barrel glob", () =>
@@ -37,7 +38,7 @@ describe("BarrelGenerator", () => {
       const files = yield* generator.discoverFiles(barrel, directory)
       yield* Effect.forEach(files, generator.processFile)
 
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* fs.readFileString(barrel),
         `// @barrel(!(MigratorFileSystem).ts)
 
@@ -102,7 +103,7 @@ export const unstable = 1
       const generator = yield* Codegen.BarrelGenerator
       yield* generator.processFile({ path: barrel, pattern: "*.ts", offset: 1 })
 
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* fs.readFileString(barrel),
         `// @barrel
 
@@ -151,7 +152,7 @@ export const disposable = 1
       const generator = yield* Codegen.BarrelGenerator
       yield* generator.processFile({ path: barrel, pattern: "*.ts", offset: 1 })
 
-      assert.strictEqual(
+      Assert.strictEquals(
         yield* fs.readFileString(barrel),
         `// @barrel
 

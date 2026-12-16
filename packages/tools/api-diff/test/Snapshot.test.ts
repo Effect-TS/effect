@@ -1,9 +1,10 @@
 import { SnapshotExtractionError, Snapshotter } from "@effect/api-diff/Snapshot"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import { Assert } from "effect/testing"
 import { writeFixturePackage } from "./utils.ts"
 
 const MainLayer = Snapshotter.layer.pipe(
@@ -74,7 +75,7 @@ export declare const stable: string
         entity.path.join("."),
         entity.documentation.stability
       ]))
-      assert.deepStrictEqual(stability, {
+      Assert.equals(stability, {
         current: "unstable",
         experimental: "experimental",
         legacy: "unstable",
@@ -100,25 +101,27 @@ export declare const stable: string
       }
       const first = yield* snapshotter.extract(options)
       const second = yield* snapshotter.extract(options)
-      assert.deepStrictEqual(first, second)
-      assert(first.entities.some((entity) =>
+      Assert.equals(first, second)
+      Assert.ok(first.entities.some((entity) =>
         entity.module === "@fixture/sample/Foo" &&
         entity.path.join(".") === "overloaded" &&
         entity.declarations.length === 2
       ))
       const overloaded = first.entities.find((entity) => entity.id === "@fixture/sample/Foo#overloaded#value")
-      assert.deepStrictEqual(overloaded?.importRoutes, [
+      Assert.equals(overloaded?.importRoutes, [
         { module: "@fixture/sample", path: ["Foo", "overloaded"] },
         { module: "@fixture/sample/Foo", path: ["overloaded"] }
       ])
       const client = first.entities.filter((entity) => entity.path.join(".") === "Client")
-      assert.deepStrictEqual(client.map((entity) => entity.bucket), ["type", "value"])
-      assert(first.entities.some((entity) => entity.path.join(".") === "merged.Options" && entity.bucket === "type"))
-      assert(first.entities.some((entity) => JSON.stringify(entity.declarations).includes("\"kind\":\"conditional\"")))
-      assert(first.entities.some((entity) => JSON.stringify(entity.declarations).includes("\"kind\":\"mapped\"")))
+      Assert.equals(client.map((entity) => entity.bucket), ["type", "value"])
+      Assert.ok(first.entities.some((entity) => entity.path.join(".") === "merged.Options" && entity.bucket === "type"))
+      Assert.ok(
+        first.entities.some((entity) => JSON.stringify(entity.declarations).includes("\"kind\":\"conditional\""))
+      )
+      Assert.ok(first.entities.some((entity) => JSON.stringify(entity.declarations).includes("\"kind\":\"mapped\"")))
       const imported = first.entities.find((entity) => entity.path.join(".") === "Imported")
-      assert(imported !== undefined, JSON.stringify(first.entities.map((entity) => entity.id)))
-      assert(JSON.stringify(imported.declarations).includes("\"externalPackage\":\"node:fs\""))
+      Assert.ok(imported !== undefined, JSON.stringify(first.entities.map((entity) => entity.id)))
+      Assert.ok(JSON.stringify(imported.declarations).includes("\"externalPackage\":\"node:fs\""))
     }).pipe(Effect.provide(MainLayer)))
 
   it.effect("fails rather than silently omitting unsupported public declarations", () =>
@@ -140,8 +143,8 @@ export declare namespace Bad {
         sha: "0000000000000000000000000000000000000000",
         modules: ["@fixture/sample/Bad"]
       }))
-      assert(failure instanceof SnapshotExtractionError)
-      assert(failure.diagnostics.some((diagnostic) => diagnostic.code === "unsupported-public-declaration"))
+      Assert.ok(failure instanceof SnapshotExtractionError)
+      Assert.ok(failure.diagnostics.some((diagnostic) => diagnostic.code === "unsupported-public-declaration"))
     }).pipe(Effect.provide(MainLayer)))
 
   it.effect("skips script entrypoints that only declare ambient modules", () =>
@@ -163,7 +166,7 @@ export declare namespace Bad {
         sha: "0000000000000000000000000000000000000000",
         modules: ["@fixture/sample/Ambient", "@fixture/sample/Value"]
       })
-      assert.deepStrictEqual(snapshot.entities.map((entity) => entity.id), ["@fixture/sample/Value#value#value"])
+      Assert.equals(snapshot.entities.map((entity) => entity.id), ["@fixture/sample/Value#value#value"])
     }).pipe(Effect.provide(MainLayer)))
 
   it.effect("normalizes union order in structural fingerprints", () =>
@@ -181,7 +184,7 @@ export declare namespace Bad {
           sha: "0000000000000000000000000000000000000000",
           modules: ["@fixture/sample/Choice"]
         }).pipe(Effect.map((snapshot) => snapshot.entities[0]?.fingerprint))
-      assert.strictEqual(yield* extract(leftRoot), yield* extract(rightRoot))
+      Assert.strictEquals(yield* extract(leftRoot), yield* extract(rightRoot))
     }).pipe(Effect.provide(MainLayer)))
 
   it.effect("reads declaration edits made between extractions", () =>
@@ -199,8 +202,8 @@ export declare namespace Bad {
         return snapshot.entities[0]?.declarations[0]?.type
       })
       yield* writeFixturePackage(root, { "Value.d.ts": "export declare const value: string\n" })
-      assert.deepStrictEqual(yield* extract, { kind: "primitive", name: "string" })
+      Assert.equals(yield* extract, { kind: "primitive", name: "string" })
       yield* writeFixturePackage(root, { "Value.d.ts": "export declare const value: number\n" })
-      assert.deepStrictEqual(yield* extract, { kind: "primitive", name: "number" })
+      Assert.equals(yield* extract, { kind: "primitive", name: "number" })
     }).pipe(Effect.provide(MainLayer)))
 })

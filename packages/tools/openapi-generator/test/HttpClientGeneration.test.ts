@@ -1,5 +1,5 @@
 import * as OpenApiGenerator from "@effect/openapi-generator/OpenApiGenerator"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
@@ -11,6 +11,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import { rolldown } from "rolldown"
 
 const modules = {
@@ -45,13 +46,13 @@ async function loadClient<
   try {
     const { output } = await bundle.generate({ format: "cjs" })
     const compiled = output[0]
-    assert.strictEqual(compiled.type, "chunk")
+    Assert.strictEquals(compiled.type, "chunk")
     const exports = {} as {
       make: (httpClient: HttpClient.HttpClient, options?: { transformClient: TransformClient }) => Client
     }
     new Function("require", "exports", compiled.code)(
       (id: keyof typeof modules) => {
-        assert.property(modules, id)
+        Assert.hasProperty(modules, id)
         return modules[id]
       },
       exports
@@ -90,15 +91,15 @@ describe("HttpClient generation", () => {
         const generator = yield* OpenApiGenerator.OpenApiGenerator
         const source = yield* generator.generate(spec, { name: "TestClient", format })
         const payloadType = format === "httpclient" ? "typeof SubmitRequestFormData.Encoded" : "SubmitRequestFormData"
-        assert.include(source, `readonly payload: ${payloadType}`)
+        Assert.includes(source, `readonly payload: ${payloadType}`)
 
         const make = yield* Effect.promise(() =>
           loadClient<{ submit: (options: { payload: { note: string } }) => Effect.Effect<unknown> }>(source)
         )
         const client = make(
           HttpClient.make((request) => {
-            assert(request.body._tag === "FormData")
-            assert.strictEqual(request.body.formData.get("note"), "hello")
+            Assert.ok(request.body._tag === "FormData")
+            Assert.strictEquals(request.body.formData.get("note"), "hello")
             return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })))
           }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
         )
@@ -154,12 +155,12 @@ describe("HttpClient generation", () => {
         )
 
         const body = yield* client.getValue({ config: undefined })
-        assert.strictEqual(body, "hello")
+        Assert.strictEquals(body, "hello")
 
         const withResponse = yield* client.getValue({ config: { includeResponse: true } })
         if (!Array.isArray(withResponse)) throw new Error("Expected response tuple")
-        assert.strictEqual(withResponse[0], "hello")
-        assert.strictEqual((withResponse[1] as HttpClientResponse.HttpClientResponse).status, 200)
+        Assert.strictEquals(withResponse[0], "hello")
+        Assert.strictEquals((withResponse[1] as HttpClientResponse.HttpClientResponse).status, 200)
       }
     }))
 
@@ -193,7 +194,7 @@ describe("HttpClient generation", () => {
         }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
       )
       yield* client.list({ params: { tags: ["a", "b"], ids: [1, 2] } })
-      assert.strictEqual(search, "?tags=a%2Cb&ids=1&ids=2")
+      Assert.strictEquals(search, "?tags=a%2Cb&ids=1&ids=2")
     }).pipe(Effect.provide(OpenApiGenerator.layerTransformerTs)))
 
   describe("path parameters", () => {
@@ -216,8 +217,8 @@ describe("HttpClient generation", () => {
             Effect.flip,
             Effect.catchDefect(Effect.succeed)
           )
-          assert.instanceOf(error, Error)
-          assert.strictEqual(
+          Assert.instanceOf(error, Error)
+          Assert.strictEquals(
             String(error),
             "Error: Unsupported path parameter style \"form\" for \"ids\" in \"/rooms/{ids}\""
           )
@@ -287,19 +288,19 @@ describe("HttpClient generation", () => {
           )
           for (const [index, { expected, value }] of cases.entries()) {
             yield* client[`case${index}`](value)
-            assert.strictEqual(urls.at(-1), `/case${index}/${expected}`, format)
+            Assert.strictEquals(urls.at(-1), `/case${index}/${expected}`, format)
           }
           yield* Stream.runDrain(client.case0Stream([3, 4, 5]))
-          assert.strictEqual(urls.at(-1), "/case0/3,4,5")
+          Assert.strictEquals(urls.at(-1), "/case0/3,4,5")
           const sent = urls.length
           for (const value of [[], [""], [".."], [[1]], {}, null, ["\uD800"]]) {
             const error = yield* Effect.flip(client.case0(value))
-            assert.instanceOf(error, HttpClientError.HttpClientError)
-            assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
+            Assert.instanceOf(error, HttpClientError.HttpClientError)
+            Assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
           }
           const streamError = yield* Effect.flip(Stream.runDrain(client.case0Stream([".."])))
-          assert.instanceOf(streamError.reason, HttpClientError.InvalidUrlError)
-          assert.strictEqual(urls.length, sent)
+          Assert.instanceOf(streamError.reason, HttpClientError.InvalidUrlError)
+          Assert.strictEquals(urls.length, sent)
         }
       }).pipe(Effect.provide(OpenApiGenerator.layerTransformerTs)))
 
@@ -354,9 +355,9 @@ describe("HttpClient generation", () => {
           ]
         ) {
           yield* client.read(value)
-          assert.strictEqual(urls.at(-1), `https://example.com/files/${encoded}/content`)
+          Assert.strictEquals(urls.at(-1), `https://example.com/files/${encoded}/content`)
         }
-        assert.strictEqual(urls.length, 3)
+        Assert.strictEquals(urls.length, 3)
       }))
 
     it.effect("rejects empty and dot parameters with a typed error before sending", () =>
@@ -371,10 +372,10 @@ describe("HttpClient generation", () => {
         )
         for (const value of ["", ".", ".."]) {
           const error = yield* Effect.flip(client.read(value))
-          assert.instanceOf(error, HttpClientError.HttpClientError)
-          assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
+          Assert.instanceOf(error, HttpClientError.HttpClientError)
+          Assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
         }
-        assert.strictEqual(requests, 0)
+        Assert.strictEquals(requests, 0)
       }))
 
     it.effect("propagates path rejection through the stream error channel", () =>
@@ -388,9 +389,9 @@ describe("HttpClient generation", () => {
           }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
         )
         const error = yield* Effect.flip(Stream.runCollect(client.readStream("..")))
-        assert.instanceOf(error, HttpClientError.HttpClientError)
-        assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
-        assert.strictEqual(requests, 0)
+        Assert.instanceOf(error, HttpClientError.HttpClientError)
+        Assert.instanceOf(error.reason, HttpClientError.InvalidUrlError)
+        Assert.strictEquals(requests, 0)
       }))
   })
 
@@ -483,15 +484,15 @@ describe("HttpClient generation", () => {
             }
           })
           const stream = binary ? client.readStream() : client.readSse()
-          assert.strictEqual(transforms, 0)
-          assert.strictEqual(transformEffects, 0)
-          assert.deepStrictEqual(requests, [])
+          Assert.strictEquals(transforms, 0)
+          Assert.strictEquals(transformEffects, 0)
+          Assert.equals(requests, [])
           for (let run = 1; run <= 2; run++) {
-            assert.deepStrictEqual(yield* Stream.runCollect(stream), expected)
-            assert.strictEqual(requests.length, run)
-            assert.strictEqual(requests[run - 1].headers["x-transformed"], String(run))
-            assert.strictEqual(transforms, run)
-            assert.strictEqual(transformEffects, run)
+            Assert.equals(yield* Stream.runCollect(stream), expected)
+            Assert.strictEquals(requests.length, run)
+            Assert.strictEquals(requests[run - 1].headers["x-transformed"], String(run))
+            Assert.strictEquals(transforms, run)
+            Assert.strictEquals(transformEffects, run)
           }
         }))
 
@@ -512,10 +513,10 @@ describe("HttpClient generation", () => {
           })
           const stream = binary ? client.readStream() : client.readSse()
           const error = yield* Effect.flip(Stream.runCollect(stream))
-          assert.strictEqual(error._tag, "HttpClientError")
-          assert.strictEqual(error.reason._tag, "StatusCodeError")
+          Assert.strictEquals(error._tag, "HttpClientError")
+          Assert.strictEquals(error.reason._tag, "StatusCodeError")
           if (error.reason._tag === "StatusCodeError") {
-            assert.strictEqual(error.reason.response.status, 403)
+            Assert.strictEquals(error.reason.response.status, 403)
           }
         }))
 
@@ -530,14 +531,14 @@ describe("HttpClient generation", () => {
             }).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://example.com")))
             const client = make(httpClient)
             const stream = binary ? client.readStream() : client.readSse()
-            assert.strictEqual(requests, 0)
+            Assert.strictEquals(requests, 0)
             if (status === 200) {
-              assert.deepStrictEqual(yield* Stream.runCollect(stream), expected)
+              Assert.equals(yield* Stream.runCollect(stream), expected)
             } else {
               const error = yield* Effect.flip(Stream.runCollect(stream))
-              assert.strictEqual(error.reason._tag, "StatusCodeError")
+              Assert.strictEquals(error.reason._tag, "StatusCodeError")
             }
-            assert.strictEqual(requests, 1)
+            Assert.strictEquals(requests, 1)
           }))
       }
     })

@@ -1,10 +1,11 @@
 import * as Glob from "@effect/graphql-generator/internal/Glob"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 
 const assertMatches = (pattern: string, matching: ReadonlyArray<string>, notMatching: ReadonlyArray<string>) => {
   const glob = Glob.make(pattern)
-  for (const path of matching) assert.isTrue(glob.matches(path), `${pattern} should match ${path}`)
-  for (const path of notMatching) assert.isFalse(glob.matches(path), `${pattern} should not match ${path}`)
+  for (const path of matching) Assert.isTrue(glob.matches(path), `${pattern} should match ${path}`)
+  for (const path of notMatching) Assert.isFalse(glob.matches(path), `${pattern} should not match ${path}`)
 }
 
 describe("Glob", () => {
@@ -29,8 +30,8 @@ describe("Glob", () => {
   })
 
   it("root is the leading segments before the first wildcard", () => {
-    assert.strictEqual(Glob.make("src/app/**/*.graphql").root, "src/app")
-    assert.strictEqual(Glob.make("./src/*.graphql").root, "src")
-    assert.strictEqual(Glob.make("**/*.graphql").root, "")
+    Assert.strictEquals(Glob.make("src/app/**/*.graphql").root, "src/app")
+    Assert.strictEquals(Glob.make("./src/*.graphql").root, "src")
+    Assert.strictEquals(Glob.make("**/*.graphql").root, "")
   })
 })

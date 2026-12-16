@@ -1,5 +1,6 @@
 import * as JsonSchemaGenerator from "@effect/openapi-generator/JsonSchemaGenerator"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 
 describe("JsonSchemaGenerator representation", () => {
   it("preserves patterns in Unicode mode from code generation inputs", () => {
@@ -8,7 +9,7 @@ describe("JsonSchemaGenerator representation", () => {
 
     const output = generator.generate("openapi-3.1", {}, false)
 
-    assert.include(output, `Schema.isPattern(new globalThis.RegExp("^a+$", "u"))`)
+    Assert.includes(output, `Schema.isPattern(new globalThis.RegExp("^a+$", "u"))`)
   })
 
   it("emits only reachable definitions", () => {
@@ -20,7 +21,7 @@ describe("JsonSchemaGenerator representation", () => {
       Unused: { type: "boolean" }
     }, false)
 
-    assert.strictEqual(
+    Assert.strictEquals(
       output,
       `export type Shared = string
 export const Shared = Schema.String.annotate({ "identifier": "Shared" })

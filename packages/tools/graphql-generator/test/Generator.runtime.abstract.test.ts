@@ -6,7 +6,7 @@
  * root, a `@oneOf` input, nested interfaces, an enum and recursive input
  * objects).
  */
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import { GraphQLClient } from "effect/graphql"
@@ -14,6 +14,7 @@ import { GraphQLClientError } from "effect/graphql/GraphQLClientError"
 import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol"
 import * as Layer from "effect/Layer"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import { Messages, MessagesGraphQLGroup } from "./generated/subscriptions/messages.graphql.ts"
 import { type Room, RoomEvents, RoomsGraphQLGroup } from "./generated/subscriptions/rooms.graphql.ts"
 import type { MemberMatch } from "./generated/subscriptions/shared.graphql.ts"
@@ -49,7 +50,7 @@ const mock = (options: { readonly data?: unknown; readonly events?: ReadonlyArra
 }
 
 const reasonTag = (error: unknown) => {
-  assert.instanceOf(error, GraphQLClientError)
+  Assert.instanceOf(error, GraphQLClientError)
   return error.reason._tag
 }
 
@@ -106,43 +107,43 @@ describe("Generated GitHub timeline client", () => {
       const client: UntypedClient = yield* GraphQLClient.make<never>(TimelineGraphQLGroup).pipe(Effect.provide(layer))
       const result = yield* client.IssueTimeline({ id: "I_kwDOAbc" })
 
-      assert.deepStrictEqual(sent, [{
+      Assert.equals(sent, [{
         query: IssueTimeline.document,
         operationName: "IssueTimeline",
         variables: { id: "I_kwDOAbc" }
       }])
 
       const node = result.node
-      assert(node !== null && node.__typename === "Issue")
-      assert.strictEqual(node.number, 4182)
+      Assert.ok(node !== null && node.__typename === "Issue")
+      Assert.strictEquals(node.number, 4182)
       const [comment, botComment, labeled, closedByCommit, closedByProject, mentioned, missing] =
         node.timelineItems.nodes ?? []
 
-      assert(comment?.__typename === "IssueComment")
-      assert.strictEqual(comment.body, "Ship it")
-      assert.strictEqual(DateTime.formatIso(comment.createdAt), "2026-10-08T10:00:00.000Z")
-      assert(comment.author?.__typename === "User")
-      assert.strictEqual(comment.author.name, "Tim")
-      assert.instanceOf(comment.author.avatarUrl, URL)
+      Assert.ok(comment?.__typename === "IssueComment")
+      Assert.strictEquals(comment.body, "Ship it")
+      Assert.strictEquals(DateTime.formatIso(comment.createdAt), "2026-10-08T10:00:00.000Z")
+      Assert.ok(comment.author?.__typename === "User")
+      Assert.strictEquals(comment.author.name, "Tim")
+      Assert.instanceOf(comment.author.avatarUrl, URL)
 
-      assert(botComment?.__typename === "IssueComment")
-      assert.strictEqual(botComment.author?.__typename, "Bot")
-      assert.strictEqual(botComment.author?.login, "renovate")
+      Assert.ok(botComment?.__typename === "IssueComment")
+      Assert.strictEquals(botComment.author?.__typename, "Bot")
+      Assert.strictEquals(botComment.author?.login, "renovate")
 
-      assert(labeled?.__typename === "LabeledEvent")
-      assert.deepStrictEqual(labeled.label, { name: "bug", color: "d73a4a" })
+      Assert.ok(labeled?.__typename === "LabeledEvent")
+      Assert.equals(labeled.label, { name: "bug", color: "d73a4a" })
 
-      assert(closedByCommit?.__typename === "ClosedEvent")
-      assert(closedByCommit.closer?.__typename === "Commit")
-      assert.strictEqual(closedByCommit.closer.oid, "7ff5048db5")
-      assert.isNull(closedByCommit.closer.pushedDate)
+      Assert.ok(closedByCommit?.__typename === "ClosedEvent")
+      Assert.ok(closedByCommit.closer?.__typename === "Commit")
+      Assert.strictEquals(closedByCommit.closer.oid, "7ff5048db5")
+      Assert.isNull(closedByCommit.closer.pushedDate)
 
-      assert(closedByProject?.__typename === "ClosedEvent")
-      assert.deepStrictEqual(closedByProject.closer, { __typename: "ProjectV2" })
+      Assert.ok(closedByProject?.__typename === "ClosedEvent")
+      Assert.equals(closedByProject.closer, { __typename: "ProjectV2" })
 
       // A timeline item type the query didn't select lands in the other bucket.
-      assert.deepStrictEqual(mentioned, { __typename: "MentionedEvent" })
-      assert.isNull(missing)
+      Assert.equals(mentioned, { __typename: "MentionedEvent" })
+      Assert.isNull(missing)
     }))
 
   it.effect("node types the query didn't select, including ones added later, land in the other bucket", () =>
@@ -152,7 +153,7 @@ describe("Generated GitHub timeline client", () => {
         const { layer } = mock({ data: { node: { __typename } } })
         const client: UntypedClient = yield* GraphQLClient.make<never>(TimelineGraphQLGroup).pipe(Effect.provide(layer))
         const result = yield* client.IssueTimeline({ id: "X" })
-        assert.deepStrictEqual<unknown>(result, { node: { __typename } })
+        Assert.equals<unknown>(result, { node: { __typename } })
       }
     }))
 
@@ -170,7 +171,7 @@ describe("Generated GitHub timeline client", () => {
       })
       const client: UntypedClient = yield* GraphQLClient.make<never>(TimelineGraphQLGroup).pipe(Effect.provide(layer))
       const error = yield* client.IssueTimeline({ id: "X" }).pipe(Effect.flip)
-      assert.strictEqual(reasonTag(error), "DecodeError")
+      Assert.strictEquals(reasonTag(error), "DecodeError")
     }))
 })
 
@@ -181,8 +182,8 @@ describe("Generated subscriptions client", () => {
       const client = yield* GraphQLClient.make(RoomsGraphQLGroup).pipe(Effect.provide(layer))
       const both = { id: "R_1", slug: "general" } as unknown as Room.Variables["by"]
       const error = yield* client.Room({ by: both }).pipe(Effect.flip)
-      assert.strictEqual(reasonTag(error), "EncodeError")
-      assert.deepStrictEqual(sent, [])
+      Assert.strictEquals(reasonTag(error), "EncodeError")
+      Assert.equals(sent, [])
     }))
 
   it.effect("Messages encodes a DateTime nested across the recursive inputs", () =>
@@ -190,7 +191,7 @@ describe("Generated subscriptions client", () => {
       const { layer, sent } = mock({ data: { messages: [] } })
       const client = yield* GraphQLClient.make(MessagesGraphQLGroup).pipe(Effect.provide(layer))
       yield* client.Messages({ filter: { or: [{ member: { posted: { postedAfter: DateTime.makeUnsafe(at) } } }] } })
-      assert.deepStrictEqual(sent, [{
+      Assert.equals(sent, [{
         query: Messages.document,
         operationName: "Messages",
         variables: { filter: { or: [{ member: { posted: { postedAfter: "2026-10-08T10:00:00.000Z" } } }] } }
@@ -203,8 +204,8 @@ describe("Generated subscriptions client", () => {
       const client = yield* GraphQLClient.make(MessagesGraphQLGroup).pipe(Effect.provide(layer))
       const both = { id: "U_1", posted: {} } as unknown as MemberMatch
       const error = yield* client.Messages({ filter: { member: both } }).pipe(Effect.flip)
-      assert.strictEqual(reasonTag(error), "EncodeError")
-      assert.deepStrictEqual(sent, [])
+      Assert.strictEquals(reasonTag(error), "EncodeError")
+      Assert.equals(sent, [])
     }))
 
   it.effect("RoomEvents streams events across the nested interfaces, with the other bucket for the rest", () =>
@@ -221,23 +222,23 @@ describe("Generated subscriptions client", () => {
       const client = yield* GraphQLClient.make(RoomsGraphQLGroup).pipe(Effect.provide(layer))
       const events = yield* Stream.runCollect(client.RoomEvents({ room: { id: "R_1" } }))
 
-      assert.deepStrictEqual(sent, [{
+      Assert.equals(sent, [{
         query: RoomEvents.document,
         operationName: "RoomEvents",
         variables: { room: { id: "R_1" } }
       }])
 
       const [posted, joined, renamed, archived] = events.map((event) => event.events)
-      assert(posted?.__typename === "MessagePosted")
-      assert.strictEqual(posted.body, "hello")
-      assert.deepStrictEqual(posted.member, owner)
+      Assert.ok(posted?.__typename === "MessagePosted")
+      Assert.strictEquals(posted.body, "hello")
+      Assert.equals(posted.member, owner)
       // `member` comes from `... on MemberEvent`, an interface MemberJoined implements.
-      assert(joined?.__typename === "MemberJoined")
-      assert.strictEqual(joined.member.name, "Bo")
+      Assert.ok(joined?.__typename === "MemberJoined")
+      Assert.strictEquals(joined.member.name, "Bo")
       // A role the server added later still decodes.
-      assert.strictEqual(joined.member.role, "MODERATOR")
-      assert(renamed?.__typename === "RoomRenamed")
-      assert.strictEqual(renamed.name, "random")
-      assert.deepStrictEqual<unknown>(archived, { __typename: "RoomArchived", id: "E_4", at })
+      Assert.strictEquals(joined.member.role, "MODERATOR")
+      Assert.ok(renamed?.__typename === "RoomRenamed")
+      Assert.strictEquals(renamed.name, "random")
+      Assert.equals<unknown>(archived, { __typename: "RoomArchived", id: "E_4", at })
     }))
 })

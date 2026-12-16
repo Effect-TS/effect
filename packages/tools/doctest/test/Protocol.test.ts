@@ -1,11 +1,12 @@
 import * as Protocol from "@effect/doctest/Protocol"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 
 describe("Protocol", () => {
   it("round-trips collector requests", () => {
     const id = Protocol.collectorId("/src/a file.ts", "version-1")
 
-    assert.deepStrictEqual(Protocol.request(Protocol.collectorPrefix, id), {
+    Assert.equals(Protocol.request(Protocol.collectorPrefix, id), {
       file: "/src/a file.ts",
       index: undefined,
       version: "version-1"
@@ -15,7 +16,7 @@ describe("Protocol", () => {
   it("round-trips snippet requests", () => {
     const id = Protocol.snippetId("/src/example.ts", 3, "version-1")
 
-    assert.deepStrictEqual(Protocol.request(Protocol.snippetPrefix, id), {
+    Assert.equals(Protocol.request(Protocol.snippetPrefix, id), {
       file: "/src/example.ts",
       index: 3,
       version: "version-1"
@@ -31,7 +32,7 @@ describe("Protocol", () => {
         `${Protocol.snippetPrefix}file=example.ts&index=1.5`
       ]
     ) {
-      assert.isUndefined(Protocol.request(Protocol.snippetPrefix, id))
+      Assert.isUndefined(Protocol.request(Protocol.snippetPrefix, id))
     }
   })
 
@@ -41,7 +42,7 @@ describe("Protocol", () => {
       version: "version-1"
     })
 
-    assert.deepStrictEqual(Protocol.resolvedRequest(id), {
+    Assert.equals(Protocol.resolvedRequest(id), {
       file: "/src/example.ts",
       index: undefined,
       version: "version-1",
@@ -55,7 +56,7 @@ describe("Protocol", () => {
       index: 2
     })
 
-    assert.deepStrictEqual(Protocol.resolvedRequest(id), {
+    Assert.equals(Protocol.resolvedRequest(id), {
       file: "/src/example.ts",
       index: 2,
       version: undefined,
@@ -72,7 +73,7 @@ describe("Protocol", () => {
         "/src/example.ts?effect-doctest=snippet&index=one"
       ]
     ) {
-      assert.isUndefined(Protocol.resolvedRequest(id))
+      Assert.isUndefined(Protocol.resolvedRequest(id))
     }
   })
 })

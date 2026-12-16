@@ -1,13 +1,13 @@
 import { NpmCli, NpmPromoteError } from "@effect/npm-promote"
 import { Alerts, promoteRelease, type Release, Website } from "@effect/npm-promote/Release"
 import type { OverdueRelease } from "@effect/npm-promote/TrackingIssue"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as HttpClient from "effect/http/HttpClient"
 import * as Option from "effect/Option"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 import { type Published, registryClient } from "./utils.ts"
 
 const packages = [
@@ -74,9 +74,9 @@ describe("Release", () => {
               : Effect.succeed([release.packages[0]])
           }, { overdueAfterHours: 12 }))
 
-          assert.lengthOf(alerts, scenario === "promoted" ? 0 : 1)
+          Assert.strictEquals(alerts.length, scenario === "promoted" ? 0 : 1)
           if (scenario === "unpromoted") {
-            assert.include(alerts[0].diagnoses.map((diagnosis) => diagnosis.pkg.name), "effect")
+            Assert.contains(alerts[0].diagnoses.map((diagnosis) => diagnosis.pkg.name), "effect")
           }
         })
     )
@@ -108,12 +108,12 @@ describe("Release", () => {
 
           const exit = yield* Effect.exit(provide(promoteRelease(release, { overdueAfterHours: 12 })))
 
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (Exit.isFailure(exit)) {
             const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
-            assert.include(error.message, "@effect/sql-pg")
+            Assert.includes(error.message, "@effect/sql-pg")
           }
-          assert.deepStrictEqual(alerts, [])
+          Assert.equals(alerts, [])
         })
     )
   }
@@ -153,8 +153,8 @@ describe("Release", () => {
 
           const exit = yield* Effect.exit(provide(promoteRelease(release, { overdueAfterHours: 12 })))
 
-          assert.deepStrictEqual(distTagCalls, ["effect@4.0.4 latest"])
-          assert.deepStrictEqual(
+          Assert.equals(distTagCalls, ["effect@4.0.4 latest"])
+          Assert.equals(
             alerts.map((alert) => alert.diagnoses.map((diagnosis) => ({ _tag: diagnosis._tag, pkg: diagnosis.pkg }))),
             [[
               failure === "write"
@@ -162,10 +162,10 @@ describe("Release", () => {
                 : { _tag: "Unknown", pkg: { name: "@effect/sql-pg", version: "4.0.4" } }
             ]]
           )
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
           if (Exit.isFailure(exit)) {
             const error = Option.getOrThrow(Cause.findErrorOption(exit.cause))
-            assert.strictEqual(
+            Assert.strictEquals(
               error.message,
               failure === "write"
                 ? "Could not move latest to effect@4.0.4: npm error code E401"
@@ -206,8 +206,8 @@ describe("Release", () => {
       yield* runOnce
       yield* runOnce
 
-      assert.isTrue(Exit.isFailure(first))
-      assert.deepStrictEqual(attempts, [release.bump.sha, release.bump.sha])
+      Assert.isExitFailure(first)
+      Assert.equals(attempts, [release.bump.sha, release.bump.sha])
     }))
 
   it.effect("alerts when an overdue release cannot be promoted", () =>
@@ -231,9 +231,9 @@ describe("Release", () => {
 
       const exit = yield* Effect.exit(provide(promoteRelease(release, { overdueAfterHours: 12 })))
 
-      assert.isTrue(Exit.isFailure(exit))
-      assert.deepStrictEqual(distTagCalls, ["effect@4.0.4 latest"])
-      assert.deepStrictEqual(alerts, [{
+      Assert.isExitFailure(exit)
+      Assert.equals(distTagCalls, ["effect@4.0.4 latest"])
+      Assert.equals(alerts, [{
         version: "4.0.4",
         bump: release.bump,
         overdueAfterHours: 12,
@@ -262,10 +262,10 @@ describe("Release", () => {
 
       const exit = yield* Effect.exit(provide(promoteRelease(release, { overdueAfterHours: 12 })))
 
-      assert.isTrue(Exit.isFailure(exit))
-      assert.deepStrictEqual(distTagCalls, ["effect@4.0.4 latest"])
+      Assert.isExitFailure(exit)
+      Assert.equals(distTagCalls, ["effect@4.0.4 latest"])
       // The read failed, so the version is reported as unchecked rather than missing.
-      assert.deepStrictEqual(
+      Assert.equals(
         alerts.map((alert) => alert.diagnoses.map((diagnosis) => ({ _tag: diagnosis._tag, pkg: diagnosis.pkg }))),
         [[{ _tag: "Unknown", pkg: { name: "@effect/sql-pg", version: "4.0.4" } }]]
       )

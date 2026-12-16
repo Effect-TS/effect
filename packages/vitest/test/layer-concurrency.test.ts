@@ -1,5 +1,6 @@
-import { assert, describe, it, layer, type Vitest } from "@effect/vitest"
+import { describe, it, layer, type Vitest } from "@effect/vitest"
 import { Effect, Layer } from "effect"
+import { Assert } from "effect/testing"
 
 const checkConcurrency = (
   it: Vitest.MethodsNonLive,
@@ -15,7 +16,7 @@ const checkConcurrency = (
   for (const name of ["first", "second"]) {
     it.effect(name, (ctx) =>
       Effect.gen(function*() {
-        assert.strictEqual(ctx.task.concurrent ?? false, concurrent)
+        Assert.strictEquals(ctx.task.concurrent ?? false, concurrent)
         running++
         if (running === 2) release()
         try {
@@ -24,7 +25,7 @@ const checkConcurrency = (
           } else {
             // Let another test start if the suite was accidentally made concurrent.
             yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
-            assert.strictEqual(running, 1)
+            Assert.strictEquals(running, 1)
           }
         } finally {
           running--

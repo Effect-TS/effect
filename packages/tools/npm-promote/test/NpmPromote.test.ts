@@ -1,7 +1,8 @@
 import { NpmCli, promote, type ReleasePackage } from "@effect/npm-promote"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as HttpClient from "effect/http/HttpClient"
+import { Assert } from "effect/testing"
 import { type Published, registryClient } from "./utils.ts"
 
 const run = (packages: ReadonlyArray<ReleasePackage>, registry: Record<string, Published>) => {
@@ -32,12 +33,12 @@ describe("NpmPromote", () => {
         "@effect/platform-node": { latest: "4.0.3", versions: ["4.0.3", "4.0.4"] },
         "@effect/sql-pg": { latest: "4.0.3", versions: ["4.0.3", "4.0.4"] }
       })
-      assert.deepStrictEqual(distTagCalls, [
+      Assert.equals(distTagCalls, [
         "effect@4.0.4 latest",
         "@effect/platform-node@4.0.4 latest",
         "@effect/sql-pg@4.0.4 latest"
       ])
-      assert.deepStrictEqual(result, {
+      Assert.equals(result, {
         _tag: "Promoted",
         promoted: [
           { name: "effect", version: "4.0.4" },
@@ -53,8 +54,8 @@ describe("NpmPromote", () => {
         "effect": { latest: "4.0.3", versions: ["4.0.3"] },
         "@effect/platform-node": { latest: "4.0.3", versions: ["4.0.3", "4.0.4"] }
       })
-      assert.deepStrictEqual(distTagCalls, [])
-      assert.deepStrictEqual(result, {
+      Assert.equals(distTagCalls, [])
+      Assert.equals(result, {
         _tag: "NotVisible",
         pending: [
           { name: "effect", version: "4.0.4" },
@@ -70,8 +71,8 @@ describe("NpmPromote", () => {
         "@effect/platform-node": { latest: "4.0.4", versions: ["4.0.3", "4.0.4"] },
         "@effect/sql-pg": { latest: "4.0.3", versions: ["4.0.3", "4.0.4"] }
       })
-      assert.deepStrictEqual(distTagCalls, ["@effect/sql-pg@4.0.4 latest"])
-      assert.deepStrictEqual(result, {
+      Assert.equals(distTagCalls, ["@effect/sql-pg@4.0.4 latest"])
+      Assert.equals(result, {
         _tag: "Promoted",
         promoted: [{ name: "@effect/sql-pg", version: "4.0.4" }]
       })
@@ -86,8 +87,8 @@ describe("NpmPromote", () => {
         "effect": { latest: "4.0.10", versions: ["4.0.9", "4.0.10"] },
         "@effect/sql-pg": { latest: "4.0.8", versions: ["4.0.8", "4.0.9"] }
       })
-      assert.deepStrictEqual(distTagCalls, ["@effect/sql-pg@4.0.9 latest"])
-      assert.deepStrictEqual(result, {
+      Assert.equals(distTagCalls, ["@effect/sql-pg@4.0.9 latest"])
+      Assert.equals(result, {
         _tag: "Promoted",
         promoted: [{ name: "@effect/sql-pg", version: "4.0.9" }]
       })
@@ -98,8 +99,8 @@ describe("NpmPromote", () => {
       const { distTagCalls, result } = yield* run([{ name: "effect", version: "4.0.4" }], {
         "effect": { latest: "4.0.5", cachedLatest: "4.0.3", versions: ["4.0.3", "4.0.4", "4.0.5"] }
       })
-      assert.deepStrictEqual(distTagCalls, [])
-      assert.deepStrictEqual(result, { _tag: "Promoted", promoted: [] })
+      Assert.equals(distTagCalls, [])
+      Assert.equals(result, { _tag: "Promoted", promoted: [] })
     }))
 
   it.effect("decides from the live latest tag when the cached one is already at the target", () =>
@@ -112,8 +113,8 @@ describe("NpmPromote", () => {
         "effect": { latest: "4.0.3", cachedLatest: "4.0.4", versions: ["4.0.3", "4.0.4"] },
         "@effect/sql-pg": { latest: "4.0.3", versions: ["4.0.3", "4.0.4"] }
       })
-      assert.deepStrictEqual(distTagCalls, ["effect@4.0.4 latest", "@effect/sql-pg@4.0.4 latest"])
-      assert.deepStrictEqual(result, {
+      Assert.equals(distTagCalls, ["effect@4.0.4 latest", "@effect/sql-pg@4.0.4 latest"])
+      Assert.equals(result, {
         _tag: "Promoted",
         promoted: [{ name: "effect", version: "4.0.4" }, { name: "@effect/sql-pg", version: "4.0.4" }]
       })

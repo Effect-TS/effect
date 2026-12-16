@@ -3,12 +3,13 @@ import { ApiDiff } from "@effect/api-diff/ApiDiff"
 import type { ApiEntity, ApiSnapshot } from "@effect/api-diff/Model"
 import { Worktrees } from "@effect/api-diff/Worktrees"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, it } from "@effect/vitest"
+import { it } from "@effect/vitest"
 import * as Command from "effect/cli/Command"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 
 const snapshot = (ref: string, sha: string, entities: ReadonlyArray<ApiEntity> = []): ApiSnapshot => ({
   version: 1,
@@ -93,8 +94,8 @@ it.effect("compares refs without a migration map", () =>
     ])
 
     const diff = JSON.parse(yield* fs.readFileString(path.join(output, "diff.json")))
-    assert.deepStrictEqual(diff.base, { ref: "a", sha: "a".repeat(40) })
-    assert.deepStrictEqual(diff.head, { ref: "b", sha: "b".repeat(40) })
+    Assert.equals(diff.base, { ref: "a", sha: "a".repeat(40) })
+    Assert.equals(diff.head, { ref: "b", sha: "b".repeat(40) })
   }).pipe(Effect.provide(MainLayer)))
 
 it.effect("writes the migration document with default refs", () =>
@@ -111,15 +112,15 @@ it.effect("writes the migration document with default refs", () =>
     ])
 
     const source = yield* fs.readFileString(document)
-    assert(source.includes(`Base: \`v3\` (\`${"v3".repeat(40).slice(0, 40)}\`)`))
-    assert(source.includes(`Head: \`main\` (\`${"origin/main".repeat(40).slice(0, 40)}\`)`))
-    assert(source.includes("## Import Map\n\nKeep this map."))
-    assert(source.includes("## API Reference"))
+    Assert.ok(source.includes(`Base: \`v3\` (\`${"v3".repeat(40).slice(0, 40)}\`)`))
+    Assert.ok(source.includes(`Head: \`main\` (\`${"origin/main".repeat(40).slice(0, 40)}\`)`))
+    Assert.ok(source.includes("## Import Map\n\nKeep this map."))
+    Assert.ok(source.includes("## API Reference"))
   }).pipe(Effect.provide(MainLayer)))
 
 it.effect("fails check mode when guidance is missing", () =>
   Effect.gen(function*() {
     const error = yield* Effect.flip(Command.runWith(cli, { version: "0.0.0" })(["--check"]))
 
-    assert.strictEqual(error.message, "1 API groups and 0 modules need migration guidance")
+    Assert.strictEquals(error.message, "1 API groups and 0 modules need migration guidance")
   }).pipe(Effect.provide(CheckLayer)))

@@ -1,6 +1,7 @@
 import { parseConstValue } from "@effect/graphql-generator/internal/Parser"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Result from "effect/Result"
+import { Assert } from "effect/testing"
 import {
   argument,
   assertDefinitions,
@@ -108,8 +109,8 @@ describe("Parser: type-system documents", () => {
   describe("parseConstValue", () => {
     it("parses a const value that spans the whole source", () => {
       const result = parseConstValue(source("{a: [1, \"x\"], b: ENUM}", "defaultValue"))
-      assert(Result.isSuccess(result))
-      assert.deepStrictEqual(stripLoc(result.success), {
+      Assert.ok(Result.isSuccess(result))
+      Assert.equals(stripLoc(result.success), {
         _tag: "ObjectValue",
         fields: [
           { _tag: "ObjectField", name: name("a"), value: { _tag: "ListValue", values: [int("1"), str("x")] } },

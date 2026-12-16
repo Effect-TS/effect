@@ -3,12 +3,13 @@
  * the `{ f(s: ` prefix that `stringValue` wraps literals in, so a literal
  * starts at column 8.
  */
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { argumentValue, assertDiagnostic, parseOrThrow, stringValue } from "./utils/ast.ts"
 
 describe("Lexical", () => {
   it("strings decode escape sequences, including surrogate pairs and variable-width escapes", () => {
-    assert.strictEqual(stringValue("\"\\\" \\n \\u0041 \\uD83D\\uDE00 \\u{1F600}\""), "\" \n A 😀 😀")
+    Assert.strictEquals(stringValue("\"\\\" \\n \\u0041 \\uD83D\\uDE00 \\u{1F600}\""), "\" \n A 😀 😀")
   })
 
   it("a lone surrogate escape is invalid", () => {
@@ -24,19 +25,19 @@ describe("Lexical", () => {
   })
 
   it("block strings are dedented as in the spec's example", () => {
-    assert.strictEqual(
+    Assert.strictEquals(
       stringValue("\"\"\"\n    Hello,\n      World!\n\n    Yours,\n      GraphQL.\n  \"\"\""),
       "Hello,\n  World!\n\nYours,\n  GraphQL."
     )
   })
 
   it("block strings escape only the triple quote", () => {
-    assert.strictEqual(stringValue("\"\"\"a \\\"\"\" \\n\"\"\""), "a \"\"\" \\n")
+    Assert.strictEquals(stringValue("\"\"\"a \\\"\"\" \\n\"\"\""), "a \"\"\" \\n")
   })
 
   it("numbers with a fraction or exponent are floats", () => {
-    assert.strictEqual(argumentValue("-12")._tag, "IntValue")
-    assert.strictEqual(argumentValue("-0.5e-3")._tag, "FloatValue")
+    Assert.strictEquals(argumentValue("-12")._tag, "IntValue")
+    Assert.strictEquals(argumentValue("-0.5e-3")._tag, "FloatValue")
   })
 
   it("a number cannot have a leading zero", () => {
@@ -48,7 +49,7 @@ describe("Lexical", () => {
   })
 
   it("comments accept astral and control characters", () => {
-    assert.strictEqual(parseOrThrow("{ a } # 😀 \u0007\n{ b }").definitions.length, 2)
+    Assert.strictEquals(parseOrThrow("{ a } # 😀 \u0007\n{ b }").definitions.length, 2)
   })
 
   it("unpaired surrogates are rejected, even in comments", () => {

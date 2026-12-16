@@ -1,6 +1,7 @@
 import * as Runtime from "@effect/doctest/Runtime"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { HashMap, Option } from "effect"
+import { Assert } from "effect/testing"
 
 describe("Runtime", () => {
   it("compares Effect values with Equal.equals", () => {
@@ -9,7 +10,7 @@ describe("Runtime", () => {
   })
 
   it("reports unequal values", () => {
-    assert.throws(() => Runtime.assertEquals(Option.some(1), Option.some(2)))
+    Assert.throws(() => Runtime.assertEquals(Option.some(1), Option.some(2)))
   })
 })
 

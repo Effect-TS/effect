@@ -1,5 +1,5 @@
 import * as OpenApiGenerator from "@effect/openapi-generator/OpenApiGenerator"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Sse from "effect/encoding/Sse"
 import * as Exit from "effect/Exit"
@@ -10,6 +10,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpClientResponse from "effect/http/HttpClientResponse"
 import type * as JsonSchema from "effect/JsonSchema"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -28,7 +29,7 @@ const assertRuntime = Effect.fnUntraced(function*(spec: OpenAPISpec, expected: s
   })
 
   // console.log(result)
-  assert.strictEqual(result, expected)
+  Assert.strictEquals(result, expected)
 }, Effect.provide(OpenApiGenerator.layerTransformerSchema))
 
 const assertTypeOnly = Effect.fnUntraced(function*(spec: OpenAPISpec, expected: string) {
@@ -40,7 +41,7 @@ const assertTypeOnly = Effect.fnUntraced(function*(spec: OpenAPISpec, expected: 
   })
 
   // console.log(result)
-  assert.strictEqual(result, expected)
+  Assert.strictEquals(result, expected)
 }, Effect.provide(OpenApiGenerator.layerTransformerTs))
 
 const assertRuntimeIncludes = Effect.fnUntraced(function*(
@@ -56,10 +57,10 @@ const assertRuntimeIncludes = Effect.fnUntraced(function*(
   })
 
   for (const expected of includes) {
-    assert.include(result, expected)
+    Assert.includes(result, expected)
   }
   for (const excluded of excludes) {
-    assert.notInclude(result, excluded)
+    Assert.notIncludes(result, excluded)
   }
 }, Effect.provide(OpenApiGenerator.layerTransformerSchema))
 
@@ -76,10 +77,10 @@ const assertTypeOnlyIncludes = Effect.fnUntraced(function*(
   })
 
   for (const expected of includes) {
-    assert.include(result, expected)
+    Assert.includes(result, expected)
   }
   for (const excluded of excludes) {
-    assert.notInclude(result, excluded)
+    Assert.notIncludes(result, excluded)
   }
 }, Effect.provide(OpenApiGenerator.layerTransformerTs))
 
@@ -235,7 +236,7 @@ const itGeneratedClientsCompile = (name: string, spec: OpenAPISpec, options: Com
       if (Exit.isFailure(generated)) {
         return yield* Effect.failCause(generated.cause)
       }
-      assert.strictEqual(result.failures[caseIndex].join("\n"), "")
+      Assert.strictEquals(result.failures[caseIndex].join("\n"), "")
     }), compilationTimeout)
 }
 
@@ -252,10 +253,10 @@ const assertHttpApiIncludes = Effect.fnUntraced(function*(
   })
 
   for (const expected of includes) {
-    assert.include(result, expected)
+    Assert.includes(result, expected)
   }
   for (const excluded of excludes) {
-    assert.notInclude(result, excluded)
+    Assert.notIncludes(result, excluded)
   }
 }, Effect.provide(OpenApiGenerator.layerTransformerSchema))
 
@@ -287,16 +288,16 @@ const assertHttpApiWithWarnings = Effect.fnUntraced(function*(
   })
 
   for (const expected of options.includes ?? []) {
-    assert.include(result, expected)
+    Assert.includes(result, expected)
   }
   for (const excluded of options.excludes ?? []) {
-    assert.notInclude(result, excluded)
+    Assert.notIncludes(result, excluded)
   }
   for (const { substring, count } of options.occurrences ?? []) {
-    assert.strictEqual(result.split(substring).length - 1, count)
+    Assert.strictEquals(result.split(substring).length - 1, count)
   }
 
-  assert.deepStrictEqual(
+  Assert.equals(
     warnings.map((warning) => ({
       code: warning.code,
       path: warning.path,
@@ -334,7 +335,7 @@ const findEndpoint = (source: string, method: string, path: string): string => {
   const line = source.split("\n").find((line) =>
     line.includes(`HttpApiEndpoint.${method}(`) && line.includes(`", ${JSON.stringify(path)}`)
   )
-  assert.isDefined(line, `Expected ${method} ${path} in:\n${source}`)
+  Assert.defined(line, `Expected ${method} ${path} in:\n${source}`)
   return line!
 }
 
@@ -359,8 +360,8 @@ const assertRuntimeStableWithWarnings = Effect.fnUntraced(function*(
     }
   })
 
-  assert.strictEqual(withWarnings, baseline)
-  assert.deepStrictEqual(
+  Assert.strictEquals(withWarnings, baseline)
+  Assert.equals(
     warnings.map((warning) => ({
       code: warning.code,
       path: warning.path,
@@ -392,8 +393,8 @@ const assertTypeOnlyStableWithWarnings = Effect.fnUntraced(function*(
     }
   })
 
-  assert.strictEqual(withWarnings, baseline)
-  assert.deepStrictEqual(
+  Assert.strictEquals(withWarnings, baseline)
+  Assert.equals(
     warnings.map((warning) => ({
       code: warning.code,
       path: warning.path,
@@ -1380,9 +1381,9 @@ export const TestClientError = <Tag extends string, E>(
           tags: [{ name: "Ping" }]
         }, { name: "TestClient", format: "httpclient", includeSchemas: ["Legacy"] })
 
-        assert.include(result, "export const Legacy = ")
-        assert.include(result, "export const LegacyValue = ")
-        assert.notInclude(result, "Unlisted")
+        Assert.includes(result, "export const Legacy = ")
+        Assert.includes(result, "export const LegacyValue = ")
+        Assert.notIncludes(result, "Unlisted")
       }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
   })
 
@@ -1708,7 +1709,7 @@ export const TestClientError = <Tag extends string, E>(
           )
         )
         const { source } = yield* generateHttpApi(spec)
-        assert.notInclude(source, "BalanceReadParams")
+        Assert.notIncludes(source, "BalanceReadParams")
 
         yield* Effect.promise(() =>
           withGeneratedModule<{
@@ -1716,12 +1717,12 @@ export const TestClientError = <Tag extends string, E>(
               readonly groups: Record<string, { readonly endpoints: Record<string, unknown> }>
             }
           }>(source, ({ TestClient }) => {
-            assert.deepStrictEqual(Object.keys(TestClient.groups.balance.endpoints), ["read"])
-            assert.deepStrictEqual(Object.keys(TestClient.groups.orders.endpoints), ["read"])
+            Assert.equals(Object.keys(TestClient.groups.balance.endpoints), ["read"])
+            Assert.equals(Object.keys(TestClient.groups.orders.endpoints), ["read"])
             const reexported = OpenApi.fromApi(TestClient)
-            assert.strictEqual(reexported.paths["/balance/{accountId}"].get?.operationId, "balance.read")
-            assert.strictEqual(reexported.paths["/orders"].get?.operationId, "orders.read")
-            assert.deepStrictEqual(
+            Assert.strictEquals(reexported.paths["/balance/{accountId}"].get?.operationId, "balance.read")
+            Assert.strictEquals(reexported.paths["/orders"].get?.operationId, "orders.read")
+            Assert.equals(
               reexported.paths["/balance/{accountId}"].get?.parameters,
               spec.paths["/balance/{accountId}"].get?.parameters
             )
@@ -1741,11 +1742,11 @@ export const TestClientError = <Tag extends string, E>(
         )
         const result = yield* Effect.result(generateHttpApi(spec))
         if (result._tag === "Success") {
-          assert.fail("Expected duplicate local endpoint names in the same group to fail")
+          Assert.fail("Expected duplicate local endpoint names in the same group to fail")
         }
-        assert.include(result.failure.message, "GET /balance/latest")
-        assert.include(result.failure.message, "GET /balance/history")
-        assert.include(result.failure.message, "read")
+        Assert.includes(result.failure.message, "GET /balance/latest")
+        Assert.includes(result.failure.message, "GET /balance/history")
+        Assert.includes(result.failure.message, "read")
       }))
     const event = (name: string) =>
       Schema.Struct({ ...Sse.EventEncoded.fields, event: Schema.Literal(name) }).annotate({ identifier: name })
@@ -1871,7 +1872,7 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
         )
         const { source } = yield* generateHttpApi(spec)
         yield* withReexportedHttpApi(source, (generated) =>
-          assert.deepStrictEqual(generated.paths["/order"].delete?.responses, spec.paths["/order"].delete!.responses))
+          Assert.equals(generated.paths["/order"].delete?.responses, spec.paths["/order"].delete!.responses))
       }))
 
     it.effect("keeps the explicit response when default would map to the same status", () =>
@@ -1897,8 +1898,8 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
           tags: []
         })
         yield* withReexportedHttpApi(source, (generated) =>
-          assert.deepStrictEqual(generated.paths["/order"].get?.responses, explicit))
-        assert.deepStrictEqual(warnings, [{
+          Assert.equals(generated.paths["/order"].get?.responses, explicit))
+        Assert.equals(warnings, [{
           code: "default-response-remapped",
           message: "Default response was skipped because its remapped status 500 is explicitly defined.",
           path: "/order",
@@ -1950,8 +1951,8 @@ const unrelated: Events200Sse = { event: "unrelated", data: "payload" }
           } as unknown as OpenAPISpec)
           yield* withReexportedHttpApi(source, (generated) => {
             const operation = generated.paths["/order"].get!
-            assert.strictEqual(operation.description, "Look up an order")
-            assert.deepStrictEqual(operation.responses, {
+            Assert.strictEquals(operation.description, "Look up an order")
+            Assert.equals(operation.responses, {
               204: { description: "OK" },
               400: { description: inherited },
               403: { description: empty },
@@ -2740,14 +2741,14 @@ export const CreatePayloadRequestText = Schema.String`,
 
           const { source } = yield* generateHttpApi(OpenApi.fromApi(Api))
 
-          assert.include(findEndpoint(source, "post", "/upload"), `payload: HttpApiSchema.StreamUint8Array(),`)
-          assert.match(findEndpoint(source, "post", "/ingest"), new RegExp(`payload: ${ndjson("text/event-stream")}`))
+          Assert.includes(findEndpoint(source, "post", "/upload"), `payload: HttpApiSchema.StreamUint8Array(),`)
+          Assert.match(findEndpoint(source, "post", "/ingest"), new RegExp(`payload: ${ndjson("text/event-stream")}`))
           const form = findEndpoint(source, "post", "/ingest/form").match(
             /payload: HttpApiSchema\.StreamNdjson\(\{ schema: (\w+), contentType: "multipart\/form-data" \}\)/
           )
-          assert.isNotNull(form, source)
-          assert.include(source, `export type ${form![1]} = { readonly "data": string }`)
-          assert.match(findEndpoint(source, "get", "/export"), new RegExp(`success: ${ndjson("text/event-stream")}`))
+          Assert.notNull(form, source)
+          Assert.includes(source, `export type ${form![1]} = { readonly "data": string }`)
+          Assert.match(findEndpoint(source, "get", "/export"), new RegExp(`success: ${ndjson("text/event-stream")}`))
         }))
 
       it.effect("maps third-party NDJSON itemSchema media types to StreamNdjson", () =>
@@ -2789,8 +2790,8 @@ export const CreatePayloadRequestText = Schema.String`,
             tags: [{ name: "Items" }]
           } as unknown as OpenAPISpec)
 
-          assert.match(findEndpoint(source, "post", "/ingest"), new RegExp(`payload: ${ndjson()}`))
-          assert.match(findEndpoint(source, "get", "/export"), new RegExp(`success: ${ndjson()}`))
+          Assert.match(findEndpoint(source, "post", "/ingest"), new RegExp(`payload: ${ndjson()}`))
+          Assert.match(findEndpoint(source, "get", "/export"), new RegExp(`success: ${ndjson()}`))
         }))
 
       it.effect("skips json-seq and SSE request bodies with a warning", () =>
@@ -2826,9 +2827,9 @@ export const CreatePayloadRequestText = Schema.String`,
             tags: [{ name: "Events" }]
           })
 
-          assert.notInclude(findEndpoint(source, "post", "/seq"), "payload")
-          assert.notInclude(findEndpoint(source, "post", "/events"), "payload")
-          assert.deepStrictEqual(
+          Assert.notIncludes(findEndpoint(source, "post", "/seq"), "payload")
+          Assert.notIncludes(findEndpoint(source, "post", "/events"), "payload")
+          Assert.equals(
             warnings.map((warning) => ({ path: warning.path, method: warning.method })),
             [{ path: "/seq", method: "post" }, { path: "/events", method: "post" }]
           )
@@ -3882,7 +3883,10 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
             }
           }
           const options = { name: "TestClient", format }
-          assert.strictEqual(yield* generator.generate(referenced, options), yield* generator.generate(inline, options))
+          Assert.strictEquals(
+            yield* generator.generate(referenced, options),
+            yield* generator.generate(inline, options)
+          )
         }).pipe(Effect.provide(layer)))
 
       it.effect(`ignores references in paths extensions in ${format}`, () =>
@@ -3894,8 +3898,8 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
           }
           const options = { name: "TestClient", format }
           const expected = yield* generator.generate(petsSpec, options)
-          assert.include(expected, "\"/pets\"")
-          assert.strictEqual(yield* generator.generate(withExtension, options), expected)
+          Assert.includes(expected, "\"/pets\"")
+          Assert.strictEquals(yield* generator.generate(withExtension, options), expected)
         }).pipe(Effect.provide(layer)))
 
       it.effect(`resolves Path Items through array indices in ${format}`, () =>
@@ -3911,7 +3915,7 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
           }
           const options = { name: "TestClient", format }
           const expected = yield* generator.generate(petsSpec, options)
-          assert.strictEqual(yield* generator.generate(referenced, options), expected)
+          Assert.strictEquals(yield* generator.generate(referenced, options), expected)
         }).pipe(Effect.provide(layer)))
     }
 
@@ -4006,7 +4010,7 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
               HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(value))))
                 .pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("http://api.test")))
             )
-            assert.deepStrictEqual(await Effect.runPromise(client.getUser()), value)
+            Assert.equals(await Effect.runPromise(client.getUser()), value)
           })
         )
         const apiSource = yield* generator.generate(collisionSpec, { name: "Config", format: "httpapi" })
@@ -4015,10 +4019,10 @@ export const __HttpApiMultipartFiles = Multipart.FilesSchema`,
             Config: { groups: { default: { endpoints: { getUser: { success: ReadonlySet<Schema.Codec<unknown>> } } } } }
           }>(apiSource, ({ Config }) => {
             const responses = Config.groups.default.endpoints.getUser.success
-            assert.strictEqual(responses.size, 1)
+            Assert.strictEquals(responses.size, 1)
             const success = [...responses][0]
-            assert.deepStrictEqual(Schema.decodeUnknownSync(success)(value), value)
-            assert.isFalse(Schema.is(success)({ ...value, Data: 1 }))
+            Assert.equals(Schema.decodeUnknownSync(success)(value), value)
+            Assert.isFalse(Schema.is(success)({ ...value, Data: 1 }))
           })
         )
       }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
@@ -4280,8 +4284,8 @@ export const withoutLocale = client.getGreeting({ params: {} })
 
         yield* client.getGreeting({ params: { locale: "en-US" } })
 
-        assert.strictEqual(requests.length, 1)
-        assert.strictEqual(requests[0].headers["cookie"], "locale=en-US")
+        Assert.strictEquals(requests.length, 1)
+        Assert.strictEquals(requests[0].headers["cookie"], "locale=en-US")
       }).pipe(Effect.scoped, Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 
     it.effect("escapes spec-controlled names in generated source", () =>
@@ -4349,11 +4353,11 @@ export const withoutLocale = client.getGreeting({ params: {} })
 
         const result = yield* client[`GET${path}`]({ params: { "query\"": "a", "header\"": "b", "cookie\"": "c" } })
 
-        assert.strictEqual(result, "ok")
-        assert.strictEqual(requests.length, 1)
-        assert.deepStrictEqual(requests[0].urlParams.params, [["query\"", "a"]])
-        assert.strictEqual(requests[0].headers["header\""], "b")
-        assert.strictEqual(requests[0].headers["cookie"], "cookie\"=c")
+        Assert.strictEquals(result, "ok")
+        Assert.strictEquals(requests.length, 1)
+        Assert.equals(requests[0].urlParams.params, [["query\"", "a"]])
+        Assert.strictEquals(requests[0].headers["header\""], "b")
+        Assert.strictEquals(requests[0].headers["cookie"], "cookie\"=c")
       }).pipe(Effect.scoped))
 
     it.effect("drops structured cookie parameters with a warning", () =>
@@ -4397,12 +4401,12 @@ export const withoutLocale = client.getGreeting({ params: {} })
           }
         })
 
-        assert.deepStrictEqual(
+        Assert.equals(
           warnings.map((warning) => [warning.code, warning.operationId]),
           [["cookie-parameter-dropped", "getGreeting"], ["cookie-parameter-dropped", "getGreeting"]]
         )
-        assert.notInclude(result, "inlinePrefs")
-        assert.notInclude(result, "refPrefs")
+        Assert.notIncludes(result, "inlinePrefs")
+        Assert.notIncludes(result, "refPrefs")
       }).pipe(Effect.provide(OpenApiGenerator.layerTransformerSchema)))
 
     itGeneratedClientsCompile("emits compilable clients when schema examples are invalid", {
@@ -4701,7 +4705,7 @@ describe("generated client type checks", () => {
           { sources: ["export const broken = ;\n"], exactOptionalPropertyTypes: true },
           { sources: ["export const value: string = 42\n"], exactOptionalPropertyTypes: true }
         ])
-        assert.isNotEmpty(typeError)
+        Assert.greaterThan(typeError.length, 0)
       }),
     compilationTimeout
   )

@@ -2,9 +2,10 @@ import * as Configuration from "@effect/docgen/Configuration"
 import * as Domain from "@effect/docgen/Domain"
 import * as Parser from "@effect/docgen/Parser"
 import * as Printer from "@effect/docgen/Printer"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Exit, Predicate } from "effect"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 import * as ast from "ts-morph"
 
 let testCounter = 0
@@ -83,11 +84,11 @@ const expectMarkdown = Effect.fnUntraced(function*<E>(
     Effect.provideService(Configuration.Configuration, { ...defaultConfig, ...config }),
     Effect.provide(Path.layer)
   ))
-  assert.ok(exit._tag === "Success")
+  Assert.ok(exit._tag === "Success")
   if (exit.value !== expected) {
     console.log(exit.value)
   }
-  assert.strictEqual(exit.value, expected)
+  Assert.strictEquals(exit.value, expected)
 })
 
 describe("Parser", () => {
@@ -1018,7 +1019,7 @@ Since v1.0.0`
           Effect.provideService(Parser.Source, makeSource(sourceFile)),
           Effect.provideService(Configuration.Configuration, defaultConfig)
         ))
-        assert.deepStrictEqual(
+        Assert.equals(
           actual,
           Exit.succeed([
             new Domain.Export(
@@ -1065,7 +1066,7 @@ Since v1.0.0`
           Effect.provideService(Configuration.Configuration, defaultConfig)
         ))
 
-        assert.deepStrictEqual(
+        Assert.equals(
           actual,
           Exit.succeed([
             new Domain.Export(
@@ -1112,7 +1113,7 @@ Since v1.0.0`
           Effect.provideService(Configuration.Configuration, defaultConfig)
         ))
 
-        assert.deepStrictEqual(
+        Assert.equals(
           actual,
           Exit.succeed([
             new Domain.Export(
@@ -1513,7 +1514,7 @@ Since v1.0.0`
         .getClass("A")!
         .getConstructors()[0]
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Parser.getConstructorDeclarationSignature(constructorDeclaration),
         "constructor()"
       )
@@ -1769,7 +1770,7 @@ Since v1.0.0`
         const file = new Domain.File("non-existent.ts", "")
         const project = new ast.Project({ useInMemoryFileSystem: true })
 
-        assert.deepStrictEqual(
+        Assert.equals(
           yield* Effect.exit(
             Parser.parseFile(project)(file).pipe(
               Effect.provideService(Configuration.Configuration, defaultConfig),
@@ -1783,17 +1784,17 @@ Since v1.0.0`
 
   describe("utils", () => {
     it("parseComment", () => {
-      assert.deepStrictEqual(Parser.parseComment(""), {
+      Assert.equals(Parser.parseComment(""), {
         description: undefined,
         tags: {}
       })
 
-      assert.deepStrictEqual(Parser.parseComment("/** description */"), {
+      Assert.equals(Parser.parseComment("/** description */"), {
         description: "description",
         tags: {}
       })
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Parser.parseComment("/** description\n * @since 1.0.0\n */"),
         {
           description: "description",
@@ -1803,7 +1804,7 @@ Since v1.0.0`
         }
       )
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Parser.parseComment("/** description\n * @deprecated\n */"),
         {
           description: "description",
@@ -1813,7 +1814,7 @@ Since v1.0.0`
         }
       )
 
-      assert.deepStrictEqual(
+      Assert.equals(
         Parser.parseComment("/** description\n * @category instance\n */"),
         {
           description: "description",

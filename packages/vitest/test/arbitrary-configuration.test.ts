@@ -1,6 +1,7 @@
-import { afterAll, assert, beforeAll, describe, it, layer } from "@effect/vitest"
+import { afterAll, beforeAll, describe, it, layer } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
+import { Assert } from "effect/testing"
 
 describe("global arbitrary defaults", { concurrent: false }, () => {
   let plainRuns = 0
@@ -11,10 +12,10 @@ describe("global arbitrary defaults", { concurrent: false }, () => {
   beforeAll(() => Arbitrary.configureGlobal({ check: { runs: 7 } }))
   afterAll(() => {
     Arbitrary.configureGlobal({})
-    assert.strictEqual(plainRuns, 7)
-    assert.strictEqual(effectRuns, 7)
-    assert.strictEqual(layerRuns, 7)
-    assert.strictEqual(overrideRuns, 2)
+    Assert.strictEquals(plainRuns, 7)
+    Assert.strictEquals(effectRuns, 7)
+    Assert.strictEquals(layerRuns, 7)
+    Assert.strictEquals(overrideRuns, 2)
   })
 
   it.prop("uses global defaults in plain properties", [Schema.Boolean], () => {

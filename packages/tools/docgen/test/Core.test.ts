@@ -3,13 +3,14 @@ import * as Core from "@effect/docgen/Core"
 import * as Domain from "@effect/docgen/Domain"
 import * as Parser from "@effect/docgen/Parser"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
+import { Assert } from "effect/testing"
 import * as path from "node:path"
 import * as ast from "ts-morph"
 
@@ -18,7 +19,7 @@ const assertFencedCode = (
   expectedExamples: ReadonlyArray<string>,
   expectedWarnings: ReadonlyArray<string>
 ) => {
-  assert.deepStrictEqual(Core.extractFencedCode(markdown), [expectedExamples, expectedWarnings])
+  Assert.equals(Core.extractFencedCode(markdown), [expectedExamples, expectedWarnings])
 }
 
 const assertExampleFiles = Effect.fnUntraced(
@@ -56,9 +57,9 @@ const assertExampleFiles = Effect.fnUntraced(
         const names = (yield* fs.readDirectory(directory))
           .filter((name) => name.endsWith(".ts") && name !== "index.ts").sort()
         const contents = yield* Effect.forEach(names, (name) => fs.readFileString(path.join(directory, name)))
-        assert.deepStrictEqual(contents.sort(), [...expected].sort())
+        Assert.equals(contents.sort(), [...expected].sort())
         const index = yield* fs.readFileString(path.join(directory, "index.ts"))
-        assert.deepStrictEqual(index.trim().split("\n").sort(), names.map((name) => `import './${name.slice(0, -3)}'`))
+        Assert.equals(index.trim().split("\n").sort(), names.map((name) => `import './${name.slice(0, -3)}'`))
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -86,7 +87,7 @@ const assertExampleFiles = Effect.fnUntraced(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
     )
     const executables = expected.length === 0 ? [] : runExamples ? ["tsc", "tsx"] : ["tsc"]
-    assert.deepStrictEqual(commands, executables.map((name) => process.platform === "win32" ? `${name}.cmd` : name))
+    Assert.equals(commands, executables.map((name) => process.platform === "win32" ? `${name}.cmd` : name))
   },
   Effect.provide(NodeServices.layer)
 )
@@ -179,17 +180,17 @@ describe("Core", () => {
           })
           const files = yield* Core.getModuleMarkdownFiles(modules)
 
-          assert.deepStrictEqual(files.map((file) => file.path), [
+          Assert.equals(files.map((file) => file.path), [
             path.join("docs", "modules", "left", "Shared.ts.md"),
             path.join("docs", "modules", "right", "Shared.ts.md"),
             path.join("docs", "modules", "Flat.ts.md")
           ])
           for (const [index, file] of files.entries()) {
-            assert.deepStrictEqual(
+            Assert.equals(
               sources.map(([, marker]) => marker).filter((marker) => file.content.includes(marker)),
               [sources[index][1]]
             )
-            assert.isTrue(file.isOverwriteable)
+            Assert.isTrue(file.isOverwriteable)
           }
         }).pipe(
           Effect.provideService(Configuration.Configuration, {
@@ -227,7 +228,7 @@ describe("Core", () => {
 
     return Parser.parseTypeAliases.pipe(
       Effect.provideService(Parser.Source, { path: ["Identity.ts"], sourceFile }),
-      Effect.map(([alias]) => assert.strictEqual(alias?.signature, "type Identity<A extends string = string> = A"))
+      Effect.map(([alias]) => Assert.strictEquals(alias?.signature, "type Identity<A extends string = string> = A"))
     )
   })
 
@@ -277,9 +278,9 @@ describe("Core", () => {
           "-e",
           `process.stdout.write("x".repeat(${size})); process.stderr.write("problem"); process.exitCode = 2`
         ], false)
-        assert.strictEqual(result.stdout.length, size)
-        assert.strictEqual(result.stderr, "problem")
-        assert.strictEqual(result.exitCode, 2)
+        Assert.strictEquals(result.stdout.length, size)
+        Assert.strictEquals(result.stderr, "problem")
+        Assert.strictEquals(result.exitCode, 2)
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
   })
 })

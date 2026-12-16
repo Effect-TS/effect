@@ -10,10 +10,10 @@
 import type * as Config from "@effect/graphql-generator/Config"
 import * as Generator from "@effect/graphql-generator/Generator"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 export interface Generated {
@@ -36,7 +36,7 @@ const collect = Effect.fnUntraced(function*(cwd: string, config: Config.Config) 
     paths: Array.from(byPath.keys()).sort(),
     file: (relative) => {
       const contents = byPath.get(relative)
-      assert(contents !== undefined, `expected ${relative} among ${JSON.stringify(Array.from(byPath.keys()))}`)
+      Assert.ok(contents !== undefined, `expected ${relative} among ${JSON.stringify(Array.from(byPath.keys()))}`)
       return contents
     }
   }
@@ -133,7 +133,7 @@ export const warnings = (generated: Generated) =>
   generated.result.diagnostics.filter((diagnostic) => diagnostic.severity === "warning")
 
 export const assertNoErrors = (generated: Generated): void => {
-  assert.deepStrictEqual(
+  Assert.equals(
     generated.result.diagnostics.flatMap(({ column, line, message, path, severity }) =>
       severity === "error" ? [`${path}:${line}:${column} ${message}`] : []
     ),
@@ -158,7 +158,7 @@ export const members = (text: string, key: string): ReadonlyArray<string> => {
 
 const uniqueIndex = (text: string, pattern: RegExp, what: string): number => {
   const found = lines(text).flatMap((line, i) => pattern.test(line) ? [i] : [])
-  assert.strictEqual(found.length, 1, `expected exactly one ${what}`)
+  Assert.strictEquals(found.length, 1, `expected exactly one ${what}`)
   return found[0]!
 }
 
@@ -174,7 +174,7 @@ const docAbove = (text: string, index: number): ReadonlyArray<string> => {
   if (end < 0 || !all[end]!.endsWith("*/")) return []
   let start = end
   while (start >= 0 && !all[start]!.startsWith("/**")) start--
-  assert(start >= 0, "unterminated JSDoc")
+  Assert.ok(start >= 0, "unterminated JSDoc")
   if (start === end) return [all[start]!.slice(3, -2).trim()]
   end--
   return all.slice(start + 1, end + 1).map((line) => line.replace(/^\*\s?/, ""))
@@ -190,7 +190,7 @@ const declarationPattern = (name: string) =>
 /** The first line declaring the export `name`. */
 export const declaration = (text: string, name: string): string => {
   const line = lines(text).find((line) => declarationPattern(name).test(line))
-  assert(line !== undefined, `expected a declaration of ${name}`)
+  Assert.ok(line !== undefined, `expected a declaration of ${name}`)
   return line
 }
 
@@ -199,10 +199,10 @@ export const assertDeclaredInOrder = (text: string, names: ReadonlyArray<string>
   const all = lines(text)
   const indexed = names.map((name) => {
     const index = all.findIndex((line) => declarationPattern(name).test(line))
-    assert(index >= 0, `expected a declaration of ${name}`)
+    Assert.ok(index >= 0, `expected a declaration of ${name}`)
     return { name, index }
   })
-  assert.deepStrictEqual(indexed.slice().sort((a, b) => a.index - b.index).map(({ name }) => name), names)
+  Assert.equals(indexed.slice().sort((a, b) => a.index - b.index).map(({ name }) => name), names)
 }
 
 /** The trimmed lines of the file, for whole-line assertions. */

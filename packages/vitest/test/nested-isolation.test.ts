@@ -1,5 +1,6 @@
-import { afterAll, assert, beforeAll, describe, expect, layer } from "@effect/vitest"
+import { afterAll, beforeAll, describe, layer } from "@effect/vitest"
 import { Context, Effect, Layer, Ref } from "effect"
+import { Assert } from "effect/testing"
 
 describe("nested sibling layers", { concurrent: false }, () => {
   let nextChildId = 0
@@ -33,14 +34,14 @@ describe("nested sibling layers", { concurrent: false }, () => {
           const child = yield* Child
           firstChildId = child.id
 
-          assert.strictEqual(child.id, 1)
-          assert.deepStrictEqual(releasedChildIds, [])
+          Assert.strictEquals(child.id, 1)
+          Assert.equals(releasedChildIds, [])
         }))
     })
 
     it.layer(Child.layer)("second sibling", (it) => {
       beforeAll(() => {
-        expect(releasedChildIds).toEqual([firstChildId])
+        Assert.equals(releasedChildIds, [firstChildId])
       })
 
       it.effect("allocates a fresh child", () =>
@@ -48,16 +49,16 @@ describe("nested sibling layers", { concurrent: false }, () => {
           const child = yield* Child
           secondChildId = child.id
 
-          assert.strictEqual(child.id, 2)
-          assert.isTrue(child.id !== firstChildId)
-          assert.deepStrictEqual(releasedChildIds, [firstChildId])
+          Assert.strictEquals(child.id, 2)
+          Assert.isTrue(child.id !== firstChildId)
+          Assert.equals(releasedChildIds, [firstChildId])
         }))
     })
 
     afterAll(() => {
-      expect(firstChildId).toEqual(1)
-      expect(secondChildId).toEqual(2)
-      expect(releasedChildIds).toEqual([1, 2])
+      Assert.equals(firstChildId, 1)
+      Assert.equals(secondChildId, 2)
+      Assert.equals(releasedChildIds, [1, 2])
     })
   })
 })
@@ -97,7 +98,7 @@ describe.concurrent("nested sibling layers in concurrent suites", () => {
           Effect.gen(function*() {
             const child = yield* SharedChild
             firstSharedId = child.id
-            assert.isTrue(child.id === 1 || child.id === 2)
+            Assert.isTrue(child.id === 1 || child.id === 2)
           }))
       })
 
@@ -106,15 +107,15 @@ describe.concurrent("nested sibling layers in concurrent suites", () => {
           Effect.gen(function*() {
             const child = yield* SharedChild
             secondSharedId = child.id
-            assert.isTrue(child.id === 1 || child.id === 2)
+            Assert.isTrue(child.id === 1 || child.id === 2)
           }))
       })
     })
 
     afterAll(() => {
-      expect(firstSharedId).not.toEqual(secondSharedId)
-      expect(nextSharedId).toEqual(2)
-      expect([...releasedSharedIds].sort((a, b) => a - b)).toEqual([1, 2])
+      Assert.notEquals(firstSharedId, secondSharedId)
+      Assert.equals(nextSharedId, 2)
+      Assert.equals([...releasedSharedIds].sort((a, b) => a - b), [1, 2])
     })
   })
 })
@@ -183,9 +184,9 @@ describe("nested sibling isolation with provided state graph", { concurrent: fal
           const service = yield* TodoService
           firstStateId = yield* service.stateId
 
-          assert.isTrue(yield* service.migrated)
+          Assert.isTrue(yield* service.migrated)
           yield* service.add("write tests")
-          assert.deepStrictEqual(yield* service.list, ["write tests"])
+          Assert.equals(yield* service.list, ["write tests"])
         }))
     })
 
@@ -195,18 +196,18 @@ describe("nested sibling isolation with provided state graph", { concurrent: fal
           const service = yield* TodoService
           secondStateId = yield* service.stateId
 
-          assert.isTrue(yield* service.migrated)
-          assert.deepStrictEqual(yield* service.list, [])
+          Assert.isTrue(yield* service.migrated)
+          Assert.equals(yield* service.list, [])
 
           yield* service.add("ship feature")
-          assert.deepStrictEqual(yield* service.list, ["ship feature"])
+          Assert.equals(yield* service.list, ["ship feature"])
         }))
     })
 
     afterAll(() => {
-      expect(firstStateId).toEqual(1)
-      expect(secondStateId).toEqual(2)
-      expect(nextId).toEqual(2)
+      Assert.equals(firstStateId, 1)
+      Assert.equals(secondStateId, 2)
+      Assert.equals(nextId, 2)
     })
   })
 })

@@ -1,6 +1,6 @@
-import { afterAll, assert, describe, expect, layer } from "@effect/vitest"
+import { afterAll, describe, layer } from "@effect/vitest"
 import { Clock, Context, Effect, Layer } from "effect"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 describe("buildPerTest", { concurrent: false }, () => {
   let sharedBuilds = 0
@@ -35,16 +35,16 @@ describe("buildPerTest", { concurrent: false }, () => {
         Effect.gen(function*() {
           const perTest = yield* PerTest
 
-          assert.strictEqual(perTest.id, 1)
-          assert.deepStrictEqual(releasedPerTestIds, [])
+          Assert.strictEquals(perTest.id, 1)
+          Assert.equals(releasedPerTestIds, [])
         }))
 
       it.effect("rebuilds the layer once the previous test released it", () =>
         Effect.gen(function*() {
           const perTest = yield* PerTest
 
-          assert.strictEqual(perTest.id, 2)
-          assert.deepStrictEqual(releasedPerTestIds, [1])
+          Assert.strictEquals(perTest.id, 2)
+          Assert.equals(releasedPerTestIds, [1])
         }))
 
       it.layer(Layer.empty)((it) => {
@@ -52,14 +52,14 @@ describe("buildPerTest", { concurrent: false }, () => {
           Effect.gen(function*() {
             const perTest = yield* PerTest
 
-            assert.strictEqual(perTest.id, id)
+            Assert.strictEquals(perTest.id, id)
           }))
       })
     })
 
     afterAll(() => {
-      expect(sharedBuilds).toEqual(1)
-      expect(releasedPerTestIds).toEqual([1, 2, 3, 4])
+      Assert.equals(sharedBuilds, 1)
+      Assert.equals(releasedPerTestIds, [1, 2, 3, 4])
     })
   })
 })
@@ -67,7 +67,7 @@ describe("buildPerTest", { concurrent: false }, () => {
 layer(Layer.empty, { buildPerTest: true })("top-level buildPerTest", (it) => {
   it.effect.each([1, 2])("provides new test services for test %s", () =>
     Effect.gen(function*() {
-      assert.strictEqual(yield* Clock.currentTimeMillis, 0)
+      Assert.strictEquals(yield* Clock.currentTimeMillis, 0)
       yield* TestClock.adjust("1 second")
     }))
 })

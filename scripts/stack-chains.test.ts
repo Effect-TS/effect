@@ -1,4 +1,5 @@
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
+import { Assert } from "effect/testing"
 import { execFileSync } from "node:child_process"
 
 const stackChains = (source: string) =>
@@ -59,6 +60,6 @@ const first = model.rows
 .filter(visible)[0]
 .render()
 `
-    assert.strictEqual(stackChains(input), expected)
+    Assert.strictEquals(stackChains(input), expected)
   })
 })

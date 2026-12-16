@@ -1,9 +1,10 @@
 import * as Checker from "@effect/docgen/Checker"
 import * as Configuration from "@effect/docgen/Configuration"
 import * as Parser from "@effect/docgen/Parser"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Predicate } from "effect"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 import * as ast from "ts-morph"
 
 const project = new ast.Project({
@@ -63,8 +64,8 @@ const expectFailure = Effect.fnUntraced(function*<A>(
     Effect.provideService(Configuration.Configuration, { ...defaultConfig, ...config }),
     Effect.provide(Path.layer)
   ))
-  assert.ok(actual._tag === "Success")
-  assert.deepStrictEqual(actual.value, failure)
+  Assert.ok(actual._tag === "Success")
+  Assert.equals(actual.value, failure)
 })
 
 describe("Checker", () => {

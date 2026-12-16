@@ -1,9 +1,10 @@
 import * as OpenApiPatch from "@effect/openapi-generator/OpenApiPatch"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 
 const testLayer = NodeServices.layer
 
@@ -15,7 +16,7 @@ describe("OpenApiPatch", () => {
           const result = yield* OpenApiPatch.parsePatchInput(
             "[{\"op\":\"add\",\"path\":\"/foo\",\"value\":\"bar\"}]"
           )
-          assert.deepStrictEqual(result, [{ op: "add", path: "/foo", value: "bar" }])
+          Assert.equals(result, [{ op: "add", path: "/foo", value: "bar" }])
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("parses inline JSON with multiple operations", () =>
@@ -23,10 +24,10 @@ describe("OpenApiPatch", () => {
           const result = yield* OpenApiPatch.parsePatchInput(
             "[{\"op\":\"add\",\"path\":\"/a\",\"value\":1},{\"op\":\"remove\",\"path\":\"/b\"},{\"op\":\"replace\",\"path\":\"/c\",\"value\":true}]"
           )
-          assert.strictEqual(result.length, 3)
-          assert.strictEqual(result[0].op, "add")
-          assert.strictEqual(result[1].op, "remove")
-          assert.strictEqual(result[2].op, "replace")
+          Assert.strictEquals(result.length, 3)
+          Assert.strictEquals(result[0].op, "add")
+          Assert.strictEquals(result[1].op, "remove")
+          Assert.strictEquals(result[2].op, "replace")
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on invalid JSON syntax", () =>
@@ -34,7 +35,7 @@ describe("OpenApiPatch", () => {
           const exit = yield* Effect.exit(
             OpenApiPatch.parsePatchInput("[{\"op\":\"add\" \"path\":\"/foo\"}]")
           )
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on unsupported operation", () =>
@@ -42,7 +43,7 @@ describe("OpenApiPatch", () => {
           const exit = yield* Effect.exit(
             OpenApiPatch.parsePatchInput("[{\"op\":\"copy\",\"from\":\"/a\",\"path\":\"/b\"}]")
           )
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on missing path field", () =>
@@ -50,7 +51,7 @@ describe("OpenApiPatch", () => {
           const exit = yield* Effect.exit(
             OpenApiPatch.parsePatchInput("[{\"op\":\"add\",\"value\":\"test\"}]")
           )
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on missing value for add operation", () =>
@@ -58,7 +59,7 @@ describe("OpenApiPatch", () => {
           const exit = yield* Effect.exit(
             OpenApiPatch.parsePatchInput("[{\"op\":\"add\",\"path\":\"/foo\"}]")
           )
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("allows missing value for remove operation", () =>
@@ -66,7 +67,7 @@ describe("OpenApiPatch", () => {
           const result = yield* OpenApiPatch.parsePatchInput(
             "[{\"op\":\"remove\",\"path\":\"/foo\"}]"
           )
-          assert.deepStrictEqual(result, [{ op: "remove", path: "/foo" }])
+          Assert.equals(result, [{ op: "remove", path: "/foo" }])
         }).pipe(Effect.provide(testLayer)))
     })
 
@@ -79,9 +80,9 @@ describe("OpenApiPatch", () => {
             "fixtures/patches/valid-add.json"
           )
           const result = yield* OpenApiPatch.parsePatchInput(filePath)
-          assert.strictEqual(result.length, 1)
-          assert.strictEqual(result[0].op, "add")
-          assert.strictEqual(result[0].path, "/info/x-custom")
+          Assert.strictEquals(result.length, 1)
+          Assert.strictEquals(result[0].op, "add")
+          Assert.strictEquals(result[0].path, "/info/x-custom")
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("parses valid YAML file", () =>
@@ -92,7 +93,7 @@ describe("OpenApiPatch", () => {
             "fixtures/patches/valid-patch.yaml"
           )
           const result = yield* OpenApiPatch.parsePatchInput(filePath)
-          assert.deepStrictEqual(result, [
+          Assert.equals(result, [
             { op: "replace", path: "/info/title", value: "YAML Patched Title" },
             { op: "add", path: "/info/x-yaml-patch", value: true }
           ])
@@ -106,7 +107,7 @@ describe("OpenApiPatch", () => {
             "fixtures/patches/valid-multiple.json"
           )
           const result = yield* OpenApiPatch.parsePatchInput(filePath)
-          assert.strictEqual(result.length, 3)
+          Assert.strictEquals(result.length, 3)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on file with unsupported operation", () =>
@@ -117,7 +118,7 @@ describe("OpenApiPatch", () => {
             "fixtures/patches/invalid-op.json"
           )
           const exit = yield* Effect.exit(OpenApiPatch.parsePatchInput(filePath))
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("fails on file with missing path", () =>
@@ -128,7 +129,7 @@ describe("OpenApiPatch", () => {
             "fixtures/patches/missing-path.json"
           )
           const exit = yield* Effect.exit(OpenApiPatch.parsePatchInput(filePath))
-          assert.isTrue(Exit.isFailure(exit))
+          Assert.isExitFailure(exit)
         }).pipe(Effect.provide(testLayer)))
 
       it.effect("falls back to inline JSON when file does not exist", () =>
@@ -136,7 +137,7 @@ describe("OpenApiPatch", () => {
           const result = yield* OpenApiPatch.parsePatchInput(
             "[{\"op\":\"add\",\"path\":\"/x\",\"value\":1}]"
           )
-          assert.deepStrictEqual(result, [{ op: "add", path: "/x", value: 1 }])
+          Assert.equals(result, [{ op: "add", path: "/x", value: 1 }])
         }).pipe(Effect.provide(testLayer)))
     })
   })
@@ -149,7 +150,7 @@ describe("OpenApiPatch", () => {
           "[{\"op\":\"move\",\"from\":\"/components/schemas/Skill\",\"path\":\"/components/schemas/SkillResource\"}]"
         )
         const result = yield* OpenApiPatch.applyPatches([{ source: "inline", patch }], document)
-        assert.deepStrictEqual(result, {
+        Assert.equals(result, {
           components: { schemas: { SkillResource: { type: "object" } } }
         })
       }).pipe(Effect.provide(testLayer)))
@@ -158,7 +159,7 @@ describe("OpenApiPatch", () => {
       Effect.gen(function*() {
         const patch = yield* OpenApiPatch.parsePatchInput("[{\"op\":\"move\",\"from\":\"\",\"path\":\"\"}]")
         const result = yield* OpenApiPatch.applyPatches([{ source: "inline", patch }], { a: 1 })
-        assert.deepStrictEqual(result, { a: 1 })
+        Assert.equals(result, { a: 1 })
       }).pipe(Effect.provide(testLayer)))
 
     it.effect("rejects a move from an array's length to itself", () =>
@@ -168,7 +169,7 @@ describe("OpenApiPatch", () => {
           [{ source: "inline", patch: [{ op: "move", from: path, path }] }],
           { items: ["first"] }
         ))
-        assert.include(error.message, `Path ${path} does not exist`)
+        Assert.includes(error.message, `Path ${path} does not exist`)
       }))
 
     it.effect("applies single add patch", () =>
@@ -179,7 +180,7 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "add" as const, path: "/info/version", value: "1.0.0" }]
         }]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.deepStrictEqual(result, { info: { title: "Test", version: "1.0.0" } })
+        Assert.equals(result, { info: { title: "Test", version: "1.0.0" } })
       }))
 
     it.effect("applies single remove patch", () =>
@@ -190,7 +191,7 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "remove" as const, path: "/info/deprecated" }]
         }]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.deepStrictEqual(result, { info: { title: "Test" } })
+        Assert.equals(result, { info: { title: "Test" } })
       }))
 
     it.effect("applies single replace patch", () =>
@@ -201,7 +202,7 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "replace" as const, path: "/info/title", value: "New Title" }]
         }]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.deepStrictEqual(result, { info: { title: "New Title" } })
+        Assert.equals(result, { info: { title: "New Title" } })
       }))
 
     it.effect("applies multiple patches in sequence", () =>
@@ -222,7 +223,7 @@ describe("OpenApiPatch", () => {
           }
         ]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.deepStrictEqual(result, {
+        Assert.equals(result, {
           info: { title: "Step 1", version: "1.0.0", "x-patched": true }
         })
       }))
@@ -238,7 +239,7 @@ describe("OpenApiPatch", () => {
           ]
         }]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.deepStrictEqual(result, {
+        Assert.equals(result, {
           info: { title: "Updated", version: "2.0.0" },
           paths: {}
         })
@@ -252,7 +253,7 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "replace" as const, path: "/info/nonexistent", value: "x" }]
         }]
         const exit = yield* Effect.exit(OpenApiPatch.applyPatches(patches, document))
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
       }))
 
     it.effect("fails when path does not exist for remove", () =>
@@ -263,7 +264,7 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "remove" as const, path: "/info/nonexistent" }]
         }]
         const exit = yield* Effect.exit(OpenApiPatch.applyPatches(patches, document))
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
       }))
 
     it.effect("accumulates multiple errors", () =>
@@ -278,16 +279,16 @@ describe("OpenApiPatch", () => {
           ]
         }]
         const exit = yield* Effect.exit(OpenApiPatch.applyPatches(patches, document))
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
           const failure = exit.cause.reasons[0]
           if (failure._tag === "Fail") {
-            assert.strictEqual(failure.error._tag, "JsonPatchAggregateError")
-            assert.strictEqual(failure.error.errors.length, 3)
-            assert.include(failure.error.message, "3 patch operations failed")
-            assert.include(failure.error.message, "/info/nonexistent1")
-            assert.include(failure.error.message, "/info/nonexistent2")
-            assert.include(failure.error.message, "/info/nonexistent3")
+            Assert.strictEquals(failure.error._tag, "JsonPatchAggregateError")
+            Assert.strictEquals(failure.error.errors.length, 3)
+            Assert.includes(failure.error.message, "3 patch operations failed")
+            Assert.includes(failure.error.message, "/info/nonexistent1")
+            Assert.includes(failure.error.message, "/info/nonexistent2")
+            Assert.includes(failure.error.message, "/info/nonexistent3")
           }
         }
       }))
@@ -306,13 +307,13 @@ describe("OpenApiPatch", () => {
           }
         ]
         const exit = yield* Effect.exit(OpenApiPatch.applyPatches(patches, document))
-        assert.isTrue(Exit.isFailure(exit))
+        Assert.isExitFailure(exit)
         if (Exit.isFailure(exit)) {
           const failure = exit.cause.reasons[0]
           if (failure._tag === "Fail") {
-            assert.strictEqual(failure.error.errors.length, 2)
-            assert.include(failure.error.message, "patch1.json")
-            assert.include(failure.error.message, "patch2.json")
+            Assert.strictEquals(failure.error.errors.length, 2)
+            Assert.includes(failure.error.message, "patch1.json")
+            Assert.includes(failure.error.message, "patch2.json")
           }
         }
       }))
@@ -329,16 +330,16 @@ describe("OpenApiPatch", () => {
           patch: [{ op: "replace" as const, path: "/info/title", value: "Changed" }]
         }]
         const result = yield* OpenApiPatch.applyPatches(patches, document)
-        assert.strictEqual((result as { info: { description: string } }).info.description, "Unchanged")
-        assert.deepStrictEqual((result as { paths: object }).paths, { "/users": { get: {} } })
-        assert.deepStrictEqual((result as { components: object }).components, { schemas: {} })
+        Assert.strictEquals((result as { info: { description: string } }).info.description, "Unchanged")
+        Assert.equals((result as { paths: object }).paths, { "/users": { get: {} } })
+        Assert.equals((result as { components: object }).components, { schemas: {} })
       }))
 
     it.effect("returns original document when no patches provided", () =>
       Effect.gen(function*() {
         const document = { info: { title: "Test" } }
         const result = yield* OpenApiPatch.applyPatches([], document)
-        assert.deepStrictEqual(result, document)
+        Assert.equals(result, document)
       }))
   })
 
@@ -349,7 +350,7 @@ describe("OpenApiPatch", () => {
           source: "./fix.json",
           reason: "Unexpected token"
         })
-        assert.strictEqual(
+        Assert.strictEquals(
           error.message,
           "Failed to parse patch from ./fix.json: Unexpected token"
         )
@@ -361,7 +362,7 @@ describe("OpenApiPatch", () => {
           source: "inline",
           reason: "Missing 'path' field"
         })
-        assert.strictEqual(
+        Assert.strictEquals(
           error.message,
           "Invalid JSON Patch from inline: Missing 'path' field"
         )
@@ -376,7 +377,7 @@ describe("OpenApiPatch", () => {
           path: "/info/x",
           reason: "Property does not exist"
         })
-        assert.strictEqual(
+        Assert.strictEquals(
           error.message,
           "Failed to apply patch from ./fix.json: operation 2 (remove at /info/x): Property does not exist"
         )
@@ -402,9 +403,9 @@ describe("OpenApiPatch", () => {
             })
           ]
         })
-        assert.include(error.message, "2 patch operations failed")
-        assert.include(error.message, "1. [./fix.json] op 0 (replace at /info/x)")
-        assert.include(error.message, "2. [./other.json] op 1 (remove at /paths/~1users)")
+        Assert.includes(error.message, "2 patch operations failed")
+        Assert.includes(error.message, "1. [./fix.json] op 0 (replace at /info/x)")
+        Assert.includes(error.message, "2. [./other.json] op 1 (remove at /paths/~1users)")
       }))
   })
 })

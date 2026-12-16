@@ -1,7 +1,8 @@
 import { createResolveLocalPackageImports } from "@effect/bundle/Plugins"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import type * as EffectPath from "effect/Path"
+import { Assert } from "effect/testing"
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -29,7 +30,7 @@ const bundleDir = fileURLToPath(new URL("..", import.meta.url))
 const pathService = path as unknown as EffectPath.Path
 
 const getResolveId = (plugin: Plugin): ResolveId => {
-  assert.strictEqual(typeof plugin.resolveId, "function")
+  Assert.strictEquals(typeof plugin.resolveId, "function")
   return plugin.resolveId as ResolveId
 }
 
@@ -54,7 +55,7 @@ describe("createResolveLocalPackageImports", () => {
       }
     }, "effect/testing")
 
-    assert.deepStrictEqual(result, resolved(path.join(packageDir, "dist", "testing", "index.js")))
+    Assert.equals(result, resolved(path.join(packageDir, "dist", "testing", "index.js")))
   })
 
   it("keeps flat package exports on flat dist files", async () => {
@@ -72,7 +73,7 @@ describe("createResolveLocalPackageImports", () => {
       }
     }, "effect/Schema")
 
-    assert.deepStrictEqual(result, resolved(path.join(packageDir, "dist", "Schema.js")))
+    Assert.equals(result, resolved(path.join(packageDir, "dist", "Schema.js")))
   })
 })
 
@@ -90,7 +91,7 @@ describe("Fixtures", () => {
 
       const { Fixtures } = await import(pathToFileURL(modulePath).href)
 
-      assert.deepStrictEqual(await Effect.runPromise(Fixtures.make), {
+      Assert.equals(await Effect.runPromise(Fixtures.make), {
         fixtures: ["example.ts"],
         fixturesDir: fixturesDir + path.sep
       })

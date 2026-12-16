@@ -1,8 +1,9 @@
 /** Generated modules load without binding collisions; cyclic fragment imports are rejected. */
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import { Assert } from "effect/testing"
 import { assertNoErrors, type Generated, generateIn, importGenerated } from "./utils/generator.ts"
 
 const config = { schema: "./schema.graphql", documents: ["src/*.graphql"] }
@@ -18,12 +19,12 @@ describe("Generator module graph", () => {
         "src/a.graphql": "fragment A2 on Query { x }\nfragment A1 on Query { ...B1 }\nquery Q { ...A1 }",
         "src/b.graphql": "fragment B1 on Query { ...A2 }"
       }, config)
-      assert.deepStrictEqual(located(generated), [{ severity: "error", path: "src/a.graphql", line: 2, column: 24 }])
+      Assert.equals(located(generated), [{ severity: "error", path: "src/a.graphql", line: 2, column: 24 }])
       const message = generated.result.diagnostics[0]!.message
-      assert.match(message, /cycle/i)
-      assert.include(message, "a.graphql")
-      assert.include(message, "b.graphql")
-      assert.deepStrictEqual(generated.result.files, [])
+      Assert.match(message, /cycle/i)
+      Assert.includes(message, "a.graphql")
+      Assert.includes(message, "b.graphql")
+      Assert.equals(generated.result.files, [])
     }).pipe(Effect.provide(NodeServices.layer)))
 })
 
@@ -36,8 +37,8 @@ describe("Generator group bindings", () => {
       }, config)
       assertNoErrors(generated)
       const ops = yield* importGenerated(generated, "src/123-ops.graphql.ts")
-      assert.isDefined(ops._123OpsGraphQLGroup)
-      assert.isUndefined(ops._123OpsGroup)
+      Assert.defined(ops._123OpsGraphQLGroup)
+      Assert.isUndefined(ops._123OpsGroup)
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("an empty PascalCase filename reports the GraphQLGroup import collision without emitting files", () =>
@@ -46,12 +47,12 @@ describe("Generator group bindings", () => {
         "schema.graphql": "type Query { x: Int! }",
         "src/---.graphql": "query Q { x }"
       }, config)
-      assert.strictEqual(generated.result.diagnostics.length, 1)
+      Assert.strictEquals(generated.result.diagnostics.length, 1)
       const diagnostic = generated.result.diagnostics[0]!
-      assert.strictEqual(diagnostic.severity, "error")
-      assert.strictEqual(diagnostic.path, "src/---.graphql")
-      assert.include(diagnostic.message, "GraphQLGroup")
-      assert.deepStrictEqual(generated.result.files, [])
+      Assert.strictEquals(diagnostic.severity, "error")
+      Assert.strictEquals(diagnostic.path, "src/---.graphql")
+      Assert.includes(diagnostic.message, "GraphQLGroup")
+      Assert.equals(generated.result.files, [])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a local fragment named like the file's group is a located error", () =>
@@ -60,10 +61,10 @@ describe("Generator group bindings", () => {
         "schema.graphql": "type Query { x: Int! }",
         "src/ops.graphql": "fragment OpsGraphQLGroup on Query { x }\nquery Q { ...OpsGraphQLGroup }"
       }, config)
-      assert.deepStrictEqual(located(generated), [{ severity: "error", path: "src/ops.graphql", line: 1, column: 10 }])
-      assert.include(generated.result.diagnostics[0]!.message, `"OpsGraphQLGroup"`)
-      assert.match(generated.result.diagnostics[0]!.message, /group/)
-      assert.deepStrictEqual(generated.result.files, [])
+      Assert.equals(located(generated), [{ severity: "error", path: "src/ops.graphql", line: 1, column: 10 }])
+      Assert.includes(generated.result.diagnostics[0]!.message, `"OpsGraphQLGroup"`)
+      Assert.match(generated.result.diagnostics[0]!.message, /group/)
+      Assert.equals(generated.result.files, [])
     }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("a fragment named like the file's group, imported only because a spread was inlined, is a located error", () =>
@@ -76,10 +77,10 @@ describe("Generator group bindings", () => {
           "fragment OpsGraphQLGroup on Query { x }\nfragment Outer on Query { ...OpsGraphQLGroup y }",
         "src/ops.graphql": "query Q { y ...Outer }"
       }, config)
-      assert.deepStrictEqual(located(generated), [{ severity: "error", path: "src/ops.graphql", line: 1, column: 13 }])
-      assert.include(generated.result.diagnostics[0]!.message, `"OpsGraphQLGroup"`)
-      assert.match(generated.result.diagnostics[0]!.message, /group/)
-      assert.deepStrictEqual(generated.result.files, [])
+      Assert.equals(located(generated), [{ severity: "error", path: "src/ops.graphql", line: 1, column: 13 }])
+      Assert.includes(generated.result.diagnostics[0]!.message, `"OpsGraphQLGroup"`)
+      Assert.match(generated.result.diagnostics[0]!.message, /group/)
+      Assert.equals(generated.result.files, [])
     }).pipe(Effect.provide(NodeServices.layer)))
 })
 
@@ -93,11 +94,11 @@ describe("Generator schema names", () => {
       }, config)
       assertNoErrors(generated)
       const shared = yield* importGenerated(generated, "schema.graphql.ts")
-      assert.deepStrictEqual(shared.Schema.literals, ["X", "Y"])
-      assert.isDefined(shared.default)
+      Assert.equals(shared.Schema.literals, ["X", "Y"])
+      Assert.defined(shared.default)
       const ops = yield* importGenerated(generated, "src/ops.graphql.ts")
-      assert.deepStrictEqual(Schema.decodeUnknownSync(ops.Q.result)({ value: "X" }), { value: "X" })
-      assert.deepStrictEqual(Schema.encodeSync(ops.Q.variables)({ filter: { value: "Y" } }), { filter: { value: "Y" } })
+      Assert.equals(Schema.decodeUnknownSync(ops.Q.result)({ value: "X" }), { value: "X" })
+      Assert.equals(Schema.encodeSync(ops.Q.variables)({ filter: { value: "Y" } }), { filter: { value: "Y" } })
     }).pipe(Effect.provide(NodeServices.layer)))
 })
 
@@ -110,13 +111,13 @@ describe("Generator __proto__ keys", () => {
       }, config)
       assertNoErrors(generated)
       const ops = yield* importGenerated(generated, "src/ops.graphql.ts")
-      assert.deepStrictEqual(Object.keys(ops.Q.result.fields), ["__proto__"])
-      assert.deepStrictEqual(Object.keys(ops.Q.variables.fields), ["__proto__"])
+      Assert.equals(Object.keys(ops.Q.result.fields), ["__proto__"])
+      Assert.equals(Object.keys(ops.Q.variables.fields), ["__proto__"])
       const decoded = Schema.decodeUnknownSync(ops.Q.result)(JSON.parse(`{"__proto__":1}`))
-      assert.isTrue(Object.hasOwn(decoded, "__proto__"))
-      assert.strictEqual(decoded["__proto__"], 1)
+      Assert.isTrue(Object.hasOwn(decoded, "__proto__"))
+      Assert.strictEquals(decoded["__proto__"], 1)
       const encoded = Schema.encodeSync(ops.Q.variables)(JSON.parse(`{"__proto__":3}`))
-      assert.isTrue(Object.hasOwn(encoded, "__proto__"))
-      assert.strictEqual(encoded["__proto__"], 3)
+      Assert.isTrue(Object.hasOwn(encoded, "__proto__"))
+      Assert.strictEquals(encoded["__proto__"], 3)
     }).pipe(Effect.provide(NodeServices.layer)))
 })

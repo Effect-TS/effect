@@ -1,20 +1,20 @@
-import { afterAll, assert, beforeAll, beforeEach, describe, describeWrapped, expect, it, layer } from "@effect/vitest"
+import { afterAll, beforeAll, beforeEach, describe, describeWrapped, expect, it, layer } from "@effect/vitest"
 import * as testAssert from "@effect/vitest/utils"
 import { Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import * as Arbitrary from "effect/Arbitrary"
-import { TestClock } from "effect/testing"
+import { Assert, TestClock } from "effect/testing"
 
 it.effect(
   "effect",
-  () => Effect.acquireRelease(Effect.sync(() => expect(1).toEqual(1)), () => Effect.void)
+  () => Effect.acquireRelease(Effect.sync(() => Assert.equals(1, 1)), () => Effect.void)
 )
 it.live(
   "live",
-  () => Effect.acquireRelease(Effect.sync(() => expect(1).toEqual(1)), () => Effect.void)
+  () => Effect.acquireRelease(Effect.sync(() => Assert.equals(1, 1)), () => Effect.void)
 )
 
 it("throws fails when the thunk does not throw", () => {
-  expect(() => testAssert.throws(() => {})).toThrow()
+  Assert.throws(() => testAssert.throws(() => {}))
 })
 
 it("throwsAsync fails when the promise resolves", async () => {
@@ -22,22 +22,28 @@ it("throwsAsync fails when the promise resolves", async () => {
 })
 
 it("deepStrictEqual fails with the assertion diff when no message is given", () => {
-  expect(() => testAssert.deepStrictEqual({ a: 1 }, { a: 2 })).toThrow("Expected values to be strictly deep-equal")
+  Assert.includes(
+    Assert.throws(() => testAssert.deepStrictEqual({ a: 1 }, { a: 2 }), Error).message,
+    "Expected values to be strictly deep-equal"
+  )
 })
 
 it("notDeepStrictEqual fails with the assertion message when no message is given", () => {
-  expect(() => testAssert.notDeepStrictEqual({ a: 1 }, { a: 1 })).toThrow("not to be strictly deep-equal")
+  Assert.includes(
+    Assert.throws(() => testAssert.notDeepStrictEqual({ a: 1 }, { a: 1 }), Error).message,
+    "not to be strictly deep-equal"
+  )
 })
 
 // each
 
 it.effect.each([1, 2, 3])(
   "effect each %s",
-  (n) => Effect.acquireRelease(Effect.sync(() => expect(n).toEqual(n)), () => Effect.void)
+  (n) => Effect.acquireRelease(Effect.sync(() => Assert.equals(n, n)), () => Effect.void)
 )
 it.live.each([1, 2, 3])(
   "live each %s",
-  (n) => Effect.acquireRelease(Effect.sync(() => expect(n).toEqual(n)), () => Effect.void)
+  (n) => Effect.acquireRelease(Effect.sync(() => Assert.equals(n, n)), () => Effect.void)
 )
 
 // skip
@@ -54,11 +60,11 @@ it.effect.skip(
 // skipIf
 
 it.effect.skipIf(true)("effect skipIf (true)", () => Effect.die("skipped anyway"))
-it.effect.skipIf(false)("effect skipIf (false)", () => Effect.sync(() => expect(1).toEqual(1)))
+it.effect.skipIf(false)("effect skipIf (false)", () => Effect.sync(() => Assert.equals(1, 1)))
 
 // runIf
 
-it.effect.runIf(true)("effect runIf (true)", () => Effect.sync(() => expect(1).toEqual(1)))
+it.effect.runIf(true)("effect runIf (true)", () => Effect.sync(() => Assert.equals(1, 1)))
 it.effect.runIf(false)("effect runIf (false)", () => Effect.die("not run anyway"))
 
 // chained helpers
@@ -66,11 +72,11 @@ it.effect.runIf(false)("effect runIf (false)", () => Effect.die("not run anyway"
 it.describe.each(["foo", "bar"] as const)("describe.each %s", (text) => {
   it.effect("runs an Effect test", () =>
     Effect.sync(() => {
-      assert.include(["foo", "bar"], text)
+      Assert.contains(["foo", "bar"], text)
     }))
 })
 
-it.skip.each([1])("skip.each %s", () => assert.fail("skipped anyway"))
+it.skip.each([1])("skip.each %s", () => Assert.fail("skipped anyway"))
 
 // The following test is expected to fail because it simulates a test timeout.
 // Be aware that eventual "failure" of the test is only logged out.
@@ -119,7 +125,7 @@ describe("layer", () => {
     it.effect("adds context", () =>
       Effect.gen(function*() {
         const foo = yield* Foo
-        expect(foo).toEqual("foo")
+        Assert.equals(foo, "foo")
       }))
 
     it.layer(Bar.layer)("nested", (it) => {
@@ -127,8 +133,8 @@ describe("layer", () => {
         Effect.gen(function*() {
           const foo = yield* Foo
           const bar = yield* Bar
-          expect(foo).toEqual("foo")
-          expect(bar).toEqual("bar")
+          Assert.equals(foo, "foo")
+          Assert.equals(bar, "bar")
         }))
     })
 
@@ -137,15 +143,15 @@ describe("layer", () => {
         Effect.gen(function*() {
           const foo = yield* Foo
           const bar = yield* Bar
-          expect(foo).toEqual("foo")
-          expect(bar).toEqual("bar")
+          Assert.equals(foo, "foo")
+          Assert.equals(bar, "bar")
         }))
     })
 
     describe("release", () => {
       let released = false
       afterAll(() => {
-        expect(released).toEqual(true)
+        Assert.equals(released, true)
       })
 
       class Scoped extends Context.Service<Scoped, "scoped">()("Scoped") {
@@ -162,8 +168,8 @@ describe("layer", () => {
           Effect.gen(function*() {
             const foo = yield* Foo
             const scoped = yield* Scoped
-            expect(foo).toEqual("foo")
-            expect(scoped).toEqual("scoped")
+            Assert.equals(foo, "foo")
+            Assert.equals(scoped, "scoped")
           }))
       })
 
@@ -173,7 +179,7 @@ describe("layer", () => {
         ([num]) =>
           Effect.gen(function*() {
             const foo = yield* Foo
-            expect(foo).toEqual("foo")
+            Assert.equals(foo, "foo")
             return num === num
           }),
         { arbitrary: { runs: 200 } }
@@ -185,8 +191,8 @@ describe("layer", () => {
         ([value]) =>
           Effect.gen(function*() {
             const foo = yield* Foo
-            assert.strictEqual(foo, "foo")
-            assert.isTrue(Number.isInteger(value))
+            Assert.strictEquals(foo, "foo")
+            Assert.isTrue(Number.isInteger(value))
           }),
         { arbitrary: { runs: 5, seed: "vitest-arbitrary-layer" } }
       )
@@ -196,7 +202,7 @@ describe("layer", () => {
   describe("release with retried or repeated tests", () => {
     const resources: Array<{ open: boolean }> = []
     afterAll(() => {
-      expect(resources.map((resource) => resource.open)).toEqual([false, false])
+      Assert.equals(resources.map((resource) => resource.open), [false, false])
     })
 
     class Resource extends Context.Service<Resource, { readonly open: boolean }>()("Resource") {
@@ -212,7 +218,7 @@ describe("layer", () => {
       )
     }
 
-    const assertOpen = Effect.map(Resource, (resource) => expect(resource.open).toEqual(true))
+    const assertOpen = Effect.map(Resource, (resource) => Assert.equals(resource.open, true))
 
     it.layer(Resource.layer)((it) => {
       it.effect("retried", ({ task }) =>
@@ -250,9 +256,9 @@ describe("layer", () => {
 
     describe("shared", { concurrent: false }, () => {
       const { layer, resources } = makeResource()
-      const assertOpen = Effect.map(Resource, (resource) => expect(resource.open).toEqual(true))
+      const assertOpen = Effect.map(Resource, (resource) => Assert.equals(resource.open, true))
       afterAll(() => {
-        expect(resources.map((resource) => resource.open)).toEqual([false])
+        Assert.equals(resources.map((resource) => resource.open), [false])
       })
 
       // A fresh layer is not memoized, so nested blocks must reuse the built services.
@@ -271,8 +277,8 @@ describe("layer", () => {
       const { layer, resources } = makeResource()
       const openOnRelease: Array<boolean> = []
       afterAll(() => {
-        expect(openOnRelease).toEqual([true])
-        expect(resources.map((resource) => resource.open)).toEqual([false])
+        Assert.equals(openOnRelease, [true])
+        Assert.equals(resources.map((resource) => resource.open), [false])
       })
 
       it.layer(layer)((it) => {
@@ -293,7 +299,7 @@ describe("layer", () => {
       it.layer(layer)((it) => {
         describe("nested describe", () => {
           it("builds the layer before the test", () => {
-            expect(resources).toHaveLength(1)
+            Assert.strictEquals(resources.length, 1)
           })
         })
       })
@@ -304,11 +310,11 @@ describe("layer", () => {
     const withValue = it.extend("value", () => 1)
 
     layer(Foo.layer)((it) => {
-      it.effect("provides its context", () => Effect.map(Foo, (foo) => expect(foo).toEqual("foo")))
+      it.effect("provides its context", () => Effect.map(Foo, (foo) => Assert.equals(foo, "foo")))
     })
 
     withValue("runs the fixture test", ({ value }) => {
-      expect(value).toEqual(1)
+      Assert.equals(value, 1)
     })
   })
 
@@ -328,13 +334,13 @@ describe("layer", () => {
       it.effect("adds context", () =>
         Effect.gen(function*() {
           const foo = yield* Foo
-          expect(foo).toEqual("foo")
+          Assert.equals(foo, "foo")
         }))
     })
     it.effect("adds context", () =>
       Effect.gen(function*() {
         const foo = yield* Foo
-        expect(foo).toEqual("foo")
+        Assert.equals(foo, "foo")
       }))
   })
 
@@ -351,9 +357,9 @@ describeWrapped("describeWrapped", (it) => {
   it.layer(Foo.layer)("named layer", (it) => {
     it.effect("registers in its own suite", ({ task }) =>
       Effect.gen(function*() {
-        assert.strictEqual(task.suite?.name, "named layer")
-        assert.isTrue(task.suite?.tasks.includes(task))
-        assert.strictEqual(yield* Foo, "foo")
+        Assert.strictEquals(task.suite?.name, "named layer")
+        Assert.isTrue(task.suite?.tasks.includes(task))
+        Assert.strictEquals(yield* Foo, "foo")
       }))
   })
 })
@@ -366,8 +372,8 @@ describe("Effect hooks", () => {
   beforeEach(() => Effect.sync(() => (beforeEachRan = true)))
 
   it("runs Effects returned by beforeAll and beforeEach", () => {
-    assert.isTrue(beforeAllRan)
-    assert.isTrue(beforeEachRan)
+    Assert.isTrue(beforeAllRan)
+    Assert.isTrue(beforeEachRan)
   })
 })
 
@@ -384,16 +390,16 @@ describe("scoped Effect hooks", { concurrent: false }, () => {
     beforeEach(() => resource("each"))
 
     it("keeps hook resources alive during the test", () => {
-      assert.deepStrictEqual(events, ["all:acquired", "each:acquired"])
+      Assert.equals(events, ["all:acquired", "each:acquired"])
     })
 
     it("releases the beforeEach resource before the next test", () => {
-      assert.deepStrictEqual(events, ["all:acquired", "each:acquired", "each:released", "each:acquired"])
+      Assert.equals(events, ["all:acquired", "each:acquired", "each:released", "each:acquired"])
     })
   })
 
   it("releases the beforeAll resource when the suite ends", () => {
-    assert.deepStrictEqual(events, [
+    Assert.equals(events, [
       "all:acquired",
       "each:acquired",
       "each:released",
@@ -423,7 +429,7 @@ describe("scoped Effect hooks", { concurrent: false }, () => {
   })
 
   it("closes the scope after a failure and after a returned cleanup function", () => {
-    assert.deepStrictEqual(events.slice(6), [
+    Assert.equals(events.slice(6), [
       "failed:acquired",
       "failed:released",
       "cleanup:acquired",
@@ -455,8 +461,8 @@ it.prop(
 let mixedTupleRuns = 0
 let mixedRecordRuns = 0
 afterAll(() => {
-  assert.strictEqual(mixedTupleRuns, 5)
-  assert.strictEqual(mixedRecordRuns, 5)
+  Assert.strictEquals(mixedTupleRuns, 5)
+  Assert.strictEquals(mixedRecordRuns, 5)
 })
 
 it.prop(
@@ -464,8 +470,8 @@ it.prop(
   [Schema.Int, textArbitrary],
   ([count, text]) => {
     mixedTupleRuns++
-    assert.isTrue(Number.isInteger(count))
-    assert.include(["a", "b"], text)
+    Assert.isTrue(Number.isInteger(count))
+    Assert.contains(["a", "b"], text)
   },
   { arbitrary: { runs: 5, maxDiscards: 0, seed: "vitest-mixed-tuple" } }
 )
@@ -476,8 +482,8 @@ it.effect.prop(
   ({ count, text }) =>
     Effect.sync(() => {
       mixedRecordRuns++
-      assert.isTrue(Number.isInteger(count))
-      assert.include(["a", "b"], text)
+      Assert.isTrue(Number.isInteger(count))
+      Assert.contains(["a", "b"], text)
     }),
   { arbitrary: { runs: 5, maxDiscards: 0, seed: "vitest-mixed-record" } }
 )
@@ -493,11 +499,11 @@ it.prop(
 it.live.prop(
   "schema with object",
   { value: Schema.Int },
-  ({ value }) => Effect.sync(() => assert.isTrue(Number.isInteger(value)))
+  ({ value }) => Effect.sync(() => Assert.isTrue(Number.isInteger(value)))
 )
 
 let arbitraryEffectRuns = 0
-afterAll(() => assert.strictEqual(arbitraryEffectRuns, 5))
+afterAll(() => Assert.strictEquals(arbitraryEffectRuns, 5))
 
 it.effect.prop(
   "schema with Arbitrary options",
@@ -505,8 +511,8 @@ it.effect.prop(
   ([text, count]) =>
     Effect.sync(() => {
       arbitraryEffectRuns++
-      assert.strictEqual(typeof text, "string")
-      assert.isTrue(Number.isInteger(count))
+      Assert.strictEquals(typeof text, "string")
+      Assert.isTrue(Number.isInteger(count))
     }),
   { arbitrary: { runs: 5, maxDiscards: 0, seed: "vitest-arbitrary" } }
 )
@@ -514,13 +520,13 @@ it.effect.prop(
 it.effect.prop("symmetry", [realNumber, Schema.Int], ([a, b]) =>
   Effect.gen(function*() {
     yield* Effect.void
-    assert.isTrue(a + b === b + a)
+    Assert.isTrue(a + b === b + a)
   }))
 
 it.effect.prop("symmetry with object", { a: realNumber, b: Schema.Int }, ({ a, b }) =>
   Effect.gen(function*() {
     yield* Effect.void
-    assert.strictEqual(a + b, b + a)
+    Assert.strictEquals(a + b, b + a)
   }))
 
 it.effect.prop(
@@ -529,7 +535,7 @@ it.effect.prop(
   ({ a, b, c }) =>
     Effect.gen(function*() {
       yield* Effect.scope
-      assert.include(a + b + c, b)
+      Assert.includes(a + b + c, b)
     })
 )
 
@@ -549,11 +555,11 @@ describe("property failures", () => {
   let timeoutPropertyReleased = false
 
   afterAll(() => {
-    assert.deepStrictEqual(pureDefectValues, [8, 1])
-    assert.deepStrictEqual(effectDefectValues, [8, 1])
-    assert.strictEqual(interruptedRuns, 1)
-    assert.isTrue(timeoutPropertyStarted)
-    assert.isTrue(timeoutPropertyReleased)
+    Assert.equals(pureDefectValues, [8, 1])
+    Assert.equals(effectDefectValues, [8, 1])
+    Assert.strictEquals(interruptedRuns, 1)
+    Assert.isTrue(timeoutPropertyStarted)
+    Assert.isTrue(timeoutPropertyReleased)
   })
 
   it.prop(
@@ -572,7 +578,7 @@ describe("property failures", () => {
     ([value]) =>
       Effect.sync(() => {
         effectDefectValues.push(value)
-        assert.strictEqual(value, 0)
+        Assert.strictEquals(value, 0)
       }),
     { fails: true, arbitrary: { runs: 1, seed: "assertion-shrink" } }
   )

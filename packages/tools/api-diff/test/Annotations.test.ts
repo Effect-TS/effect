@@ -1,9 +1,10 @@
 import { loadAnnotations } from "@effect/api-diff/Annotations"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
+import { Assert } from "effect/testing"
 
 describe("migration annotations", () => {
   it.effect("loads and merges YAML files", () =>
@@ -33,7 +34,7 @@ describe("migration annotations", () => {
 
       const annotations = yield* loadAnnotations(root)
 
-      assert.deepStrictEqual([...annotations], [
+      Assert.equals([...annotations], [
         ["effect/Effect#async", {
           replacement: "Effect.callback",
           note: "Rename the callback constructor.",
@@ -54,6 +55,6 @@ describe("migration annotations", () => {
 
       const annotations = yield* loadAnnotations(path.join(root, "missing"))
 
-      assert.strictEqual(annotations.size, 0)
+      Assert.strictEquals(annotations.size, 0)
     }).pipe(Effect.provide(NodeServices.layer)))
 })
