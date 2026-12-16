@@ -45,24 +45,20 @@ describe("UrlParams", () => {
     it.each([
       {
         url: "https://api.test/path?sig=secret&page=1#sig=fragment",
-        names: undefined,
         expected: "https://api.test/path?sig=REDACTED&page=1#sig=fragment"
       },
       {
         url: "/path?%73ig=a&Sig=b&sig&page=1",
-        names: undefined,
         expected: "/path?%73ig=REDACTED&Sig=REDACTED&sig&page=1"
       },
       {
         url: "/file?X-Amz-Credential=a&X-Amz-Expires=60&X-Amz-Security-Token=b&X-Amz-Signature=c",
-        names: undefined,
         expected:
           "/file?X-Amz-Credential=REDACTED&X-Amz-Expires=60&X-Amz-Security-Token=REDACTED&X-Amz-Signature=REDACTED"
       },
-      { url: "/path/@user?page=a@b", names: undefined, expected: "/path/@user?page=a@b" },
+      { url: "/path/@user?page=a@b", expected: "/path/@user?page=a@b" },
       {
         url: "https://user:password@api.test/path",
-        names: undefined,
         expected: "https://REDACTED:REDACTED@api.test/path"
       },
       {
@@ -72,7 +68,6 @@ describe("UrlParams", () => {
       },
       {
         url: " https://user:password@api.test/path",
-        names: undefined,
         expected: " https://REDACTED:REDACTED@api.test/path"
       },
       {
@@ -82,7 +77,6 @@ describe("UrlParams", () => {
       },
       {
         url: "ht\ttps:\n//user:password@api.test/path",
-        names: undefined,
         expected: "ht\ttps:\n//REDACTED:REDACTED@api.test/path"
       },
       { url: "https:/\\user:password@api.test/path", names: [], expected: "https:/\\REDACTED:REDACTED@api.test/path" }
@@ -110,13 +104,7 @@ describe("UrlParams", () => {
   })
 
   it("getFirst and getLast return Option", () => {
-    const params = UrlParams.fromInput([[
-      "foo",
-      "a"
-    ], [
-      "foo",
-      "b"
-    ]])
+    const params = UrlParams.fromInput([["foo", "a"], ["foo", "b"]])
     Assert.some(UrlParams.getFirst(params, "foo"), "a")
     Assert.some(UrlParams.getLast(params, "foo"), "b")
     Assert.isNone(UrlParams.getFirst(params, "bar"))
@@ -136,14 +124,8 @@ describe("UrlParams", () => {
 
   it("RecordFromUrlParams preserves single and repeated values", () => {
     const params = UrlParams.make([["a", "1"], ["a", "2"], ["b", "3"]])
-
-    Assert.equals(Schema.decodeSync(Schema.RecordFromUrlParams)(params), {
-      a: ["1", "2"],
-      b: "3"
-    })
-    Assert.equals(
-      Schema.encodeSync(Schema.RecordFromUrlParams)({ a: ["1", "2"], b: "3" }),
-      params
-    )
+    const record = { a: ["1", "2"], b: "3" } as const
+    Assert.equals(Schema.decodeSync(Schema.RecordFromUrlParams)(params), record)
+    Assert.equals(Schema.encodeSync(Schema.RecordFromUrlParams)(record), params)
   })
 })

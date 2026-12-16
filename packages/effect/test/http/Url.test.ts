@@ -135,7 +135,6 @@ describe("Url", () => {
     const href = "https://example.com/?foo=bar&a=b"
     const url = new URL(href)
     const newParams = UrlParams.fromInput([["foo", "bar2"], ["baz", "qux"]])
-    const updatedUrl = Url.setUrlParams(url, newParams)
-    expectUrl(updatedUrl, "https://example.com/?foo=bar2&baz=qux", url, href)
+    expectUrl(Url.setUrlParams(url, newParams), "https://example.com/?foo=bar2&baz=qux", url, href)
   })
 })
