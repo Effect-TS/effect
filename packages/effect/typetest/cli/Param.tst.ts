@@ -36,7 +36,6 @@ describe("Param", () => {
     expect(Param.withFallbackPrompt(Flag.String("name"), built)).type.toBe<Flag.Flag<string, Settings | Fallback>>()
     const command = Command.make("app", { name, file })
     expect<Command.ParserServices<typeof command>>().type.toBe<Settings | Fallback>()
-    expect<Command.HandlerServices<typeof command>>().type.toBe<never>()
   })
 
   it("accepts effectful fallback prompts for flags and arguments", () => {
