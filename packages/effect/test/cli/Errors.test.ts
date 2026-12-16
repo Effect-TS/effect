@@ -1,27 +1,20 @@
 // @effect-diagnostics floatingEffect:skip-file
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Runtime, Stdio } from "effect"
+import { Effect, FileSystem, Layer, Path, Runtime } from "effect"
 import { Argument, CliError, CliOutput, Command, Flag } from "effect/cli"
 import { toImpl } from "effect/cli/internal/command"
 import * as Lexer from "effect/cli/internal/lexer"
 import * as Parser from "effect/cli/internal/parser"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { TestTerminal } from "effect/testing"
 
 const FileSystemLayer = FileSystem.layerNoop({})
 const PathLayer = Path.layer
 const TerminalLayer = TestTerminal.layer()
-const SpawnerLayer = Layer.succeed(
-  ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() => Effect.die("Not implemented"))
-)
 
 const TestLayer = Layer.mergeAll(
   FileSystemLayer,
   PathLayer,
-  TerminalLayer,
-  SpawnerLayer,
-  Stdio.layerTest({})
+  TerminalLayer
 )
 
 describe("Command errors", () => {
